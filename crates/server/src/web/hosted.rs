@@ -94,12 +94,7 @@ async fn landing(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    // The invitation screens are English until their states move into the
-    // catalogs; the landing keeps the configured identity.
-    let presentation = super::presentation::Presentation {
-        locale: super::Locale::En,
-        service_name: state.presentation.service_name(),
-    };
+    let presentation = state.presentation_for(&headers, None);
     let Some(store) = state.hosted.as_ref() else {
         return hosted_page::unavailable();
     };

@@ -11,12 +11,13 @@ fn hosted_authorization_binds_nonce_state_pkce_dpop_and_exclusive_time(
     let a = Authorization::begin(issuer, domain, started + 60)?;
     let serialized = serde_json::to_vec(&a)?;
     let reopened: Authorization = serde_json::from_slice(&serialized)?;
-    let url = Url::parse(&reopened.url()?)?;
+    let url = Url::parse(&reopened.url(crate::web::Locale::Ja)?)?;
     let params: std::collections::HashMap<String, String> =
         url.query_pairs().into_owned().collect();
     assert_eq!(params["iss"], issuer);
     assert_eq!(params["scope"], SOURCE_SCOPES);
     assert_eq!(params["prompt"], "login consent");
+    assert_eq!(params["ui_locales"], "ja");
     assert_eq!(params["max_age"], "0");
     assert_eq!(params["resource"], "https://issuer.example/userinfo");
     assert_eq!(

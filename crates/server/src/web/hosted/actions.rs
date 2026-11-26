@@ -76,29 +76,26 @@ pub(super) async fn import(
         // Hold the installation capacity lock only after primary proof verification.
         store.reserve(tx).await?;
     }
-    let mut f = match previous {
-        None if original => Flow::start(
+    let start = |link| {
+        Flow::start(
             browser,
             generation,
             c.client_registration_id,
             link,
+            state.presentation_for(headers, None).locale,
             c.return_url,
             clock,
-        ),
+        )
+    };
+    let mut f = match previous {
+        None if original => start(link),
         Some(mut f) if original => {
             if !stale_binding && !matches && link.delivery_revision <= f.delivery_revision {
                 return Err(Error::Refused);
             }
             if stale_binding || !matches || f.step == Closed {
                 f.retire(store, tx).await?;
-                let mut next = Flow::start(
-                    browser,
-                    generation,
-                    c.client_registration_id,
-                    link,
-                    c.return_url,
-                    clock,
-                );
+                let mut next = start(link);
                 next.id = f.id;
                 next.step = Restart;
                 next
@@ -390,7 +387,7 @@ fn login(state: &AppState, f: &mut Flow) -> Result<Option<Value>> {
         .authorization
         .as_ref()
         .ok_or(Error::Unavailable)?
-        .url()
+        .url(f.locale)
         .map_err(|_| Error::Unavailable)?;
     Ok(Some(json!({"navigateTo":url})))
 }

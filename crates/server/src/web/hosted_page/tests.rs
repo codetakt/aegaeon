@@ -45,12 +45,18 @@ async fn public_mail_landing_is_direct_self_contained_and_disables_caching() {
 #[tokio::test]
 #[ignore = "requires Node, OpenSSL and AEGAEON_CHROMIUM"]
 async fn hosted_browser_walkthrough() {
+    for locale in crate::web::Locale::SUPPORTED {
+        browser_journey(locale).await;
+    }
+}
+
+async fn browser_journey(locale: crate::web::Locale) {
     let issuer = "https://issuer.example.test";
     let environment = Uuid::from_u128(1);
     let name = "W".repeat(64);
     let settings = crate::web::PresentationSettings::new(Some(&name), None).unwrap();
     let response = landing(
-        settings.for_request(None, None),
+        settings.for_request(Some(locale.tag()), None),
         issuer,
         environment,
         "synthetic-landing-csrf",
@@ -62,7 +68,7 @@ async fn hosted_browser_walkthrough() {
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
         .collect();
     let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
-    let page = serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()});
+    let page = serde_json::json!({"locale":locale.tag(),"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()});
     tokio::task::spawn_blocking(move || run_browser(page))
         .await
         .unwrap();

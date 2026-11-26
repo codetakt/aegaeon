@@ -24,14 +24,22 @@ pub(super) fn landing(
     let csp = format!(
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
     );
+    let catalogs = super::Locale::SUPPORTED.map(|locale| {
+        let shell = locale.messages();
+        serde_json::json!({
+            "tag": locale.tag(), "heading": shell.invitation_heading, "attribution": shell.attribution,
+            "messages": locale.invitation_messages(),
+        })
+    });
     let script = format!(
-        r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}">(() => {{ "use strict";
+        r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}" data-catalogs="{}">(() => {{ "use strict";
 {SCRIPT}
 {SCREENS}
 start();
 }})();</script>"#,
         attribute(issuer),
         attribute(csrf),
+        attribute(&serde_json::json!(catalogs).to_string()),
     );
     let messages = presentation.messages();
     let main = format!(

@@ -67,11 +67,17 @@ async fn identity_options_follow_the_anonymous_phase_and_each_purpose_policy() {
         generation(),
         Uuid::new_v4(),
         invitation(environment, clock),
+        crate::web::Locale::Ja,
         None,
         clock,
     );
     flow.can_register = true;
     let view = flow.view(&store, clock);
+    assert_eq!(view["locale"], "ja");
+    let mut old = serde_json::to_value(&flow).unwrap();
+    old.as_object_mut().unwrap().remove("locale");
+    let old: Flow = serde_json::from_value(old).unwrap();
+    assert_eq!(old.view(&store, clock)["locale"], "en");
     assert_eq!(view["canRegister"], true);
     assert_eq!(view["canRecover"], false);
 
@@ -197,6 +203,7 @@ async fn browser_and_flow_envelopes_bind_key_issuer_scope_and_record_identity() 
         generation(),
         Uuid::new_v4(),
         invitation(environment, 1000),
+        crate::web::Locale::En,
         None,
         1000,
     );
@@ -278,6 +285,7 @@ async fn pg_hosted_store_replicas_preserve_pending_authorization_and_expire_aban
             generation(),
             Uuid::new_v4(),
             invitation(env, now),
+            crate::web::Locale::En,
             None,
             now,
         );

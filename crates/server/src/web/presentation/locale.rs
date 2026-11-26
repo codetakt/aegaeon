@@ -7,7 +7,8 @@
 //! catalog. Unsupported, malformed and zero-weight entries fall through.
 
 /// A language with a complete bundled message catalog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Locale {
     En,
     Ja,

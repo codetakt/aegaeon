@@ -1,0 +1,181 @@
+//! Plain text for the hosted invitation state machine. Role names, identifiers
+//! and user input are supplied separately by the renderer.
+use super::{same_placeholders, Locale};
+
+macro_rules! invitation_catalog {
+    ($($id:ident: $en:literal, $ja:literal;)*) => {
+        #[derive(serde::Serialize)]
+        pub(in crate::web) struct InvitationMessages {
+            $(pub(in crate::web) $id: &'static str,)*
+        }
+        const EN: InvitationMessages = InvitationMessages { $($id: $en,)* };
+        const JA: InvitationMessages = InvitationMessages { $($id: $ja,)* };
+        const _: () = assert!(true $(&& same_placeholders($en, $ja))*);
+    };
+}
+
+invitation_catalog! {
+    invalid_heading: "Unable to open this invitation",
+        "招待を開けませんでした";
+    invalid_help: "Open the original invitation from your email. Use the same browser profile for an address or challenge link. If the invitation remains unavailable, contact the inviter.",
+        "招待メールの元のリンクを開いてください。アドレスや本人確認用のリンクは、手続きを始めたブラウザープロファイルで開きます。それでも開けない場合は、招待した方にお問い合わせください。";
+    step_error: "Unable to confirm this step",
+        "この手順の結果を確認できませんでした";
+    uncertain_acceptance: "Outcome unconfirmed. Check your membership using an independently authorized application before starting again.",
+        "受付結果を確認できません。もう一度始める前に、別途アクセスが許可されたアプリで所属状況を確認してください。";
+    check_without_sending: "You can check the current step without sending a new message.",
+        "新しいメールを送らずに、現在の手順を確認できます。";
+    check_step: "Check current step",
+        "現在の手順を確認";
+    reopen_original: "Reopen the original invitation email in the browser where you started.",
+        "手続きを始めたブラウザーで、元の招待メールのリンクを開き直してください。";
+    signed_in_account: "Signed-in account",
+        "サインイン中のアカウント";
+    subject: "Account subject",
+        "アカウントの主体識別子";
+    switch_notice: "Signing in replaces the active issuer login in this browser profile. Other applications can see the new account on their next single sign-on request. To keep accounts separate, open the original invitation in a separate browser profile.",
+        "サインインすると、このブラウザープロファイルで認証に使うアカウントが切り替わります。他のアプリでも、次のシングルサインオンから新しいアカウントが使われます。アカウントを分けるには、別のブラウザープロファイルで元の招待を開いてください。";
+    switch_account: "Switch account",
+        "アカウントを切り替える";
+    identity_budget: "Registration and recovery use a separate email proof. Each request uses one of five identity requests and can expire in up to ten minutes. You will sign in separately afterward.",
+        "登録とパスワード回復には、それぞれ別の確認メールを使います。メールを要求できるのは合計5回までです。確認リンクの有効期限は最長10分です。手続きの後、改めてサインインしてください。";
+    send_registration: "Send registration email",
+        "登録メールを送信";
+    send_recovery: "Send recovery email",
+        "パスワード回復メールを送信";
+    login_id: "Login identifier",
+        "ログイン識別子";
+    set_password: "Set your password",
+        "パスワードを設定";
+    credentials_help: "Saving your credentials completes the address check. You will then sign in to continue.",
+        "パスワードを保存するとアドレスの確認が完了します。その後、サインインして手続きを続けてください。";
+    save_credentials: "Save credentials",
+        "認証情報を保存";
+    new_password: "New password",
+        "新しいパスワード";
+    confirm_password: "Confirm password",
+        "新しいパスワードをもう一度入力";
+    password_mismatch: "The two passwords must match.",
+        "2つのパスワードが一致していません。";
+    confirm_membership: "Confirm organization membership",
+        "組織への参加を確認";
+    issuer: "Issuer",
+        "認証の発行者";
+    organization: "Organization",
+        "組織";
+    organization_id: "Organization ID",
+        "組織ID";
+    roles: "Offered roles",
+        "付与されるロール";
+    no_roles: "No additional roles.",
+        "追加のロールはありません。";
+    join_notice: "Joining creates membership for the account shown above.",
+        "参加すると、上に表示されているアカウントが組織のメンバーになります。";
+    join: "Accept and join organization",
+        "招待を承諾して組織に参加";
+    original_browser: "Open the email link in the browser profile where you requested it. If you are on a different device, open the original invitation there, sign in and explicitly request a new challenge.",
+        "確認メールのリンクは、メールを要求したブラウザープロファイルで開いてください。別の端末を使う場合は、その端末で元の招待を開き、サインインして新しい確認メールを要求してください。";
+    continue_invitation: "Continue your invitation",
+        "招待の手続きを続ける";
+    login_pending: "You have already started signing in. To register or recover your account instead, cancel this flow and reopen the original invitation email.",
+        "サインイン手続きは開始済みです。新規登録またはパスワード回復に切り替えるには、手続きをキャンセルして元の招待メールを開き直してください。";
+    continue_login: "Continue sign-in",
+        "サインインを続ける";
+    prove_address: "Sign in to prove control of the invited address and review the organization and roles before joining.",
+        "サインインして招待先のアドレスを確認してください。参加する前に、組織と付与されるロールを確認できます。";
+    sign_in: "Sign in",
+        "サインイン";
+    login_unavailable: "Sign-in is temporarily unavailable",
+        "一時的にサインインできません";
+    login_unavailable_help: "The issuer could not complete sign-in. No verification email was sent. Sign in again to continue.",
+        "サインインを完了できませんでした。確認メールは送信されていません。もう一度サインインしてください。";
+    sign_in_again: "Sign in again",
+        "もう一度サインイン";
+    verify_address: "Verify the invited address",
+        "招待先のアドレスを確認";
+    check_budget: "Check available challenge requests",
+        "確認メールの要求可能回数を確認";
+    check_mail: "Check your email",
+        "メールを確認";
+    open_identity_mail: "Open the registration or recovery message in the same browser profile.",
+        "同じブラウザープロファイルで登録または回復のメールを開いてください。";
+    send_verification_heading: "Send a verification email",
+        "確認メールを送信";
+    send_verification: "Send verification email",
+        "確認メールを送信";
+    no_send_slots: "If you still have a live challenge, open its email here. Otherwise contact the inviter for a new invitation.",
+        "有効な確認メールがあれば、ここで開いてください。ない場合は、招待した方に新しい招待を依頼してください。";
+    pending_send: "Check the pending send",
+        "送信状況を確認";
+    pending_send_help: "The first request may already have queued the message. Retry that same request to check.",
+        "最初の要求ですでにメールが送信待ちになっている可能性があります。同じ要求を再試行して確認してください。";
+    retry_send: "Retry the same send",
+        "同じ送信要求を再試行";
+    open_verification: "Open the verification email",
+        "確認メールを開く";
+    review_replacement: "Review a replacement request",
+        "確認メールの再発行内容を確認";
+    review_invitation: "Review the invitation",
+        "招待を確認";
+    show_details: "Show invitation details",
+        "招待の詳細を表示";
+    check_acceptance: "Check acceptance",
+        "承諾の結果を確認";
+    response_lost: "A response was lost. Retry the same confirmation while your original proofs are live.",
+        "応答を受信できませんでした。元の確認情報が有効なうちに、同じ承諾要求を再試行してください。";
+    retry_accept: "Retry the same acceptance",
+        "同じ承諾要求を再試行";
+    details_unavailable: "Invitation details are unavailable",
+        "招待の詳細を表示できません";
+    contact_operator: "Invitation details are unavailable. Contact the domain operator, then try again before the displayed deadline.",
+        "招待の詳細を表示できません。ドメインの運用者に問い合わせ、表示された期限までにもう一度お試しください。";
+    exhausted: "No more challenges available",
+        "確認メールの要求回数が上限に達しました";
+    exhausted_help: "A current challenge can still complete. If its deadline has passed, contact the inviter for a new invitation.",
+        "有効な確認メールがあれば、引き続き手続きできます。期限を過ぎている場合は、招待した方に新しい招待を依頼してください。";
+    expired: "The challenge has expired",
+        "確認メールの有効期限が切れました";
+    expired_help: "Review the remaining requests before deciding whether to send another email.",
+        "次のメールを要求する前に、残りの回数を確認してください。";
+    remaining: "Check remaining requests",
+        "残りの要求回数を確認";
+    restart_heading: "Restart this invitation",
+        "招待を最初からやり直す";
+    restart_help: "Restarting discards the earlier challenge. The invitation retains its original request budget.",
+        "やり直すと、前の確認メールは使えなくなります。この招待の要求可能回数はリセットされません。";
+    restart: "Restart invitation",
+        "招待をやり直す";
+    accepted: "Invitation accepted",
+        "招待を承諾しました";
+    accepted_help: "Your membership was recorded. Sign in to the application again to use it.",
+        "組織への参加が記録されました。アプリにもう一度サインインすると利用できます。";
+    return_to_app: "Return to application",
+        "アプリに戻る";
+    unconfirmed: "Outcome unconfirmed",
+        "結果を確認できません";
+    unconfirmed_help: "Check your membership using an independently authorized application.",
+        "別途アクセスが許可されたアプリで、組織への所属状況を確認してください。";
+    closed: "Invitation flow closed",
+        "招待の手続きは終了しました";
+    closed_help: "To start again, reopen the original invitation email.",
+        "もう一度始めるには、元の招待メールを開き直してください。";
+    cancel: "Cancel invitation flow",
+        "招待の手続きをキャンセル";
+    budget: "{remaining} of 5 challenge requests remaining across all devices.",
+        "すべての端末を合わせて、確認メールは5回のうち残り{remaining}回要求できます。";
+    send_deadline: "Sending uses one request. The link expires no later than {deadline}. A delivery retry can take at least 60 seconds.",
+        "送信すると残り回数が1回減ります。リンクは遅くとも{deadline}に失効します。配送の再試行には60秒以上かかることがあります。";
+    complete_before: "Complete the address check before {deadline}.",
+        "{deadline}までにアドレスの確認を完了してください。";
+    deadline: "Deadline: {deadline}",
+        "期限は{deadline}です。";
+}
+
+impl Locale {
+    pub(in crate::web) const fn invitation_messages(self) -> &'static InvitationMessages {
+        match self {
+            Self::En => &EN,
+            Self::Ja => &JA,
+        }
+    }
+}

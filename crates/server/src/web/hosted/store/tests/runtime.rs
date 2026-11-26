@@ -99,6 +99,7 @@ async fn seed_pending(
                 generation,
                 Uuid::new_v4(),
                 invitation(environment, now),
+                crate::web::Locale::En,
                 None,
                 now,
             );

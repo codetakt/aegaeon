@@ -10,6 +10,7 @@
 use super::{escape, locale::Locale};
 
 mod en;
+mod invitation;
 mod ja;
 
 macro_rules! catalog {

@@ -64,6 +64,8 @@ pub(super) struct Display {
 pub(super) struct Flow {
     pub id: Uuid,
     pub browser: String,
+    #[serde(default = "legacy_locale")]
+    pub locale: crate::web::Locale,
     pub domain: Uuid,
     pub invitation: Uuid,
     pub generation: Generation,
@@ -91,18 +93,24 @@ pub(super) struct Flow {
     pub confirmation_until: Option<i64>,
     pub session_until: i64,
 }
+// Before localization the invitation state machine always rendered English.
+fn legacy_locale() -> crate::web::Locale {
+    crate::web::Locale::En
+}
 impl Flow {
     pub fn start(
         browser: &str,
         generation: Generation,
         client: Uuid,
         link: MailLink,
+        locale: crate::web::Locale,
         return_url: Option<String>,
         now: i64,
     ) -> Self {
         Self {
             id: Uuid::new_v4(),
             browser: browser.into(),
+            locale,
             domain: link.domain_id,
             invitation: link.invitation_id,
             generation,
@@ -271,7 +279,7 @@ impl Flow {
             }
     }
     pub fn view(&self, store: &Store, clock: i64) -> Value {
-        let mut v = json!({"step":self.step,"flow":self.handle,"csrfToken":self.csrf(store)});
+        let mut v = json!({"step":self.step,"flow":self.handle,"csrfToken":self.csrf(store),"locale":self.locale});
         if self.step == Complete && self.confirmation_until.is_none_or(|u| u <= clock) {
             v["step"] = json!(Closed);
             return v;

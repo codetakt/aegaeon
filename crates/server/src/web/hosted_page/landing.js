@@ -6,6 +6,18 @@ entry.hash = "";
 history.replaceState(null, "", entry.pathname + entry.search);
 const configuration = document.currentScript.dataset;
 const view = document.getElementById("view");
+const catalogs = new Map(JSON.parse(configuration.catalogs).map(catalog => [catalog.tag, catalog]));
+let messages = catalogs.get(document.documentElement.lang).messages;
+function selectCatalog(tag) {
+    const catalog = catalogs.get(tag);
+    if (!catalog) throw new Error();
+    messages = catalog.messages;
+    document.documentElement.lang = tag;
+    document.title = catalog.heading;
+    document.querySelector("main h1").textContent = catalog.heading;
+    const attribution = document.querySelector(".attribution span");
+    if (attribution) attribution.textContent = catalog.attribution;
+}
 const landingPath = "/organization-invitations/hosted";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const nil = "00000000-0000-0000-0000-000000000000";
@@ -71,8 +83,8 @@ function validateMail(fragment) {
 
 function invalidLink() {
     view.replaceChildren();
-    heading("Unable to open this invitation");
-    paragraph("Open the original invitation from your email. Use the same browser profile for an address or challenge link. If the invitation remains unavailable, contact the inviter.");
+    heading(messages.invalid_heading);
+    paragraph(messages.invalid_help);
 }
 
 function changeLocation(href, action) {
@@ -94,7 +106,7 @@ async function submit(action, input = {}) {
         const response = await fetch(landingPath + "/actions", {
             method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
             cache: "no-store", referrerPolicy: "no-referrer",
-            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf},
+            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, "Accept-Language": document.documentElement.lang},
             body: JSON.stringify(body)
         });
         if (!response.ok && action === "import") { invalidLink(); return; }
@@ -110,16 +122,17 @@ async function submit(action, input = {}) {
             if (typeof state.csrfToken !== "string" || !state.csrfToken) throw new Error();
             csrf = state.csrfToken;
         }
+        if (state.locale != null) selectCatalog(state.locale);
         render(state);
     } catch {
         view.replaceChildren();
-        heading("Unable to confirm this step");
-        if (action === "confirm") paragraph("Outcome unconfirmed. Check your membership using an independently authorized application before starting again.");
+        heading(messages.step_error);
+        if (action === "confirm") paragraph(messages.uncertain_acceptance);
         if (flow) {
-            paragraph("You can check the current step without sending a new message.");
-            button("Check current step", () => location.reload());
+            paragraph(messages.check_without_sending);
+            button(messages.check_step, () => location.reload());
         } else {
-            paragraph("Reopen the original invitation email in the browser where you started.");
+            paragraph(messages.reopen_original);
         }
     } finally {
         sending = false;
