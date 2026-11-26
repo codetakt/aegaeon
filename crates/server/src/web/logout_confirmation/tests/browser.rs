@@ -172,3 +172,43 @@ pub(super) async fn upstream(f: &Fixture) -> TestResult {
     assert_eq!(done.headers.get_all(header::SET_COOKIE).iter().count(), 2);
     f.ended(&session).await
 }
+
+pub(super) async fn locale(f: &Fixture, replica: &crate::web::AppState) -> TestResult {
+    use axum::{body::Body, http::Request};
+    for (path, browser_language, decision) in [
+        ("/logout?ui_locales=fr%20ja-JP%20en", "en", "cancel"),
+        ("/logout", "ja", "confirm"),
+    ] {
+        let start = Request::get(path)
+            .header(header::ACCEPT_LANGUAGE, browser_language)
+            .body(Body::empty())?;
+        let started = send_request(&f.state, start).await?;
+        assert_eq!(started.status, StatusCode::SEE_OTHER);
+        let location = started.headers[header::LOCATION].to_str()?;
+        let cookie = started.headers[header::SET_COOKIE]
+            .to_str()?
+            .split(';')
+            .next()
+            .ok_or("cookie")?;
+        let transaction = location.split_once('=').ok_or("transaction")?.1;
+        let display = Request::get(location)
+            .header(header::COOKIE, cookie)
+            .header(header::ACCEPT_LANGUAGE, "en")
+            .body(Body::empty())?;
+        let shown = send_request(replica, display).await?;
+        assert_eq!(shown.status, StatusCode::OK);
+        assert!(shown.body.contains(r#"<html lang="ja">"#));
+        let form =
+            serde_urlencoded::to_string([("transaction", transaction), ("decision", decision)])?;
+        let submit = Request::post("/logout/confirm")
+            .header(header::COOKIE, cookie)
+            .header(header::ACCEPT_LANGUAGE, "en")
+            .header(header::ORIGIN, replica.issuer.as_str())
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form))?;
+        let complete = send_request(replica, submit).await?;
+        assert_eq!(complete.status, StatusCode::OK);
+        assert!(complete.body.contains(r#"<html lang="ja">"#));
+    }
+    Ok(())
+}

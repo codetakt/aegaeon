@@ -12,6 +12,8 @@ pub(super) struct LogoutQuery {
     pub(super) id_token_hint: Option<String>,
     pub(super) post_logout_redirect_uri: Option<String>,
     pub(super) state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) ui_locales: Option<String>,
 }
 
 pub(super) struct LogoutContext {
