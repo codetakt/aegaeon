@@ -749,7 +749,7 @@ run_fuzz_stage() {
 }
 
 run_sbom_stage() {
-	warn_step "SBOM scan" nix develop . --command scripts/security/run_sbom_scan.sh
+	warn_step "SBOM scan" nix develop .#sbom-scan --command scripts/security/run_sbom_scan.sh
 }
 
 run_geiger_stage() {

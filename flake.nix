@@ -746,6 +746,7 @@
           security-suite = null;
           security-cargo-vet = "cargo-vet";
           security-supply-chain = "supply-chain";
+          security-sbom-stage = "sbom";
         };
 
         mkAppFromSpec =
