@@ -10,7 +10,7 @@ from typing import Any
 from check_merge_readiness import Reader, candidate, check_candidate_runs
 from check_pr_titles import group_members
 from check_preview_ci import REPOSITORY
-from pr_run_event import BASE_HISTORY, check_return, classify_workflows
+from pr_run_event import BASE_CHANGE_TYPES, BASE_HISTORY, check_return, classify_workflows
 
 
 def group_returns(reader: Reader, group: dict[str, Any], head: str) -> dict[int, Any]:
@@ -21,7 +21,7 @@ def group_returns(reader: Reader, group: dict[str, Any], head: str) -> dict[int,
         history = reader.timeline(BASE_HISTORY, number)
         if history["pageInfo"]["hasPreviousPage"]:
             raise ValueError("Cannot establish complete PR base history")
-        if any(row["__typename"] == "BaseRefChangedEvent" for row in history["nodes"]):
+        if any(row["__typename"] in BASE_CHANGE_TYPES for row in history["nodes"]):
             runs = reader.pages(f"actions/runs?head_sha={source}", "workflow_runs")
             checks = reader.pages(f"commits/{source}/check-runs?filter=all", "check_runs")
             retained, _ = classify_workflows(reader, runs, checks, pr)

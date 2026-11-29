@@ -26,6 +26,7 @@ from pr_run_event import (
 
 BASE, HEAD, MERGE, TREE = (c * 40 for c in "abcd")
 EVENT_DIGEST = "f" * 64
+BASE_EVENTS = ["BaseRefChangedEvent", "AutomaticBaseChangeSucceededEvent"]
 PR = {
     "number": 21,
     "head": {"sha": HEAD, "ref": "topic", "repo": {"full_name": REPOSITORY}},
@@ -190,10 +191,14 @@ class Reader:
 
     def timeline(self, query, number):
         assert number == PR["number"]
+        if any(r["__typename"] == "AutomaticBaseChangeSucceededEvent" for r in self.history):
+            assert "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT" in query
+            assert "previousRefName:oldBase currentRefName:newBase" in query
         return {"nodes": self.history, "pageInfo": {"hasPreviousPage": False}}
 
 
-def test_repeated_return_and_reopen_use_native_identity():
+@pytest.mark.parametrize("change_type", BASE_EVENTS)
+def test_repeated_return_and_reopen_use_native_identity(change_type):
     older = RETURN | {"id": "previous", "createdAt": "2026-11-27T03:46:04Z"}
     away = RETURN | {"id": "away", "currentRefName": "parent", "previousRefName": "main"}
     reopen = RETURN | {
@@ -201,7 +206,7 @@ def test_repeated_return_and_reopen_use_native_identity():
         "id": "reopened",
         "createdAt": "2026-11-27T03:49:00Z",
     }
-    history = [older, away, RETURN, reopen]
+    history = [older, away, RETURN | {"__typename": change_type}, reopen]
     e = receipt(run(PRODUCT, 1), "required")
     assert match_return(e, history) == "return"
     assert match_return(e | {"updated_at": older["createdAt"]}, history) is None
@@ -437,8 +442,10 @@ def test_partial_infrastructure_retry_retains_real_execution_without_reclassifyi
     assert classify_workflows(Reader(), [r], checks, PR) == ([r], [])
 
 
-def test_group_requires_the_same_evidence_for_a_queue_member(monkeypatch):
+@pytest.mark.parametrize("change_type", BASE_EVENTS)
+def test_group_requires_the_same_evidence_for_a_queue_member(monkeypatch, change_type):
     reader = Reader()
+    reader.history = [RETURN | {"__typename": change_type}]
     monkeypatch.setattr(group, "group_members", lambda *_: [(21, HEAD)])
     monkeypatch.setattr(group, "candidate", lambda *_: PR)
     # Current state has a return to main but no matching product run.
@@ -651,8 +658,10 @@ def test_check_recovery_is_bound_to_a_later_full_job(path, marker, role):
         recover(check)
 
 
-def test_reopen_recovers_after_github_runs_the_return_against_the_old_base():
+@pytest.mark.parametrize("change_type", BASE_EVENTS)
+def test_reopen_recovers_after_github_runs_the_return_against_the_old_base(change_type):
     reader = Reader()
+    reader.history = [RETURN | {"__typename": change_type}]
     original, infra, reopened, new_infra = (
         run(PRODUCT, 1),
         run(INFRASTRUCTURE, 2),

@@ -167,15 +167,21 @@ def product_plan(reader: Reader, run: dict[str, Any], event: dict[str, Any]) -> 
     return plan
 
 
+BASE_CHANGE_TYPES = frozenset({"BaseRefChangedEvent", "AutomaticBaseChangeSucceededEvent"})
 BASE_HISTORY = """
 query($number:Int!) {
   repository(owner:"codetakt",name:"aegaeon") {
     pullRequest(number:$number) {
-      timelineItems(last:100, itemTypes:[BASE_REF_CHANGED_EVENT, REOPENED_EVENT]) {
+      timelineItems(last:100, itemTypes:[
+        BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT
+      ]) {
         pageInfo { hasPreviousPage }
         nodes {
           __typename
           ... on BaseRefChangedEvent { id createdAt actor{login} previousRefName currentRefName }
+          ... on AutomaticBaseChangeSucceededEvent {
+            id createdAt actor{login} previousRefName:oldBase currentRefName:newBase
+          }
           ... on ReopenedEvent { id createdAt actor{login} }
         }
       }
@@ -363,7 +369,7 @@ def recovered_classifier_checks(
 
 def match_return(event: dict[str, Any], history: list[dict[str, Any]]) -> str | None:
     """Match the original delivery to the latest return to main or a subsequent reopen."""
-    changes = [i for i, row in enumerate(history) if row["__typename"] == "BaseRefChangedEvent"]
+    changes = [i for i, row in enumerate(history) if row["__typename"] in BASE_CHANGE_TYPES]
     if not changes or event["base"] != "main":
         return None
     last = changes[-1]
@@ -392,7 +398,7 @@ def original_return_source(
     reader: Reader, pr: dict[str, Any], history: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """Identify the source on the original return, independently of the recovery run."""
-    last = next(row for row in reversed(history) if row["__typename"] == "BaseRefChangedEvent")
+    last = next(row for row in reversed(history) if row["__typename"] in BASE_CHANGE_TYPES)
     # The time filter only bounds discovery. The native delivery must still match
     # the exact timeline event. A later push can restore the original source SHA.
     query = urlencode(
@@ -459,7 +465,7 @@ def recorded_event(
 
 
 def later_push(event: dict[str, Any], history: list[dict[str, Any]]) -> bool:
-    last = next(row for row in reversed(history) if row["__typename"] == "BaseRefChangedEvent")
+    last = next(row for row in reversed(history) if row["__typename"] in BASE_CHANGE_TYPES)
     return (
         event["action"] == "synchronize"
         and event["previous_base"] is None
@@ -511,7 +517,7 @@ def check_return(
     history = page["nodes"]
     if page["pageInfo"]["hasPreviousPage"]:
         raise ValueError("Base transition inventory exceeds the observation bound")
-    if not any(row["__typename"] == "BaseRefChangedEvent" for row in history):
+    if not any(row["__typename"] in BASE_CHANGE_TYPES for row in history):
         return None
     proofs: dict[tuple[str, str, str], dict[str, Any]] = {}
     for run in runs:
@@ -534,7 +540,7 @@ def check_return(
         )
     positions = {row["id"]: i for i, row in enumerate(history)}
     key, proof = max(matched, key=lambda pair: positions.get(pair[0][0], -1))
-    last = next(row for row in reversed(history) if row["__typename"] == "BaseRefChangedEvent")
+    last = next(row for row in reversed(history) if row["__typename"] in BASE_CHANGE_TYPES)
     if key[0] != last["id"]:
         anchor = original_return_source(reader, pr, history)
         return {
