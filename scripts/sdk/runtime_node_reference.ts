@@ -1485,7 +1485,7 @@ export async function initCore(options: NodeInitOptions = {}): Promise<RuntimeIn
   };
 }
 
-export function createInMemoryReplayStore(): ReplayStoreLike {
+export function createInMemoryReplayStore(): Required<ReplayStoreLike> {
   return new InMemoryReplayStore();
 }
 

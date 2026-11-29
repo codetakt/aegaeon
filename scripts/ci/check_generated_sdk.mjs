@@ -51,16 +51,19 @@ try {
   const manifest = await readJson(path.join(signed, "manifest.json"));
   assert.equal(manifest.signature.algorithm, "Ed25519");
   const literal = JSON.stringify(manifest);
-  await writeFile(path.join(workspace, "signed-manifest.mts"), [
-    'import { initCore as initNode } from "./packages/runtime-node/dist/index.js";',
-    'import { initCore as initWeb } from "./packages/runtime-web/dist/index.js";',
-    `void initNode({ manifest: ${literal} });`,
-    `void initWeb({ manifest: ${literal} });`,
+  await writeFile(path.join(workspace, "runtime-consumer.mts"), [
+    'import { initCore as initNode, createInMemoryReplayStore as nodeStore } from "./packages/runtime-node/dist/index.js";',
+    'import { initCore as initWeb, createInMemoryReplayStore as webStore } from "./packages/runtime-web/dist/index.js";',
+    'nodeStore().clear();',
+    'webStore().clear();',
+    'const injected = { checkAndStore: () => false };',
+    `void initNode({ manifest: ${literal}, replayStore: injected });`,
+    `void initWeb({ manifest: ${literal}, replayStore: injected });`,
   ].join("\n"));
-  await writeFile(path.join(workspace, "tsconfig.signed.json"), JSON.stringify({
-    extends: "./tsconfig.base.json", compilerOptions: { noEmit: true }, files: ["signed-manifest.mts"],
+  await writeFile(path.join(workspace, "tsconfig.consumer.json"), JSON.stringify({
+    extends: "./tsconfig.base.json", compilerOptions: { noEmit: true }, files: ["runtime-consumer.mts"],
   }));
-  run([tsc, "--project", "tsconfig.signed.json"]);
+  run([tsc, "--project", "tsconfig.consumer.json"]);
   const compiler = execFileSync(process.execPath, [tsc, "--version"], { encoding: "utf8" }).trim();
   const outputs = {};
   for (const folder of ["dist-tools", ...packages.map(({ name }) => `packages/${name}/dist`)]) {
