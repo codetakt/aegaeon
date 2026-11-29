@@ -425,9 +425,21 @@ function changesetConfig() {
   };
 }
 
+function strictCompilerOptions() {
+  return {
+    strict: true,
+    strictNullChecks: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    noImplicitAny: true,
+    useUnknownInCatchVariables: true,
+  };
+}
+
 function tsconfigBaseJson() {
   return {
     compilerOptions: {
+      ...strictCompilerOptions(),
       target: "ES2022",
       module: "NodeNext",
       moduleResolution: "NodeNext",
@@ -435,12 +447,10 @@ function tsconfigBaseJson() {
       allowJs: false,
       checkJs: false,
       noEmit: true,
-      strict: true,
-      exactOptionalPropertyTypes: true,
-      noUncheckedIndexedAccess: true,
       verbatimModuleSyntax: true,
       resolveJsonModule: true,
-      skipLibCheck: true,
+      noImplicitOverride: true,
+      skipLibCheck: false,
       lib: ["ES2022", "DOM", "DOM.Iterable"],
       types: ["node"],
     },
@@ -466,15 +476,10 @@ function tsconfigTestsNodeJson() {
   return {
     extends: "./tsconfig.base.json",
     compilerOptions: {
+      ...strictCompilerOptions(),
       allowJs: false,
       checkJs: false,
       noEmit: false,
-      strict: true,
-      strictNullChecks: true,
-      exactOptionalPropertyTypes: true,
-      noUncheckedIndexedAccess: true,
-      noImplicitAny: true,
-      useUnknownInCatchVariables: true,
       rootDir: "./tests/node",
       outDir: "./dist-tests/node",
       lib: ["ES2022"],
@@ -487,6 +492,7 @@ function tsconfigToolsJson() {
   return {
     extends: "./tsconfig.base.json",
     compilerOptions: {
+      ...strictCompilerOptions(),
       allowJs: false,
       checkJs: false,
       noEmit: false,
@@ -1883,6 +1889,7 @@ function packageTsconfig(packageName) {
               : {}),
           }
         : {}),
+      ...(packageName === "runtime-web" ? { types: [] } : {}),
       composite: true,
       tsBuildInfoFile: `../../.cache/tsbuildinfo/packages-${packageName}.tsbuildinfo`,
       ...((packageName === "verified-core" || packageName === "runtime-node" || packageName === "runtime-web" || packageName === "management-client" || packageName === "issuer-spa" || packageName === "rp-core")
@@ -1995,18 +2002,10 @@ async function augmentPackage(packageDir, packageName) {
     await writeJson(path.join(packageDir, "tsconfig.test.json"), {
       extends: "../../tsconfig.base.json",
       compilerOptions: {
+        ...strictCompilerOptions(),
         allowJs: false,
         checkJs: false,
         noEmit: false,
-        ...(packageName === "management-client"
-          ? {
-              strict: false,
-              exactOptionalPropertyTypes: false,
-              noUncheckedIndexedAccess: false,
-              noImplicitAny: false,
-              useUnknownInCatchVariables: false,
-            }
-          : {}),
         rootDir: "test",
         outDir: "dist-test",
         lib: ["ES2022", "DOM", "DOM.Iterable"],
@@ -2052,6 +2051,7 @@ async function main() {
     await ensureDir(path.join(options.outDir, ".changeset"));
 
     await writeJson(path.join(options.outDir, "package.json"), rootPackageJson(version));
+    await fs.copyFile(path.join(MODULE_DIR, "pnpm-lock.yaml"), path.join(options.outDir, "pnpm-lock.yaml"));
     await writeText(path.join(options.outDir, "pnpm-workspace.yaml"), pnpmWorkspaceYaml());
     await writeText(path.join(options.outDir, ".gitignore"), gitignoreText());
     await writeText(path.join(options.outDir, ".npmrc"), npmrcText());
