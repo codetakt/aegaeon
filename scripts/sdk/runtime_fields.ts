@@ -5,7 +5,13 @@ export type ArtifactManifest = Record<string, unknown> & {
   sri?: string;
   size_bytes?: number;
   artifact?: string;
-  signature?: { file?: string } | null;
+  signature?: {
+    file?: string;
+    algorithm?: string;
+    format?: string;
+    public_key_fingerprint?: string;
+    signed_at?: string;
+  } | null;
 };
 
 export type JsonObject = Record<string, unknown>;

@@ -39,6 +39,28 @@ try {
   run([tsc, "--build", "--force", "--pretty", "false"]);
   run(["dist-tools/check-strict-types.js"]);
   run([tsc, "--project", "packages/management-client/tsconfig.test.json", "--noEmit"]);
+  // Pass the packager's signed manifest as a literal to both public runtimes.
+  // Importing JSON as a variable would miss excess-property errors in nested fields.
+  const signed = path.join(temp, "signed");
+  const privateKey = path.join(temp, "signing.pem");
+  run(["scripts/sdk/sign_core_artifact.js", "--generate-keys", "--out-private", privateKey,
+    "--out-public", path.join(temp, "verify.pem")], root);
+  run(["scripts/sdk/package_verified_core_dist.js", "--out", signed, "--private-key", privateKey,
+    "--wasm", "tests/fixtures/verified-core/verified_core.wasm",
+    "--abi", "tests/fixtures/verified-core/verified_core.abi.json"], root);
+  const manifest = await readJson(path.join(signed, "manifest.json"));
+  assert.equal(manifest.signature.algorithm, "Ed25519");
+  const literal = JSON.stringify(manifest);
+  await writeFile(path.join(workspace, "signed-manifest.mts"), [
+    'import { initCore as initNode } from "./packages/runtime-node/dist/index.js";',
+    'import { initCore as initWeb } from "./packages/runtime-web/dist/index.js";',
+    `void initNode({ manifest: ${literal} });`,
+    `void initWeb({ manifest: ${literal} });`,
+  ].join("\n"));
+  await writeFile(path.join(workspace, "tsconfig.signed.json"), JSON.stringify({
+    extends: "./tsconfig.base.json", compilerOptions: { noEmit: true }, files: ["signed-manifest.mts"],
+  }));
+  run([tsc, "--project", "tsconfig.signed.json"]);
   const compiler = execFileSync(process.execPath, [tsc, "--version"], { encoding: "utf8" }).trim();
   const outputs = {};
   for (const folder of ["dist-tools", ...packages.map(({ name }) => `packages/${name}/dist`)]) {
