@@ -11,7 +11,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: compliance-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.merge_group.head_ref || github.ref }}
+  # Each main push produces an SBOM and provenance for its own release binary.
+  group: >-
+    compliance-${{ github.workflow }}-${{ github.event_name }}-${{
+      github.event.pull_request.number || github.event.merge_group.head_ref ||
+      (github.event_name == 'push' && github.sha) || github.ref }}
   cancel-in-progress: true
 
 env:
