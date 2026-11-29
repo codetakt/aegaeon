@@ -1,5 +1,18 @@
-args:
-(import ./server-test-package.nix args) {
+args@{ pkgs, src, ... }:
+let
+  inherit (pkgs) lib;
+  testSource = import ./workspace-check-source.nix {
+    inherit lib;
+    source = src;
+  };
+  compilationSource = import ./workspace-test-compilation-source.nix {
+    inherit lib;
+    source = testSource;
+    # Keep the original unpack directory for embedded CARGO_MANIFEST_DIR paths.
+    name = src.name or "source";
+  };
+in
+(import ./server-test-package.nix (args // { src = compilationSource; })) {
   pname = "aegaeon-database-tests";
   dependencyName = "aegaeon-database-test-dependencies";
   command = "cargo test --locked -p aegaeon-server --lib --test dcr_database_test --no-run";
