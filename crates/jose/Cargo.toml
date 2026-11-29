@@ -29,7 +29,7 @@ jsonwebtoken = "9.3"
 simple_asn1 = "0.6"
 criterion = "0.5"
 hmac = "0.12"
-getrandom = "0.2"
+getrandom = { version = "0.2", features = ["std"] }
 sha2 = "0.10"
 p256 = "0.14"
 ed25519-dalek = "3"

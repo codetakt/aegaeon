@@ -1203,10 +1203,9 @@ mod tests {
         Ok(())
     }
 
-    fn random_ed25519_test_key() -> Result<ed25519_dalek::SigningKey, Box<dyn Error>> {
+    fn random_ed25519_test_key() -> Result<ed25519_dalek::SigningKey, getrandom::Error> {
         let mut seed = [0; 32];
-        getrandom::getrandom(&mut seed)
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        getrandom::getrandom(&mut seed)?;
         Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
     }
 
