@@ -90,6 +90,12 @@ let
       description = "Run SBOM scan.";
       script = ../../scripts/flake/security_sbom.sh;
     };
+    security-sbom-stage = mkAppSpec {
+      binName = "aegaeon-security-sbom-stage";
+      description = "Run the SBOM stage of the security suite.";
+      runtimeInputs = cargoAuditRuntimeInputs [ ];
+      script = ../../scripts/flake/security_suite.sh;
+    };
     sanitizer-smoke = mkAppSpec {
       binName = "aegaeon-sanitizer-smoke";
       description = "Run sanitizer smoke tests.";

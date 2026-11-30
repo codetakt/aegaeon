@@ -52,7 +52,7 @@ jobs:
           - stage: sbom
             label: Security / SBOM
             timeout: 75
-            command: nix run .#security-suite -- --stage sbom
+            command: nix run .#security-sbom-stage
           - stage: geiger
             label: Security / Cargo Geiger
             timeout: 90
