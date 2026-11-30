@@ -358,14 +358,19 @@ class WorkflowTests(unittest.TestCase):
             guard["if"]
             == checkout["if"]
             == aggregate["if"]
-            == "needs.exception.result != 'skipped' && needs.exception.outputs.admitted != 'true'"
+            == (
+                "needs.exception.outputs.metadata != 'true' && "
+                "needs.exception.outputs.admitted != 'true'"
+            )
         )
         assert required.index(guard) < required.index(checkout) < required.index(aggregate)
 
     def test_metadata_summary_requires_eligible_edit_and_all_dependencies_skipped(self):
-        steps = self.load("pr")["jobs"]["required"]["steps"]
+        jobs = self.load("pr")["jobs"]
+        steps = jobs["required"]["steps"]
+        classifier = next(s for s in jobs["exception"]["steps"] if s.get("id") == "route")
         step = next(s for s in steps if s.get("name") == "Record the metadata edit")
-        assert step["if"] == "needs.exception.result == 'skipped'"
+        assert step["if"] == "needs.exception.outputs.metadata == 'true'"
         bash = shutil.which("bash")
         assert bash is not None
         with tempfile.TemporaryDirectory() as work:
@@ -401,15 +406,28 @@ class WorkflowTests(unittest.TestCase):
                     )
                 )
                 summary.write_text("")
+                output = Path(work, "output")
+                output.write_text("")
                 env = dict(
                     os.environ,
+                    GITHUB_OUTPUT=str(output),
                     GITHUB_EVENT_NAME=event_name,
                     GITHUB_EVENT_PATH=str(event),
                     GITHUB_STEP_SUMMARY=str(summary),
                     PR_NEEDS_JSON=json.dumps(
-                        {"plan": {"result": result}, "core": {"result": "skipped"}}
+                        {
+                            "exception": {"result": "success", "outputs": {"metadata": "true"}},
+                            "plan": {"result": result},
+                            "core": {"result": "skipped"},
+                        }
                     ),
                 )
+                if event_name == "pull_request" and action == "edited":
+                    subprocess.run([bash, "-e", "-c", classifier["run"]], env=env, check=True)  # noqa: S603
+                    expected_metadata = ok if result == "skipped" else merged
+                    assert output.read_text().splitlines() == [
+                        f"metadata={str(expected_metadata).lower()}"
+                    ]
                 outcome = subprocess.run(  # noqa: S603 - exercise the repository workflow with synthetic events.
                     [bash, "-e", "-c", step["run"]], env=env, check=False
                 )

@@ -801,10 +801,14 @@ class WiringTests(unittest.TestCase):
             "plan",
         }
         assert "always()" in jobs["required"]["if"]
-        ordinary = "needs.exception.outputs.admitted != 'true'"
+        product = (
+            "needs.exception.outputs.metadata != 'true' && "
+            "needs.exception.outputs.admitted != 'true'"
+        )
+        metadata = "needs.exception.outputs.metadata == 'true'"
         exceptional = "needs.exception.outputs.admitted == 'true'"
         assert jobs["plan"]["needs"] == "exception"
-        assert jobs["plan"]["if"] == ordinary
+        assert jobs["plan"]["if"] == product
         assert jobs["security_patch"]["needs"] == "exception"
         assert jobs["security_patch"]["if"] == exceptional
         # The transport contract checks the first step against the pinned recorder.
@@ -815,7 +819,6 @@ class WiringTests(unittest.TestCase):
             "Verify member base changes against their original PR events",
         ]
         steps = [step for step in steps if step["if"] != group_condition]
-        product = f"needs.exception.result != 'skipped' && {ordinary}"
         for condition, names in (
             (
                 product,
@@ -849,11 +852,9 @@ class WiringTests(unittest.TestCase):
         assert len(transition) == 1
         assert transition[0]["if"] == "needs.plan.outputs.scope == 'full'"
         assert "not fresh physical qualification" in transition[0]["run"]
-        assert [s["name"] for s in steps if s["if"] == "needs.exception.result == 'skipped'"] == [
-            "Record the metadata edit"
-        ]
+        assert [s["name"] for s in steps if s["if"] == metadata] == ["Record the metadata edit"]
         assert all(
-            step["if"] in (product, exceptional, "needs.exception.result == 'skipped'")
+            step["if"] in (product, exceptional, metadata)
             for step in steps
             if step != transition[0]
         )

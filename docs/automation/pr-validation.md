@@ -45,6 +45,13 @@ continues to run its RFC MUST lane; its other lanes retain their original non-PR
 conditions. Performance checks retain their main/scheduled/manual triggers.
 Container publication remains disabled for PR events, including reusable calls.
 
+For an open PR, editing only `title`, `body`, or both runs the title policy
+and records the edit. The classifier reads the exact, case-sensitive keys from
+the original event. A change to the base, an unknown field or an empty change
+set runs product validation. GitHub assigns concurrency groups before jobs can
+read that event, so an edit without a reported base change gets its own group.
+A retarget to main shares the ordinary PR group.
+
 ### Offline input-selection diagnostics
 
 `scripts/ci/report_input_selection.py` inspects immutable base, head and tested
