@@ -190,7 +190,7 @@ jobs:
       - name: Generate SBOM
         run: |
           mkdir -p artifacts/sbom
-          nix develop .#ci --command bash -c '
+          nix develop .#sbom-scan --command bash -c '
             cd crates/server
             cargo cyclonedx --format json --spec-version 1.5
             mv aegaeon-server.cdx.json ../../artifacts/sbom/aegaeon-sbom.json

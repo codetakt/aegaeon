@@ -29,6 +29,20 @@ let
   '';
 in
 rec {
+  sbom-scan = pkgs.mkShell {
+    packages = [
+      rustToolchain
+      pkgs.cargo-cyclonedx
+      pkgs.grype
+      pkgs.trivy
+      pkgs.jq
+      pkgs.git
+      pkgs.python3
+      pkgs.bash
+      pkgs.coreutils
+    ];
+  };
+
   typescript = pkgs.mkShellNoCC {
     packages = [ nodejsRuntime ];
   };
