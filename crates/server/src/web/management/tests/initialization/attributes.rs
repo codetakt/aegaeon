@@ -221,8 +221,8 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             .bind(initialized.environment_id)
             .fetch_all(&reader)
             .await?;
-        // Both predecessor checkers refuse the upgraded schema; the current
-        // discovery catalog accepts it without weakening either negative case.
+        // Check each predecessor against the upgraded schema before installing
+        // the checker that ships with the withdrawal migration.
         for (source, refusal) in [
             (
                 include_str!(
@@ -236,6 +236,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("notification_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                crate::organization_schema::component!("withdrawal_catalog"),
                 None,
             ),
         ] {

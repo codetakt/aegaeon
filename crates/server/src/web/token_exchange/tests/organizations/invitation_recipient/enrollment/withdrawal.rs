@@ -94,6 +94,12 @@ async fn withdraw_and_register(f: &RecipientFixture, sid: &str) -> TestResult {
     .fetch_one(pool)
     .await?;
     let (id, proof) = registration(f, "before-release", &transport).await?;
+    let (status, unsent) = request(f, "registration", "", "unsent-before-release").await?;
+    assert_eq!(status, StatusCode::OK);
+    let unsent: Uuid = unsent["requestId"]
+        .as_str()
+        .ok_or("unsent request")?
+        .parse()?;
     let action = format!("{old}/finalizeWithdrawal");
     let restore = format!("{old}/restore");
     assert_eq!(
@@ -148,6 +154,29 @@ async fn withdraw_and_register(f: &RecipientFixture, sid: &str) -> TestResult {
         .await?
         .0
         .is_client_error());
+
+    // A worker picking up an undelivered request after withdrawal must recheck the
+    // released address before issuing a proof or contacting the adapter.
+    let sent_before = transport.received.lock().unwrap().len();
+    assert!(f
+        .state
+        .deliver_organization_invitation(crate::web::OrganizationDeliveryRequest {
+            domain_id: f.organization.scope.domain_id,
+            invitation_id: f.invitation,
+            challenge_id: None,
+            identity_request_id: Some(unsent),
+            credential: delivery::credential(),
+        })
+        .await
+        .is_err());
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT delivery_revision FROM aegaeon.organization_identity_requests WHERE id=$1",
+    )
+    .bind(unsent)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(revision, 0);
+    assert_eq!(transport.received.lock().unwrap().len(), sent_before);
 
     let (fresh, fresh_proof) = registration(f, "after-release", &transport).await?;
     assert_eq!(

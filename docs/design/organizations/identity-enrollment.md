@@ -76,10 +76,37 @@ An idempotent finalization retry leaves proofs issued to the new owner usable.
 
 The generation record uses a digest of the Environment UUID and ASCII-case-folded address and
 survives restoration of the old user. Retain it in database backups alongside identity requests.
-Deploy the migration and grants, drain old replicas and workers, and upgrade every enrollment reader
-before enabling operator finalization. After the first release, a rollback to readers that omit the
-generation check requires disabling enrollment and draining outstanding proofs before restart.
 Fresh registration produces a new subject without transferring the previous user's access.
+
+### Upgrading and rolling back withdrawal finalization
+
+1. Keep finalization unavailable to operators. Drain incoming enrollment and management writes,
+   stop the old server replicas, notification workers and reissue or one-shot delivery jobs, and
+   wait for their in-flight transactions and sends to finish. Record their image digests and the
+   deployment and job templates that could restart them. Update those templates before resuming.
+2. Apply the release Atlas migrations, including `20261126010000_registration_after_withdrawal`,
+   and the matching runtime grants. Start the generation-aware release. Check its primary catalog
+   preflight and record the image digest of each serving replica and worker. Resume finalization
+   only after the operator has accounted for every process that issues, sends or consumes a proof.
+3. Qualify the change with a disposable account before allowing real withdrawals. Issue a proof
+   before release, finalize the deleted account, and verify that the old link is refused and an
+   unsent registration proof for the same address cannot be dispatched. A fresh proof must create
+   a distinct subject. Keep the outcomes and revision identifiers in the rollout record.
+
+If the rollout is interrupted, keep enrollment and finalization closed and leave the database on
+the migrated schema. Resume with a generation-aware package. The predecessor's startup check rejects
+the newer Atlas head. After a release has occurred, a binary that ignores address generations
+cannot safely resume enrollment just because a previous image was available.
+
+For recovery, stop issuance, completion and delivery before measuring outstanding work. On the
+affected primary, count registration requests with `purpose = 'registration'` and a future
+`expires_at` in `aegaeon.organization_identity_requests`, including already mailed requests.
+Also check registration messages and outstanding leases in `aegaeon.notification_messages`.
+Use database time and let the original proof deadlines elapse with issuance fenced. Preserve
+the generation ledger, identities, reservations, audit history and subjects together. If restoring
+a backup would discard a committed withdrawal, keep the enrollment routes closed while reconciling
+those releases under the documented restore procedure. Reopen on a package that passes preflight
+and enforces the restored generations.
 
 Changing the login email or verified address also advances the identity revision
 and cutoff; restoring an earlier address never restores pending recovery authority.
