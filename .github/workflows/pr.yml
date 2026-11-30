@@ -14,8 +14,17 @@ permissions:
 
 concurrency:
   group: >-
-    pr-validation-${{ (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.merged == true)
-      && format('merged-edit-{0}-{1}', github.run_id, github.run_attempt)
+    pr-validation-${{ (github.event_name == 'pull_request' && github.event.action == 'edited' &&
+      (github.event.pull_request.merged == true ||
+       (github.event.changes.body != null &&
+       toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"body":{1}{2}', '{', toJSON(github.event.changes.body), '}')))) ||
+       (github.event.changes.title != null &&
+       toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"title":{1}{2}', '{', toJSON(github.event.changes.title), '}')))) ||
+       (github.event.changes.body != null && github.event.changes.title != null &&
+       toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"body":{1},"title":{2}{3}', '{', toJSON(github.event.changes.body), toJSON(github.event.changes.title), '}')))) ||
+       (github.event.changes.title != null && github.event.changes.body != null &&
+       toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"title":{1},"body":{2}{3}', '{', toJSON(github.event.changes.title), toJSON(github.event.changes.body), '}'))))))
+      && format('metadata-edit-{0}-{1}', github.run_id, github.run_attempt)
       || format('{0}-{1}', github.event_name, github.event.pull_request.number || github.event.merge_group.head_ref || github.ref) }}
   cancel-in-progress: true
 
@@ -26,7 +35,16 @@ jobs:
   exception:
     name: Check scoped security exception
     if: >-
-      !(github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.merged == true)
+      !(github.event_name == 'pull_request' && github.event.action == 'edited' &&
+        (github.event.pull_request.merged == true ||
+         (github.event.changes.body != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"body":{1}{2}', '{', toJSON(github.event.changes.body), '}')))) ||
+         (github.event.changes.title != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"title":{1}{2}', '{', toJSON(github.event.changes.title), '}')))) ||
+         (github.event.changes.body != null && github.event.changes.title != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"body":{1},"title":{2}{3}', '{', toJSON(github.event.changes.body), toJSON(github.event.changes.title), '}')))) ||
+         (github.event.changes.title != null && github.event.changes.body != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"title":{1},"body":{2}{3}', '{', toJSON(github.event.changes.title), toJSON(github.event.changes.body), '}'))))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -397,7 +415,16 @@ jobs:
 
   required:
     name: >-
-      ${{ (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.merged == true)
+      ${{ (github.event_name == 'pull_request' && github.event.action == 'edited' &&
+        (github.event.pull_request.merged == true ||
+         (github.event.changes.body != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"body":{1}{2}', '{', toJSON(github.event.changes.body), '}')))) ||
+         (github.event.changes.title != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"title":{1}{2}', '{', toJSON(github.event.changes.title), '}')))) ||
+         (github.event.changes.body != null && github.event.changes.title != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"body":{1},"title":{2}{3}', '{', toJSON(github.event.changes.body), toJSON(github.event.changes.title), '}')))) ||
+         (github.event.changes.title != null && github.event.changes.body != null &&
+         toJSON(github.event.changes) == toJSON(fromJSON(format('{0}"title":{1},"body":{2}{3}', '{', toJSON(github.event.changes.title), toJSON(github.event.changes.body), '}'))))))
         && 'PR metadata edit' || 'Required checks' }}
     if: ${{ always() }}
     needs: [exception, security_patch, plan, docs, integrity, core, lint, security, verification, compliance, kms, container]
@@ -411,15 +438,20 @@ jobs:
       - name: Preserve the native PR event for this attempt
         if: github.event_name == 'pull_request'
         uses: codetakt/aegaeon/.github/actions/record-pr-event@05ab287176ebd82476440ea90a2682f7a5acc4ac
-      - name: Record the edit to a merged PR
+      - name: Record the metadata edit
         if: needs.exception.result == 'skipped'
         env:
           PR_NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           test "$GITHUB_EVENT_NAME" = pull_request
-          jq -e '.action == "edited" and .pull_request.merged == true' "$GITHUB_EVENT_PATH" >/dev/null
+          jq -e '
+            .action == "edited" and
+            (.pull_request.merged == true or
+             (.changes | type == "object" and all(.[]; . != null) and
+              (keys | IN(["body"], ["title"], ["body", "title"]))))
+          ' "$GITHUB_EVENT_PATH" >/dev/null
           jq -e 'length > 0 and all(.[]; .result == "skipped")' <<<"$PR_NEEDS_JSON" >/dev/null
-          jq -r '"Edited merged PR #\(.number) at \(.pull_request.head.sha)."' \
+          jq -r '"Edited PR #\(.number) at \(.pull_request.head.sha)."' \
             "$GITHUB_EVENT_PATH" >> "$GITHUB_STEP_SUMMARY"
       - name: Check out the reviewed merge group validator
         if: github.event_name == 'merge_group'

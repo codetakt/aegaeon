@@ -362,29 +362,40 @@ class WorkflowTests(unittest.TestCase):
         )
         assert required.index(guard) < required.index(checkout) < required.index(aggregate)
 
-    def test_merged_edit_summary_requires_a_merged_event_and_all_dependencies_skipped(self):
+    def test_metadata_summary_requires_eligible_edit_and_all_dependencies_skipped(self):
         steps = self.load("pr")["jobs"]["required"]["steps"]
-        step = next(s for s in steps if s.get("name") == "Record the edit to a merged PR")
+        step = next(s for s in steps if s.get("name") == "Record the metadata edit")
         assert step["if"] == "needs.exception.result == 'skipped'"
         bash = shutil.which("bash")
         assert bash is not None
         with tempfile.TemporaryDirectory() as work:
             event = Path(work, "event.json")
             summary = Path(work, "summary")
-            for action, merged, result, event_name, ok in (
-                ("edited", True, "skipped", "pull_request", True),
-                ("edited", False, "skipped", "pull_request", False),
-                ("synchronize", True, "skipped", "pull_request", False),
-                ("edited", True, "success", "pull_request", False),
-                ("edited", True, "failure", "pull_request", False),
-                ("edited", True, "cancelled", "pull_request", False),
-                ("edited", True, "skipped", "merge_group", False),
+            field = {"from": "old value"}
+            for action, merged, changes, result, event_name, ok in (
+                ("edited", True, {}, "skipped", "pull_request", True),
+                ("edited", False, {"title": field}, "skipped", "pull_request", True),
+                ("edited", False, {"body": field}, "skipped", "pull_request", True),
+                ("edited", False, {"body": field, "title": field}, "skipped", "pull_request", True),
+                ("edited", False, {"title": field, "body": field}, "skipped", "pull_request", True),
+                ("edited", False, {"base": field, "body": field}, "skipped", "pull_request", False),
+                ("edited", False, {"future": field}, "skipped", "pull_request", False),
+                ("edited", False, {"TITLE": field}, "skipped", "pull_request", False),
+                ("edited", False, {"body": None}, "skipped", "pull_request", False),
+                ("edited", False, {}, "skipped", "pull_request", False),
+                ("edited", False, None, "skipped", "pull_request", False),
+                ("synchronize", True, {}, "skipped", "pull_request", False),
+                ("edited", True, {}, "success", "pull_request", False),
+                ("edited", True, {}, "failure", "pull_request", False),
+                ("edited", True, {}, "cancelled", "pull_request", False),
+                ("edited", True, {}, "skipped", "merge_group", False),
             ):
                 event.write_text(
                     json.dumps(
                         {
                             "number": 7,
                             "action": action,
+                            "changes": changes,
                             "pull_request": {"merged": merged, "head": {"sha": HEAD}},
                         }
                     )
@@ -395,7 +406,9 @@ class WorkflowTests(unittest.TestCase):
                     GITHUB_EVENT_NAME=event_name,
                     GITHUB_EVENT_PATH=str(event),
                     GITHUB_STEP_SUMMARY=str(summary),
-                    PR_NEEDS_JSON=json.dumps({"plan": {"result": result}}),
+                    PR_NEEDS_JSON=json.dumps(
+                        {"plan": {"result": result}, "core": {"result": "skipped"}}
+                    ),
                 )
                 outcome = subprocess.run(  # noqa: S603 - exercise the repository workflow with synthetic events.
                     [bash, "-e", "-c", step["run"]], env=env, check=False

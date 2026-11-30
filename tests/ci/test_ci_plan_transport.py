@@ -1017,12 +1017,24 @@ class CiPlanTransportTests(unittest.TestCase):
         ):
             transport.authoritative_raw_diff(self.repo, BOUND)
 
-    def assert_merged_edit_route(self, workflow):
+    def assert_metadata_edit_route(self, workflow):
         # Check the new branch, then project the ordinary route for the frozen
         # comparison below. Every unrelated job and setting still compares in full.
+        # Only the declared key sets may be projected out of the frozen product route.
+        # GitHub preserves object order in toJSON, so qualify both orders of two keys.
+        accepted = ["github.event.pull_request.merged == true"]
+        for keys in (("body",), ("title",), ("body", "title"), ("title", "body")):
+            values = [f"github.event.changes.{key}" for key in keys]
+            present = " && ".join(f"{value} != null" for value in values)
+            fields = ",".join(f'"{key}":{{{index}}}' for index, key in enumerate(keys, 1))
+            template = "{0}" + fields + "{" + str(len(keys) + 1) + "}"
+            arguments = ", ".join(f"toJSON({value})" for value in values)
+            expected = f"toJSON(fromJSON(format('{template}', '{{', {arguments}, '}}')))"
+            accepted.append(f"({present} && toJSON(github.event.changes) == {expected})")
         route = (
-            "github.event_name == 'pull_request' && github.event.action == 'edited' && "
-            "github.event.pull_request.merged == true"
+            "github.event_name == 'pull_request' && github.event.action == 'edited' && ("
+            + " || ".join(accepted)
+            + ")"
         )
         candidate = (
             "github.event.pull_request.number || github.event.merge_group.head_ref || github.ref"
@@ -1031,11 +1043,11 @@ class CiPlanTransportTests(unittest.TestCase):
         self.assertEqual(
             " ".join(concurrency["group"].split()),
             "pr-validation-${{ (" + route + ") "
-            "&& format('merged-edit-{0}-{1}', github.run_id, github.run_attempt) "
+            "&& format('metadata-edit-{0}-{1}', github.run_id, github.run_attempt) "
             "|| format('{0}-{1}', github.event_name, " + candidate + ") }}",
         )
         concurrency["group"] = "pr-validation-${{ github.event_name }}-${{ " + candidate + " }}"
-        self.assertEqual(workflow["jobs"]["exception"].pop("if"), f"!({route})")
+        self.assertEqual(" ".join(workflow["jobs"]["exception"].pop("if").split()), f"!({route})")
         aggregate = workflow["jobs"]["required"]
         self.assertEqual(
             " ".join(aggregate["name"].split()),
@@ -1049,7 +1061,7 @@ class CiPlanTransportTests(unittest.TestCase):
         self.assertEqual(
             marker,
             {
-                "name": "Record the edit to a merged PR",
+                "name": "Record the metadata edit",
                 "if": "needs.exception.result == 'skipped'",
                 "env": {"PR_NEEDS_JSON": "${{ toJSON(needs) }}"},
             },
@@ -1066,7 +1078,7 @@ class CiPlanTransportTests(unittest.TestCase):
                 ROOT, "show", "937088283c4c776f434bac8331f5d8ab4162376c:.github/workflows/pr.yml"
             )
         )
-        self.assert_merged_edit_route(workflow)
+        self.assert_metadata_edit_route(workflow)
         self.assertEqual(set(workflow["jobs"]), set(parent["jobs"]))
         for key in [True, "permissions", "concurrency"]:
             self.assertEqual(workflow[key], parent[key])

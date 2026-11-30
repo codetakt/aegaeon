@@ -850,7 +850,7 @@ class WiringTests(unittest.TestCase):
         assert transition[0]["if"] == "needs.plan.outputs.scope == 'full'"
         assert "not fresh physical qualification" in transition[0]["run"]
         assert [s["name"] for s in steps if s["if"] == "needs.exception.result == 'skipped'"] == [
-            "Record the edit to a merged PR"
+            "Record the metadata edit"
         ]
         assert all(
             step["if"] in (product, exceptional, "needs.exception.result == 'skipped'")
