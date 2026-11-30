@@ -53,7 +53,11 @@ async fn hosted_browser_walkthrough() {
     let issuer = "https://issuer.example.test";
     let environment = Uuid::from_u128(1);
     let name = "W".repeat(64);
-    let settings = crate::web::PresentationSettings::new(Some(&name), None).unwrap();
+    let colors = serde_json::from_value(crate::web::presentation::fixture_palette()).unwrap();
+    let settings = crate::web::PresentationSettings::new(Some(&name), None)
+        .unwrap()
+        .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
+        .unwrap();
     let response = landing(
         settings.for_request(None, None),
         issuer,
@@ -67,7 +71,34 @@ async fn hosted_browser_walkthrough() {
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
         .collect();
     let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
-    let page = serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()});
+    let mut login_response = ().into_response();
+    crate::util::apply_auth_html_security_headers(&mut login_response);
+    let login_headers: std::collections::BTreeMap<_, _> = login_response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_owned()))
+        .collect();
+    let mut login_pages = std::collections::BTreeMap::new();
+    for locale in ["en", "ja"] {
+        for face in ["sans", "serif"] {
+            let doc = serde_json::from_value(serde_json::json!({
+                "serviceName":"学園", "defaultLocale":"en", "headingTypeface":face,
+                "colors":crate::web::presentation::fixture_palette(),
+            }))
+            .unwrap();
+            let settings =
+                crate::runtime_configuration::PresentationDocument::settings(Some(&doc)).unwrap();
+            let login = crate::web::form_helpers::render_local_login_form(
+                settings.for_request(Some(locale), None),
+                None,
+                None,
+                "csrf",
+                Some("Error"),
+            );
+            login_pages.insert(format!("/theme/{locale}/{face}"), login);
+        }
+    }
+    let page = serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap(), "loginPages":login_pages, "loginHeaders":login_headers});
     let script = std::env::var_os("AEGAEON_HOSTED_BROWSER_TEST_SCRIPT").map_or_else(
         || {
             Path::new(env!("CARGO_MANIFEST_DIR"))

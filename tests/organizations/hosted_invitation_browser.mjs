@@ -12,7 +12,7 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { headers, html } = JSON.parse(Buffer.concat(chunks).toString());
+const { headers, html, loginPages, loginHeaders } = JSON.parse(Buffer.concat(chunks).toString());
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
 const issuer = 'https://issuer.example.test';
 const mailbox = 'https://mail.example.org';
@@ -64,6 +64,10 @@ async function route(req, res) {
   }
   if (path === '/favicon.ico') { res.writeHead(404); res.end(); return; }
   assert.equal(req.headers.host, 'issuer.example.test');
+  if (Object.hasOwn(loginPages, path) && req.method === 'GET') {
+    res.writeHead(200, loginHeaders);
+    res.end(loginPages[path]); return;
+  }
   if (path === landing && req.method === 'GET') {
     res.writeHead(200, headers); res.end(html); return;
   }
@@ -148,8 +152,52 @@ try {
   const { targetId } = await protocol.send('Target.createTarget', { url: 'about:blank' });
   ({ sessionId: session } = await protocol.send('Target.attachToTarget', { targetId, flatten: true }));
   await protocol.send('Page.enable', {}, session);
+  for (const path of Object.keys(loginPages)) {
+    const [, , locale, face] = path.split('/');
+    await protocol.send('Page.navigate', { url: issuer + path }, session);
+    await until(() => evaluate('location.pathname === ' + JSON.stringify(path) +
+      ' && document.readyState === "complete" && Boolean(document.querySelector("#identifier"))'), path);
+    for (const scheme of ['light', 'dark']) {
+      await protocol.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: scheme }],
+      }, session);
+      const styles = await evaluate(`(() => {
+        const style = selector => getComputedStyle(document.querySelector(selector));
+        return {
+          scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+          lang: document.documentElement.lang, tracking: style('.brand-name').letterSpacing,
+          title: style('h1').fontFamily, name: style('.brand-name').fontFamily,
+          body: style('body').fontFamily, input: style('#identifier').fontFamily,
+          control: style('button').fontFamily, bg: style('body').backgroundColor,
+          panel: style('.card').backgroundColor, field: style('#identifier').backgroundColor,
+          text: style('body').color, heading: style('h1').color,
+          errorBorder: style('.error').borderTopStyle, fontFaces: document.fonts.size,
+          loads: performance.getEntriesByType('resource').map(r => new URL(r.name).pathname)
+        };
+      })()`);
+      assert.equal(styles.scheme, scheme);
+      assert.equal(styles.lang, locale);
+      assert.ok(locale === 'ja' ? ['0px', 'normal'].includes(styles.tracking) : parseFloat(styles.tracking) < 0);
+      assert.equal(styles.name, styles.title);
+      if (face === 'serif') assert.match(styles.title, /Yu Mincho/);
+      else assert.equal(styles.title, styles.body);
+      assert.equal(styles.input, styles.body);
+      assert.equal(styles.control, styles.body);
+      assert.equal(styles.bg, scheme === 'light' ? 'rgb(242, 247, 246)' : 'rgb(17, 33, 35)');
+      assert.equal(styles.panel, scheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(24, 45, 48)');
+      assert.equal(styles.field, styles.panel);
+      assert.equal(styles.text, scheme === 'light' ? 'rgb(19, 43, 48)' : 'rgb(241, 250, 249)');
+      assert.equal(styles.heading, scheme === 'light' ? 'rgb(23, 73, 83)' : styles.text);
+      assert.equal(styles.errorBorder, 'solid');
+      assert.equal(styles.fontFaces, 0);
+      assert.ok(styles.loads.every(p => p === '/favicon.ico'));
+    }
+  }
   await readMail(invitation, 'invitation', { canRegister: true, canRecover: true });
   await textIncludes('separate browser profile');
+  // The real mail landing admits only its nonce-bound stylesheet.
+  assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(17, 33, 35)');
+  assert.match(await evaluate('getComputedStyle(document.querySelector("h1")).fontFamily'), /Yu Mincho/);
   for (const width of [320, 375]) {
     await protocol.send('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: true }, session);
     const layout = await evaluate(`(() => {

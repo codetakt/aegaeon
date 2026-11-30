@@ -20,7 +20,7 @@ pub fn parse_runtime_configuration_document(
     let key_store = parse_key_store(&document.key_store)?;
     let presentation =
         super::schema::PresentationDocument::settings(document.presentation.as_ref())
-            .map_err(RuntimeConfigurationError::InvalidDocument)?;
+            .map_err(|error| RuntimeConfigurationError::InvalidDocument(error.message()))?;
 
     Ok(RuntimeConfigurationState {
         policy,

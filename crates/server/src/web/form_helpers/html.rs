@@ -161,6 +161,7 @@ mod tests {
     const NAMED_JAPANESE: Presentation<'static> = Presentation {
         locale: Locale::Ja,
         service_name: Some("サンプル <学園>"),
+        ..Presentation::DEFAULT
     };
 
     #[test]

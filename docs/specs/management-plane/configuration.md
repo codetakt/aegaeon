@@ -249,6 +249,22 @@ Hosted page presentation (`presentation`, optional; normative):
 - Service names must be NFC text and exclude Unicode default-ignorable and bidirectional control characters.
 - At initial negotiation, all `Accept-Language` field lines share the same byte and preference limits.
   A language range with multiple quality parameters is ignored.
+- `headingTypeface` accepts `sans` (the default) or `serif`. The latter selects local Mincho
+  or serif fonts for the service name, h1 and h2. Body text and controls use the standard font.
+  The service name uses zero letter spacing when the negotiated document language is Japanese.
+- `colors` contains a `light` and a `dark` object. Each takes opaque `#RRGGBB` values for
+  `primary`, `primaryHover`, `onPrimary`, `link`, `focus`, `page`, `surface` (card and form
+  fields), `bodyText`, and `border`. Optional `headingText` defaults to that scheme's body text.
+  Omitting `colors` uses the built-in themes. The template derives muted text, subtle surfaces
+  and control borders. It owns error colors, shadows, spacing and radii.
+- Validate every rendered combination against its actual background. Text needs 4.5:1, including
+  small headings in cards. The large service name on the page, control boundaries and keyboard
+  focus need 3:1. An invalid palette returns HTTP 400 with `details.field` equal to
+  `presentation.colors`. Each entry in `details.pairs` reports `scheme`, `foreground`,
+  `background`, `measuredRatio` and `requiredRatio`. The measurement uses unrounded relative
+  luminance. For example, white button text passes on `#356D79` and fails on `#5CA6B6`.
+  Validate a new configuration version before activating it. These palette and font settings
+  apply to hosted HTML.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
 - Replicas hold the active values in memory, so rendering performs no database lookup. Activating a
