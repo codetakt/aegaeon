@@ -420,6 +420,13 @@ class WorkflowTests(unittest.TestCase):
             groups.append(key.split("${{")[0])
         assert len(groups) == len(set(groups))
 
+        compliance = self.load("compliance")["concurrency"]["group"]
+        assert " ".join(compliance.split()) == (
+            "compliance-${{ github.workflow }}-${{ github.event_name }}-${{ "
+            "github.event.pull_request.number || github.event.merge_group.head_ref || "
+            "(github.event_name == 'push' && github.sha) || github.ref }}"
+        )
+
     def test_container_publication_has_positive_event_and_ref_allowlist(self):
         job = self.load("docker-build")["jobs"]["build-and-push"]
         names = {

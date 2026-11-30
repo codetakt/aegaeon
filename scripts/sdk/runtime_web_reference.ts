@@ -1,3 +1,23 @@
+import type {
+  ArtifactManifest,
+  JsonObject,
+  HandleEntry,
+  MemorySlice,
+  JwkLike,
+  NormalizeIntegerSecondsResult,
+  JwtParsedComponents,
+  DpopParsedComponents,
+  JwtClaimsInputFields,
+  DpopClaimsInputFields,
+  JwtVerificationInputFields,
+  DpopVerificationInputFields,
+  JwtVerificationOutput,
+  DpopVerificationOutput,
+  PkceGenerateOutput,
+  PkceVerifyOutput,
+  WasmHostFunction,
+  WasmHostImports,
+} from "./runtime_fields.js";
 const MODULE_URL = new URL(import.meta.url);
 const SCRATCH_BASE = 2 * 1024 * 1024;
 const VC_PKCE_METHOD_S256 = 1;
@@ -50,8 +70,123 @@ export const CLIENT_CRYPTO_PROFILES = Object.freeze({
 
 export const DEFAULT_CLIENT_CRYPTO_PROFILE = CLIENT_CRYPTO_PROFILES.AEGAEON_RS256;
 
+type ClientCryptoProfile = (typeof CLIENT_CRYPTO_PROFILES)[keyof typeof CLIENT_CRYPTO_PROFILES];
+type ReplayStoreLike = {
+  clear?: () => void;
+  checkAndStore: (namespaceBytes: Uint8Array, keyHashBytes: Uint8Array, ttlMs: number) => boolean;
+};
+type LocationLike = { protocol?: string; hostname?: string } | Location | null;
+type ByteSource = string | Uint8Array | ArrayBuffer | ArrayBufferView;
+type OwnedBytes = Uint8Array<ArrayBuffer>;
+type ParsedCompactJws = {
+  payloadBytes: OwnedBytes;
+  compact: string;
+  header: JsonObject;
+  payload: JsonObject;
+  signingInput: OwnedBytes;
+  signatureBytes: OwnedBytes;
+};
+type PublicKeyMaterial = { bytes: OwnedBytes; format: number };
+type PkceGenerateInput = { verifier: ByteSource };
+type PkceVerifyInput = { verifier: ByteSource; challenge: ByteSource };
+type JwtVerifyClaimsInput = {
+  signingInput: ByteSource;
+  signature: ByteSource;
+  publicKey: unknown;
+  claimsIssuer?: unknown;
+  claimsAudience?: unknown;
+  allowedAlgorithmsBitmask?: number;
+  cryptoProfile?: ClientCryptoProfile;
+  algorithm?: string | null;
+  alg?: string | null;
+  flags?: number;
+  expectedIssuer?: string | null;
+  expectedAudience?: unknown;
+  expSeconds?: unknown;
+  nbfSeconds?: unknown;
+  iatSeconds?: unknown;
+  nowUnixTimeSeconds?: unknown;
+};
+type JwtVerifyInput = {
+  jwt: ByteSource;
+  publicKey: unknown;
+  expectedIssuer?: string | null;
+  expectedAudience?: unknown;
+  allowedAlgorithmsBitmask?: number;
+  cryptoProfile?: ClientCryptoProfile;
+  flags?: number;
+  nowUnixTimeSeconds?: unknown;
+};
+type DpopVerifyClaimsInput = {
+  signingInput: ByteSource;
+  signature: ByteSource;
+  publicKey: unknown;
+  httpMethod?: string | null;
+  httpUri?: string | null;
+  replayNamespace?: string | null;
+  accessToken?: ByteSource | null;
+  ath?: unknown;
+  jti?: unknown;
+  allowedAlgorithmsBitmask?: number;
+  cryptoProfile?: ClientCryptoProfile;
+  algorithm?: string | null;
+  alg?: string | null;
+  flags?: number;
+  iatSeconds?: unknown;
+  nowUnixTimeSeconds?: unknown;
+  maxAgeSeconds?: number;
+  maxFutureSkewSeconds?: number;
+};
+type DpopVerifyInput = {
+  dpopProof: ByteSource;
+  httpMethod: unknown;
+  httpUri: unknown;
+  accessToken?: ByteSource | null;
+  replayNamespace?: string | null;
+  allowedAlgorithmsBitmask?: number;
+  cryptoProfile?: ClientCryptoProfile;
+  flags?: number;
+  nowUnixTimeSeconds?: unknown;
+  maxAgeSeconds?: number;
+  maxFutureSkewSeconds?: number;
+};
+type RuntimeHandle = {
+  pkceGenerate: (input: PkceGenerateInput) => Promise<PkceGenerateOutput>;
+  pkceVerify: (input: PkceVerifyInput) => Promise<PkceVerifyOutput>;
+  jwtVerify: (input: JwtVerifyInput) => Promise<JwtVerificationOutput<OwnedBytes>>;
+  jwtVerifyClaims: (input: JwtVerifyClaimsInput) => Promise<JwtVerificationOutput<OwnedBytes>>;
+  dpopVerify: (input: DpopVerifyInput) => Promise<DpopVerificationOutput<OwnedBytes>>;
+  dpopVerifyClaims: (input: DpopVerifyClaimsInput) => Promise<DpopVerificationOutput<OwnedBytes>>;
+  clearReplayStore: () => void;
+  abiVersion: () => number;
+};
+type RuntimeInitResult = {
+  manifest: ArtifactManifest;
+  instance: WebAssembly.Instance;
+  handle: RuntimeHandle;
+  runtime: WebReferenceCoreRuntime;
+};
+export type WebInitOptions = {
+  manifest?: ArtifactManifest;
+  manifestUrl?: string;
+  wasmBytes?: Uint8Array | ArrayBuffer;
+  wasmUrl?: string;
+  signatureBytes?: string | Uint8Array | ArrayBuffer | null;
+  signatureUrl?: string | null;
+  publicKey?: unknown;
+  publicKeyJwk?: unknown;
+  publicKeyPem?: string | null;
+  subtle?: SubtleCrypto;
+  fetchImpl?: typeof fetch;
+  replayStore?: ReplayStoreLike;
+  secureContext?: boolean;
+  requireSecureContext?: boolean;
+  location?: LocationLike;
+};
+type JoseAlgorithmName = keyof typeof JOSE_ALGORITHM_TO_BIT;
+
 export function resolveJwtAllowedAlgorithmsBitmaskForProfile(
-  profile = DEFAULT_CLIENT_CRYPTO_PROFILE,
+  profile: ClientCryptoProfile = DEFAULT_CLIENT_CRYPTO_PROFILE,
 ) {
   switch (profile) {
     case CLIENT_CRYPTO_PROFILES.VERIFIED_CORE:
@@ -66,7 +201,7 @@ export function resolveJwtAllowedAlgorithmsBitmaskForProfile(
 }
 
 export function resolveDpopAllowedAlgorithmsBitmaskForProfile(
-  profile = DEFAULT_CLIENT_CRYPTO_PROFILE,
+  profile: ClientCryptoProfile = DEFAULT_CLIENT_CRYPTO_PROFILE,
 ) {
   switch (profile) {
     case CLIENT_CRYPTO_PROFILES.VERIFIED_CORE:
@@ -79,7 +214,7 @@ export function resolveDpopAllowedAlgorithmsBitmaskForProfile(
   }
 }
 
-function defaultArtifactUrls() {
+function defaultArtifactUrls(): { manifestUrl: string; wasmUrl: string; signatureUrl: string } {
   return {
     manifestUrl: new URL(
       "../../artifacts/verified-core/manifest.json",
@@ -96,18 +231,18 @@ function defaultArtifactUrls() {
   };
 }
 
-function requireSubtle(subtle = globalThis.crypto?.subtle) {
+function requireSubtle(subtle: SubtleCrypto = globalThis.crypto?.subtle): SubtleCrypto {
   if (!subtle) {
     throw new Error("Web Crypto SubtleCrypto is required for runtime-web");
   }
   return subtle;
 }
 
-function isByteArray(value) {
+function isByteArray(value: unknown): value is Uint8Array {
   return value instanceof Uint8Array;
 }
 
-function toUint8Array(value, label) {
+function toUint8Array(value: ByteSource | null | undefined, label: string): OwnedBytes | null {
   if (value == null) {
     return null;
   }
@@ -115,9 +250,7 @@ function toUint8Array(value, label) {
     return new Uint8Array(value);
   }
   if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(
-      value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength),
-    );
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice();
   }
   if (value instanceof ArrayBuffer) {
     return new Uint8Array(value.slice(0));
@@ -128,7 +261,7 @@ function toUint8Array(value, label) {
   throw new TypeError(`${label} must be a string, Uint8Array, or ArrayBuffer`);
 }
 
-function requireBytes(value, label) {
+function requireBytes(value: ByteSource | null | undefined, label: string): OwnedBytes {
   const bytes = toUint8Array(value, label);
   if (bytes == null) {
     throw new TypeError(`${label} is required`);
@@ -136,23 +269,23 @@ function requireBytes(value, label) {
   return bytes;
 }
 
-function encodeUtf8(value) {
+function encodeUtf8(value: string): OwnedBytes {
   return textEncoder.encode(value);
 }
 
-function decodeUtf8(bytes) {
+function decodeUtf8(bytes: BufferSource): string {
   return textDecoder.decode(bytes);
 }
 
-function base64Encode(bytes) {
+function base64Encode(bytes: ArrayLike<number>): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
+    binary += String.fromCharCode(bytes[i]!);
   }
   return globalThis.btoa(binary);
 }
 
-function base64Decode(base64) {
+function base64Decode(base64: string): OwnedBytes {
   const binary = globalThis.atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -161,7 +294,7 @@ function base64Decode(base64) {
   return bytes;
 }
 
-function decodeBase64Url(value, label = "base64url") {
+function decodeBase64Url(value: string, label = "base64url"): OwnedBytes {
   if (typeof value !== "string" || value.length === 0) {
     throw new TypeError(`${label} must be a non-empty base64url string`);
   }
@@ -172,19 +305,19 @@ function decodeBase64Url(value, label = "base64url") {
   return base64Decode(base64);
 }
 
-function encodeBase64Url(bytes) {
+function encodeBase64Url(bytes: ArrayLike<number>): string {
   return base64Encode(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function parseJsonUtf8(bytes, label) {
+function parseJsonUtf8(bytes: BufferSource, label: string): JsonObject {
   try {
-    return JSON.parse(decodeUtf8(bytes));
-  } catch (error) {
-    throw new Error(`${label} is not valid UTF-8 JSON: ${error.message}`);
+    return JSON.parse(decodeUtf8(bytes)) as JsonObject;
+  } catch (error: unknown) {
+    throw new Error(`${label} is not valid UTF-8 JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-function rootIatNumberToken(text, payload) {
+function rootIatNumberToken(text: string, payload: JsonObject): string {
   if (
     payload === null ||
     typeof payload !== "object" ||
@@ -204,7 +337,7 @@ function rootIatNumberToken(text, payload) {
 }
 
 // text is a canonical signed decimal integer without leading zeroes or -0.
-function compareDpopExponentText(text, bound) {
+function compareDpopExponentText(text: string, bound: bigint): number {
   const negative = text[0] === "-";
   const boundNegative = bound < 0n;
   if (negative !== boundNegative) {
@@ -218,7 +351,7 @@ function compareDpopExponentText(text, bound) {
   return negative ? -order : order;
 }
 
-function exactDpopIatSeconds(token) {
+function exactDpopIatSeconds(token: string): bigint {
   const match = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(token);
   if (!match) {
     throw new TypeError("dpop payload iat has no valid JSON number token");
@@ -255,13 +388,13 @@ function exactDpopIatSeconds(token) {
   return seconds;
 }
 
-function parseCompactJws(compactBytes, label) {
+function parseCompactJws(compactBytes: BufferSource, label: string): ParsedCompactJws {
   const compact = decodeUtf8(compactBytes);
   const parts = compact.split(".");
-  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
+  const [headerB64, payloadB64, signatureB64] = parts;
+  if (parts.length !== 3 || !headerB64 || !payloadB64 || !signatureB64) {
     throw new Error(`${label} must be a compact JWS with three base64url parts`);
   }
-  const [headerB64, payloadB64, signatureB64] = parts;
   const headerBytes = decodeBase64Url(headerB64, `${label} header`);
   const payloadBytes = decodeBase64Url(payloadB64, `${label} payload`);
   const signatureBytes = decodeBase64Url(signatureB64, `${label} signature`);
@@ -277,7 +410,7 @@ function parseCompactJws(compactBytes, label) {
   };
 }
 
-function normalizeIntegerSeconds(value, fieldName, { required = false } = {}) {
+function normalizeIntegerSeconds(value: unknown, fieldName: string, { required = false }: { required?: boolean } = {}): NormalizeIntegerSecondsResult {
   if (value == null) {
     if (required) {
       throw new TypeError(`${fieldName} is required`);
@@ -301,7 +434,7 @@ function normalizeIntegerSeconds(value, fieldName, { required = false } = {}) {
   throw new TypeError(`${fieldName} must be a non-negative integer number or bigint`);
 }
 
-function normalizeDpopU64Seconds(value, fieldName) {
+function normalizeDpopU64Seconds(value: unknown, fieldName: string) {
   const seconds = normalizeIntegerSeconds(value, fieldName, { required: true }).seconds;
   if (seconds > 0xffff_ffff_ffff_ffffn) {
     throw new RangeError(`${fieldName} must fit an unsigned 64-bit integer`);
@@ -309,14 +442,14 @@ function normalizeDpopU64Seconds(value, fieldName) {
   return seconds;
 }
 
-function normalizeDpopU32Seconds(value, fieldName) {
+function normalizeDpopU32Seconds(value: unknown, fieldName: string) {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
     throw new RangeError(`${fieldName} must be an unsigned 32-bit integer number`);
   }
   return value;
 }
 
-function parseMaybeString(value, fieldName) {
+function parseMaybeString(value: unknown, fieldName: string): string | null {
   if (value == null) {
     return null;
   }
@@ -326,7 +459,7 @@ function parseMaybeString(value, fieldName) {
   return value;
 }
 
-function requireString(value, fieldName) {
+function requireString(value: unknown, fieldName: string): string {
   const parsed = parseMaybeString(value, fieldName);
   if (parsed == null) {
     throw new TypeError(`${fieldName} is required`);
@@ -340,9 +473,9 @@ const JOSE_ALGORITHM_TO_BIT = Object.freeze({
   EdDSA: VC_ALG.EDDSA,
 });
 
-function isJwkLike(value) {
+function isJwkLike(value: unknown): value is JwkLike {
   return (
-    Boolean(value) &&
+    value !== null &&
     typeof value === "object" &&
     ("kty" in value ||
       "x" in value ||
@@ -353,18 +486,19 @@ function isJwkLike(value) {
   );
 }
 
-function algorithmNameToBit(algorithm, fieldName = "algorithm") {
+function algorithmNameToBit(algorithm: string, fieldName = "algorithm"): number {
   if (typeof algorithm !== "string" || algorithm.length === 0) {
     throw new TypeError(`${fieldName} must be a non-empty JOSE algorithm string`);
   }
-  const bit = JOSE_ALGORITHM_TO_BIT[algorithm];
+  const bit = Object.hasOwn(JOSE_ALGORITHM_TO_BIT, algorithm)
+    ? JOSE_ALGORITHM_TO_BIT[algorithm as JoseAlgorithmName] : undefined;
   if (!bit) {
     throw new TypeError(`${fieldName} ${algorithm} is not supported by the reference adapter`);
   }
   return bit;
 }
 
-function singleAlgorithmBitFromMask(bitmask) {
+function singleAlgorithmBitFromMask(bitmask: number | null | undefined): number | null {
   const knownMask = VC_ALG.ES256 | VC_ALG.RS256 | VC_ALG.EDDSA;
   const masked = (bitmask ?? 0) & knownMask;
   if (masked === VC_ALG.ES256 || masked === VC_ALG.RS256 || masked === VC_ALG.EDDSA) {
@@ -377,6 +511,10 @@ function resolveAlgorithmBit({
   algorithm = null,
   allowedAlgorithmsBitmask = 0,
   fieldName = "algorithm",
+}: {
+  algorithm?: string | null;
+  allowedAlgorithmsBitmask?: number;
+  fieldName?: string;
 } = {}) {
   if (algorithm != null) {
     const bit = algorithmNameToBit(algorithm, fieldName);
@@ -388,7 +526,7 @@ function resolveAlgorithmBit({
   return singleAlgorithmBitFromMask(allowedAlgorithmsBitmask);
 }
 
-function normalizeAudienceValue(value) {
+function normalizeAudienceValue(value: unknown): OwnedBytes | null {
   if (value == null) {
     return null;
   }
@@ -401,17 +539,17 @@ function normalizeAudienceValue(value) {
   throw new TypeError("audience must be a string or an array of strings");
 }
 
-function normalizeEd25519Jwk(jwk) {
+function normalizeEd25519Jwk(jwk: unknown): OwnedBytes {
   if (!jwk || typeof jwk !== "object") {
     throw new TypeError("public key JWK must be an object");
   }
-  if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string") {
+  if (!isJwkLike(jwk) || jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string") {
     throw new TypeError("public key JWK must be an Ed25519 OKP key with an x member");
   }
   return decodeBase64Url(jwk.x, "public key x");
 }
 
-function normalizeEd25519PublicKey(publicKey) {
+function normalizeEd25519PublicKey(publicKey: unknown): OwnedBytes {
   if (publicKey == null) {
     throw new TypeError("publicKey is required");
   }
@@ -437,12 +575,12 @@ function normalizeEd25519PublicKey(publicKey) {
   throw new TypeError("unsupported publicKey format for runtime-web Ed25519 normalization");
 }
 
-function normalizeP256Jwk(jwk) {
+function normalizeP256Jwk(jwk: unknown): OwnedBytes {
   if (!jwk || typeof jwk !== "object") {
     throw new TypeError("public key JWK must be an object");
   }
   if (
-    jwk.kty !== "EC" ||
+    !isJwkLike(jwk) || jwk.kty !== "EC" ||
     jwk.crv !== "P-256" ||
     typeof jwk.x !== "string" ||
     typeof jwk.y !== "string"
@@ -461,11 +599,11 @@ function normalizeP256Jwk(jwk) {
   return bytes;
 }
 
-function serializeJwkUtf8(jwk) {
+function serializeJwkUtf8(jwk: JsonObject): OwnedBytes {
   return encodeUtf8(JSON.stringify(jwk));
 }
 
-function normalizePublicKeyForCore(publicKey, algorithmBit, label = "publicKey") {
+function normalizePublicKeyForCore(publicKey: unknown, algorithmBit: number, label = "publicKey"): PublicKeyMaterial {
   if (algorithmBit === VC_ALG.EDDSA) {
     return {
       bytes: normalizeEd25519PublicKey(publicKey),
@@ -516,7 +654,7 @@ function normalizePublicKeyForCore(publicKey, algorithmBit, label = "publicKey")
   throw new TypeError(`unsupported ${label} format for runtime-web core normalization`);
 }
 
-function parseOptionalSignatureBytes(input) {
+function parseOptionalSignatureBytes(input: string | ByteSource | null | undefined): OwnedBytes | null {
   if (input == null) {
     return null;
   }
@@ -533,11 +671,11 @@ function parseOptionalSignatureBytes(input) {
   throw new TypeError("signatureBytes must be a Uint8Array, ArrayBuffer, or base64 string");
 }
 
-function toHex(bytes) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+function toHex(bytes: ArrayLike<number>): string {
+  return Array.from(bytes, (byte: number) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function pemToDerBytes(pem) {
+function pemToDerBytes(pem: string): OwnedBytes {
   const trimmed = pem.trim();
   const body = trimmed
     .replace(/-----BEGIN PUBLIC KEY-----/g, "")
@@ -546,7 +684,7 @@ function pemToDerBytes(pem) {
   return base64Decode(body);
 }
 
-async function importEd25519VerifyKey(publicKey, subtle) {
+async function importEd25519VerifyKey(publicKey: unknown, subtle: SubtleCrypto): Promise<CryptoKey> {
   if (publicKey instanceof CryptoKey) {
     return publicKey;
   }
@@ -568,7 +706,7 @@ async function importEd25519VerifyKey(publicKey, subtle) {
   }
   if (publicKey && typeof publicKey === "object") {
     if ("kty" in publicKey || "x" in publicKey || "crv" in publicKey) {
-      return subtle.importKey("jwk", publicKey, { name: "Ed25519" }, false, ["verify"]);
+      return subtle.importKey("jwk", publicKey as JsonWebKey, { name: "Ed25519" }, false, ["verify"]);
     }
   }
   if (isByteArray(publicKey) || ArrayBuffer.isView(publicKey) || publicKey instanceof ArrayBuffer) {
@@ -583,7 +721,7 @@ async function importEd25519VerifyKey(publicKey, subtle) {
   throw new TypeError("unsupported public key format for Ed25519 verification");
 }
 
-async function importVerifyKey(publicKey, algorithmBit, subtle) {
+async function importVerifyKey(publicKey: unknown, algorithmBit: number, subtle: SubtleCrypto): Promise<CryptoKey> {
   if (algorithmBit === VC_ALG.EDDSA) {
     return importEd25519VerifyKey(publicKey, subtle);
   }
@@ -642,7 +780,7 @@ async function importVerifyKey(publicKey, algorithmBit, subtle) {
     if (algorithmBit === VC_ALG.RS256) {
       return subtle.importKey(
         "jwk",
-        publicKey,
+        publicKey as JsonWebKey,
         { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
         false,
         ["verify"],
@@ -651,7 +789,7 @@ async function importVerifyKey(publicKey, algorithmBit, subtle) {
     if (algorithmBit === VC_ALG.ES256) {
       return subtle.importKey(
         "jwk",
-        publicKey,
+        publicKey as JsonWebKey,
         { name: "ECDSA", namedCurve: "P-256" },
         false,
         ["verify"],
@@ -690,7 +828,13 @@ async function verifyJoseSignatureWeb({
   signingInput,
   signature,
   subtle,
-}) {
+}: {
+  algorithmBit: number;
+  publicKey: unknown;
+  signingInput: BufferSource;
+  signature: BufferSource;
+  subtle: SubtleCrypto;
+}): Promise<boolean> {
   const verificationKey = await importVerifyKey(publicKey, algorithmBit, subtle);
   if (algorithmBit === VC_ALG.EDDSA) {
     return subtle.verify({ name: "Ed25519" }, verificationKey, signature, signingInput);
@@ -709,7 +853,7 @@ async function verifyJoseSignatureWeb({
   throw new TypeError("unsupported verification algorithm");
 }
 
-function emptyJwtVerificationOutput(statusCode) {
+function emptyJwtVerificationOutput(statusCode: number): JwtVerificationOutput<OwnedBytes> {
   return {
     payloadHash: new Uint8Array(32),
     kidHash: new Uint8Array(32),
@@ -719,7 +863,7 @@ function emptyJwtVerificationOutput(statusCode) {
   };
 }
 
-function emptyDpopVerificationOutput(statusCode) {
+function emptyDpopVerificationOutput(statusCode: number): DpopVerificationOutput<OwnedBytes> {
   return {
     jktHash: new Uint8Array(32),
     replayKeyHash: new Uint8Array(32),
@@ -731,20 +875,26 @@ function emptyDpopVerificationOutput(statusCode) {
   };
 }
 
-async function digestBytes(bytes, algorithm, subtle) {
+async function digestBytes(bytes: BufferSource, algorithm: string, subtle: SubtleCrypto): Promise<Uint8Array> {
   const digest = await subtle.digest(algorithm, bytes);
   return new Uint8Array(digest);
 }
 
-async function digestHex(bytes, algorithm, subtle) {
+async function digestHex(bytes: BufferSource, algorithm: string, subtle: SubtleCrypto): Promise<string> {
   return toHex(await digestBytes(bytes, algorithm, subtle));
 }
 
-function pickPublicKey(options) {
+function pickPublicKey(options: WebInitOptions) {
   return options.publicKey ?? options.publicKeyJwk ?? options.publicKeyPem ?? null;
 }
 
-async function verifyArtifact({ wasmBytes, manifest, signatureBytes, publicKey, subtle }) {
+async function verifyArtifact({ wasmBytes, manifest, signatureBytes, publicKey, subtle }: {
+  wasmBytes: OwnedBytes;
+  manifest: ArtifactManifest;
+  signatureBytes: OwnedBytes | null;
+  publicKey: unknown;
+  subtle: SubtleCrypto;
+}) {
   if (!manifest || typeof manifest !== "object") {
     throw new TypeError("manifest must be an object");
   }
@@ -793,7 +943,7 @@ async function verifyArtifact({ wasmBytes, manifest, signatureBytes, publicKey, 
   }
 }
 
-function isLocalhostLike(hostname) {
+function isLocalhostLike(hostname: string | null | undefined): boolean {
   return (
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
@@ -802,7 +952,7 @@ function isLocalhostLike(hostname) {
   );
 }
 
-function ensureSecureContext(options = {}) {
+function ensureSecureContext(options: WebInitOptions = {}) {
   if (options.requireSecureContext === false) {
     return;
   }
@@ -826,7 +976,7 @@ function ensureSecureContext(options = {}) {
   throw new Error("runtime-web requires a secure context (https:// or localhost)");
 }
 
-async function fetchJson(url, fetchImpl) {
+async function fetchJson(url: string, fetchImpl: typeof fetch): Promise<ArtifactManifest> {
   const response = await fetchImpl(url);
   if (!response.ok) {
     throw new Error(`failed to fetch ${url}: ${response.status}`);
@@ -834,7 +984,7 @@ async function fetchJson(url, fetchImpl) {
   return response.json();
 }
 
-async function fetchBytes(url, fetchImpl) {
+async function fetchBytes(url: string, fetchImpl: typeof fetch): Promise<OwnedBytes> {
   const response = await fetchImpl(url);
   if (!response.ok) {
     throw new Error(`failed to fetch ${url}: ${response.status}`);
@@ -842,7 +992,12 @@ async function fetchBytes(url, fetchImpl) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-async function loadArtifact(options = {}) {
+async function loadArtifact(options: WebInitOptions = {}): Promise<{
+  wasmBytes: OwnedBytes;
+  manifest: ArtifactManifest;
+  manifestUrl: string;
+  wasmUrl: string;
+}> {
   const subtle = requireSubtle(options.subtle);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch?.bind(globalThis);
   const defaults = defaultArtifactUrls();
@@ -855,7 +1010,7 @@ async function loadArtifact(options = {}) {
     ? requireBytes(options.wasmBytes, "wasmBytes")
     : await fetchBytes(wasmUrl, fetchImpl);
 
-  let signatureBytes = parseOptionalSignatureBytes(options.signatureBytes ?? null);
+  let signatureBytes: OwnedBytes | null = parseOptionalSignatureBytes(options.signatureBytes ?? null);
   if (signatureBytes == null) {
     const signatureUrl =
       options.signatureUrl ??
@@ -881,6 +1036,8 @@ async function loadArtifact(options = {}) {
 }
 
 class InMemoryReplayStore {
+  declare entries: Set<string>;
+
   constructor() {
     this.entries = new Set();
   }
@@ -889,7 +1046,7 @@ class InMemoryReplayStore {
     this.entries.clear();
   }
 
-  checkAndStore(namespaceBytes, keyHashBytes, ttlMs) {
+  checkAndStore(namespaceBytes: Uint8Array, keyHashBytes: Uint8Array, ttlMs: number): boolean {
     const cacheKey = `${toHex(namespaceBytes)}:${toHex(keyHashBytes)}:${ttlMs >>> 0}`;
     if (this.entries.has(cacheKey)) {
       return true;
@@ -900,64 +1057,76 @@ class InMemoryReplayStore {
 }
 
 class WebReferenceCoreRuntime {
-  constructor(wasmBytes, manifest, options = {}) {
+  declare wasmBytes: Uint8Array;
+  declare manifest: ArtifactManifest;
+  declare replayStore: ReplayStoreLike;
+  declare handleTable: Map<number, HandleEntry>;
+  declare nextHandleId: number;
+  declare scratchPtr: number;
+  declare instance: WebAssembly.Instance;
+  declare memory: WebAssembly.Memory;
+  declare subtle: SubtleCrypto;
+
+  constructor(wasmBytes: Uint8Array, manifest: ArtifactManifest, options: WebInitOptions = {}) {
     this.wasmBytes = wasmBytes;
     this.manifest = manifest;
     this.replayStore = options.replayStore ?? new InMemoryReplayStore();
     this.handleTable = new Map();
     this.nextHandleId = 1;
     this.scratchPtr = SCRATCH_BASE;
-    this.instance = null;
-    this.memory = null;
     this.subtle = requireSubtle(options.subtle);
   }
 
   async instantiate() {
-    const module = await WebAssembly.compile(this.wasmBytes);
+    const module = await WebAssembly.compile(new Uint8Array(this.wasmBytes));
     const instance = await WebAssembly.instantiate(module, this.buildImports());
     this.instance = instance;
-    this.memory = instance.exports.memory;
+    const memory = instance.exports.memory;
+    if (!(memory instanceof WebAssembly.Memory)) {
+      throw new TypeError("verified core must export linear memory");
+    }
+    this.memory = memory;
     this.ensureMemory(this.scratchPtr + 1024);
     return this;
   }
 
-  buildImports() {
-    const fallbackStub = () => 0;
-    const env = {
+  buildImports(): { env: Record<string, WasmHostFunction> } {
+    const fallbackStub: WasmHostFunction = () => 0;
+    const env: WasmHostImports = {
       VerifiedCore_Api_Claims_Runtime_host_replay_store_check_and_store: (
-        nsPtr,
-        nsLen,
-        keyHashPtr,
-        ttlMs,
+        nsPtr: number,
+        nsLen: number,
+        keyHashPtr: number,
+        ttlMs: number,
       ) => {
         const namespace = this.readBytes(nsPtr >>> 0, nsLen >>> 0);
         const keyHash = this.readBytes(keyHashPtr >>> 0, 32);
         const replayed = this.replayStore.checkAndStore(namespace, keyHash, ttlMs >>> 0);
         return replayed === false ? 0 : replayed === true ? 1 : 2;
       },
-      vc_host_register_bytes: (ptr, len) => this.registerHandleFromMemory(ptr >>> 0, len >>> 0),
-      vc_host_release_handle: (handle) => {
+      vc_host_register_bytes: (ptr: number, len: number) => this.registerHandleFromMemory(ptr >>> 0, len >>> 0),
+      vc_host_release_handle: (handle: number) => {
         this.handleTable.delete(handle >>> 0);
       },
-      Host_handle_data_ptr: (handle) => {
+      Host_handle_data_ptr: (handle: number) => {
         const entry = this.handleTable.get(handle >>> 0);
         return entry ? entry.ptr : 0;
       },
-      Host_handle_data_len: (handle) => {
+      Host_handle_data_len: (handle: number) => {
         const entry = this.handleTable.get(handle >>> 0);
         return entry ? entry.len : 0;
       },
-      Host_parse_jwt_compact: (handle, resultPtr) =>
+      Host_parse_jwt_compact: (handle: number, resultPtr: number) =>
         this.hostParseJwtCompact(handle >>> 0, resultPtr >>> 0),
-      Host_parse_dpop_compact: (handle, resultPtr) =>
+      Host_parse_dpop_compact: (handle: number, resultPtr: number) =>
         this.hostParseDpopCompact(handle >>> 0, resultPtr >>> 0),
     };
 
     return {
       env: new Proxy(env, {
         get(target, prop) {
-          if (prop in target) {
-            return target[prop];
+          if (typeof prop === "string" && Object.hasOwn(target, prop)) {
+            return target[prop as keyof typeof target];
           }
           return fallbackStub;
         },
@@ -972,7 +1141,7 @@ class WebReferenceCoreRuntime {
     this.nextHandleId = 1;
   }
 
-  ensureMemory(bytesNeeded) {
+  ensureMemory(bytesNeeded: number): void {
     if (!this.memory) {
       return;
     }
@@ -986,7 +1155,7 @@ class WebReferenceCoreRuntime {
     this.memory.grow(pages);
   }
 
-  alloc(size) {
+  alloc(size: number): number {
     const aligned = (size + 7) & ~7;
     const ptr = this.scratchPtr;
     this.scratchPtr += aligned;
@@ -994,23 +1163,23 @@ class WebReferenceCoreRuntime {
     return ptr;
   }
 
-  writeU32(ptr, value) {
+  writeU32(ptr: number, value: number): void {
     new DataView(this.memory.buffer).setUint32(ptr, value >>> 0, true);
   }
 
-  writeU64(ptr, value) {
+  writeU64(ptr: number, value: bigint | number): void {
     new DataView(this.memory.buffer).setBigUint64(ptr, BigInt(value), true);
   }
 
-  readU32(ptr) {
+  readU32(ptr: number): number {
     return new DataView(this.memory.buffer).getUint32(ptr, true);
   }
 
-  readU64(ptr) {
+  readU64(ptr: number): bigint {
     return new DataView(this.memory.buffer).getBigUint64(ptr, true);
   }
 
-  writeBytes(bytes) {
+  writeBytes(bytes: ByteSource): MemorySlice {
     const buffer = requireBytes(bytes, "bytes");
     const ptr = this.alloc(buffer.length + 1);
     const view = new Uint8Array(this.memory.buffer, ptr, buffer.length + 1);
@@ -1019,26 +1188,26 @@ class WebReferenceCoreRuntime {
     return { ptr, len: buffer.length };
   }
 
-  readBytes(ptr, len) {
+  readBytes(ptr: number, len: number): OwnedBytes {
     if (len === 0) {
       return new Uint8Array(0);
     }
     return new Uint8Array(this.memory.buffer.slice(ptr, ptr + len));
   }
 
-  writeSlice(ptr, buffer) {
+  writeSlice(ptr: number, buffer: MemorySlice | null | undefined): void {
     this.writeU32(ptr, buffer?.ptr ?? 0);
     this.writeU32(ptr + 4, buffer?.len ?? 0);
   }
 
-  registerHandleBytes(bytes) {
+  registerHandleBytes(bytes: ByteSource): number {
     const { ptr, len } = this.writeBytes(bytes);
     const handle = this.nextHandleId++;
     this.handleTable.set(handle, { ptr, len });
     return handle;
   }
 
-  registerHandleString(value) {
+  registerHandleString(value: unknown): number {
     if (value == null) {
       return 0;
     }
@@ -1048,25 +1217,25 @@ class WebReferenceCoreRuntime {
     return this.registerHandleBytes(encodeUtf8(value));
   }
 
-  registerHandleAudience(value) {
+  registerHandleAudience(value: unknown): number {
     const bytes = normalizeAudienceValue(value);
     return bytes ? this.registerHandleBytes(bytes) : 0;
   }
 
-  registerHandleFromMemory(ptr, len) {
+  registerHandleFromMemory(ptr: number, len: number): number {
     const bytes = this.readBytes(ptr, len);
     return this.registerHandleBytes(bytes);
   }
 
-  requireExport(name) {
+  requireExport(name: string): (...args: number[]) => number | undefined {
     const fn = this.instance?.exports?.[name];
     if (typeof fn !== "function") {
       throw new Error(`${name} export is unavailable`);
     }
-    return fn;
+    return fn as (...args: number[]) => number | undefined;
   }
 
-  encodeJwtParsedComponents(resultPtr, parsed) {
+  encodeJwtParsedComponents(resultPtr: number, parsed: JwtParsedComponents): void {
     this.writeU32(resultPtr + 0, parsed.signingInputHandle);
     this.writeU32(resultPtr + 4, parsed.signatureBytesHandle);
     this.writeU32(resultPtr + 8, parsed.issHandle);
@@ -1082,7 +1251,7 @@ class WebReferenceCoreRuntime {
     this.writeU32(resultPtr + 60, 0);
   }
 
-  encodeDpopParsedComponents(resultPtr, parsed) {
+  encodeDpopParsedComponents(resultPtr: number, parsed: DpopParsedComponents): void {
     this.writeU32(resultPtr + 0, parsed.signingInputHandle);
     this.writeU32(resultPtr + 4, parsed.signatureBytesHandle);
     this.writeU32(resultPtr + 8, parsed.publicKeyHandle);
@@ -1096,7 +1265,7 @@ class WebReferenceCoreRuntime {
     this.writeU32(resultPtr + 44, 0);
   }
 
-  hostParseJwtCompact(handle, resultPtr) {
+  hostParseJwtCompact(handle: number, resultPtr: number): 0 | 1 {
     try {
       const compactBytes = this.getHandleBytes(handle, "jwtCompactJwsHandle");
       const parsed = parseCompactJws(compactBytes, "jwt compact JWS");
@@ -1143,7 +1312,7 @@ class WebReferenceCoreRuntime {
     }
   }
 
-  hostParseDpopCompact(handle, resultPtr) {
+  hostParseDpopCompact(handle: number, resultPtr: number): 0 | 1 {
     try {
       const compactBytes = this.getHandleBytes(handle, "dpopCompactJwsHandle");
       const parsed = parseCompactJws(compactBytes, "dpop compact JWS");
@@ -1204,7 +1373,7 @@ class WebReferenceCoreRuntime {
     }
   }
 
-  getHandleBytes(handle, fieldName) {
+  getHandleBytes(handle: number, fieldName: string): OwnedBytes {
     const entry = this.handleTable.get(handle >>> 0);
     if (!entry) {
       throw new Error(`${fieldName} does not reference a live handle`);
@@ -1212,7 +1381,7 @@ class WebReferenceCoreRuntime {
     return this.readBytes(entry.ptr, entry.len);
   }
 
-  writeJwtClaimsInput(fields) {
+  writeJwtClaimsInput(fields: JwtClaimsInputFields): number {
     const ptr = this.alloc(72);
     this.writeU32(ptr + 0, fields.signingInputHandle ?? 0);
     this.writeU32(ptr + 4, fields.signatureBytesHandle ?? 0);
@@ -1231,7 +1400,7 @@ class WebReferenceCoreRuntime {
     return ptr;
   }
 
-  writeDpopClaimsInput(fields) {
+  writeDpopClaimsInput(fields: DpopClaimsInputFields): number {
     const ptr = this.alloc(72);
     this.writeU32(ptr + 0, fields.httpMethodBytesHandle ?? 0);
     this.writeU32(ptr + 4, fields.httpUriBytesHandle ?? 0);
@@ -1252,7 +1421,7 @@ class WebReferenceCoreRuntime {
     return ptr;
   }
 
-  writeJwtVerificationInput(fields) {
+  writeJwtVerificationInput(fields: JwtVerificationInputFields): number {
     const ptr = this.alloc(40);
     this.writeU32(ptr + 0, fields.jwtCompactJwsHandle ?? 0);
     this.writeU32(ptr + 4, fields.expectedIssuerHandle ?? 0);
@@ -1266,7 +1435,7 @@ class WebReferenceCoreRuntime {
     return ptr;
   }
 
-  writeDpopVerificationInput(fields) {
+  writeDpopVerificationInput(fields: DpopVerificationInputFields): number {
     const ptr = this.alloc(56);
     this.writeU32(ptr + 0, fields.httpMethodBytesHandle ?? 0);
     this.writeU32(ptr + 4, fields.httpUriBytesHandle ?? 0);
@@ -1284,7 +1453,7 @@ class WebReferenceCoreRuntime {
     return ptr;
   }
 
-  readJwtVerificationOutput(outputPtr) {
+  readJwtVerificationOutput(outputPtr: number): JwtVerificationOutput<OwnedBytes> {
     return {
       payloadHash: this.readBytes(outputPtr + 0, 32),
       kidHash: this.readBytes(outputPtr + 32, 32),
@@ -1294,7 +1463,7 @@ class WebReferenceCoreRuntime {
     };
   }
 
-  readDpopVerificationOutput(outputPtr) {
+  readDpopVerificationOutput(outputPtr: number): DpopVerificationOutput<OwnedBytes> {
     return {
       jktHash: this.readBytes(outputPtr + 0, 32),
       replayKeyHash: this.readBytes(outputPtr + 32, 32),
@@ -1306,7 +1475,7 @@ class WebReferenceCoreRuntime {
     };
   }
 
-  nowSecondsOrDefault(value) {
+  nowSecondsOrDefault(value: unknown): bigint {
     return normalizeIntegerSeconds(
       value ?? Math.floor(Date.now() / 1000),
       "nowUnixTimeSeconds",
@@ -1314,7 +1483,7 @@ class WebReferenceCoreRuntime {
     ).seconds;
   }
 
-  pkceGenerate({ verifier }) {
+  pkceGenerate({ verifier }: PkceGenerateInput): PkceGenerateOutput {
     this.resetScratch();
     const vcPkceGenerate = this.requireExport("vc_pkce_challenge_generate");
     const verifierSlice = this.writeBytes(requireBytes(verifier, "verifier"));
@@ -1335,7 +1504,7 @@ class WebReferenceCoreRuntime {
     };
   }
 
-  pkceVerify({ verifier, challenge }) {
+  pkceVerify({ verifier, challenge }: PkceVerifyInput): PkceVerifyOutput {
     this.resetScratch();
     const vcPkceVerify = this.requireExport("vc_pkce_challenge_verify");
     const verifierSlice = this.writeBytes(requireBytes(verifier, "verifier"));
@@ -1350,7 +1519,7 @@ class WebReferenceCoreRuntime {
     return { statusCode, ok: statusCode === VC_STATUS.OK };
   }
 
-  async jwtVerifyClaims(input) {
+  async jwtVerifyClaims(input: JwtVerifyClaimsInput): Promise<JwtVerificationOutput<OwnedBytes>> {
     this.resetScratch();
     const verifyJwtClaims = this.requireExport("VerifiedCore_jwt_verify_claims_v1");
     const outputPtr = this.alloc(80);
@@ -1424,7 +1593,7 @@ class WebReferenceCoreRuntime {
     return this.readJwtVerificationOutput(outputPtr);
   }
 
-  async jwtVerify(input) {
+  async jwtVerify(input: JwtVerifyInput): Promise<JwtVerificationOutput<OwnedBytes>> {
     this.resetScratch();
     const verifyJwt = this.requireExport("VerifiedCore_jwt_verify_v1");
     const outputPtr = this.alloc(80);
@@ -1487,7 +1656,7 @@ class WebReferenceCoreRuntime {
     return this.readJwtVerificationOutput(outputPtr);
   }
 
-  async dpopVerifyClaims(input) {
+  async dpopVerifyClaims(input: DpopVerifyClaimsInput): Promise<DpopVerificationOutput<OwnedBytes>> {
     this.resetScratch();
     const verifyDpopClaims = this.requireExport("VerifiedCore_dpop_verify_claims_v1");
     const outputPtr = this.alloc(112);
@@ -1580,7 +1749,7 @@ class WebReferenceCoreRuntime {
     return this.readDpopVerificationOutput(outputPtr);
   }
 
-  async dpopVerify(input) {
+  async dpopVerify(input: DpopVerifyInput): Promise<DpopVerificationOutput<OwnedBytes>> {
     this.resetScratch();
     const verifyDpop = this.requireExport("VerifiedCore_dpop_verify_v1");
     const outputPtr = this.alloc(112);
@@ -1647,7 +1816,7 @@ class WebReferenceCoreRuntime {
     }
   }
 
-  createHandle() {
+  createHandle(): RuntimeHandle {
     return {
       pkceGenerate: async (input) => this.pkceGenerate(input),
       pkceVerify: async (input) => this.pkceVerify(input),
@@ -1656,12 +1825,17 @@ class WebReferenceCoreRuntime {
       dpopVerify: async (input) => this.dpopVerify(input),
       dpopVerifyClaims: async (input) => this.dpopVerifyClaims(input),
       clearReplayStore: () => this.clearReplayStore(),
-      abiVersion: () => Number(this.instance.exports.vc_abi_version?.() ?? 0),
+      abiVersion: () => {
+        const version = this.instance.exports.vc_abi_version;
+        if (version === undefined) return 0;
+        if (typeof version !== "function") throw new TypeError("vc_abi_version must be a function");
+        return Number(version());
+      },
     };
   }
 }
 
-export async function initCore(options = {}) {
+export async function initCore(options: WebInitOptions = {}): Promise<RuntimeInitResult> {
   ensureSecureContext(options);
   const { wasmBytes, manifest } = await loadArtifact(options);
   const runtime = new WebReferenceCoreRuntime(wasmBytes, manifest, options);
@@ -1674,10 +1848,14 @@ export async function initCore(options = {}) {
   };
 }
 
-export function createInMemoryReplayStore() {
+export function createInMemoryReplayStore(): Required<ReplayStoreLike> {
   return new InMemoryReplayStore();
 }
 
-export function resolveDefaultArtifactUrls() {
+export function resolveDefaultArtifactUrls(): {
+  manifestUrl: string;
+  wasmUrl: string;
+  signatureUrl: string;
+} {
   return defaultArtifactUrls();
 }
