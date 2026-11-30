@@ -193,8 +193,13 @@ impl StoredAuthSession {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn session_is_live(session: &StoredAuthSession, now_epoch_secs: u64) -> bool {
-        session.expires_at_epoch_secs > now_epoch_secs
+    pub(super) fn session_is_live(&self, now_epoch_secs: u64) -> bool {
+        // Before origin was recorded, only upstream-specific fields distinguished
+        // federation from password authentication. An ambiguous cookie must sign in again.
+        self.expires_at_epoch_secs > now_epoch_secs
+            && (self.origin.is_some()
+                || self.original_authentication.is_some()
+                || self.claim_release_policy.is_some()
+                || self.upstream_logout.is_some())
     }
 }

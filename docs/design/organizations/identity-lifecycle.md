@@ -50,8 +50,16 @@ returns to its active upstream connection with `prompt=login` and requests the
 essential ID Token claim `auth_time`. The signed time must follow the previous
 sign-in and be at or after the start of this upstream request. Completion also
 checks the expected connection and linked subject. New browser sessions record
-the authentication origin even when the provider omits optional claims. A stale
-legacy session without verifiable origin must restart sign-in. If the cutoff
+the authentication origin even when the provider omits optional claims. At upgrade, drain old session readers and writers before routing traffic to
+the new replicas. A stored session with no origin, original authentication
+evidence, upstream logout context or upstream claim policy is signed out on
+its next use, even before a password-change cutoff. Interactive authorization
+starts the normal sign-in flow with the validated request. Silent authorization
+returns `login_required`. An old session with upstream context retains its
+existing limits on freshness. The PostgreSQL row can remain until its normal
+expiry and cleanup. Before rollback, keep old readers fenced until all
+unexpired ambiguous rows in the serving namespace have expired or been
+revoked. Apply the same check to a restored database. If the cutoff
 advances after successful reauthentication, a later selection or approval can
 initiate a new sign-in with the original provider.
 Retiring a connection, failing to establish fresh authentication or prohibiting

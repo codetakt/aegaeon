@@ -6,6 +6,8 @@ use crate::web::authorization_consent_tests::{
 };
 use uuid::Uuid;
 
+mod legacy;
+
 async fn set_cutoff(f: &Fixture, cutoff: i64) -> TestResult {
     sqlx::query("UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1")
         .bind(f.users[1])
@@ -144,7 +146,17 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
     }
     let second = sign_in(&mut browser, state, &login, &subject, &password).await?;
     assert_ne!(first, second);
-    let picker = browser.request(state, &second, None).await?;
+    finish_selection(&mut browser, state, &key, &second, &initial).await
+}
+
+async fn finish_selection(
+    browser: &mut Browser,
+    state: &AppState,
+    key: &aegaeon_crypto::signing::Ed25519KeyData,
+    resume: &str,
+    initial: &str,
+) -> TestResult {
+    let picker = browser.request(state, resume, None).await?;
     assert_eq!(picker.status, StatusCode::OK, "{}", picker.body);
     assert!(picker.body.contains(IDENTIFIER));
     let approval = browser
@@ -168,14 +180,14 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
         )
         .await?;
     let grant = code(&complete.body, &state.issuer)?;
-    redeem(state, &key, &grant).await?;
+    redeem(state, key, &grant).await?;
     assert!(browser
-        .request(state, &second, None)
+        .request(state, resume, None)
         .await?
         .status
         .is_client_error());
     assert!(browser
-        .request(state, &initial, None)
+        .request(state, initial, None)
         .await?
         .status
         .is_client_error());

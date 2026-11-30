@@ -72,6 +72,15 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
     value.as_object_mut().unwrap().remove("origin");
     let legacy: StoredAuthSession = serde_json::from_value(value).unwrap();
     assert_eq!(legacy.origin, None);
+    assert!(!legacy.session_is_live(1000));
+    let mut upstream = legacy.clone();
+    upstream.original_authentication = Some(evidence(1000));
+    assert!(upstream.session_is_live(1000));
+    assert!(upstream
+        .to_session()
+        .unwrap()
+        .original_authentication
+        .is_some());
     assert!(legacy
         .to_session()
         .unwrap()
