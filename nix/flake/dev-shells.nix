@@ -33,6 +33,13 @@ rec {
     packages = [ nodejsRuntime ];
   };
 
+  sdk-validation = pkgs.mkShellNoCC {
+    packages = [
+      nodejsRuntime
+      (pkgs.python3.withPackages (ps: [ ps.jsonschema ]))
+    ];
+  };
+
   docs = pkgs.mkShellNoCC {
     packages = with pkgs; [
       # Expose the pinned compiler without its setup hook changing the compiler
