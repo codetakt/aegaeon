@@ -7,7 +7,6 @@ use aegaeon_jose::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ed25519_dalek::Signer as _;
 use hmac::{Hmac, Mac};
-use p256::ecdsa::signature::Signer as _;
 use serde_json::{json, Value};
 use sha2::Sha256;
 use simple_asn1::{to_der, ASN1Block, BigInt, BigUint};
