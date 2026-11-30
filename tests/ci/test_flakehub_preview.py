@@ -180,7 +180,35 @@ class PreviewGateTests(unittest.TestCase):
         assert any("preview_inputs.py build --hosted" in s.get("run", "") for s in publish["steps"])
         consumer = workflow["jobs"]["consume"]
         assert consumer["needs"] == "publish"
-        assert consumer["if"] == "github.run_number == 1 && github.run_attempt == 1"
+        for guard in (
+            "github.ref == 'refs/heads/main'",
+            "github.ref_protected",
+            "github.run_attempt == 1",
+            "github.run_number == 1 && needs.publish.result == 'success'",
+            "github.run_number == 2 && needs.publish.result == 'skipped'",
+        ):
+            assert guard in consumer["if"]
+        steps = consumer["steps"]
+        artifact = next(step for step in steps if "download-artifact@" in step.get("uses", ""))
+        assert (
+            artifact["with"]["run-id"]
+            == "${{ github.run_number == 2 && '46373640479' || github.run_id }}"
+        )
+        assert artifact["with"]["name"] == "server-preview-publication"
+        pinned = next(
+            i for i, step in enumerate(steps) if "sha256sum --check" in step.get("run", "")
+        )
+        fetch = next(
+            i for i, step in enumerate(steps) if '"$fh_out/bin/fh" fetch' in step.get("run", "")
+        )
+        assert steps[pinned]["if"] == "github.run_number == 2"
+        assert steps.index(artifact) < pinned < fetch
+        assert (
+            'FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch'
+            in steps[fetch]["run"]
+        )
+        cache = next(step for step in steps if "flakehub-cache-action@" in step.get("uses", ""))
+        assert cache["if"] == "github.run_number == 1"
         assert consumer["env"]["NIX_CONFIG"] == WORKFLOW["jobs"]["consume"]["env"]["NIX_CONFIG"]
         for operation, job in (("publish", publish), ("verify", consumer)):
             assert any(
@@ -261,7 +289,9 @@ class PreviewReferenceTests(unittest.TestCase):
                     for s in workflow["jobs"]["consume"]["steps"]
                     if "fh_out/bin/fh" in s.get("run", "")
                 )
-                assert fetch.index('reference.json" fh') < fetch.index('"$fh_out/bin/fh" fetch')
+                bootstrap = fetch.index('nix copy --from https://cache.nixos.org "$fh_out"')
+                verified = fetch.index('reference.json" fh')
+                assert bootstrap < verified < fetch.index('"$fh_out/bin/fh" fetch')
 
 
 class HostedReferenceTests(unittest.TestCase):
