@@ -104,6 +104,14 @@
       "kind": "functional"
     },
     {
+      "id": "flakehub-preview-validation.yml/publish",
+      "kind": "publication"
+    },
+    {
+      "id": "flakehub-preview-validation.yml/consume",
+      "kind": "functional"
+    },
+    {
       "id": "flakehub-preview.yml/qualify-reference",
       "kind": "functional"
     },
@@ -213,6 +221,10 @@
     },
     {
       "id": "python-example-validation.yml/minimal-rp",
+      "kind": "functional"
+    },
+    {
+      "id": "release-core.yml/qualify-inputs",
       "kind": "functional"
     },
     {

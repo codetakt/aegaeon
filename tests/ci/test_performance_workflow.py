@@ -17,6 +17,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class PerformanceWorkflowTests(unittest.TestCase):
+    def test_main_pushes_keep_separate_coverage_runs(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/performance.yml").read_text())
+        concurrency = workflow["concurrency"]
+        self.assertEqual(
+            " ".join(concurrency["group"].split()),
+            "perf-${{ github.workflow }}-${{ github.event_name }}-${{ "
+            "(github.event_name == 'push' && github.sha) || github.ref }}",
+        )
+        self.assertIs(concurrency["cancel-in-progress"], True)
+
     def test_coverage_report_stays_in_github_actions(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/performance.yml").read_text())
         steps = workflow["jobs"]["coverage"]["steps"]

@@ -22,6 +22,21 @@ let
     input: input != pkgs.cargo-vet
   ) verificationRuntimeInputs;
 
+  cargoAuditRuntimeInputs =
+    tools:
+    [
+      rustToolchain
+      pkgs.stdenv.cc
+    ]
+    ++ tools
+    ++ (with pkgs; [
+      bash
+      python3
+      git
+      coreutils
+      findutils
+    ]);
+
   perfApps = {
     perf-bench = mkAppSpec {
       binName = "aegaeon-perf-bench";
@@ -48,6 +63,21 @@ let
       binName = "aegaeon-security";
       description = "Run the security suite.";
       runtimeInputs = verificationRuntimeInputs ++ (with pkgs; [ stdenv.cc ]);
+      script = ../../scripts/flake/security_suite.sh;
+    };
+    security-supply-chain = mkAppSpec {
+      binName = "aegaeon-security-supply-chain";
+      description = "Run Cargo Deny and Cargo Audit for the security suite.";
+      runtimeInputs = cargoAuditRuntimeInputs [
+        pkgs.cargo-deny
+        pkgs.cargo-audit
+      ];
+      script = ../../scripts/flake/security_suite.sh;
+    };
+    security-cargo-vet = mkAppSpec {
+      binName = "aegaeon-security-cargo-vet";
+      description = "Run the Cargo Vet stage of the security suite.";
+      runtimeInputs = cargoAuditRuntimeInputs [ pkgs.cargo-vet ];
       script = ../../scripts/flake/security_suite.sh;
     };
     security-geiger = mkAppSpec {
