@@ -180,7 +180,8 @@ jobs:
             echo 'The consumer must start without the server output in its store.' >&2
             exit 1
           fi
-          fh_out=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . nixpkgs#fh)
+          fh_out=$(jq -er '.fh.path' "$PREVIEW_EVIDENCE/reference.json")
+          nix copy --from https://cache.nixos.org "$fh_out"
           python3 scripts/ci/preview_inputs.py verify "$PREVIEW_EVIDENCE/reference.json" fh "$fh_out"
           project=${PREVIEW_REFERENCE%/*}
           constraint=${PREVIEW_REFERENCE##*/}

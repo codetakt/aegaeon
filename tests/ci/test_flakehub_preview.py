@@ -284,7 +284,9 @@ class PreviewReferenceTests(unittest.TestCase):
             for s in QUALIFICATION["jobs"]["consume"]["steps"]
             if "fh_out/bin/fh" in s.get("run", "")
         )
-        assert fetch.index('reference.json" fh') < fetch.index('"$fh_out/bin/fh" fetch')
+        bootstrap = fetch.index('nix copy --from https://cache.nixos.org "$fh_out"')
+        verified = fetch.index('reference.json" fh')
+        assert bootstrap < verified < fetch.index('"$fh_out/bin/fh" fetch')
 
 
 class HostedReferenceTests(unittest.TestCase):
