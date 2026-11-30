@@ -3499,7 +3499,7 @@ export function createManagementClient({
       return requestOperation("replaceLocalAttributes", {
         pathParams: { teamId, environmentId, userId },
         body: { baseRevision, values: snapshotAttributeValues(values) },
-        headers: ifMatch == null ? undefined : { "if-match": requireString(ifMatch, "ifMatch") },
+        ...(ifMatch == null ? {} : { headers: { "if-match": requireString(ifMatch, "ifMatch") } }),
       });
     },
     updateUser({

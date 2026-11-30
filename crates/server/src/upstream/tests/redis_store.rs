@@ -278,7 +278,7 @@ fn upstream_browser_binding_redis_live_final_fraction_and_short_expiry(
     let url = std::env::var("AEGAEON_TEST_REDIS_URL")?;
     let prefix = format!("upstream-fraction-test:{}", uuid::Uuid::new_v4());
     let store = UpstreamAuthStore::redis_for_test(&url, &prefix, 60)?;
-    let mut conn = redis::Client::open(url)?.get_connection()?;
+    let mut conn = redis::Client::open(url.as_str())?.get_connection()?;
     // Leave a generous interval inside one second. The old whole-second
     // admission check rejects every request in this final fractional second.
     let seconds = loop {
@@ -303,10 +303,19 @@ fn upstream_browser_binding_redis_live_final_fraction_and_short_expiry(
         .is_none());
 
     let request = make_upstream_auth_request("short", Duration::from_millis(200));
-    store.try_insert(request)?;
+    let backend =
+        super::auth_store::RedisUpstreamAuthStoreBackend::new_with_key(&url, prefix.clone())?;
     let key = format!("{prefix}:{}", aegaeon_crypto::hash::sha256_hex(b"short"));
-    let retained: bool = redis::cmd("EXISTS").arg(&key).query(&mut conn)?;
-    assert!(retained);
+    // Redis observes the initial TTL in the same transaction as the insert.
+    // A delayed client can still read the original result after the key expires.
+    let (inserted, ttl_ms): (String, i64) = redis::pipe()
+        .atomic()
+        .add_command(backend.insert_command(&request, || request.issued_at)?)
+        .cmd("PTTL")
+        .arg(&key)
+        .query(&mut conn)?;
+    assert_eq!(inserted, "OK");
+    assert_eq!(ttl_ms, 200);
     std::thread::sleep(Duration::from_millis(250));
     assert!(store.try_consume_bound("short", &digest, &uri)?.is_none());
     let retained: bool = redis::cmd("EXISTS").arg(&key).query(&mut conn)?;

@@ -1203,6 +1203,12 @@ mod tests {
         Ok(())
     }
 
+    fn random_ed25519_test_key() -> Result<ed25519_dalek::SigningKey, getrandom::Error> {
+        let mut seed = [0; 32];
+        getrandom::getrandom(&mut seed)?;
+        Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
+    }
+
     /// Sign a compact JWS with Ed25519 (for test use).
     fn sign_ed25519_compact(
         payload: &[u8],
@@ -1221,7 +1227,7 @@ mod tests {
     #[test]
     fn verify_ed25519_roundtrip() -> TestResult {
         let _guard = lock_raw_json_env_guard()?;
-        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = random_ed25519_test_key()?;
         let pk = sk.verifying_key();
         let token = sign_ed25519_compact(b"hello-ed25519", &sk)?;
         let payload = verify_compact(&token, VerificationKey::Ed25519(pk.as_bytes()))?;
@@ -1232,8 +1238,8 @@ mod tests {
     #[test]
     fn verify_ed25519_rejects_wrong_key() -> TestResult {
         let _guard = lock_raw_json_env_guard()?;
-        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
-        let alternate_signing_key = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = random_ed25519_test_key()?;
+        let alternate_signing_key = random_ed25519_test_key()?;
         let alternate_public_key = alternate_signing_key.verifying_key();
         let token = sign_ed25519_compact(b"payload", &sk)?;
         let err = verify_compact(
@@ -1265,7 +1271,7 @@ mod tests {
         use crate::algorithms::CryptoProfile;
         use crate::policy::JoseContext;
 
-        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = random_ed25519_test_key()?;
         let pk = sk.verifying_key();
         let token = sign_ed25519_compact(b"verified-ed25519", &sk)?;
         let payload = verify_compact_with_profile(
