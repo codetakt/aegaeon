@@ -142,7 +142,7 @@ the project is tracked. Then run from that project:
 
 ```sh
 AEGAEON_PREVIEW_REF=$(cat aegaeon-preview.ref)
-fh fetch "${AEGAEON_PREVIEW_REF}#packages.x86_64-linux.server" ./aegaeon
+FH_CACHE_ADDR=https://edge.cache.flakehub.com fh fetch "${AEGAEON_PREVIEW_REF}#packages.x86_64-linux.server" ./aegaeon
 ./aegaeon/bin/aegaeon-server --help
 ```
 
