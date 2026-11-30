@@ -292,13 +292,15 @@ class HostedPresentationDistributionTests(unittest.TestCase):
                 with self.subTest(target=str(target)):
                     assert str(target.relative_to(CRATE)) in listing
 
+    @unittest.skipUnless(REQUIRED, "owned by the hosted-presentation-distribution Nix check")
     def test_presentation_compiles_from_docker_inputs_alone(self) -> None:
         self.tool("cargo")
         result = compile_from_docker_inputs(ignore_patterns(), self.cargo_target)
         assert result.returncode == 0, result.stderr
 
     def test_excluding_a_hosted_page_input_fails_the_check(self) -> None:
-        self.tool("cargo")
+        if REQUIRED:
+            self.tool("cargo")
         web = "crates/server/src/web"
         cases = [
             (f"{web}/presentation/aegaeon-mark.svg", True),
@@ -318,7 +320,7 @@ class HostedPresentationDistributionTests(unittest.TestCase):
             patterns = [*ignore_patterns(), *read_ignore(line)]
             with self.subTest(line=line):
                 assert omitted(patterns), "the context check must fail"
-                if compiles_presentation:
+                if REQUIRED and compiles_presentation:
                     assert compile_from_docker_inputs(patterns, self.cargo_target).returncode != 0
         # A later exception restores the file, as in Docker.
         patterns = [*ignore_patterns(), *read_ignore(f"**/*.svg\n!{web}/**/aegaeon-mark.svg")]
