@@ -8,6 +8,11 @@ pub(super) fn validate_runtime_configuration_document(
     issuer_host: &str,
     issuer_url: &str,
 ) -> Result<(), RuntimeConfigurationError> {
+    if let Some(route) = &document.environment_notification_delivery {
+        route.validate().map_err(|_| {
+            RuntimeConfigurationError::InvalidDocument("environmentNotificationDelivery is invalid")
+        })?;
+    }
     if let Some(mapping) = &document.attribute_mapping {
         mapping.validate().map_err(|_| {
             RuntimeConfigurationError::InvalidDocument("attributeMapping is invalid")

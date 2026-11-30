@@ -233,6 +233,16 @@ JSON object with the following top-level keys (all JSON keys use `camelCase`):
 - `keyStore` (object; keystore configuration reference / redacted public view)
 - `rateLimit` (object, optional; Phase 1 minimal)
 - `connections` (object, optional; reserved for Phase 2+)
+- `environmentNotificationDelivery` (optional object) configures the adapter used
+  for identity mail in one Environment, including an Environment with zero
+  Organization domains. Set `environmentId` to the Environment's own UUID.
+  The `channel` object contains the HTTPS `endpoint`, the lowercase hexadecimal
+  SHA-256 digest of the adapter credential in `credentialSha256`, and an
+  `encryption` object with the deployment ID, key version, pinned public SPKI
+  and key validity times. The adapter credential and private key live on the
+  worker. Omit the field to leave the Environment route unconfigured.
+  Saving a draft preserves the currently active route. A route change takes
+  effect through the usual configuration activation and runtime restart.
 
 Canonicalisation rules (MUST):
 
