@@ -140,6 +140,24 @@ rec {
     ];
   };
 
+  release-server = pkgs.mkShell {
+    inputsFrom = [ cargoArtifacts ];
+    packages = [
+      rustToolchain
+      pkgs.cmake
+      llvmPackages.libclang
+    ];
+    shellHook = ''
+      export PATH="${karamel}/bin:${llvmPackages.bintools}/bin:${llvmPackages.clang}/bin:${rustToolchain}/bin:$PATH"
+      export CC="${llvmPackages.clang}/bin/clang" CXX="${llvmPackages.clang}/bin/clang++"
+      export AR="${llvmPackages.bintools}/bin/ar" LD="${llvmPackages.bintools}/bin/ld.lld"
+      # Cargo can inherit a target-specific linker independently of CC.
+      export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$CC"
+      export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_AR="$AR"
+      pkg-config --print-errors --exists mbedtls libsodium evercrypt || exit 1
+    '';
+  };
+
   ci = pkgs.mkShell {
     inputsFrom = [ cargoArtifacts ];
     CC = "${pkgs.stdenv.cc}/bin/cc";
