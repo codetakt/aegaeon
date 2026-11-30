@@ -47,7 +47,7 @@ jobs:
 
       - name: Build release server
         run: >-
-          nix develop .#ci --command cargo build --locked
+          nix develop .#release-server --command cargo build --locked
           --profile "$RELEASE_PROFILE" --package "$RELEASE_PACKAGE" --bin "$RELEASE_BIN"
 
       - name: Validate release binary
@@ -190,7 +190,7 @@ jobs:
       - name: Generate SBOM
         run: |
           mkdir -p artifacts/sbom
-          nix develop .#ci --command bash -c '
+          nix develop .#sbom-scan --command bash -c '
             cd crates/server
             cargo cyclonedx --format json --spec-version 1.5
             mv aegaeon-server.cdx.json ../../artifacts/sbom/aegaeon-sbom.json

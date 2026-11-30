@@ -742,16 +742,23 @@
               ;
           };
 
+        securitySuiteStages = {
+          security-suite = null;
+          security-cargo-vet = "cargo-vet";
+          security-supply-chain = "supply-chain";
+          security-sbom-stage = "sbom";
+        };
+
         mkAppFromSpec =
           appId: spec:
           if appId == "perf-load" then
             mkApp perfLoadSupplier.controller spec.description
-          else if appId == "security-suite" || appId == "security-cargo-vet" then
+          else if builtins.hasAttr appId securitySuiteStages then
             mkApp (import ./nix/flake/security-launcher.nix {
               inherit lib pkgs;
               name = spec.binName;
               inherit (spec) runtimeInputs script;
-              fixedStage = if appId == "security-cargo-vet" then "cargo-vet" else null;
+              fixedStage = securitySuiteStages.${appId};
               nativePkgConfigPath = lib.makeSearchPath "lib/pkgconfig" (
                 with pkgs;
                 [

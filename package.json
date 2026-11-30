@@ -10,7 +10,7 @@
     "typecheck:ts": "tsc --project tsconfig.json --pretty false --noEmit",
     "audit:strict-types": "node --experimental-strip-types scripts/check-strict-types.ts",
     "sdk": "echo 'TypeScript SDK lives in the separate aegaeon-sdk repository.' && exit 1",
-    "postinstall": "echo '\\n\u2139\ufe0f  This repository is the Rust backend + verification artefacts.\\n   TypeScript SDK lives in the separate aegaeon-sdk repository.\\n'",
+    "postinstall": "echo '\\nℹ️  This repository is the Rust backend + verification artefacts.\\n   TypeScript SDK lives in the separate aegaeon-sdk repository.\\n'",
     "sdk:stage-reference-workspace": "node --experimental-strip-types scripts/sdk/stage_reference_sdk_workspace.ts",
     "sdk:scaffold-repo-workspace": "node --experimental-strip-types scripts/sdk/scaffold_sdk_repo_workspace.ts",
     "sdk:test-browser-smoke": "node --experimental-strip-types tests/verified_core_wasm/runtime_web_browser_smoke_test.ts",
@@ -23,6 +23,7 @@
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.14.0",
+    "pnpm": "9.15.0",
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.72.1"
   },
