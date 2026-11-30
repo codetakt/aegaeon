@@ -183,6 +183,15 @@ async fn load_database_runtime_configuration_on_connection(
         .map_err(|_| RuntimeConfigurationError::RowDecode("configuration_document"))?;
     let state =
         parse_runtime_configuration_document(&configuration_document, &issuer_host, &issuer_url)?;
+    if state
+        .environment_notification_delivery
+        .as_ref()
+        .is_some_and(|route| route.environment_id != environment_id)
+    {
+        return Err(RuntimeConfigurationError::InvalidDocument(
+            "environmentNotificationDelivery belongs to another Environment",
+        ));
+    }
     let revision =
         load_active_runtime_configuration_revision_for_issuer_host_in_tx(&mut tx, &issuer_host)
             .await?;
