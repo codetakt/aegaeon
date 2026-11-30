@@ -15,11 +15,13 @@ const MARK: &str = include_str!("presentation/aegaeon-mark.svg");
 const BRAND_NAME: &str = "Aegaeon";
 
 mod colors;
+mod footer;
 mod locale;
 mod messages;
 mod settings;
 
 pub(crate) use colors::BrandColors;
+pub(crate) use footer::FooterLinks;
 pub(super) use locale::accept_language_fields;
 pub(crate) use locale::{negotiate, Locale};
 pub(crate) use messages::{fill, text, Messages};
@@ -32,6 +34,7 @@ pub(crate) struct Presentation<'a> {
     /// The operator's service name; plain text rendered literally.
     pub(crate) service_name: Option<&'a str>,
     pub(super) theme_style: &'a str,
+    pub(crate) links: Option<&'a FooterLinks>,
 }
 
 #[cfg(test)]
@@ -41,6 +44,7 @@ impl Presentation<'static> {
         locale: Locale::En,
         service_name: None,
         theme_style: "",
+        links: None,
     };
 }
 
@@ -67,6 +71,7 @@ impl PresentationSettings {
             locale: negotiate(ui_locales, accept_language, self.default_locale()),
             service_name: self.service_name(),
             theme_style: &self.theme_style,
+            links: self.links.as_ref(),
         }
     }
 }
@@ -153,6 +158,9 @@ impl<'a> Page<'a> {
                 ),
             ),
         };
+        let links = self.presentation.links.map_or_else(String::new, |links| {
+            links.render(self.presentation.messages())
+        });
         format!(
             r#"<!doctype html>
 <html lang="{lang}">
@@ -169,7 +177,7 @@ impl<'a> Page<'a> {
 <main class="card">
 {main}
 </main>
-{attribution}</div>
+{links}{attribution}</div>
 {after_main}
 </body>
 </html>"#,
@@ -356,10 +364,12 @@ mod tests {
                 ("--fg", "--bg", 4.5),
                 ("--fg", "--subtle", 4.5),
                 ("--link", "--panel", 4.5),
+                ("--link", "--bg", 4.5),
                 ("--on-primary", "--primary", 4.5),
                 ("--on-primary", "--primary-hover", 4.5),
                 ("--error-fg", "--error-bg", 4.5),
                 ("--focus", "--panel", 3.0),
+                ("--focus", "--bg", 3.0),
                 // WCAG 1.4.11: an unfocused field is identified by its border.
                 ("--input-border", "--panel", 3.0),
             ] {

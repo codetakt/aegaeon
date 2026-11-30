@@ -6,6 +6,11 @@ use super::Messages;
 
 pub(super) const MESSAGES: Messages = Messages {
     attribution: "Sign-in powered by Aegaeon",
+    footer_navigation: "Service links",
+    footer_terms: "Terms of service",
+    footer_privacy: "Privacy policy",
+    footer_support: "Contact support",
+    footer_home: "Return to service",
     sign_in_heading: "Sign in",
     sign_in_intro: "Sign in with your {service} account to continue.",
     identifier_label: "Email or subject",

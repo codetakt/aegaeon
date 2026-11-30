@@ -65,12 +65,7 @@ async fn hosted_browser_walkthrough() {
         "synthetic-landing-csrf",
         1_800_000_000,
     );
-    let headers: std::collections::BTreeMap<_, _> = response
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
-        .collect();
-    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let mut page = browser_page(response).await;
     let mut login_response = ().into_response();
     crate::util::apply_auth_html_security_headers(&mut login_response);
     let login_headers: std::collections::BTreeMap<_, _> = login_response
@@ -98,7 +93,20 @@ async fn hosted_browser_walkthrough() {
             login_pages.insert(format!("/theme/{locale}/{face}"), login);
         }
     }
-    let page = serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap(), "loginPages":login_pages, "loginHeaders":login_headers});
+    page["loginPages"] = serde_json::json!(login_pages);
+    page["loginHeaders"] = serde_json::json!(login_headers);
+    let links = serde_json::from_value(serde_json::json!({
+        "privacy": "https://issuer.example.test/legal/privacy?edition=1&lang=all",
+        "home": "https://mail.example.org/service"
+    }))
+    .unwrap();
+    let branded = settings.with_links(Some(&links)).unwrap();
+    for locale in ["en", "ja"] {
+        let form = crate::web::logout_confirmation::confirmation_for_browser_test(
+            branded.for_request(Some(locale), None),
+        );
+        page["confirmations"][locale] = browser_page(form).await;
+    }
     let script = std::env::var_os("AEGAEON_HOSTED_BROWSER_TEST_SCRIPT").map_or_else(
         || {
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -117,4 +125,14 @@ async fn hosted_browser_walkthrough() {
         .write_all(page.to_string().as_bytes())
         .unwrap();
     assert!(node.wait().unwrap().success());
+}
+
+async fn browser_page(response: axum::response::Response) -> serde_json::Value {
+    let headers: std::collections::BTreeMap<_, _> = response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
+        .collect();
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()})
 }

@@ -25,6 +25,7 @@ body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); }
 .brand-name, h1, h2 { font-family: var(--heading-font, inherit); color: var(--heading, var(--fg)); }
 .brand-name:lang(ja) { letter-spacing: 0; }
 .attribution { display: flex; align-items: center; gap: .375rem; color: var(--muted); font-size: .8125rem; }
+.service-links nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 1rem; }
 .attribution .brand-mark { width: 1rem; height: 1rem; }
 .card { width: 100%; max-width: 27.5rem; padding: 2rem; background: var(--panel); border: 1px solid var(--border-muted); border-radius: .75rem; box-shadow: var(--shadow); }
 h1 { margin: 0 0 .75rem; font-size: 1.5rem; font-weight: 600; line-height: 1.3; }

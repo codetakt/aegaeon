@@ -335,6 +335,11 @@ fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
     assert!(canonical.contains(r#""presentation":{"defaultLocale":"ja","serviceName":"#));
 
     for (presentation, shape) in [
+        (json!({"links": {"support": "/help"}}), false),
+        (
+            json!({"links": {"redirectUri": "https://example.test"}}),
+            true,
+        ),
         (json!({"defaultLocale": "fr"}), false),
         (json!({"defaultLocale": "ja-JP"}), false),
         (json!({"serviceName": ""}), false),

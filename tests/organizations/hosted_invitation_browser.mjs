@@ -12,7 +12,7 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { headers, html, loginPages, loginHeaders } = JSON.parse(Buffer.concat(chunks).toString());
+const { headers, html, loginPages, loginHeaders, confirmations } = JSON.parse(Buffer.concat(chunks).toString());
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
 const issuer = 'https://issuer.example.test';
 const mailbox = 'https://mail.example.org';
@@ -58,6 +58,20 @@ async function route(req, res) {
   assert(!req.url.includes(invitation.capability) && !req.url.includes('#'));
   const path = new URL(req.url, issuer).pathname;
   observed.push([req.method, path]);
+  if (path === '/logout') {
+    assert.equal(req.headers.host, 'issuer.example.test');
+    assert.equal(req.method, 'GET');
+    const page = confirmations[new URL(req.url, issuer).searchParams.get('ui_locales')];
+    assert.equal(page.headers['referrer-policy'], 'same-origin');
+    res.writeHead(200, page.headers); res.end(page.html); return;
+  }
+  if (path === '/legal/privacy' || path === '/service') {
+    assert.equal(req.headers.host, path === '/service' ? 'mail.example.org' : 'issuer.example.test');
+    assert.equal(req.url, path === '/service' ? '/service' : '/legal/privacy?edition=1&lang=all');
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers.referer, undefined);
+    res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Destination'); return;
+  }
   if (req.headers.host === 'mail.example.org' && req.method === 'GET' && path === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end('<a id="mail" href="' + issuer + landing + '#aegaeon=' + mail + '">Open message</a>'); return;
@@ -252,6 +266,36 @@ try {
   }
   assert.equal(observed.filter(([method]) => method === 'POST').length, count);
   assert.equal(await evaluate('localStorage.length + sessionStorage.length'), 0);
+  for (const [locale, labels] of Object.entries({
+    en: ['Privacy policy', 'Return to service'], ja: ['プライバシーポリシー', 'サービスに戻る'],
+  })) {
+    for (const [index, destination] of ['/legal/privacy', '/service'].entries()) {
+      const hits = () => observed.filter(([, path]) => path === destination).length;
+      const before = hits();
+      const url = issuer + '/logout?ui_locales=' + locale + '&state=confidential-test-state';
+      await protocol.send('Page.navigate', { url }, session);
+      await until(() => evaluate('location.href === ' + JSON.stringify(url)
+        + ' && document.readyState === "complete" && !!document.querySelector(".service-links a")'), 'logout form');
+      assert.equal(hits(), before);
+      const selector = 'document.querySelectorAll(".service-links a")[' + index + ']';
+      const scheme = index === 0 ? 'light' : 'dark';
+      await protocol.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: scheme }],
+      }, session);
+      assert.equal(await evaluate(selector + '.textContent'), labels[index]);
+      await evaluate(selector + '.focus({focusVisible: true})');
+      const styles = await evaluate(`(() => {
+        const link = ${selector};
+        const style = getComputedStyle(link);
+        return [link === document.activeElement, style.color, style.outlineColor, style.outlineStyle];
+      })()`);
+      assert.deepEqual(styles, scheme === 'light'
+        ? [true, 'rgb(36, 88, 100)', 'rgb(20, 89, 102)', 'solid']
+        : [true, 'rgb(148, 209, 220)', 'rgb(164, 218, 226)', 'solid']);
+      await evaluate(selector + '.click()');
+      await until(() => hits() === before + 1, 'footer destination');
+    }
+  }
   if (fatal) throw fatal;
   console.log('Chromium verified four HTTPS mail landings, form actions, explicit send/accept, escaped details and eight invalid fragments.');
 } finally {

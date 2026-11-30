@@ -4,6 +4,11 @@ use super::Messages;
 
 pub(super) const MESSAGES: Messages = Messages {
     attribution: "認証基盤: Aegaeon",
+    footer_navigation: "サービス情報",
+    footer_terms: "利用規約",
+    footer_privacy: "プライバシーポリシー",
+    footer_support: "お問い合わせ",
+    footer_home: "サービスに戻る",
     sign_in_heading: "サインイン",
     sign_in_intro: "続行するには {service} のアカウントでサインインしてください。",
     identifier_label: "メールアドレスまたはサブジェクト",
