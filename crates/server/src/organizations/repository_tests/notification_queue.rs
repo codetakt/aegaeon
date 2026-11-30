@@ -113,6 +113,21 @@ async fn shared_redis_organizations_notification_claims_route_credentials_before
             assert!(queue::claim_delivery(&mut tx, environment, f.selection, Uuid::new_v4(), route, 1, 100).await?.is_empty());
             tx.commit().await?;
         }
+        // Retiring a sealing version keeps the queued message routable only by its original key.
+        sqlx::query(
+            "UPDATE aegaeon.authorization_domains old_route
+             SET invitation_delivery=jsonb_set(old_route.invitation_delivery, '{encryption}',
+                                                new_route.invitation_delivery->'encryption')
+             FROM aegaeon.authorization_domains new_route
+             WHERE old_route.id=$1 AND new_route.id=$2"
+        ).bind(ids[0].0).bind(ids[1].0).execute(&f.base.pool).await?;
+        for ring in &ineligible_rings {
+            let mut tx = f.base.pool.begin().await?;
+            let route = queue::ClaimRoute { credential_digest: &"a".repeat(64), ring };
+            assert!(queue::claim_delivery(&mut tx, environment, f.selection,
+                Uuid::new_v4(), route, 1, 100).await?.is_empty());
+            tx.commit().await?;
+        }
         // More than the full retry budget of wrong-worker polls consumes none.
         for at in [100, 200, 300, 400, 500, 600] {
             let mut tx = f.base.pool.begin().await?;

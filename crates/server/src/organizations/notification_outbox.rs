@@ -217,6 +217,41 @@ pub(crate) async fn claim(
     claim_scoped(tx, environment, selection, worker, None, limit, now).await
 }
 
+const CLAIM_CANDIDATES: &str = "
+SELECT m.id,m.domain_id,m.object_id,m.parent_id,m.purpose,m.attempts,m.fence,m.expires_at,m.attempt_id
+FROM aegaeon.notification_messages m
+WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
+  AND m.state IN ('pending','leased') AND m.available_at<=$4 AND m.expires_at>$4 AND m.attempts<$5
+  AND (m.state='pending' OR m.lease_until<=$4)
+  AND ($7::text IS NULL OR EXISTS (
+    SELECT 1 FROM aegaeon.authorization_domains d
+    CROSS JOIN LATERAL (SELECT $8::jsonb -> m.key_version AS key) k
+    CROSS JOIN LATERAL (SELECT split_part(m.encrypted_payload, '.', 1) AS segment) h
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN octet_length(h.segment) BETWEEN 2 AND $9
+                 AND h.segment !~ '[^A-Za-z0-9_-]' AND length(h.segment) % 4 <> 1
+             THEN encode(decode(translate(h.segment, '-_', '+/') ||
+                    repeat('=', (4 - length(h.segment) % 4) % 4), 'base64'), 'escape')
+             END AS header
+    ) j
+    WHERE d.environment_id=m.environment_id AND d.id=m.domain_id
+      AND d.invitation_delivery->>'credentialSha256'=$7
+      AND jsonb_typeof(d.invitation_delivery->'encryption')='object'
+      AND k.key IS NOT NULL
+      AND (k.key->>'domain' IS NULL OR k.key->>'domain'=m.domain_id::text)
+      AND (k.key->>'organization' IS NULL OR k.key->>'organization'=m.organization_id::text)
+      AND (k.key->>'until')::bigint>=m.expires_at
+      -- The queued JWE names the public key that sealed these bytes, including after
+      -- rotation. Its header is only a routing hint until send admission opens the JWE.
+      -- 'escape' renders arbitrary bytes as text without a UTF-8 conversion error.
+      AND CASE WHEN pg_input_is_valid(j.header, 'jsonb')
+               THEN (j.header::jsonb -> $10::text ->> 'spki_sha256') = (k.key->>'pin')
+               ELSE false END
+      AND ((d.invitation_delivery->'encryption'->>'version')<>m.key_version
+           OR d.invitation_delivery->'encryption'->>'spkiSha256'=k.key->>'pin')
+  ))
+ORDER BY m.available_at,m.id LIMIT $6 FOR UPDATE OF m SKIP LOCKED";
+
 async fn claim_scoped(
     tx: &mut Transaction<'_, Postgres>,
     environment: Uuid,
@@ -235,29 +270,19 @@ async fn claim_scoped(
         r.ring
             .domain_claim_keys(environment, selection.deployment_id(), now)
     });
-    let rows = sqlx::query(
-        "SELECT m.id,m.domain_id,m.object_id,m.parent_id,m.purpose,m.attempts,m.fence,m.expires_at,m.attempt_id
-         FROM aegaeon.notification_messages m
-         WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
-           AND m.state IN ('pending','leased') AND m.available_at<=$4 AND m.expires_at>$4 AND m.attempts<$5
-           AND (m.state='pending' OR m.lease_until<=$4)
-           AND ($7::text IS NULL OR EXISTS (
-             SELECT 1 FROM aegaeon.authorization_domains d
-             CROSS JOIN LATERAL (SELECT $8::jsonb -> m.key_version AS key) k
-             WHERE d.environment_id=m.environment_id AND d.id=m.domain_id
-               AND d.invitation_delivery->>'credentialSha256'=$7
-               AND jsonb_typeof(d.invitation_delivery->'encryption')='object'
-               AND k.key IS NOT NULL
-               AND (k.key->>'domain' IS NULL OR k.key->>'domain'=m.domain_id::text)
-               AND (k.key->>'organization' IS NULL OR k.key->>'organization'=m.organization_id::text)
-               AND (k.key->>'until')::bigint>=m.expires_at
-               AND ((d.invitation_delivery->'encryption'->>'version')<>m.key_version
-                    OR d.invitation_delivery->'encryption'->>'spkiSha256'=k.key->>'pin')
-           ))
-         ORDER BY m.available_at,m.id LIMIT $6 FOR UPDATE OF m SKIP LOCKED")
-        .bind(environment).bind(selection.deployment_id()).bind(selection.generation())
-        .bind(now).bind(i16::from(MAX_ATTEMPTS)).bind(limit)
-        .bind(route.map(|r| r.credential_digest)).bind(keys).fetch_all(&mut **tx).await?;
+    let rows = sqlx::query(CLAIM_CANDIDATES)
+        .bind(environment)
+        .bind(selection.deployment_id())
+        .bind(selection.generation())
+        .bind(now)
+        .bind(i16::from(MAX_ATTEMPTS))
+        .bind(limit)
+        .bind(route.map(|r| r.credential_digest))
+        .bind(keys)
+        .bind(super::notification_envelope::MAX_ENCODED_HEADER_BYTES)
+        .bind(super::notification_envelope::PROFILE)
+        .fetch_all(&mut **tx)
+        .await?;
     let mut result = Vec::with_capacity(rows.len());
     for row in rows {
         let id: Uuid = row.try_get("id")?;

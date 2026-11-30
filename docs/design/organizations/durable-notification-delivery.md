@@ -158,9 +158,10 @@ scope, deployment and fingerprint must match the public configuration.
 Before recording a domain lease or spending an attempt, the worker presents
 the route credential digest and the public metadata of the private keys it
 currently holds. A key must cover the queued version, domain, any narrower
-organization binding, and the message deadline. For the currently configured
-version, its public fingerprint must also match the route. An ineligible worker
-leaves the message available to a worker with the required key.
+organization binding, and the message deadline. Its fingerprint must match the
+key recorded in the queued envelope. For the current version it must also match
+the configured route. Other workers leave the message available to a worker
+with the required key.
 Run a worker for each distinct route credential. Give each pool enough key
 coverage to open pending messages through their original deadlines, including
 messages sealed before rotation. A worker missing the queued version skips that
