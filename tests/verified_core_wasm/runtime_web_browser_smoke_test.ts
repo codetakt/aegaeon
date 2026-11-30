@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -517,7 +518,21 @@ async function runServerMode(userDataDir, port) {
 }
 
 async function runFileMode(userDataDir) {
-  const targetUrl = `${pathToFileURL(HTML_PATH).toString()}?allow_insecure_test_context=1`;
+  // file: URLs have no test server to strip TypeScript or set a JavaScript MIME type.
+  const root = path.join(path.dirname(userDataDir), "file-site");
+  const pages = path.join(root, "tests", "verified_core_wasm");
+  const modules = path.join(root, "scripts", "sdk");
+  await mkdir(pages, { recursive: true });
+  await mkdir(modules, { recursive: true });
+  await cp(path.join(ROOT_DIR, "artifacts", "verified-core"), path.join(root, "artifacts", "verified-core"), { recursive: true });
+  const html = await readFile(HTML_PATH, "utf8");
+  const harness = await readFile(path.join(path.dirname(HTML_PATH), "runtime_web_reference_harness.ts"), "utf8");
+  const runtime = await readFile(path.join(ROOT_DIR, "scripts", "sdk", "runtime_web_reference.ts"), "utf8");
+  const htmlPath = path.join(pages, "runtime_web_reference.html");
+  await writeFile(htmlPath, html.replace("runtime_web_reference_harness.ts", "runtime_web_reference_harness.js"));
+  await writeFile(path.join(pages, "runtime_web_reference_harness.js"), stripTypeScriptTypes(harness).replace("runtime_web_reference.ts", "runtime_web_reference.js"));
+  await writeFile(path.join(modules, "runtime_web_reference.js"), stripTypeScriptTypes(runtime));
+  const targetUrl = `${pathToFileURL(htmlPath).toString()}?allow_insecure_test_context=1`;
   return runWithChrome(targetUrl, {
     userDataDir,
     allowFileAccess: true,

@@ -381,7 +381,11 @@ def match_return(event: dict[str, Any], history: list[dict[str, Any]]) -> str | 
         raise ValueError("The latest base transition is away from main")
     matches = []
     for i, row in enumerate(history):
-        if (row["createdAt"], row["actor"]["login"]) != (event["updated_at"], event["sender"]):
+        actor = row["actor"]
+        if actor is None or (row["createdAt"], actor["login"]) != (
+            event["updated_at"],
+            event["sender"],
+        ):
             continue
         if row["__typename"] == "ReopenedEvent":
             if event["action"] == "reopened" and event["previous_base"] is None:

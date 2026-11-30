@@ -134,6 +134,23 @@ jobs:
           nix develop .#typescript --command node --experimental-strip-types \
             tests/verified_core_wasm/root_strict_types_policy_test.ts
 
+      - name: Build and check the generated SDK
+        run: nix develop .#sdk-validation --command node scripts/ci/check_generated_sdk.mjs
+
+      - name: Run SDK scaffold, staging, runtime and packaging integration tests
+        run: |
+          cp -R tests/fixtures/verified-core artifacts/verified-core
+          nix develop .#sdk-validation --command bash -euo pipefail <<'SDK_TESTS'
+            for suite in scaffold_sdk_repo_test staged_sdk_workspace_test runtime_node_reference_test \
+              runtime_web_reference_test package_dist_test publishable_sdk_package_test \
+              sdk_release_attestation_signature_test; do
+              echo "::group::${suite}"
+              node "tests/verified_core_wasm/${suite}.ts"
+              echo "::endgroup::"
+            done
+            node tests/verified_core_wasm/runtime_web_browser_smoke_test.ts --required
+          SDK_TESTS
+
       - name: Observe remaining disk capacity
         if: always()
         run: |

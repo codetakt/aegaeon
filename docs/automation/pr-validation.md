@@ -218,6 +218,12 @@ Consequently, a prose-only edit does not change the production server derivation
 checks which consume that prose can still change and run. Nix/build policy changes
 always select the full PR suite.
 
+The native database test package uses the workspace Rust test compilation
+inputs. Editing a runtime-only workflow such as `performance.yml` can reuse the
+compiled database binaries. The workspace test runner still reads the current
+workflow, and each database run discovers its cases and binds its execution
+receipts to the current checkout, package and workflow attempt.
+
 The `docs` and `integrity` shells contain only the tools needed by their checks and
 have no Rust build inputs or development-shell hooks. Formal proof and security
 execution remain in the full workflows. Integrity validation establishes consistency

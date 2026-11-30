@@ -16,11 +16,13 @@ from pr_run_event import BASE_CHANGE_TYPES, BASE_HISTORY, check_return, classify
 def group_returns(reader: Reader, group: dict[str, Any], head: str) -> dict[int, Any]:
     members = group_members(REPOSITORY, group, head)
     results = {}
+    histories = {}
     for number, source in members:
         pr = candidate(reader, number, source)
         history = reader.timeline(BASE_HISTORY, number)
         if history["pageInfo"]["hasPreviousPage"]:
             raise ValueError("Cannot establish complete PR base history")
+        histories[number] = history
         if any(row["__typename"] in BASE_CHANGE_TYPES for row in history["nodes"]):
             runs = reader.pages(f"actions/runs?head_sha={source}", "workflow_runs")
             checks = reader.pages(f"commits/{source}/check-runs?filter=all", "check_runs")
@@ -31,6 +33,7 @@ def group_returns(reader: Reader, group: dict[str, Any], head: str) -> dict[int,
                 raise ValueError("Queue member lost its base-change history")
         else:
             results[number] = None
+    for number, history in histories.items():
         if reader.timeline(BASE_HISTORY, number) != history:
             raise ValueError("Queue member changed base or reopened during validation")
     if group_members(REPOSITORY, group, head) != members:
