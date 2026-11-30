@@ -1128,7 +1128,7 @@ class CiPlanTransportTests(unittest.TestCase):
                         "if": "github.event_name == 'merge_group'",
                         "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
                         "with": {
-                            "ref": "768f769ac9932140f61c73432d9954322500fad4",
+                            "ref": "569a8a702854c9d787a2d3798e93716242efd234",
                             "path": "group-validator",
                             "sparse-checkout": "scripts/ci",
                             "persist-credentials": False,
