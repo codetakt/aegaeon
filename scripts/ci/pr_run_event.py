@@ -329,6 +329,7 @@ def recovered_classifier_checks(
     routes = {
         "PR metadata edit": PRODUCT,
         "Classify PR edit": PRODUCT,
+        "Check scoped security exception": PRODUCT,
         "Classify infrastructure edit": INFRASTRUCTURE,
     }
     owners = {

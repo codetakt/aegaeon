@@ -414,6 +414,7 @@ def test_recovery_needs_current_artifacts_and_an_executed_job(expired_classifier
     [
         (PRODUCT, "PR metadata edit"),
         (PRODUCT, "Classify PR edit"),
+        (PRODUCT, "Check scoped security exception"),
         (INFRASTRUCTURE, "Classify infrastructure edit"),
     ],
 )
@@ -639,6 +640,7 @@ def test_expired_return_evidence_needs_an_independent_complete_pair(expired_memb
     [
         (PRODUCT, "PR metadata edit", "required"),
         (PRODUCT, "Classify PR edit", "required"),
+        (PRODUCT, "Check scoped security exception", "required"),
         (INFRASTRUCTURE, "Classify infrastructure edit", "infrastructure"),
     ],
 )
