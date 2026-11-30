@@ -11,6 +11,16 @@ fn hidden_input(name: &str, value: Option<&str>) -> String {
     }
 }
 
+// Submission handlers currently supply English diagnostics in either page locale.
+fn english_alert(message: Option<&str>) -> String {
+    message.map_or_else(String::new, |message| {
+        format!(
+            r#"<div class="error" role="alert" lang="en">{}</div>"#,
+            html_escape(message)
+        )
+    })
+}
+
 fn render_local_auth_shell(presentation: Presentation<'_>, title: &str, body: &str) -> String {
     Page::new(presentation, title, body).render()
 }
@@ -22,12 +32,7 @@ pub(in crate::web) fn render_local_login_form(
     csrf_token: &str,
     error: Option<&str>,
 ) -> String {
-    let error_block = error.map_or_else(String::new, |message| {
-        format!(
-            r#"<div class="error" role="alert">{}</div>"#,
-            html_escape(message)
-        )
-    });
+    let error_block = english_alert(error);
     let messages = presentation.messages();
     render_local_auth_shell(
         presentation,
@@ -76,12 +81,7 @@ pub(in crate::web) struct LocalPasswordForm<'a> {
 }
 
 pub(in crate::web) fn render_local_password_form(form: LocalPasswordForm<'_>) -> String {
-    let error_block = form.error.map_or_else(String::new, |message| {
-        format!(
-            r#"<div class="error" role="alert">{}</div>"#,
-            html_escape(message)
-        )
-    });
+    let error_block = english_alert(form.error);
     let messages = form.presentation.messages();
     render_local_auth_shell(
         form.presentation,
@@ -173,6 +173,7 @@ mod tests {
             Some("Sign-in failed."),
         );
         assert!(html.contains(r#"<html lang="ja">"#));
+        assert!(html.contains(r#"role="alert" lang="en">Sign-in failed.</div>"#));
         assert!(html.contains("<title>サインイン</title>"));
         assert!(html.contains("<h1>サインイン</h1>"));
         assert!(html.contains(
@@ -221,8 +222,9 @@ mod tests {
             token: None,
             return_to: None,
             csrf_token: "csrf",
-            error: None,
+            error: Some("Invalid <token>."),
         });
+        assert!(html.contains(r#"role="alert" lang="en">Invalid &lt;token&gt;.</div>"#));
         assert!(html.contains("<h1>パスワードを再設定</h1>"));
         assert!(
             html.contains(r#"<label for="password_confirmation">新しいパスワード（確認）</label>"#)
