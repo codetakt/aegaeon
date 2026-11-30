@@ -162,14 +162,19 @@ organization binding, and the message deadline. Its fingerprint must match the
 key recorded in the queued envelope. For the current version it must also match
 the configured route. Other workers leave the message available to a worker
 with the required key.
-Run a worker for each distinct route credential. Give each pool enough key
-coverage to open pending messages through their original deadlines, including
-messages sealed before rotation. A worker missing the queued version skips that
-message. If the entire pool lacks it, the message remains pending until another
-eligible worker claims it or the message expires. Check key coverage when the
-queue grows despite healthy idle cycles. Distribute the new key before enabling
-it for issuance and retain eligible older keys during the drain. Send admission
-rechecks current purpose and configuration authority.
+Run a worker for each distinct route credential. A worker missing the queued
+key skips that message. If the entire pool lacks the key, the message stays
+pending until an eligible worker claims it or it expires. Check key coverage
+when the queue grows despite healthy idle cycles.
+
+Before rotating the configured public key, provision the new private key on
+the workers and drain pending deliveries under the old configuration. Activating
+the new public key changes the delivery configuration revision. A worker with the
+old private key can still claim an old message, but send admission ends it with
+`authority_changed` before contacting the adapter. If the queue could not drain
+before rotation, [explicitly reissue](#explicit-reissue) each still-eligible
+delivery under the new configuration. Retain older private keys for the declared
+recovery window.
 
 ### Checking keys before activation or rotation
 
