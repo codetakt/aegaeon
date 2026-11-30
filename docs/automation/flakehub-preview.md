@@ -75,11 +75,15 @@ The `Private preview publication qualification` workflow exercises the publisher
 and consumer with the private flake `codetakt-inc/aegaeon-ci-preview-validation`.
 Before dispatch, check the reviewed workflow's publisher identity
 (`codetakt/aegaeon` on protected main), destination, and `visibility: private`
-against the approved trial. Record the run initiator and date. A new destination
+against the approved trial. Check that the FlakeHub GitHub App includes
+`codetakt/aegaeon` in its repository access, and record the run initiator and
+date. The publisher also checks that GitHub reports the main ref as protected.
+A new destination
 can be absent from the FlakeHub inventory until its first publication. A prior
 successful publication to the production name covers that name only.
-The trial tests whether FlakeHub grants the publisher's OIDC identity access to
-the dedicated name and whether a separately authenticated consumer can read it.
+The first publication tests whether FlakeHub grants the publisher's OIDC
+identity access to create the dedicated private flake. Only a successful fetch
+of that exact version by the second runner qualifies it for use by a consumer.
 [FlakeHub private publishing and access](https://docs.determinate.systems/flakehub/private-flakes/)
 
 After the workflow lands and current main CI passes, dispatch it once on main.

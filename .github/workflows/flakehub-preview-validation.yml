@@ -17,7 +17,7 @@ jobs:
   publish:
     name: Publish private server preview
     if: >-
-      github.repository == 'codetakt/aegaeon' && github.ref == 'refs/heads/main' &&
+      github.repository == 'codetakt/aegaeon' && github.ref == 'refs/heads/main' && github.ref_protected &&
       github.event_name == 'workflow_dispatch' && github.run_number == 1 && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 90

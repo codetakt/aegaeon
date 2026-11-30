@@ -165,6 +165,7 @@ class PreviewGateTests(unittest.TestCase):
         for guard in (
             "github.repository == 'codetakt/aegaeon'",
             "github.ref == 'refs/heads/main'",
+            "github.ref_protected",
             "github.event_name == 'workflow_dispatch'",
             "github.run_number == 1",
             "github.run_attempt == 1",
