@@ -1,4 +1,5 @@
 //! Bounded cleanup for a fixture's UUID-named disposable PostgreSQL database.
+use crate::organizations::lifecycle::close_pool as drain_pool;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -23,18 +24,6 @@ fn observation_summary(observations: &[Value]) -> String {
         observations.len(),
         String::from_utf8_lossy(&bytes[..written])
     )
-}
-
-async fn drain_pool(pool: &PgPool) {
-    // SQLx 0.8.6 may return a connection after close's idle-queue inspection,
-    // before its final permit wait completes. Do not lose the pool handle then.
-    loop {
-        pool.close().await;
-        if pool.size() == 0 {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 }
 
 pub(crate) async fn close_pool(pool: &PgPool, limit: Duration) -> Result<(), sqlx::Error> {

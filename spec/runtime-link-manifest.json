@@ -56,7 +56,7 @@
       "critical": false
     },
     "crates/jose/src/jws.rs": {
-      "sha256": "a1fc363dfc7ce3c2564a7e7ad6f4017302aa6423a05b7e24d162c04b2eb05113",
+      "sha256": "ebd2dcdd5ba4679d993b9059715ae7f48b3253f0a55db805de66fcfe5232958c",
       "entries": [
         "7515-001",
         "7518-001"
