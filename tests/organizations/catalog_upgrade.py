@@ -76,8 +76,10 @@ RUNTIME_SHAPE = """SELECT jsonb_build_object(
 ORGANIZATIONS = "20261105000000_organizations.sql"
 MANAGEMENT = "20261106010000_management_authority.sql"
 DISCOVERY = "20261106020000_organization_discovery.sql"
-FINAL = "20261112000000_notification_outbox.sql"
+NOTIFICATIONS = "20261112000000_notification_outbox.sql"
+FINAL = "20261126020000_managed_post_logout_redirects.sql"
 CORRUPTIONS = [
+    "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
     "ALTER TABLE aegaeon.authorization_domain_targets DROP COLUMN membership_discovery CASCADE",
     "DROP INDEX aegaeon.organization_memberships_subject_page",
     (
@@ -319,6 +321,7 @@ class Fixture:
             ORGANIZATIONS,
             MANAGEMENT,
             DISCOVERY,
+            NOTIFICATIONS,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -376,6 +379,12 @@ class Fixture:
         observed_revisions = dict(sql("upgraded", REVISIONS))
         assert all(observed_revisions[version] == digest for version, digest in revisions)
         assert preserved("upgraded") == before
+        # The client and its ordinary login redirect predate this migration.
+        assert sql(
+            "upgraded",
+            """SELECT redirect_uris,managed_post_logout_redirect_uris
+          FROM aegaeon.clients WHERE client_identifier='tool'""",
+        ) == [(["https://tool.example/launch"], [])]
         self.provision("upgraded")
         self.migrate("fresh", self.args.migrations)
         self.provision("fresh")
@@ -446,6 +455,7 @@ class Fixture:
             ORGANIZATIONS,
             MANAGEMENT,
             DISCOVERY,
+            NOTIFICATIONS,
             FINAL,
         ]:
             source = (self.args.migrations / name).read_text()
@@ -473,7 +483,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 4
+        assert len(rejected) == 5
         return rejected
 
     def notification_upgrade(self):
@@ -482,7 +492,7 @@ class Fixture:
         directory = Path(os.environ["TMPDIR"]) / "notification-predecessor"
         directory.mkdir()
         for source in self.args.migrations.glob("*.sql"):
-            if source.name != FINAL:
+            if source.name < NOTIFICATIONS:
                 shutil.copyfile(source, directory / source.name)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         database = "notification_upgrade"
@@ -552,7 +562,12 @@ class Fixture:
         self.migrate(database, self.args.migrations)
         self.provision(database)
         assert sql(database, query) == before
-        assert sql(database, REVISIONS)[:-1] == revisions
+        upgraded = sql(database, REVISIONS)
+        assert upgraded[: len(revisions)] == revisions
+        assert [version for version, _ in upgraded[len(revisions) :]] == [
+            NOTIFICATIONS.split("_", 1)[0],
+            FINAL.split("_", 1)[0],
+        ]
         assert sql(database, "SELECT count(*) FROM aegaeon.notification_messages")[0][0] == 0
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
 

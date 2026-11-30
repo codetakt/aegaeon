@@ -147,8 +147,7 @@ async fn pg_client_dpop_minimum_null_decoders_refuse_then_read_repaired_authorit
         sqlx::raw_sql(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../db/migrations/20261029030000_client_dpop_minimum.sql"))).execute(pool).await?;
         // Exercise the current readers against the historical null DPoP value.
         // They also select the independent managed logout column added later.
-        sqlx::query("ALTER TABLE aegaeon.clients ADD COLUMN managed_post_logout_redirect_uris text[] NOT NULL DEFAULT ARRAY[]::text[]")
-            .execute(pool).await?;
+        crate::dcr_persistence::test_database::install_managed_logout_projection(pool).await?;
         let response=crate::web::management::client_store::load_visible_client(pool,env.team_id,env.environment_id,id,"null-control").await.expect_err("management refuses null");
         assert_eq!(response.status(),StatusCode::INTERNAL_SERVER_ERROR);
         let body:Value=serde_json::from_slice(&body::to_bytes(response.into_body(),65536).await?)?;assert_eq!(body["message"],"Failed to load client");
