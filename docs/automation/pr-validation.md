@@ -22,7 +22,7 @@ both its old and new path. No GitHub changed-file API limit applies.
 
 | Scope | Inputs | Required checks |
 | --- | --- | --- |
-| `docs` | Ordinary Markdown under `docs/` and explicitly listed root documents, including security and conduct contact information | Documentation structure, Markdown lint, new broken local file links, commit messages, PR title, CI policy regression tests |
+| `docs` | Ordinary Markdown under `docs/` and explicitly listed root documents, including security and conduct contact information | Documentation structure, Markdown lint, new broken local file links, commit messages, CI policy regression tests |
 | `integrity` | Verification/specification/evidence documentation and explicitly listed assurance registers, schemas and compliance matrix | Documentation checks plus `verified-reqs`, FFI contract checks and Python validator lint/type checks |
 | `full` | Implementation, tests, extraction inputs, unknown files, executable documents, symlinks, shared scripts, CI policy/workflows, Nix and dependency inputs | Documentation and integrity plus reusable Core, Lint, Security, Formal Verification, Compliance, KMS parity and container workflows |
 
@@ -35,12 +35,12 @@ validation-script changes select `full` until their complete consumers have been
 established. File type alone does not establish independence from executable code.
 
 The highest applicable scope wins. Empty or unreadable diffs select `full`.
-Draft status does not reduce the selected checks. Validation runs on PR creation,
-reopening, commit updates and title/body edits. Marking a draft ready alone does
-not rerun it. Title validation therefore covers the title at the last run;
-maintainers must check the final PR title and any merge or squash commit message
-before merging. Main pushes, schedules and manual runs retain their existing
-checks and trigger conditions. Compliance's PR invocation
+Draft status does not reduce the selected checks. The independent `PR title policy`
+check evaluates the current title on PR creation, reopening, commit updates and
+edits. On a merge group it checks the current title of each member. A later title
+edit can arrive after group evaluation. Commit-message validation still checks
+the Git range selected by the product workflow. Main pushes, schedules and
+manual runs retain their existing checks and trigger conditions. Compliance's PR invocation
 continues to run its RFC MUST lane; its other lanes retain their original non-PR
 conditions. Performance checks retain their main/scheduled/manual triggers.
 Container publication remains disabled for PR events, including reusable calls.
@@ -93,9 +93,8 @@ success does not close an authority hold.
 
 ## Documentation and CI helper execution
 
-The Documentation lane calls `documentation.yml`. Document and PR metadata
-checks run alongside four whole-module CI-helper groups: sanitizer,
-security-fuzz, Dudect and other. Dudect helpers exercise the collector and
+The Documentation lane calls `documentation.yml`. Documentation and commit-message
+checks run alongside the sanitizer, security-fuzz, Dudect and other CI-helper groups. Dudect helpers exercise the collector and
 synthetic inputs; they do not run physical timing qualification. The `other`
 group retains its 45-minute limit; other jobs retain 30 minutes. The matrix
 allows four concurrent workers and does not cancel other groups when one fails.

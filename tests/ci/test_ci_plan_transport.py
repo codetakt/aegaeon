@@ -1151,6 +1151,10 @@ class CiPlanTransportTests(unittest.TestCase):
                         "05ab287176ebd82476440ea90a2682f7a5acc4ac",
                     },
                 )
+            if job == "docs":
+                # The independent title workflow now obtains both fields from the PR.
+                del expected["with"]["pr-title"]
+                del expected["with"]["pr-author"]
             self.assertEqual(workflow["jobs"][job], expected)
 
     def test_documentation_keeps_complete_helper_groups_and_deadlines(self):

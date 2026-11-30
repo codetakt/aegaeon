@@ -572,4 +572,4 @@ class WorkflowTests(unittest.TestCase):
         assert "python3 -m unittest discover -s tests/ci -p 'test_*.py' -v" in full
         assert "bash scripts/ci/run_docs_metadata.sh" in full
         assert 'scripts/commitlint-range.sh --from "$PR_BASE_SHA" --to "$PR_HEAD_SHA"' in script
-        assert "if [[ $GITHUB_EVENT_NAME == pull_request ]]; then" in script
+        assert "lint_pr_title.sh" not in script
