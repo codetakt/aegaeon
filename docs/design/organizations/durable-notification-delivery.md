@@ -161,16 +161,14 @@ currently holds. A key must cover the queued version, domain, any narrower
 organization binding, and the message deadline. For the currently configured
 version, its public fingerprint must also match the route. An ineligible worker
 leaves the message available to a worker with the required key.
-Claims are restricted to domains whose current delivery credential matches the
-worker, before consuming an attempt. Run a worker for each distinct credential;
-workers sharing one credential must carry all required keys for its domains.
-Provision and verify every required private key on all workers sharing a credential
-before enabling its public key for issuance or starting those workers. Claims do
-not filter by locally held key versions: a worker with the right credential but a
-missing key consumes attempts, and exhaustion removes the ciphertext. Recovery
-then requires explicit reissue for each still-authorized message. Stop or drain
-workers during key/configuration changes and restart them with the complete ring.
-The send admission still rechecks current purpose and configuration authority.
+Run a worker for each distinct route credential. Give each pool enough key
+coverage to open pending messages through their original deadlines, including
+messages sealed before rotation. A worker missing the queued version skips that
+message. If the entire pool lacks it, the message remains pending until another
+eligible worker claims it or the message expires. Check key coverage when the
+queue grows despite healthy idle cycles. Distribute the new key before enabling
+it for issuance and retain eligible older keys during the drain. Send admission
+rechecks current purpose and configuration authority.
 
 ### Checking keys before activation or rotation
 
