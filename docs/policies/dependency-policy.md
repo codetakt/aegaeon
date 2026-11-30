@@ -66,6 +66,22 @@ to the existing audit backlog; their independent assessment remains due before
 release. Advisory repair and source-diff inspection do not constitute a complete
 crate audit. Phase 1 remains non-blocking, and neither graph is fully vetted.
 
+## Dalek advisory repair — 2026-11-29
+
+The workspace and fuzz lockfiles use `curve25519-dalek 5.1.0` for
+RUSTSEC-2026-0620. The FFI, JOSE tests and load generator now use
+`ed25519-dalek 3.0.0` to select the fixed curve implementation. The JOSE
+tests draw their signing seeds from the operating system.
+[RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html).
+
+With the retained Cargo Vet imports, the workspace and fuzz each report
+55 missing versions, up from 51. Security/Verification owns the independent
+`safe-to-deploy` review of `curve25519-dalek 5.1.0`, `ed25519 3.0.0`,
+`ed25519-dalek 3.0.0` and `fiat-crypto 0.3.0` in the existing release
+audit backlog. Six exemptions for versions removed from all five lockfiles
+were retired. The sanitizer graph passes its locked check.
+[Release audit](https://github.com/codetakt/aegaeon/issues/220).
+
 ## Planned `cargo vet` Rollout
 1. **Bootstrap**
    - Keep `cargo-vet` available in the flake dev shell (`cargo-vet` binary).
