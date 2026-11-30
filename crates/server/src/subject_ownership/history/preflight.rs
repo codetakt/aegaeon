@@ -25,7 +25,7 @@ pub(crate) const CATALOG_OWNER_ROLES: [&str; 2] = [
 ];
 
 fn security_catalog_migration() -> &'static str {
-    include_str!("../../../../../db/migrations/20261126020000_managed_post_logout_redirects.sql")
+    include_str!("../../../../../db/migrations/20261126100000_public_notification_capacity.sql")
 }
 
 fn compiled_function_owner(name: &str) -> &'static str {

@@ -236,6 +236,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 include_str!("../../../../../../../db/migrations/20261126020000_managed_post_logout_redirects.sql"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                include_str!("../../../../../../../db/migrations/20261126100000_public_notification_capacity.sql"),
                 None,
             ),
         ] {

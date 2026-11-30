@@ -42,7 +42,8 @@ ORGANIZATIONS = "20261105000000_organizations.sql"
 MANAGEMENT = "20261106010000_management_authority.sql"
 DISCOVERY = "20261106020000_organization_discovery.sql"
 NOTIFICATIONS = "20261112000000_notification_outbox.sql"
-FINAL = "20261126020000_managed_post_logout_redirects.sql"
+LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
+FINAL = "20261126100000_public_notification_capacity.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -199,6 +200,7 @@ class Fixture:
             MANAGEMENT,
             DISCOVERY,
             NOTIFICATIONS,
+            LOGOUT,
             FINAL,
         ]:
             source = (self.args.migrations / name).read_text()
@@ -226,7 +228,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 5
+        assert len(rejected) == 6
         return rejected
 
     def schema(self):
