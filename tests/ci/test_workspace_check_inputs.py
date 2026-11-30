@@ -37,6 +37,9 @@ RETAINED = (
     "artifacts/karamel/runtime.c",
     "tests/fixtures/verified-core/manifest.json",
     "tests/fixtures/verified-core/verified_core.wasm",
+    "tests/organizations/legacy-store-continuity.sql",
+    "spec/subject-ownership/atlas-prefix-hashes.v1.json",
+    "scripts/validation/database_test_package.py",
     "tests/vectors/jws.json",
     "tests/conformance/jose_vector_test.py",
     "tests/constant_time/run_contract.py",
@@ -62,6 +65,7 @@ class SourceResult(TypedDict):
     fixtures: dict[str, str]
     compilation_fixtures: dict[str, str]
     compilation_source: str
+    database_compilation_matches: bool
     uses_test_build: bool
     actual: dict[str, str]
     parent: str
@@ -93,6 +97,7 @@ class WorkspaceCheckInputTests(unittest.TestCase):
     sources: ClassVar[dict[str, str]]
     compilation_sources: ClassVar[dict[str, str]]
     compilation_source: ClassVar[Path]
+    database_compilation_matches: ClassVar[bool]
     uses_test_build: ClassVar[bool]
     actual_sources: ClassVar[dict[str, Path]]
     parent_source: ClassVar[Path]
@@ -167,6 +172,9 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             compilation_fixtures = builtins.mapAttrs
               (_: path: toString (compilationFor (sourceFor path))) fixtures;
             compilation_source = toString tests.testBuild.src;
+            database_compilation_matches =
+              toString flake.packages.${{builtins.currentSystem}}.database-tests.src ==
+              toString (builtins.path {{ path = tests.testBuild.src; name = "source"; }});
             uses_test_build = tests.cargoArtifacts.drvPath == tests.testBuild.drvPath;
             strict_alias_equal =
               flake.packages.${{builtins.currentSystem}}.lint-rust-strict-packages.drvPath ==
@@ -181,6 +189,7 @@ class WorkspaceCheckInputTests(unittest.TestCase):
 
     @classmethod
     def _set_results(cls, result: SourceResult) -> None:
+        cls.database_compilation_matches = result["database_compilation_matches"]
         cls.sources = result["fixtures"]
         cls.compilation_sources = result["compilation_fixtures"]
         cls.compilation_source = Path(result["compilation_source"])
@@ -188,6 +197,9 @@ class WorkspaceCheckInputTests(unittest.TestCase):
         cls.strict_alias_equal = result["strict_alias_equal"]
         cls.parent_source = Path(result["parent"])
         cls.actual_sources = {name: Path(path) for name, path in result["actual"].items()}
+
+    def test_database_package_uses_the_same_files_in_its_original_build_directory(self) -> None:
+        self.assertTrue(self.database_compilation_matches)
 
     def test_actual_package_uses_the_boundary_and_retains_required_sources(self) -> None:
         self.assertTrue(self.strict_alias_equal)
