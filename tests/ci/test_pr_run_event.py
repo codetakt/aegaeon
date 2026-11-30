@@ -319,6 +319,16 @@ def test_lightweight_runs_require_positive_native_and_job_evidence(path, job, na
     reader.listings["actions/runs/2/attempts/1/jobs"].append(skipped)
     assert classify_workflows(reader, [r], [], PR) == ([r], [])
     assert classify_workflows(reader, [r], rows, PR) == ([], [2])
+    if path == PRODUCT:
+        classifier = {**marker, "id": 7, "name": "Classify PR edit"}
+        reader.listings["actions/runs/2/attempts/1/jobs"].append(classifier)
+        check = {**reader.checks[f"check-runs/{marker['id']}"], **classifier}
+        reader.checks["check-runs/7"] = check
+        assert classify_workflows(reader, [r], rows, PR) == ([], [2])
+        check["check_suite"] = {"id": 999}
+        with pytest.raises(ValueError, match="matching successful"):
+            classify_workflows(reader, [r], rows, PR)
+        check["check_suite"] = {"id": r["check_suite_id"]}
     skipped["conclusion"] = "failure"
     with pytest.raises(ValueError, match="also reported"):
         classify_workflows(reader, [r], rows, PR)
@@ -400,7 +410,11 @@ def test_recovery_needs_current_artifacts_and_an_executed_job(expired_classifier
 
 @pytest.mark.parametrize(
     ("path", "marker"),
-    [(PRODUCT, "PR metadata edit"), (INFRASTRUCTURE, "Classify infrastructure edit")],
+    [
+        (PRODUCT, "PR metadata edit"),
+        (PRODUCT, "Classify PR edit"),
+        (INFRASTRUCTURE, "Classify infrastructure edit"),
+    ],
 )
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
 def test_failed_classifier_requires_later_nonoverlapping_validation(path, marker, conclusion):
@@ -606,6 +620,7 @@ def test_expired_return_evidence_needs_an_independent_complete_pair(expired_memb
     ("path", "marker", "role"),
     [
         (PRODUCT, "PR metadata edit", "required"),
+        (PRODUCT, "Classify PR edit", "required"),
         (INFRASTRUCTURE, "Classify infrastructure edit", "infrastructure"),
     ],
 )
