@@ -42,6 +42,8 @@ pub(crate) struct PresentationDocument {
     pub(crate) colors: Option<crate::web::BrandColors>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) heading_typeface: Option<crate::web::HeadingTypeface>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) links: Option<crate::web::FooterLinks>,
 }
 
 impl PresentationDocument {
@@ -57,6 +59,7 @@ impl PresentationDocument {
             document.default_locale.as_deref(),
         )
         .map_err(crate::web::PresentationError::Field)?
+        .with_links(document.links.as_ref())?
         .with_theme(
             document.colors.as_ref(),
             document.heading_typeface.unwrap_or_default(),

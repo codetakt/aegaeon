@@ -223,7 +223,14 @@ def compile_from_docker_inputs(
             'edition="2021"',
             "[dependencies]",
         ]
-        for name in ("axum", "icu_properties", "unicode-normalization", "serde", "serde_json"):
+        for name in (
+            "axum",
+            "icu_properties",
+            "unicode-normalization",
+            "serde",
+            "serde_json",
+            "url",
+        ):
             (version,) = [pkg["version"] for pkg in packages if pkg["name"] == name]
             if name == "serde":
                 manifest.append(f'serde={{version="={version}",features=["derive"]}}')

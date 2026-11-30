@@ -256,6 +256,12 @@ Hosted page presentation (`presentation`, optional; normative):
 - `defaultLocale` (string, optional): the page language used when no language the request prefers,
   such as the browser's `Accept-Language`, matches a bundled catalog. It MUST be a supported catalog
   tag (`en` or `ja`); the default is `en`.
+- The optional `links` object accepts `terms`, `privacy`, `support` and `home`. Each
+  supplied value must be an absolute HTTPS URL with a host and without credentials,
+  whitespace or control characters. Each configured link is shown with a localized
+  label. Following it sends no referrer, including on same-origin navigation.
+  These URLs serve only the footer. OAuth and logout redirect registration and issuer
+  discovery metadata are independent.
 - Service names must be NFC text and exclude Unicode default-ignorable and bidirectional control characters.
 - At initial negotiation, all `Accept-Language` field lines share the same byte and preference limits.
   A language range with multiple quality parameters is ignored.
