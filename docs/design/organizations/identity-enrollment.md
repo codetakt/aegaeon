@@ -78,7 +78,7 @@ The generation record uses a digest of the Environment UUID and ASCII-case-folde
 survives restoration of the old user. Retain it in database backups alongside identity requests.
 Fresh registration produces a new subject without transferring the previous user's access.
 
-### Upgrading and rolling back withdrawal finalization
+## Upgrading and rolling back withdrawal finalization
 
 1. Keep finalization unavailable to operators. Drain incoming enrollment and management writes,
    stop the old server replicas, notification workers and reissue or one-shot delivery jobs, and
