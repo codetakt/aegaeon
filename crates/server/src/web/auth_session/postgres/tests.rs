@@ -172,6 +172,7 @@ fn session(now: u64, subject: &str) -> AuthSession {
         auth_time_epoch_secs: now - 10,
         expires_at_epoch_secs: now + 60,
         acr: Some("urn:example:acr".into()),
+        origin: None,
         original_authentication: None,
         claim_release_policy: None,
         upstream_logout: None,
@@ -224,6 +225,9 @@ async fn pg_browser_sessions_shared_identity_inventory_and_revocation() -> anyho
             i64::try_from(now - 10)?,
             i64::try_from(now)?,
         );
+        value.origin = Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+            connection_id: facts.context.connection_id,
+        });
         value.original_authentication = Some(facts);
         let id = sid();
         a.create(&id, &value, 10)

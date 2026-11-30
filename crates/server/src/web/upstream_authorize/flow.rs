@@ -198,6 +198,9 @@ fn build_upstream_authorize_url(
     let continuation = crate::web::authorize_reauthentication::federated::continuation_token(
         input.return_to.as_deref(),
     )?;
+    if continuation.is_some() {
+        parameters.push(("claims", r#"{"id_token":{"auth_time":{"essential":true}}}"#));
+    }
     if force_prompt_login || continuation.is_some() {
         parameters.push(("prompt", "login"));
     }
@@ -236,4 +239,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod query_tests;
+pub(in crate::web) mod query_tests;

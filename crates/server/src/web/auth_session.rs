@@ -15,7 +15,8 @@ use process_local::ProcessLocalAuthSessionBackend;
 #[cfg(test)]
 use redis_backend::{AuthSessionStorageError, RedisAuthSessionBackend};
 pub(in crate::web) use types::{
-    AuthSession, AuthSessionTimes, SessionAuthentication, UpstreamLogoutSession,
+    AuthSession, AuthSessionTimes, AuthenticationOrigin, SessionAuthentication,
+    UpstreamLogoutSession,
 };
 
 #[cfg(test)]
@@ -252,6 +253,7 @@ impl AuthSessionStore {
             user_id,
             times,
             SessionAuthentication {
+                origin: AuthenticationOrigin::Local,
                 acr,
                 claim_release_policy,
                 upstream_logout,
@@ -323,6 +325,7 @@ impl AuthSessionStore {
             return Ok(None);
         };
         Ok(Some(AuthSession {
+            origin: Some(authentication.origin),
             user_id: user_id.to_string(),
             created_at_epoch_secs: times.created_at_epoch_secs,
             auth_time_epoch_secs: times.auth_time_epoch_secs,
@@ -374,6 +377,7 @@ impl AuthSessionStore {
             user_id,
             times,
             SessionAuthentication {
+                origin: AuthenticationOrigin::Local,
                 acr,
                 claim_release_policy,
                 upstream_logout,

@@ -81,6 +81,12 @@ async fn pg_organizations_original_authentication_never_uses_requested_acr_or_ia
         ordinary.original_authentication.is_none(),
         "iat cannot become signed auth_time evidence"
     );
+    assert_eq!(
+        ordinary.origin,
+        Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+            connection_id: f.request.context.connection_id
+        })
+    );
     f.cleanup().await
 }
 
@@ -176,9 +182,33 @@ async fn pg_organizations_federated_retry_requires_new_signed_authentication_tim
     let denied = persist_callback_for_browser(&f.state, &request, &exchange, browser).await;
     assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
     assert!(denied.headers().get(header::SET_COOKIE).is_none());
-    let mut fresh = original_claims;
-    fresh["auth_time"] = json!(now - 3);
-    let exchange = f.signed_exchange(&request, fresh)?;
+    // This provider only includes optional claims explicitly requested in the ID Token.
+    let provider_claims = |return_to: Option<&str>| -> TestResult<Value> {
+        let url = crate::web::upstream_authorize::flow::query_tests::provider_authorization_url(
+            &request.issuer,
+            return_to,
+        )?;
+        let requested = url
+            .query_pairs()
+            .find(|(key, _)| key == "claims")
+            .map(|(_, raw)| serde_json::from_str::<Value>(&raw))
+            .transpose()?;
+        let mut response = original_claims.clone();
+        response
+            .as_object_mut()
+            .ok_or("claims")?
+            .remove("auth_time");
+        if requested
+            .as_ref()
+            .and_then(|claims| claims.pointer("/id_token/auth_time"))
+            .is_some()
+        {
+            response["auth_time"] = json!(now - 3);
+        }
+        Ok(response)
+    };
+    assert!(provider_claims(None)?.get("auth_time").is_none());
+    let exchange = f.signed_exchange(&request, provider_claims(request.return_to.as_deref())?)?;
     let accepted = persist_callback_for_browser(&f.state, &request, &exchange, browser).await;
     assert_eq!(accepted.status(), StatusCode::FOUND);
     assert_eq!(accepted.headers()[header::LOCATION], resume);

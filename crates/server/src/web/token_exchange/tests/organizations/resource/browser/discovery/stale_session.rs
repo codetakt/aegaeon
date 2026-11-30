@@ -4,8 +4,7 @@ use crate::web::authorization_consent_tests::{
     continuation_destination,
     reauthentication::{field, Browser},
 };
-
-const PASSWORD: &str = "organization-fresh-login-test-password";
+use uuid::Uuid;
 
 async fn set_cutoff(f: &Fixture, cutoff: i64) -> TestResult {
     sqlx::query("UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1")
@@ -21,6 +20,7 @@ async fn sign_in(
     state: &AppState,
     login: &str,
     subject: &str,
+    password: &str,
 ) -> TestResult<String> {
     let form = browser.request(state, login, None).await?;
     assert_eq!(form.status, StatusCode::OK, "{}", form.body);
@@ -32,7 +32,7 @@ async fn sign_in(
             "/auth/login",
             Some(vec![
                 ("identifier", subject),
-                ("password", PASSWORD),
+                ("password", password),
                 ("csrf_token", &csrf),
                 ("return_to", &resume),
             ]),
@@ -71,7 +71,8 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
         "aegaeon_auth_session".into(),
         session(state, subject.clone()).await?,
     );
-    let hash = crate::local_credentials::hash_password(PASSWORD)?;
+    let password = Uuid::new_v4().to_string();
+    let hash = crate::local_credentials::hash_password(&password)?;
     sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES($1,$2)")
         .bind(f.users[1]).bind(hash).execute(&f.pool).await?;
     let initial = signed_selection(state, &key).await?;
@@ -82,6 +83,7 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
         state,
         &page.location.ok_or("sign-in redirect")?,
         &subject,
+        &password,
     )
     .await?;
     let sid = browser
@@ -140,7 +142,7 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
     while i64::try_from(crate::util::now_unix_epoch_secs()?)? <= cutoff {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let second = sign_in(&mut browser, state, &login, &subject).await?;
+    let second = sign_in(&mut browser, state, &login, &subject, &password).await?;
     assert_ne!(first, second);
     let picker = browser.request(state, &second, None).await?;
     assert_eq!(picker.status, StatusCode::OK, "{}", picker.body);
@@ -288,3 +290,5 @@ async fn shared_redis_organizations_stale_picker_and_consent_discard_previous_de
     }
     Ok(())
 }
+
+mod upstream;

@@ -87,6 +87,7 @@ fn upstream_logout_session() -> UpstreamLogoutSession {
 fn redis_auth_session_dto_round_trips_upstream_logout() -> WebAuthSessionTestResult {
     let logout = upstream_logout_session();
     let session = AuthSession {
+        origin: None,
         original_authentication: None,
         user_id: "user-A".to_string(),
         created_at_epoch_secs: 1_000,

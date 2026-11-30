@@ -46,9 +46,14 @@ including its original PAR reservation, callback, PKCE challenge and DPoP key.
 A stale selection or consent is retired when the login takes over. The user
 chooses again after fresh authentication. At equality, a local login offers a
 user-initiated retry within the existing deadline. A verified federated identity
-returns to its active upstream connection with `prompt=login`. Completion requires a signed
-authentication time after the previous sign-in and at or after the start of this upstream request. It also
-checks the expected connection and linked subject.
+returns to its active upstream connection with `prompt=login` and requests the
+essential ID Token claim `auth_time`. The signed time must follow the previous
+sign-in and be at or after the start of this upstream request. Completion also
+checks the expected connection and linked subject. New browser sessions record
+the authentication origin even when the provider omits optional claims. A stale
+legacy session without verifiable origin must restart sign-in. If the cutoff
+advances after successful reauthentication, a later selection or approval can
+initiate a new sign-in with the original provider.
 Retiring a connection, failing to establish fresh authentication or prohibiting
 interaction ends that attempt. A terminal identity revision remains an authority
 denial.
