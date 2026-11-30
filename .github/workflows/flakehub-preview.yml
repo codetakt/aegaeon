@@ -164,11 +164,6 @@ jobs:
           name: server-preview-publication
           path: ${{ env.PREVIEW_EVIDENCE }}
 
-      - name: Enable authenticated CLI substitution
-        uses: DeterminateSystems/flakehub-cache-action@599f4b231216aed692532bc717021b9b0aafb35d # v3.24.3
-        with:
-          use-gha-cache: disabled
-
       - name: Fetch and verify the exact cached closure
         run: |
           set -euo pipefail
@@ -177,9 +172,10 @@ jobs:
             echo 'The consumer must start without the server output in its store.' >&2
             exit 1
           fi
-          fh_out=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . nixpkgs#fh)
+          fh_out=$(jq -er '.fh.path' "$PREVIEW_EVIDENCE/reference.json")
+          nix copy --from https://cache.nixos.org "$fh_out"
           python3 scripts/ci/preview_inputs.py verify "$PREVIEW_EVIDENCE/reference.json" fh "$fh_out"
-          "$fh_out/bin/fh" fetch \
+          FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch \
             "$PREVIEW_REFERENCE#packages.x86_64-linux.server" "$RUNNER_TEMP/aegaeon" \
             2>&1 | tee "$PREVIEW_EVIDENCE/fetch.log"
           python3 scripts/ci/preview_manifest.py verify \
@@ -187,7 +183,7 @@ jobs:
             | tee "$PREVIEW_EVIDENCE/verification.log"
           {
             echo 'Private preview retrieved and checked on a fresh runner.'
-            printf '\nfh fetch "%s#packages.x86_64-linux.server" ./aegaeon\n' \
+            printf '\nFH_CACHE_ADDR=https://edge.cache.flakehub.com fh fetch "%s#packages.x86_64-linux.server" ./aegaeon\n' \
               "$PREVIEW_REFERENCE"
           } >> "$GITHUB_STEP_SUMMARY"
 
