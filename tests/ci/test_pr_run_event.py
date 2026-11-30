@@ -206,7 +206,7 @@ def test_repeated_return_and_reopen_use_native_identity(change_type):
         "id": "reopened",
         "createdAt": "2026-11-27T03:49:00Z",
     }
-    history = [older, away, RETURN | {"__typename": change_type}, reopen]
+    history = [older | {"actor": None}, away, RETURN | {"__typename": change_type}, reopen]
     e = receipt(run(PRODUCT, 1), "required")
     assert match_return(e, history) == "return"
     assert match_return(e | {"updated_at": older["createdAt"]}, history) is None
@@ -218,6 +218,7 @@ def test_repeated_return_and_reopen_use_native_identity(change_type):
         == "reopened"
     )
     assert match_return(e | {"sender": "other"}, history) is None
+    assert match_return(e, [RETURN | {"actor": None}]) is None
     assert match_return(e, [*history, RETURN]) is None
     with pytest.raises(ValueError, match="away from main"):
         match_return(e, [older, away])
@@ -457,6 +458,23 @@ def test_group_requires_the_same_evidence_for_a_queue_member(monkeypatch, change
     monkeypatch.setattr(group, "group_members", lambda *_: next(members))
     with pytest.raises(ValueError, match="group changed"):
         group.group_returns(reader, {}, MERGE)
+
+
+def test_group_reads_all_histories_again_after_observing_every_member(monkeypatch):
+    reader = Reader()
+    observed = []
+    members = [(21, HEAD), (23, BASE)]
+    page = {"pageInfo": {"hasPreviousPage": False}, "nodes": []}
+
+    def timeline(query, number):
+        observed.append(number)
+        return page
+
+    monkeypatch.setattr(group, "group_members", lambda *_: members)
+    monkeypatch.setattr(group, "candidate", lambda *_: PR)
+    monkeypatch.setattr(reader, "timeline", timeline)
+    assert group.group_returns(reader, {}, MERGE) == {21: None, 23: None}
+    assert observed == [21, 23, 21, 23]
 
 
 @pytest.mark.parametrize("action", ["reopened", "synchronize"])
