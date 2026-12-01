@@ -25,7 +25,7 @@ pub(crate) const CATALOG_OWNER_ROLES: [&str; 2] = [
 ];
 
 fn security_catalog_migration() -> &'static str {
-    crate::organization_schema::component!("display_catalog")
+    crate::organization_schema::component!("hosted_convergence_catalog")
 }
 
 fn compiled_function_owner(name: &str) -> &'static str {
@@ -118,6 +118,16 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
         ),
         (
             crate::organization_schema::component!("notification_catalog"),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        (
+            include_str!(
+                "../../../../../db/migrations/20261126100000_public_notification_capacity.sql"
+            ),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        (
+            crate::organization_schema::component!("withdrawal_catalog"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
         (

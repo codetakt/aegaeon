@@ -19,8 +19,10 @@ on:
         default: "false"
 
 concurrency:
-  # Keep scheduled and manual runs from cancelling push checks.
-  group: perf-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Each main commit needs its own coverage report.
+  group: >-
+    perf-${{ github.workflow }}-${{ github.event_name }}-${{
+      (github.event_name == 'push' && github.sha) || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -378,15 +380,6 @@ jobs:
           name: workspace-coverage
           path: lcov.info
           if-no-files-found: error
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
-        with:
-          files: ./lcov.info
-          disable_search: true
-          plugins: noop
-          flags: unittests
-          name: codecov-umbrella
 
       - name: Check coverage threshold
         run: |

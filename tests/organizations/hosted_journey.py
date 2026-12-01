@@ -12,6 +12,7 @@ import json
 import secrets
 import signal
 import ssl
+import sys
 import threading
 from collections import Counter
 from email.parser import BytesParser
@@ -200,6 +201,7 @@ def delivery_and_mailbox(f):
     source = f.root / "examples/notification-adapter/adapter.py"
     spec = importlib.util.spec_from_file_location("hosted_reference_adapter", source)
     adapter = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = adapter
     spec.loader.exec_module(adapter)
     landing = f.receipt["issuer"] + "/organization-invitations/hosted"
     spool = adapter.Spool(

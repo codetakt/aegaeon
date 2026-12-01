@@ -21,6 +21,7 @@ mod fingerprints;
 mod issuer;
 mod lti;
 mod management_inventory;
+mod notification_route;
 mod organizations;
 mod registration_currentness;
 mod target_scope_boundary;
@@ -89,6 +90,37 @@ fn request(
         ))
         .body(Body::from(payload.to_string()))
         .unwrap()
+}
+
+async fn authenticated_app(
+    pool: &PgPool,
+) -> Result<(axum::Router, String), Box<dyn std::error::Error>> {
+    let mut management = test_management_state();
+    management.cfg = std::sync::Arc::new(
+        super::super::ManagementConfig::try_from_env_with_database(pool).await?,
+    );
+    let app = crate::web::build_router(test_app_state(pool.clone(), management)?);
+    let login = app
+        .clone()
+        .oneshot(request(
+            "/api/v1/authentication/sessions",
+            serde_json::json!({"email":input().owner_email,"password":input().owner_password}),
+            "",
+            "https://admin.aegaeon.test",
+            true,
+        ))
+        .await?;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let session = login
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("aegaeon_admin_session="))
+        .and_then(|value| value.split(';').next())
+        .ok_or("missing session cookie")?
+        .to_string();
+    Ok((app, session))
 }
 
 async fn snapshot(pool: &PgPool, environment: Uuid) -> anyhow::Result<String> {

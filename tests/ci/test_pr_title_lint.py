@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+from check_pr_titles import check_title, group_members  # noqa: E402
+
 LONG_TITLE = (
     "chore(deps): update flask requirement from <4,>=3.0 to >=3.1.3,<4 in /examples/minimal-rp"
 )
@@ -104,7 +112,7 @@ class PullRequestTitleLintTests(unittest.TestCase):
                     step["env"]["PR_AUTHOR_LOGIN"] == "${{ github.event.pull_request.user.login }}"
                 )
                 assert step["env"]["PR_TITLE"] == "${{ github.event.pull_request.title }}"
-                shell = ".#ci-tools" if workflow == "ci" else ".#ci"
+                shell = ".#ci-tools" if workflow == "ci" else ".#lint"
                 assert (
                     step["run"] == f"nix develop {shell} --command bash scripts/ci/lint_pr_title.sh"
                 )
@@ -122,3 +130,96 @@ class PullRequestTitleLintTests(unittest.TestCase):
         assert "if [[ $GITHUB_EVENT_NAME == pull_request ]]; then" in metadata
         assert "bash scripts/ci/lint_pr_title.sh" in metadata
         assert "commitlint --edit" not in metadata
+
+
+class CurrentPullRequestTitleTests(unittest.TestCase):
+    def test_label_addition_runs_the_title_check_without_product_validation(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        title = yaml.safe_load((workflows / "pr-title-policy.yml").read_text())
+        events = title[True]["pull_request"]
+        assert events["branches"] == ["main"]
+        assert "labeled" in events["types"]
+        assert "unlabeled" not in events["types"]
+        job = title["jobs"]["title"]
+        assert job["name"] == "PR title policy"
+        assert "if" not in job
+        evaluation = next(
+            step for step in job["steps"] if step.get("name") == "Evaluate current PR titles"
+        )
+        assert "if" not in evaluation
+        assert 'python3 -I "$selector"' in evaluation["run"]
+        for name in ("pr.yml", "infrastructure-validation.yml"):
+            types = yaml.safe_load((workflows / name).read_text())[True]["pull_request"]["types"]
+            assert {"labeled", "unlabeled"}.isdisjoint(types)
+
+    def test_merge_group_includes_the_speculative_base(self) -> None:
+        main, first, second, head1, head2 = (letter * 40 for letter in "abcde")
+        group = {"base_ref": "refs/heads/main", "head_sha": second, "base_sha": first}
+        pulls = [
+            {"pullRequest": {"headRefOid": head, "number": number}}
+            for number, head in ((1, head1), (2, head2))
+        ]
+        pages = [{"data": {"repository": {"mergeQueue": {"entries": {"nodes": pulls}}}}}]
+        responses = [
+            {"object": {"sha": main}},
+            pages,
+            {"parents": [{"sha": first}, {"sha": head2}]},
+            {"parents": [{"sha": main}, {"sha": head1}]},
+        ]
+        with patch("check_pr_titles.api", side_effect=responses):
+            assert group_members("org/repo", group, second) == [(2, head2), (1, head1)]
+        for nodes in ([], [*pulls, pulls[1]]):
+            bad = [{"data": {"repository": {"mergeQueue": {"entries": {"nodes": nodes}}}}}]
+            with (
+                patch("check_pr_titles.api", side_effect=[responses[0], bad, responses[2]]),
+                pytest.raises(ValueError, match="unique queued PR"),
+            ):
+                group_members("org/repo", group, second)
+
+    def test_lints_the_current_title_and_author_for_the_expected_head(self) -> None:
+        row = {
+            "number": 1,
+            "title": LONG_TITLE,
+            "user": {"login": "dependabot[bot]"},
+            "head": {"sha": "a" * 40},
+            "state": "open",
+            "base": {"ref": "main", "repo": {"full_name": "org/repo"}},
+        }
+        with (
+            patch("check_pr_titles.api", return_value=row),
+            patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "CI": "true"}),
+        ):
+            # Hosted commitlint adds ANSI formatting by default.
+            os.environ.pop("NO_COLOR", None)
+            check_title("org/repo", 1, "a" * 40, queued=False)
+            row["user"]["login"] = "maintainer"
+            with pytest.raises(ValueError, match="failed rules: header-max-length"):
+                check_title("org/repo", 1, "a" * 40, queued=False)
+            with pytest.raises(ValueError, match="changed"):
+                check_title("org/repo", 1, "b" * 40, queued=False)
+            row["state"] = "closed"
+            with pytest.raises(ValueError, match="changed"):
+                check_title("org/repo", 1, "a" * 40, queued=True)
+
+    def test_linter_failure_prints_a_reproducer_without_echoing_tool_output(self) -> None:
+        row = {
+            "number": 1,
+            "head": {"sha": "a" * 40},
+            "state": "open",
+            "title": "private text",
+            "user": {"login": "maintainer"},
+            "base": {"ref": "main", "repo": {"full_name": "org/repo"}},
+        }
+        failed = subprocess.CompletedProcess([], 127, b"private text", b"::error::private text")
+        log = StringIO()
+        with (
+            patch("check_pr_titles.api", return_value=row),
+            patch("check_pr_titles.subprocess.run", return_value=failed),
+            redirect_stdout(log),
+            pytest.raises(ValueError, match="no recognized rule diagnostic"),
+        ):
+            check_title("org/repo", 1, "a" * 40, queued=False)
+        assert "lint_exit=127" in log.getvalue()
+        assert "gh api repos/org/repo/pulls/1" in log.getvalue()
+        assert "scripts/ci/lint_pr_title.sh" in log.getvalue()
+        assert "private text" not in log.getvalue()

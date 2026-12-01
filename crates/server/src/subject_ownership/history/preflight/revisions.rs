@@ -26,6 +26,18 @@ fn published_prefixes() -> Result<HashMap<String, String>, HistoryInputError> {
             "20261102103000_lti_admission_inventory.sql",
             super::LTI_MIGRATION,
         ),
+        (
+            "20261126020000_managed_post_logout_redirects.sql",
+            include_str!(
+                "../../../../../../db/migrations/20261126020000_managed_post_logout_redirects.sql"
+            ),
+        ),
+        (
+            "20261126100000_public_notification_capacity.sql",
+            include_str!(
+                "../../../../../../db/migrations/20261126100000_public_notification_capacity.sql"
+            ),
+        ),
     ];
     let registry: Value = serde_json::from_str(include_str!(
         "../../../../../../spec/subject-ownership/atlas-prefix-hashes.v1.json"
