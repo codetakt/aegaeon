@@ -7,6 +7,8 @@ pub struct RuntimeConfigurationState {
     pub policy: PolicyDocument,
     pub scope_allowlist: Vec<String>,
     pub key_store: RuntimeKeyStoreConfiguration,
+    pub(crate) environment_notification_delivery:
+        Option<crate::organizations::environment_delivery::Route>,
 }
 
 #[derive(Clone, Debug)]

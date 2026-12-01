@@ -117,6 +117,14 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
         (
+            crate::organization_schema::component!("notification_catalog"),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        (
+            include_str!("../../../../../db/migrations/20261126100000_public_notification_capacity.sql"),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        (
             security_catalog_migration(),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),

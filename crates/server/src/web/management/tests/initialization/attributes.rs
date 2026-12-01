@@ -15,37 +15,6 @@ async fn create_user(pool: &PgPool, environment: Uuid) -> anyhow::Result<Uuid> {
         .bind(environment).bind(format!("attribute-user-{}", Uuid::new_v4())).fetch_one(pool).await?)
 }
 
-async fn authenticated_app(
-    pool: &PgPool,
-) -> Result<(axum::Router, String), Box<dyn std::error::Error>> {
-    let mut management = test_management_state();
-    management.cfg = std::sync::Arc::new(
-        super::super::super::ManagementConfig::try_from_env_with_database(pool).await?,
-    );
-    let app = crate::web::build_router(test_app_state(pool.clone(), management)?);
-    let login = app
-        .clone()
-        .oneshot(request(
-            "/api/v1/authentication/sessions",
-            json!({"email":input().owner_email,"password":input().owner_password}),
-            "",
-            "https://admin.aegaeon.test",
-            true,
-        ))
-        .await?;
-    assert_eq!(login.status(), StatusCode::NO_CONTENT);
-    let session = login
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find(|value| value.starts_with("aegaeon_admin_session="))
-        .and_then(|value| value.split(';').next())
-        .ok_or("missing session cookie")?
-        .to_string();
-    Ok((app, session))
-}
-
 #[tokio::test]
 #[ignore = "requires PostgreSQL with CREATEDB; uses an isolated disposable database"]
 async fn pg_attribute_management_preserves_versions_and_enforces_browser_authority(
@@ -236,6 +205,14 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("notification_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                include_str!("../../../../../../../db/migrations/20261126020000_managed_post_logout_redirects.sql"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                include_str!("../../../../../../../db/migrations/20261126100000_public_notification_capacity.sql"),
                 Some("subject physical schema or trigger definition mismatch"),
             ),
             (

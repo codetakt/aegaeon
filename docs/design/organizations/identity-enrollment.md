@@ -84,7 +84,7 @@ Fresh registration produces a new subject without transferring the previous user
    stop the old server replicas, notification workers and reissue or one-shot delivery jobs, and
    wait for their in-flight transactions and sends to finish. Record their image digests and the
    deployment and job templates that could restart them. Update those templates before resuming.
-2. Apply the release Atlas migrations, including `20261126010000_registration_after_withdrawal`,
+2. Apply the release Atlas migrations, including `20261126110000_registration_after_withdrawal`,
    and the matching runtime grants. Start the generation-aware release. Check its primary catalog
    preflight and record the image digest of each serving replica and worker. Resume finalization
    only after the operator has accounted for every process that issues, sends or consumes a proof.

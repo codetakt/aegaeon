@@ -5,7 +5,8 @@ use uuid::Uuid;
 use crate::management::types::PolicyDocument;
 use crate::web::management::configuration_documents::{
     load_policy_from_configuration_snapshot, parse_activated_environment_configuration,
-    ActivatedEnvironmentConfiguration, LockedEnvironmentMutationContext,
+    validate_notification_route_owner, ActivatedEnvironmentConfiguration,
+    LockedEnvironmentMutationContext,
 };
 use crate::web::management::configuration_federation::{
     federation_configuration_audit_snapshot, FederationConfigurationAuditSnapshot,
@@ -49,6 +50,7 @@ pub(super) async fn load_activation_context(
         request_id,
     )
     .await?;
+    validate_notification_route_owner(&configuration_document, environment_id, request_id)?;
     let activated_configuration = parse_activated_environment_configuration(
         configuration_document,
         &environment.issuer_host,
