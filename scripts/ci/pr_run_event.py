@@ -243,8 +243,11 @@ def is_metadata_run(
         if run["path"] == PRODUCT:
             raise ValueError("Product checks mislabeled as a metadata edit")
         return False
+    allowed = {job_id}
+    if run["path"] == PRODUCT and any(job["name"] == "Classify PR edit" for job in jobs):
+        allowed.add(executed_job(reader, run, jobs, "Classify PR edit"))
     if (run["path"] == PRODUCT and "Required checks" in names) or any(
-        job["conclusion"] != "skipped" for job in jobs if job["id"] != job_id
+        job["conclusion"] != "skipped" for job in jobs if job["id"] not in allowed
     ):
         raise ValueError("A metadata edit also reported product or infrastructure execution")
     return True
@@ -325,6 +328,8 @@ def recovered_classifier_checks(
     """Map terminal classifier failures to actual full jobs on the same PR and workflow."""
     routes = {
         "PR metadata edit": PRODUCT,
+        "Classify PR edit": PRODUCT,
+        "Check scoped security exception": PRODUCT,
         "Classify infrastructure edit": INFRASTRUCTURE,
     }
     owners = {

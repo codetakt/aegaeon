@@ -1017,29 +1017,33 @@ class CiPlanTransportTests(unittest.TestCase):
         ):
             transport.authoritative_raw_diff(self.repo, BOUND)
 
-    def assert_merged_edit_route(self, workflow):
+    def assert_metadata_edit_route(self, workflow):
         # Check the new branch, then project the ordinary route for the frozen
         # comparison below. Every unrelated job and setting still compares in full.
-        route = (
-            "github.event_name == 'pull_request' && github.event.action == 'edited' && "
-            "github.event.pull_request.merged == true"
-        )
         candidate = (
             "github.event.pull_request.number || github.event.merge_group.head_ref || github.ref"
         )
+        edited = "github.event_name == 'pull_request' && github.event.action == 'edited'"
         concurrency = workflow["concurrency"]
         self.assertEqual(
             " ".join(concurrency["group"].split()),
-            "pr-validation-${{ (" + route + ") "
-            "&& format('merged-edit-{0}-{1}', github.run_id, github.run_attempt) "
+            "pr-validation-${{ (" + edited + " && "
+            "(github.event.pull_request.merged == true || github.event.changes.base == null)) "
+            "&& format('isolated-edit-{0}-{1}', github.run_id, github.run_attempt) "
             "|| format('{0}-{1}', github.event_name, " + candidate + ") }}",
         )
         concurrency["group"] = "pr-validation-${{ github.event_name }}-${{ " + candidate + " }}"
-        self.assertEqual(workflow["jobs"]["exception"].pop("if"), f"!({route})")
+        self.assert_edit_classifier(workflow["jobs"]["exception"], edited)
+        ordinary = "needs.exception.outputs.admitted != 'true'"
+        product = "needs.exception.outputs.metadata != 'true' && " + ordinary
+        plan = workflow["jobs"]["plan"]
+        self.assertEqual(plan["if"], product)
+        plan["if"] = ordinary
         aggregate = workflow["jobs"]["required"]
         self.assertEqual(
             " ".join(aggregate["name"].split()),
-            "${{ (" + route + ") && 'PR metadata edit' || 'Required checks' }}",
+            "${{ needs.exception.result == 'success' && needs.exception.outputs.metadata == 'true' "
+            "&& 'PR metadata edit' || 'Required checks' }}",
         )
         aggregate["name"] = "Required checks"
         # The native event recorder runs before the metadata marker.
@@ -1049,15 +1053,31 @@ class CiPlanTransportTests(unittest.TestCase):
         self.assertEqual(
             marker,
             {
-                "name": "Record the edit to a merged PR",
-                "if": "needs.exception.result == 'skipped'",
+                "name": "Record the metadata edit",
+                "if": "needs.exception.outputs.metadata == 'true'",
                 "env": {"PR_NEEDS_JSON": "${{ toJSON(needs) }}"},
             },
         )
-        ordinary = "needs.exception.outputs.admitted != 'true'"
         for step in aggregate["steps"]:
-            if step.get("if") == f"needs.exception.result != 'skipped' && {ordinary}":
+            if step.get("if") == product:
                 step["if"] = ordinary
+
+    def assert_edit_classifier(self, gate, edited):
+        self.assertEqual(
+            " ".join(gate["name"].split()),
+            "${{ " + edited + " && 'Classify PR edit' || 'Check scoped security exception' }}",
+        )
+        gate["name"] = "Check scoped security exception"
+        self.assertEqual(gate["outputs"].pop("metadata"), "${{ steps.route.outputs.metadata }}")
+        classifier = gate["steps"].pop(0)
+        self.assertEqual(classifier["if"], edited)
+        self.assertEqual(classifier["id"], "route")
+        self.assertEqual(gate["steps"][0].pop("if"), "steps.route.outputs.metadata != 'true'")
+        admission = gate["steps"][1]
+        prefix = "steps.route.outputs.metadata != 'true' && ("
+        predicate = admission["if"]
+        self.assertTrue(predicate.startswith(prefix) and predicate.endswith(")"))
+        admission["if"] = predicate[len(prefix) : -1]
 
     def test_workflow_preserves_routes_outside_explicit_qualification_split(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())
@@ -1066,7 +1086,7 @@ class CiPlanTransportTests(unittest.TestCase):
                 ROOT, "show", "937088283c4c776f434bac8331f5d8ab4162376c:.github/workflows/pr.yml"
             )
         )
-        self.assert_merged_edit_route(workflow)
+        self.assert_metadata_edit_route(workflow)
         self.assertEqual(set(workflow["jobs"]), set(parent["jobs"]))
         for key in [True, "permissions", "concurrency"]:
             self.assertEqual(workflow[key], parent[key])
@@ -1108,7 +1128,7 @@ class CiPlanTransportTests(unittest.TestCase):
                         "if": "github.event_name == 'merge_group'",
                         "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
                         "with": {
-                            "ref": "d9aa339f01fb03853a6c355c4f0e3b1f699110c0",
+                            "ref": "569a8a702854c9d787a2d3798e93716242efd234",
                             "path": "group-validator",
                             "sparse-checkout": "scripts/ci",
                             "persist-credentials": False,
@@ -1151,6 +1171,10 @@ class CiPlanTransportTests(unittest.TestCase):
                         "05ab287176ebd82476440ea90a2682f7a5acc4ac",
                     },
                 )
+            if job == "docs":
+                # The independent title workflow now obtains both fields from the PR.
+                del expected["with"]["pr-title"]
+                del expected["with"]["pr-author"]
             self.assertEqual(workflow["jobs"][job], expected)
 
     def test_documentation_keeps_complete_helper_groups_and_deadlines(self):
