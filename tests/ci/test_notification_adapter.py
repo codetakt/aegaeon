@@ -265,7 +265,8 @@ class NotificationAdapterTests(unittest.TestCase):
         value, _ = message(issuer=issuer)
         raw = json.dumps(value, ensure_ascii=False).encode("utf-8")
         assert len(raw) < adapter.MAX_BODY
-        decoded = adapter.decode(raw, issuer, value["messageId"], 100)
+        envelope = adapter.read_envelope(raw, issuer, environment_id=None)
+        decoded = adapter.decode_invitation(envelope, value["messageId"], 100)
         with self.assertRaises(adapter.RefusedError):
             adapter.render(decoded, self.spool.recipient_ui, self.spool.sender, 100)
 
