@@ -78,8 +78,14 @@ MANAGEMENT = "20261106010000_management_authority.sql"
 DISCOVERY = "20261106020000_organization_discovery.sql"
 NOTIFICATIONS = "20261112000000_notification_outbox.sql"
 LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
-FINAL = "20261126100000_public_notification_capacity.sql"
+CAPACITY = "20261126100000_public_notification_capacity.sql"
+FINAL = "20261126110000_registration_after_withdrawal.sql"
 CORRUPTIONS = [
+    (
+        "ALTER TABLE aegaeon.end_user_registration_generations "
+        "DROP CONSTRAINT end_user_registration_generations_pkey"
+    ),
+    "GRANT DELETE ON aegaeon.end_user_registration_generations TO catalog_runtime",
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
     "ALTER TABLE aegaeon.authorization_domain_targets DROP COLUMN membership_discovery CASCADE",
@@ -325,6 +331,7 @@ class Fixture:
             DISCOVERY,
             NOTIFICATIONS,
             LOGOUT,
+            CAPACITY,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -460,6 +467,7 @@ class Fixture:
             DISCOVERY,
             NOTIFICATIONS,
             LOGOUT,
+            CAPACITY,
             FINAL,
         ]:
             source = (self.args.migrations / name).read_text()
@@ -487,7 +495,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 6
+        assert len(rejected) == 7
         return rejected
 
     def notification_upgrade(self):
@@ -571,6 +579,7 @@ class Fixture:
         assert [version for version, _ in upgraded_revisions[len(revisions) :]] == [
             NOTIFICATIONS.split("_", 1)[0],
             LOGOUT.split("_", 1)[0],
+            CAPACITY.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
