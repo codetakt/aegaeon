@@ -809,6 +809,12 @@ class WiringTests(unittest.TestCase):
         assert jobs["security_patch"]["if"] == exceptional
         # The transport contract checks the first step against the pinned recorder.
         steps = jobs["required"]["steps"][1:]
+        group_condition = "github.event_name == 'merge_group'"
+        assert [step["name"] for step in steps if step["if"] == group_condition] == [
+            "Check out the reviewed merge group validator",
+            "Verify member base changes against their original PR events",
+        ]
+        steps = [step for step in steps if step["if"] != group_condition]
         product = f"needs.exception.result != 'skipped' && {ordinary}"
         for condition, names in (
             (
