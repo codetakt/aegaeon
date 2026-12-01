@@ -1,6 +1,6 @@
 use super::*;
 use crate::organizations::{
-    http_input::display::{PatchRoleDisplay, SetOrganizationDisplayName},
+    http_input::display::{decode_name, decode_roles},
     operators::mutations::display::{Change, Target},
 };
 
@@ -26,7 +26,7 @@ pub(in crate::web::management::organizations) async fn organization(
             target,
         },
         axum::http::Method::PUT => {
-            let input: SetOrganizationDisplayName = match http_input::decode_json(&body) {
+            let input = match decode_name(&body) {
                 Ok(v) => v,
                 Err(e) => return input_error(e, &context.request_id),
             };
@@ -76,7 +76,7 @@ pub(in crate::web::management::organizations) async fn roles(
             target,
         },
         axum::http::Method::PATCH => {
-            let input: PatchRoleDisplay = match http_input::decode_json(&body) {
+            let input = match decode_roles(&body) {
                 Ok(v) => v,
                 Err(e) => return input_error(e, &context.request_id),
             };
