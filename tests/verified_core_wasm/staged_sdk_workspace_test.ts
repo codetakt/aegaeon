@@ -24,6 +24,14 @@ async function main() {
   assert.equal(rootPackage.private, true);
   assert.deepEqual(rootPackage.workspaces, ["packages/*"]);
 
+  const { MANAGEMENT_OPENAPI_METADATA } = await import(
+    pathToFileURL(path.join(workspaceDir, "packages/management-client/dist/index.js")).href
+  );
+  const openapi = JSON.parse(
+    await readFile(path.join(ROOT_DIR, MANAGEMENT_OPENAPI_METADATA.sourceArtifact), "utf8"),
+  );
+  assert.equal(MANAGEMENT_OPENAPI_METADATA.pathCount, Object.keys(openapi.paths).length);
+
   const runnerPath = path.join(workspaceDir, "workspace_smoke.ts");
   await writeFile(
     runnerPath,
