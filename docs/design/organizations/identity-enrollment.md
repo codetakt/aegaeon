@@ -57,7 +57,9 @@ ordinary login, so an ambiguous legacy email alias is never required for login.
 
 Registration creates a new random UUID user and UUID subject, preserving all
 existing identities. It refuses an existing login email rather than attaching
-that account. The legacy lowercase email is a login alias, not address proof.
+that account. For login and collision checks, fold ASCII A–Z to a–z on both
+the supplied address and the stored alias, independently of the database locale.
+All other bytes remain significant. The legacy lowercase email is a login alias.
 Retain the exact verified delivery address separately. Set the standard email
 verified flag only if the stored email exactly equals that address; uppercase
 local parts are never silently attested as another mailbox. The actual password
