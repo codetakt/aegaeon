@@ -121,7 +121,9 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
         (
-            include_str!("../../../../../db/migrations/20261126100000_public_notification_capacity.sql"),
+            include_str!(
+                "../../../../../db/migrations/20261126100000_public_notification_capacity.sql"
+            ),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
         (
