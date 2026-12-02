@@ -11,6 +11,8 @@ use super::{escape, locale::Locale};
 
 mod en;
 mod invitation;
+mod local;
+pub(crate) use local::LocalMessage;
 mod ja;
 
 macro_rules! catalog {
@@ -36,6 +38,41 @@ catalog! {
     attribution,
     sign_in_heading,
     sign_in_intro,
+    local_invalid_request,
+    local_invalid_return,
+    local_unsupported_context,
+    local_local_context_unavailable,
+    local_unavailable,
+    local_local_disabled,
+    local_temporarily_unavailable,
+    local_local_unavailable,
+    local_server_error,
+    local_audit_failed,
+    local_signed_in,
+    local_sign_in_succeeded,
+    local_login_request_failed,
+    local_sign_in_failed,
+    local_too_many_attempts,
+    local_login_unavailable,
+    local_invalid_form,
+    local_invalid_form_token,
+    local_identifier_required,
+    local_password_required,
+    local_restart_sign_in,
+    local_invalid_sign_in_request,
+    local_restart_for_form,
+    local_invalid_sign_in_submission,
+    local_sign_in_after_reset,
+    local_token_redeemed,
+    local_token_unavailable,
+    local_redemption_failed,
+    local_token_required,
+    local_confirmation_required,
+    local_passwords_differ,
+    local_short_password,
+    local_long_password,
+    local_password_processing_failed,
+    local_try_again,
     identifier_label,
     password_label,
     sign_in_submit,

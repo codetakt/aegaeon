@@ -17,6 +17,7 @@ use super::{
     AuthSessionTimes, LocalPasswordForm, QueryCredentialPolicy,
 };
 use crate::local_credentials::{self, RecoveryTokenPurpose};
+use crate::web::presentation::LocalMessage;
 use axum::extract::{OriginalUri, Query, State};
 use axum::response::Response;
 use http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -56,10 +57,15 @@ pub(super) async fn local_activate_get(
     let presentation = state.presentation_for(&headers, None);
     let return_to = match validate_return_to(query.return_to) {
         Ok(value) => value,
-        Err(message) => {
+        Err(_) => {
             return local_auth_response(
                 StatusCode::BAD_REQUEST,
-                render_local_result_page(presentation, "Invalid request", &message, None),
+                render_local_result_page(
+                    presentation,
+                    LocalMessage::InvalidRequest,
+                    LocalMessage::InvalidReturn,
+                    None,
+                ),
             );
         }
     };
@@ -120,10 +126,15 @@ pub(super) async fn local_password_reset_get(
     let presentation = state.presentation_for(&headers, None);
     let return_to = match validate_return_to(query.return_to) {
         Ok(value) => value,
-        Err(message) => {
+        Err(_) => {
             return local_auth_response(
                 StatusCode::BAD_REQUEST,
-                render_local_result_page(presentation, "Invalid request", &message, None),
+                render_local_result_page(
+                    presentation,
+                    LocalMessage::InvalidRequest,
+                    LocalMessage::InvalidReturn,
+                    None,
+                ),
             );
         }
     };
@@ -185,8 +196,8 @@ async fn local_recovery_success_response(
             StatusCode::OK,
             render_local_result_page(
                 presentation,
-                (kind.title)(crate::web::Locale::En.messages()),
-                "Your password has been reset. Sign in with your new password.",
+                kind.title,
+                LocalMessage::SignInAfterReset,
                 Some("/auth/login"),
             ),
         );
@@ -221,12 +232,7 @@ async fn local_recovery_success_response(
     } else {
         let mut response = local_auth_response(
             StatusCode::OK,
-            render_local_result_page(
-                presentation,
-                (kind.title)(crate::web::Locale::En.messages()),
-                "The one-time token has been redeemed successfully.",
-                None,
-            ),
+            render_local_result_page(presentation, kind.title, LocalMessage::TokenRedeemed, None),
         );
         if let Ok(value) = HeaderValue::from_str(&cookie) {
             response.headers_mut().insert(header::SET_COOKIE, value);
@@ -280,7 +286,7 @@ async fn local_recovery_failure_response(
         purpose,
         Some(&submission.token),
         submission.return_to.as_deref(),
-        "The token is invalid, expired, or already used.",
+        LocalMessage::TokenUnavailable,
     )
     .await
 }
@@ -337,8 +343,8 @@ async fn handle_local_recovery_post(
             StatusCode::INTERNAL_SERVER_ERROR,
             render_local_result_page(
                 presentation,
-                "Server error",
-                "The server could not process the token redemption request.",
+                LocalMessage::ServerError,
+                LocalMessage::RedemptionFailed,
                 None,
             ),
         ),

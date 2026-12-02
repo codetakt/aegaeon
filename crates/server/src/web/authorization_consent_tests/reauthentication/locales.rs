@@ -60,6 +60,31 @@ async fn journey(
     assert!(login.body.contains(&lang), "login language");
     let continuation = field(&login.body, "return_to")?;
     let csrf = field(&login.body, "csrf_token")?;
+    let failed_login = browser
+        .request(
+            replica,
+            "/auth/login",
+            Some(vec![
+                ("identifier", "consent-user"),
+                ("password", "incorrect-password"),
+                ("csrf_token", &csrf),
+                ("return_to", &continuation),
+            ]),
+        )
+        .await?;
+    assert_eq!(failed_login.status, StatusCode::UNAUTHORIZED);
+    assert!(failed_login.body.contains(&lang), "retry language");
+    let detail = if expected == "ja" {
+        "サインインできませんでした。"
+    } else {
+        "Sign-in failed."
+    };
+    assert!(failed_login.body.contains(&format!(
+        r#"role="alert" data-message-id="local_sign_in_failed">{detail}</div>"#
+    )));
+    assert_eq!(field(&failed_login.body, "return_to")?, continuation);
+    let retry_csrf = field(&failed_login.body, "csrf_token")?;
+    assert_ne!(retry_csrf, csrf);
     let signed_in = browser
         .request(
             replica,
@@ -67,7 +92,7 @@ async fn journey(
             Some(vec![
                 ("identifier", "consent-user"),
                 ("password", PASSWORD),
-                ("csrf_token", &csrf),
+                ("csrf_token", &retry_csrf),
                 ("return_to", &continuation),
             ]),
         )
@@ -138,4 +163,41 @@ async fn shared_redis_authorization_locale_survives_sign_in_and_consent() -> Tes
         finish_test(result, cleanup_test_environment(&pool, &env).await)?;
     }
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn pg_hosted_password_errors_preserve_status_and_message_id_in_both_languages() -> TestResult
+{
+    let pool = test_pg_pool()
+        .await?
+        .ok_or("AEGAEON_DATABASE_URL is required")?;
+    let env = setup_test_environment(&pool).await?;
+    let result = async {
+        let state = test_app_state(pool.clone(), &env).await?;
+        for (language, detail) in [
+            ("ja", "return_to には相対パスを指定してください。"),
+            ("en", "return_to must be a relative path"),
+        ] {
+            let mut browser = Browser {
+                language: Some(language),
+                ..Browser::default()
+            };
+            for path in ["/auth/login", "/auth/activate", "/auth/password/reset"] {
+                let page = browser
+                    .request(&state, &format!("{path}?return_to=not-a-path"), None)
+                    .await?;
+                assert_eq!(page.status, StatusCode::BAD_REQUEST);
+                assert!(page.body.contains(&format!(r#"<html lang="{language}">"#)));
+                assert!(page.body.contains(&format!(
+                    r#"<p data-message-id="local_invalid_return">{detail}</p>"#
+                )));
+                assert!(page.location.is_none());
+                assert!(browser.cookies.is_empty());
+            }
+        }
+        Ok(())
+    }
+    .await;
+    finish_test(result, cleanup_test_environment(&pool, &env).await)
 }

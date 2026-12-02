@@ -178,14 +178,24 @@ async function applicationCheck(path, text) {
   await waitText(text);
   session = invitation;
 }
+async function submitLogin(identifier, value) {
+  await inputValue('identifier', identifier);
+  await checkLayout('main h1');
+  await inputValue('password', value);
+  await evaluate("document.querySelector('[name=identifier]').form.dataset.submitted='1'; document.querySelector('[name=identifier]').form.requestSubmit()");
+}
+async function checkFailedLogin(identifier) {
+  await submitLogin(identifier, 'incorrect-password');
+  await until(() => evaluate("Boolean(document.querySelector('[role=alert]'))"), 'sign-in retry form');
+  assert.equal(await evaluate('document.documentElement.lang'), locale);
+  assert.equal(await evaluate("document.querySelector('[role=alert]').textContent"),
+    localized('Sign-in failed.', 'サインインできませんでした。'));
+}
 async function loginAs(identifier, value) {
   const limited = localized('Too many sign-in attempts. Please wait and try again.', 'サインインの試行回数が上限に達しました。時間をおいてもう一度お試しください。');
   const consent = localized('Invitation access', '招待へのアクセス');
   for (let attempt = 0; attempt < 2; attempt++) {
-    await inputValue('identifier', identifier);
-    await checkLayout('main h1');
-    await inputValue('password', value);
-    await evaluate("document.querySelector('[name=identifier]').form.dataset.submitted='1'; document.querySelector('[name=identifier]').form.requestSubmit()");
+    await submitLogin(identifier, value);
     await until(() => evaluate("!document.querySelector('form[data-submitted]') && (document.body?.innerText.includes(" + JSON.stringify(consent) + ") || document.body?.innerText.includes(" + JSON.stringify(limited) + "))"), 'issuer sign-in response');
     if (await evaluate("document.body.innerText.includes(" + JSON.stringify(consent) + ")")) break;
     assert.equal(attempt, 0, 'issuer still rate-limited after its full window');
@@ -428,7 +438,10 @@ async function acceptInvitation() {
   }
   const anonymousHandle = await evaluate('location.href');
   if (delegated) await startSignInWithPendingIdentityChecks(identifier);
-  else await click(controls.resumeSaved);
+  else {
+    await click(controls.resumeSaved);
+    await checkFailedLogin(identifier);
+  }
   await loginAs(identifier, delegated ? password : password + '2');
   for (const text of [identifier, issuer + '/userinfo', 'openid', 'read', 'offline_access', 'organization.invitation.accept']) await waitText(text);
   assert.equal(await evaluate("document.body.innerText.includes('Example school')"), false);

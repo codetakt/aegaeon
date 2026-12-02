@@ -1,3 +1,4 @@
+use crate::web::presentation::LocalMessage;
 use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
 use http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -106,8 +107,8 @@ async fn local_login_success_response(
             StatusCode::OK,
             render_local_result_page(
                 presentation,
-                "Signed in",
-                "Your local sign-in succeeded. You may close this window.",
+                LocalMessage::SignedIn,
+                LocalMessage::SignInSucceeded,
                 None,
             ),
         );
@@ -329,7 +330,7 @@ async fn local_login_failure_response(
         StatusCode::UNAUTHORIZED,
         submission.return_to.as_deref(),
         submission.requested_acr.as_deref(),
-        "Sign-in failed.",
+        LocalMessage::SignInFailed,
     )
     .await
 }
@@ -376,7 +377,7 @@ pub(in crate::web) async fn local_login_post(
                 StatusCode::TOO_MANY_REQUESTS,
                 submission.return_to.as_deref(),
                 submission.requested_acr.as_deref(),
-                "Too many sign-in attempts. Please wait and try again.",
+                LocalMessage::TooManyAttempts,
             )
             .await;
         }
@@ -388,7 +389,7 @@ pub(in crate::web) async fn local_login_post(
                 StatusCode::SERVICE_UNAVAILABLE,
                 submission.return_to.as_deref(),
                 submission.requested_acr.as_deref(),
-                "Sign-in is temporarily unavailable. Please try again.",
+                LocalMessage::LoginUnavailable,
             )
             .await;
         }
@@ -413,8 +414,8 @@ pub(in crate::web) async fn local_login_post(
             StatusCode::INTERNAL_SERVER_ERROR,
             render_local_result_page(
                 state.presentation_for(&headers, None),
-                "Server error",
-                "The server could not process the login request.",
+                LocalMessage::ServerError,
+                LocalMessage::LoginRequestFailed,
                 None,
             ),
         ),

@@ -1,3 +1,4 @@
+use crate::web::presentation::LocalMessage;
 use axum::extract::{OriginalUri, Query, State};
 use axum::response::Response;
 use http::{HeaderMap, StatusCode};
@@ -33,10 +34,15 @@ pub(in crate::web) async fn local_login_get(
     let presentation = state.presentation_for(&headers, None);
     let return_to = match validate_return_to(query.return_to) {
         Ok(value) => value,
-        Err(message) => {
+        Err(_) => {
             return local_auth_response(
                 StatusCode::BAD_REQUEST,
-                render_local_result_page(presentation, "Invalid request", &message, None),
+                render_local_result_page(
+                    presentation,
+                    LocalMessage::InvalidRequest,
+                    LocalMessage::InvalidReturn,
+                    None,
+                ),
             );
         }
     };

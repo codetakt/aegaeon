@@ -1,4 +1,6 @@
-use crate::web::presentation::{escape as html_escape, fill, text, Page, Presentation};
+use crate::web::presentation::{
+    escape as html_escape, fill, text, LocalMessage, Page, Presentation,
+};
 
 fn hidden_input(name: &str, value: Option<&str>) -> String {
     match value {
@@ -11,12 +13,12 @@ fn hidden_input(name: &str, value: Option<&str>) -> String {
     }
 }
 
-// Submission handlers currently supply English diagnostics in either page locale.
-fn english_alert(message: Option<&str>) -> String {
-    message.map_or_else(String::new, |message| {
+fn local_alert(presentation: Presentation<'_>, error: Option<LocalMessage>) -> String {
+    error.map_or_else(String::new, |message| {
         format!(
-            r#"<div class="error" role="alert" lang="en">{}</div>"#,
-            html_escape(message)
+            r#"<div class="error" role="alert" data-message-id="{}">{}</div>"#,
+            message.id(),
+            text(message.text(presentation.messages()))
         )
     })
 }
@@ -30,9 +32,9 @@ pub(in crate::web) fn render_local_login_form(
     return_to: Option<&str>,
     acr: Option<&str>,
     csrf_token: &str,
-    error: Option<&str>,
+    error: Option<LocalMessage>,
 ) -> String {
-    let error_block = english_alert(error);
+    let error_block = local_alert(presentation, error);
     let messages = presentation.messages();
     render_local_auth_shell(
         presentation,
@@ -77,11 +79,11 @@ pub(in crate::web) struct LocalPasswordForm<'a> {
     pub(in crate::web) token: Option<&'a str>,
     pub(in crate::web) return_to: Option<&'a str>,
     pub(in crate::web) csrf_token: &'a str,
-    pub(in crate::web) error: Option<&'a str>,
+    pub(in crate::web) error: Option<LocalMessage>,
 }
 
 pub(in crate::web) fn render_local_password_form(form: LocalPasswordForm<'_>) -> String {
-    let error_block = english_alert(form.error);
+    let error_block = local_alert(form.presentation, form.error);
     let messages = form.presentation.messages();
     render_local_auth_shell(
         form.presentation,
@@ -120,18 +122,14 @@ pub(in crate::web) fn render_local_password_form(form: LocalPasswordForm<'_>) ->
     )
 }
 
-/// Status and error texts are English until they move into the catalogs, so
-/// result pages keep the configured identity but render in English.
+/// Render a localized outcome while preserving the same message ID in every language.
 pub(in crate::web) fn render_local_result_page(
     presentation: Presentation<'_>,
-    title: &str,
-    message: &str,
+    title: LocalMessage,
+    message: LocalMessage,
     next_href: Option<&str>,
 ) -> String {
-    let presentation = Presentation {
-        locale: crate::web::Locale::En,
-        ..presentation
-    };
+    let title = title.text(presentation.messages());
     let next_link = next_href.map_or_else(String::new, |href| {
         format!(
             r#"<p><a href="{href}">{label}</a></p>"#,
@@ -143,11 +141,12 @@ pub(in crate::web) fn render_local_result_page(
         presentation,
         title,
         &format!(
-            r"<h1>{title}</h1>
-<p>{message}</p>
-{next_link}",
+            r#"<h1>{title}</h1>
+<p data-message-id="{id}">{message}</p>
+{next_link}"#,
             title = html_escape(title),
-            message = html_escape(message),
+            id = message.id(),
+            message = text(message.text(presentation.messages())),
             next_link = next_link
         ),
     )
@@ -170,10 +169,10 @@ mod tests {
             Some("/authorize?x=1"),
             None,
             "csrf",
-            Some("Sign-in failed."),
+            Some(LocalMessage::SignInFailed),
         );
+        assert!(html.contains(r#"role="alert" data-message-id="local_sign_in_failed">サインインできませんでした。</div>"#));
         assert!(html.contains(r#"<html lang="ja">"#));
-        assert!(html.contains(r#"role="alert" lang="en">Sign-in failed.</div>"#));
         assert!(html.contains("<title>サインイン</title>"));
         assert!(html.contains("<h1>サインイン</h1>"));
         assert!(html.contains(
@@ -203,11 +202,33 @@ mod tests {
     }
 
     #[test]
-    fn result_pages_keep_the_identity_but_stay_english_until_cataloged() {
-        let html = render_local_result_page(NAMED_JAPANESE, "Server error", "Try again.", None);
-        assert!(html.contains(r#"<html lang="en">"#));
-        assert!(html.contains(r#"<span class="brand-name">サンプル &lt;学園&gt;</span>"#));
-        assert!(html.contains("Sign-in powered by Aegaeon"));
+    fn result_pages_keep_the_same_message_id_and_selected_language() {
+        for (presentation, language, title, detail) in [
+            (
+                Presentation::DEFAULT,
+                "en",
+                "Server error",
+                "Please try again.",
+            ),
+            (
+                NAMED_JAPANESE,
+                "ja",
+                "サーバーエラー",
+                "もう一度お試しください。",
+            ),
+        ] {
+            let html = render_local_result_page(
+                presentation,
+                LocalMessage::ServerError,
+                LocalMessage::TryAgain,
+                None,
+            );
+            assert!(html.contains(&format!(r#"<html lang="{language}">"#)));
+            assert!(html.contains(&format!("<title>{title}</title>")));
+            assert!(html.contains(&format!(
+                r#"<p data-message-id="local_try_again">{detail}</p>"#
+            )));
+        }
     }
 
     #[test]
@@ -222,9 +243,9 @@ mod tests {
             token: None,
             return_to: None,
             csrf_token: "csrf",
-            error: Some("Invalid <token>."),
+            error: Some(LocalMessage::PasswordsDiffer),
         });
-        assert!(html.contains(r#"role="alert" lang="en">Invalid &lt;token&gt;.</div>"#));
+        assert!(html.contains(r#"role="alert" data-message-id="local_passwords_differ">入力したパスワードが一致しません。</div>"#));
         assert!(html.contains("<h1>パスワードを再設定</h1>"));
         assert!(
             html.contains(r#"<label for="password_confirmation">新しいパスワード（確認）</label>"#)

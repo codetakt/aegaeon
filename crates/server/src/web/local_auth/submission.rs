@@ -1,3 +1,4 @@
+use crate::web::presentation::LocalMessage;
 use axum::response::Response;
 use http::{HeaderMap, StatusCode};
 
@@ -27,7 +28,7 @@ async fn local_login_form_response(
     status: StatusCode,
     return_to: Option<&str>,
     acr: Option<&str>,
-    message: &str,
+    message: LocalMessage,
 ) -> Response {
     let csrf_token = match try_local_csrf_token_async(presentation, csrf_store.clone()).await {
         Ok(token) => token,
@@ -46,7 +47,7 @@ pub(in crate::web::local_auth) async fn local_login_form_response_async(
     status: StatusCode,
     return_to: Option<&str>,
     acr: Option<&str>,
-    message: &str,
+    message: LocalMessage,
 ) -> Response {
     let presentation = state.presentation_for(headers, None);
     let csrf_token =
@@ -92,19 +93,19 @@ pub(in crate::web) async fn parse_local_login_submission(
 
 fn credential_fields(
     params: &[(String, String)],
-) -> Result<(String, String, String), &'static str> {
+) -> Result<(String, String, String), LocalMessage> {
     let field = |name| form_field(params, name).ok().flatten();
     let identifier = field("identifier")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .ok_or("Email or subject is required.")?;
+        .ok_or(LocalMessage::IdentifierRequired)?;
     let password = field("password")
         .filter(|value| !value.is_empty())
-        .ok_or("Password is required.")?;
+        .ok_or(LocalMessage::PasswordRequired)?;
     let csrf = field("csrf_token")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .ok_or("Restart sign-in.")?;
+        .ok_or(LocalMessage::RestartSignIn)?;
     Ok((identifier, password, csrf))
 }
 
@@ -125,7 +126,7 @@ async fn parse_with_csrf_status(
             StatusCode::BAD_REQUEST,
             None,
             None,
-            "Invalid form submission.",
+            LocalMessage::InvalidForm,
         )
         .await);
     };
@@ -142,7 +143,7 @@ async fn parse_with_csrf_status(
             StatusCode::BAD_REQUEST,
             None,
             None,
-            "Invalid form submission.",
+            LocalMessage::InvalidForm,
         )
         .await);
     }
@@ -150,14 +151,14 @@ async fn parse_with_csrf_status(
     let field = |name| form_field(&params, name).ok().flatten();
     let return_to = match validate_return_to(field("return_to")) {
         Ok(return_to) => return_to,
-        Err(message) => {
+        Err(_) => {
             return Err(local_login_form_response(
                 presentation,
                 csrf_store,
                 StatusCode::BAD_REQUEST,
                 None,
                 None,
-                &message,
+                LocalMessage::InvalidReturn,
             )
             .await);
         }
@@ -179,7 +180,7 @@ async fn parse_with_csrf_status(
                 StatusCode::BAD_REQUEST,
                 return_to.as_deref(),
                 requested_acr.as_deref(),
-                "The form token is invalid or expired.",
+                LocalMessage::InvalidFormToken,
             )
             .await);
         }
@@ -252,8 +253,8 @@ pub(in crate::web::local_auth) async fn parse_local_login_submission_async(
                 response.status(),
                 render_local_result_page(
                     presentation,
-                    "Invalid sign-in request",
-                    "Restart sign-in to obtain a new form.",
+                    LocalMessage::InvalidSignInRequest,
+                    LocalMessage::RestartForForm,
                     None,
                 ),
             )
@@ -266,7 +267,7 @@ pub(in crate::web::local_auth) async fn parse_local_login_submission_async(
             response.status(),
             Some(&return_to),
             acr.as_deref(),
-            "Invalid sign-in submission. Please check your input and try again.",
+            LocalMessage::InvalidSignInSubmission,
         )
         .await),
         (result, _) => result,

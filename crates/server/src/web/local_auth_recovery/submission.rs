@@ -8,6 +8,7 @@ use super::super::{
 use super::presentation::{local_recovery_form_response, RecoveryContext};
 use crate::local_credentials::{self, RecoveryTokenPurpose};
 use crate::organizations::request_work::async_store::blocking;
+use crate::web::presentation::LocalMessage;
 use axum::response::Response;
 use http::{HeaderMap, StatusCode};
 
@@ -35,7 +36,7 @@ async fn invalid_form_response(
         purpose,
         None,
         None,
-        "Invalid form submission.",
+        LocalMessage::InvalidForm,
     )
     .await
 }
@@ -72,10 +73,15 @@ fn validate_recovery_return_to(
     context: &RecoveryContext<'_>,
     params: &[(String, String)],
 ) -> Result<Option<String>, Response> {
-    validate_return_to(recovery_form_field(params, "return_to")).map_err(|message| {
+    validate_return_to(recovery_form_field(params, "return_to")).map_err(|_| {
         local_auth_response(
             StatusCode::BAD_REQUEST,
-            render_local_result_page(context.presentation, "Invalid request", &message, None),
+            render_local_result_page(
+                context.presentation,
+                LocalMessage::InvalidRequest,
+                LocalMessage::InvalidReturn,
+                None,
+            ),
         )
     })
 }
@@ -103,7 +109,7 @@ async fn validate_recovery_csrf(
             purpose,
             token_for_redisplay,
             return_to,
-            "The form token is invalid or expired.",
+            LocalMessage::InvalidFormToken,
         )
         .await),
         Err(err) => Err(local_csrf_store_unavailable_response(
@@ -131,7 +137,7 @@ async fn require_recovery_token(
             purpose,
             None,
             return_to,
-            "One-time token is required.",
+            LocalMessage::TokenRequired,
         )
         .await)
     }
@@ -152,7 +158,7 @@ async fn validate_recovery_password(
             purpose,
             Some(token),
             return_to,
-            "Password is required.",
+            LocalMessage::PasswordRequired,
         )
         .await);
     };
@@ -165,7 +171,7 @@ async fn validate_recovery_password(
             purpose,
             Some(token),
             return_to,
-            "Password confirmation is required.",
+            LocalMessage::ConfirmationRequired,
         )
         .await);
     };
@@ -176,11 +182,16 @@ async fn validate_recovery_password(
             purpose,
             Some(token),
             return_to,
-            "Passwords do not match.",
+            LocalMessage::PasswordsDiffer,
         )
         .await);
     }
-    if let Err(message) = local_credentials::validate_password(&password) {
+    if local_credentials::validate_password(&password).is_err() {
+        let message = if password.len() < local_credentials::MIN_PASSWORD_BYTES {
+            LocalMessage::ShortPassword
+        } else {
+            LocalMessage::LongPassword
+        };
         return Err(local_recovery_form_response(
             context,
             StatusCode::BAD_REQUEST,
@@ -194,10 +205,15 @@ async fn validate_recovery_password(
     Ok(password)
 }
 
-fn hash_failure_response(context: &RecoveryContext<'_>, message: &str) -> Response {
+fn hash_failure_response(context: &RecoveryContext<'_>) -> Response {
     local_auth_response(
         StatusCode::INTERNAL_SERVER_ERROR,
-        render_local_result_page(context.presentation, "Server error", message, None),
+        render_local_result_page(
+            context.presentation,
+            LocalMessage::ServerError,
+            LocalMessage::PasswordProcessingFailed,
+            None,
+        ),
     )
 }
 
@@ -233,13 +249,13 @@ pub(in crate::web) async fn parse_local_recovery_submission(
                 StatusCode::SERVICE_UNAVAILABLE,
                 render_local_result_page(
                     context.presentation,
-                    "Temporarily unavailable",
-                    "Please try again.",
+                    LocalMessage::TemporarilyUnavailable,
+                    LocalMessage::TryAgain,
                     None,
                 ),
             )
         })?
-        .map_err(|message| hash_failure_response(context, &message))?;
+        .map_err(|_| hash_failure_response(context))?;
 
     Ok(LocalRecoverySubmission {
         return_to,
