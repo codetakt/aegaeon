@@ -80,7 +80,15 @@ pub(super) fn parent_deadline(
 
 pub(super) fn child_deadline(json: &Value, received: i64, upper: i64) -> Result<i64, Error> {
     let ttl = positive_lifetime(json)?;
-    let deadline = json["expires_at"].as_i64().ok_or(Error::Refused)?;
+    // Older issuer replicas ignore the negotiated format and send their original field.
+    let value = match (
+        json.get(super::RECIPIENT_EXPIRES_AT),
+        json.get("expires_at"),
+    ) {
+        (Some(value), None) | (None, Some(value)) => value,
+        _ => return Err(Error::Refused),
+    };
+    let deadline = value.as_i64().ok_or(Error::Refused)?;
     if ttl > 300
         || deadline > upper
         || deadline > received.checked_add(ttl).ok_or(Error::Refused)?
@@ -281,6 +289,7 @@ pub(crate) async fn exchange(
         ),
         ("audience", &audience),
         ("scope", RECIPIENT_SCOPE),
+        (super::EXPIRY_FORMAT, "2"),
     ];
     let response = transport::send(
         transport::form(
