@@ -85,6 +85,7 @@ pub(super) struct Flow {
     pub identity_version: u32,
     pub identity: Option<Identity>,
     pub expected_subject: Option<(String, i64)>,
+    pub saved_purpose: Option<Purpose>,
     pub authorization: Option<oauth::Authorization>,
     pub grant: Option<oauth::Grant>,
     pub prepared: Option<Preparation>,
@@ -130,6 +131,7 @@ impl Flow {
             identity_version: 0,
             identity: None,
             expected_subject: None,
+            saved_purpose: None,
             authorization: None,
             grant: None,
             prepared: None,
@@ -252,6 +254,7 @@ impl Flow {
         self.capability = None;
         self.identity = None;
         self.expected_subject = None;
+        self.saved_purpose = None;
         self.authorization = None;
         self.grant = None;
         self.prepared = None;
@@ -269,8 +272,19 @@ impl Flow {
         self.authorization = None;
         Ok(())
     }
+    pub fn awaiting_saved_sign_in(&self) -> bool {
+        self.expected_subject.is_some()
+            && self.session.is_none()
+            && matches!(self.step, Invitation | LoginUnavailable)
+    }
+    pub fn accepts_saved_sign_in(&self, subject: &str, auth_time: i64) -> bool {
+        self.expected_subject
+            .as_ref()
+            .is_none_or(|(expected, cutoff)| subject == expected && auth_time > *cutoff)
+    }
     pub fn allows_identity_request(&self, purpose: Purpose) -> bool {
         self.step == Invitation
+            && self.expected_subject.is_none()
             && self.authorization.is_none()
             && self.session.is_none()
             && match purpose {
@@ -282,6 +296,12 @@ impl Flow {
         let mut v = json!({"step":self.step,"flow":self.handle,"csrfToken":self.csrf(store),"locale":self.locale});
         if self.step == Complete && self.confirmation_until.is_none_or(|u| u <= clock) {
             v["step"] = json!(Closed);
+            return v;
+        }
+        if self.awaiting_saved_sign_in() {
+            v["step"] = json!("passwordSaved");
+            v["completedPurpose"] = json!(self.saved_purpose);
+            v["loginUnavailable"] = json!(self.step == LoginUnavailable);
             return v;
         }
         if matches!(self.step, Invitation) {

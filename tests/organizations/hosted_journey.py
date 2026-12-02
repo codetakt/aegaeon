@@ -28,6 +28,7 @@ from hosted_setup import (
     SCOPE,
     configure_store,
     exchange_policy,
+    invite_first_admin,
     keys,
     register,
     register_domain,
@@ -364,6 +365,36 @@ def verify_accepted_memberships(f, org, invitation):
     return records[1], len(accepted)
 
 
+def verify_second_organization_recovery(f, api, org, run_browser):
+    second_org, second_invitation = invite_first_admin(
+        api,
+        api.base + "/organization-domains/" + f.domain,
+        "hosted-second-org",
+        "Second school",
+        "invitee@example.test",
+    )
+    run_browser("Reset-" + secrets.token_urlsafe(24) + "-3!", "second-org", second_org=second_org)
+    with connect(f.admin) as db:
+        subjects = db.execute(
+            "SELECT count(*) FROM aegaeon.organization_memberships a "
+            "JOIN aegaeon.organization_memberships b ON a.end_user_id=b.end_user_id "
+            "WHERE a.organization_id=%s AND a.state='active' "
+            "AND b.organization_id=%s AND b.state='active'",
+            (org, second_org),
+        ).fetchone()
+        events = db.execute(
+            "SELECT count(*) FROM aegaeon.organization_authority_events "
+            "WHERE organization_id=%s "
+            "AND event_type='organization.invitation_accepted' "
+            "AND data->>'invitation_id'=%s",
+            (second_org, str(second_invitation)),
+        ).fetchone()
+        require(
+            subjects == (1,) and events == (1,),
+            "one existing member joined the second organization once",
+        )
+
+
 def check_delivered_messages(spool):
     with contextlib.closing(spool.connect()) as db:
         messages = Counter(
@@ -373,10 +404,10 @@ def check_delivered_messages(spool):
     require(
         messages
         == {
-            "Organization invitation": 2,
+            "Organization invitation": 3,
             "Complete account registration": 1,
-            "Recover your account": 1,
-            "Confirm your invitation": 7,
+            "Recover your account": 2,
+            "Confirm your invitation": 8,
         },
         "one email per explicit request, including the five shared admin challenges",
     )
@@ -440,7 +471,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                 f, api, "https://client.example.test/changed"
             )
 
-            def run_browser(password, delegated, sso=None):
+            def run_browser(password, scenario, sso=None, *, second_org=None):
                 mailbox.application = sso
                 result = f.run(
                     ["node", f.root / "tests/organizations/hosted_mailbox.mjs"],
@@ -450,16 +481,18 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                         {
                             "directory": str(directory),
                             "issuer": issuer,
-                            "organization": org,
+                            "organization": second_org or org,
+                            "secondOrganization": second_org is not None,
                             "password": password,
-                            "delegated": delegated,
+                            "delegated": scenario == "member",
                             "returnUrl": RETURN_URL,
-                            "previousPassword": admin_password + "2" if delegated else None,
+                            "previousPassword": member_password
+                            if second_org
+                            else admin_password + "2",
                             "parentLifetimeSeconds": 30,
                         }
                     ),
-                    private_log=directory
-                    / ("browser-member.log" if delegated else "browser-admin.log"),
+                    private_log=directory / f"browser-{scenario}.log",
                 )
                 (directory / "hosted-endpoints.json").write_text(
                     json.dumps(transport.frontend.hosted_trace)
@@ -472,7 +505,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                 # Route the browser's retry to an independently started BFF
                 # once the first recipient challenge has actually committed.
                 transport.frontend.hosted_replay_backend = replica.port
-                run_browser(admin_password, False)
+                run_browser(admin_password, "admin")
                 require(
                     not transport.frontend.drop_hosted_responses
                     and transport.frontend.hosted_replay_backend is None
@@ -487,8 +520,9 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                     org,
                     admin_password=admin_password + "2",
                     member_password=member_password,
-                    accept_member=lambda sso: run_browser(member_password, True, sso),
+                    accept_member=lambda sso: run_browser(member_password, "member", sso),
                 )
+                verify_second_organization_recovery(f, api, org, run_browser)
                 worker.send_signal(signal.SIGTERM)
 
             worker = f.run(
@@ -498,7 +532,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                     directory / "worker.json",
                 ],
                 environment=f.env,
-                timeout=230,
+                timeout=410,
                 before_wait=journey,
                 private_log=directory / "worker.log",
             )
@@ -515,6 +549,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "lost_revocation_ack_replayed": True,
             "first_admin": True,
             "delegated_member": True,
+            "existing_account_joined_second_organization_after_recovery": True,
             "mail_templates": len(messages),
             "adapter_messages": dict(messages),
             "memberships": memberships,

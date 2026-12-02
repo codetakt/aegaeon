@@ -130,6 +130,16 @@ function render(state) {
         }
         paragraph(messages.prove_address);
         loginNotice(); post(messages.sign_in, "login"); identityOptions(state); break;
+    case "passwordSaved":
+        if (state.completedPurpose === "registration") heading(messages.registration_saved);
+        else if (state.completedPurpose === "password_recovery") heading(messages.recovery_saved);
+        else heading(messages.password_saved);
+        if (state.loginUnavailable) paragraph(messages.login_unavailable_help);
+        paragraph(messages.saved_sign_in_help);
+        loginNotice();
+        post(messages.sign_in_to_invitation, "login");
+        post(messages.leave_procedure, "cancel", {}, true);
+        return;
     case "loginUnavailable":
         heading(messages.login_unavailable);
         paragraph(messages.login_unavailable_help);

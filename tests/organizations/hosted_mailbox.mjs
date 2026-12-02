@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, organization, password, delegated, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, organization, password, delegated, secondOrganization, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 const pins = [];
 for (const name of ['browser.crt', 'mailbox.example.org.crt']) {
   const cert = new X509Certificate(await readFile(join(directory, name)));
@@ -198,17 +198,55 @@ async function restartFromInvitation(identifier, secret) {
   await waitText('Verify the invited address');
   await click('Check available challenge requests');
 }
-async function reviewDetails(count, identifier, role) {
+async function reviewDetails(count, identifier, role, name = 'Example school') {
   await openMail('Confirm your invitation', count);
   await waitText('Review the invitation');
   await click('Show invitation details');
-  for (const text of ['Confirm organization membership', 'Example school', role, identifier, organization]) await waitText(text);
+  for (const text of ['Confirm organization membership', name, role, identifier, organization]) await waitText(text);
 }
-async function savePassword(value) {
+async function savePassword(value, heading, browserContextId) {
+  const original = session;
   await inputValue('password', value);
   await inputValue('passwordConfirmation', value);
+  const boundUrl = await evaluate('location.href');
+  // Keep the actual save form from the same bound flow in a second tab.
+  session = await tab(browserContextId);
+  const retry = session;
+  await protocol.send('Page.navigate', {url: boundUrl}, retry);
+  await inputValue('password', value);
+  await inputValue('passwordConfirmation', value);
+  session = original;
+  const actionsUrl = issuer + '/organization-invitations/hosted/actions';
+  await protocol.send('Fetch.enable', {patterns: [{urlPattern: actionsUrl, requestStage: 'Response'}]}, original);
+  let interrupted = false;
+  const loseResponse = ({data}) => {
+    const event = JSON.parse(data);
+    if (event.method !== 'Fetch.requestPaused' || event.sessionId !== original) return;
+    const {requestId, responseStatusCode} = event.params;
+    if (responseStatusCode !== 200) {
+      fatal = new Error('Unexpected status from the password save');
+    }
+    protocol.send('Fetch.failRequest', {requestId, errorReason: 'ConnectionReset'}, original)
+      .then(() => { interrupted = true; }, error => { fatal = error; });
+  };
+  protocol.socket.addEventListener('message', loseResponse);
+  try {
+    await click('Save credentials');
+    await until(() => interrupted, 'lost successful save response');
+    await waitText('Unable to confirm this step');
+  } finally {
+    protocol.socket.removeEventListener('message', loseResponse);
+    await protocol.send('Fetch.disable', {}, original);
+  }
+  session = retry;
   await click('Save credentials');
-  await waitText('Continue your invitation');
+  await waitText(heading);
+  session = original;
+  await click('Check current step');
+  await waitText(heading);
+  assert.equal(await evaluate('location.href'), boundUrl);
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)"),
+    ['Sign in to this invitation', 'Leave this invitation for now']);
 }
 async function tab(browserContextId) {
   const { targetId } = await protocol.send('Target.createTarget', {url: 'about:blank', browserContextId});
@@ -216,15 +254,36 @@ async function tab(browserContextId) {
   await protocol.send('Page.enable', {}, connected.sessionId);
   return connected.sessionId;
 }
-try {
-  await until(() => {
-    assert.equal(child.exitCode, null, 'Chromium exited before reporting its debug socket');
-    assert.equal(child.signalCode, null, 'Chromium was signalled during startup');
-    return Boolean(devtools);
-  }, 'Chromium startup', 45000);
-  protocol = new BrowserProtocol(new WebSocket(devtools));
-  await protocol.ready();
-  session = await tab();
+async function recoverAndJoinSecondOrganization() {
+  const identifier = 'invitee@example.test';
+  const {browserContextId} = await protocol.send('Target.createBrowserContext');
+  session = await tab(browserContextId);
+  await openMail('Organization invitation', 2);
+  await waitText('Continue your invitation');
+  await inputValue('loginIdentifier', identifier);
+  await click('Send recovery email');
+  await waitText('Check your email');
+  await openMail('Recover your account', 2);
+  await savePassword(password, 'Password reset complete', browserContextId);
+  await click('Sign in to this invitation');
+  await loginAs('person@example.test', previousPassword);
+  await click('Allow access');
+  await waitText('Password reset complete');
+  await click('Sign in to this invitation');
+  await loginAs(identifier, password);
+  await click('Allow access');
+  await waitText('Verify the invited address');
+  await click('Check available challenge requests');
+  await waitText('5 of 5');
+  await click('Send verification email');
+  await waitText('4 of 5');
+  await reviewDetails(6, identifier, 'Administrator', 'Second school');
+  await click('Accept and join organization');
+  await waitText('Invitation accepted');
+  await checkNoReturn();
+  await protocol.send('Target.disposeBrowserContext', {browserContextId});
+}
+async function acceptInvitation() {
   await openMail('Organization invitation');
   await waitText('Continue your invitation');
   const identifier = delegated ? 'person@example.test' : 'invitee@example.test';
@@ -232,17 +291,35 @@ try {
     await click('Send registration email');
     await waitText('Check your email');
     await openMail('Complete account registration');
-    await savePassword(password);
-    await inputValue('loginIdentifier', 'invitee@example.test');
+    await savePassword(password, 'Account created and password saved');
+    await click('Sign in to this invitation');
+    await until(() => evaluate("Boolean(document.querySelector('[name=identifier]'))"), 'registration resumption reached the issuer');
+    // Start a separate recovery journey explicitly. No second proof may be
+    // requested from the completed registration.
+    await openMail('Organization invitation');
+    await waitText('Account created and password saved');
+    await click('Leave this invitation for now');
+    await waitText('Invitation flow closed');
+    await openMail('Organization invitation');
+    await waitText('Restart this invitation');
+    await click('Restart invitation');
+    await inputValue('loginIdentifier', identifier);
     await click('Send recovery email');
     await waitText('Check your email');
+    const bound = session;
+    const other = await protocol.send('Target.createBrowserContext');
+    session = await tab(other.browserContextId);
     await openMail('Recover your account');
-    await savePassword(password + '2');
-    await delay(1100); // the issuer's revision cutoff is an exclusive whole second
+    await waitText('Unable to open this invitation');
+    assert.equal(await evaluate('location.search'), '');
+    await protocol.send('Target.disposeBrowserContext', other);
+    session = bound;
+    await openMail('Recover your account');
+    await savePassword(password + '2', 'Password reset complete');
   }
   const anonymousHandle = await evaluate('location.href');
-  if (delegated) await click('Sign in');
-  else await startSignInWithPendingIdentityChecks(identifier);
+  if (delegated) await startSignInWithPendingIdentityChecks(identifier);
+  else await click('Sign in to this invitation');
   await loginAs(identifier, delegated ? password : password + '2');
   for (const text of [identifier, issuer + '/userinfo', 'openid', 'read', 'offline_access', 'organization.invitation.accept']) await waitText(text);
   assert.equal(await evaluate("document.body.innerText.includes('Example school')"), false);
@@ -268,6 +345,14 @@ try {
     session = newTab;
   }
   await click('Allow access');
+  if (!delegated) {
+    await until(() => evaluate("document.body?.innerText.includes('Verify the invited address') || document.querySelector('h2')?.textContent === 'Password reset complete'"), 'fresh sign-in result');
+    if (await evaluate("document.querySelector('h2')?.textContent === 'Password reset complete'")) {
+      await click('Sign in to this invitation');
+      await loginAs(identifier, password + '2');
+      await click('Allow access');
+    }
+  }
   await waitText('Verify the invited address');
   if (!delegated) {
     const authenticated = session;
@@ -418,6 +503,19 @@ try {
     await click('Return to application');
   }
   await checkNoReturn();
+}
+
+try {
+  await until(() => {
+    assert.equal(child.exitCode, null, 'Chromium exited before reporting its debug socket');
+    assert.equal(child.signalCode, null, 'Chromium was signalled during startup');
+    return Boolean(devtools);
+  }, 'Chromium startup', 45000);
+  protocol = new BrowserProtocol(new WebSocket(devtools));
+  await protocol.ready();
+  session = await tab();
+  if (secondOrganization) await recoverAndJoinSecondOrganization();
+  else await acceptInvitation();
 } finally {
   protocol?.close();
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');

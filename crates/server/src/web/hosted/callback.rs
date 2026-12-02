@@ -117,11 +117,7 @@ async fn redeem_callback(
                         .as_ref()
                         .is_some_and(|sub| sub != &grant.subject)
                     || live_until <= now()?
-                    || f.expected_subject
-                        .as_ref()
-                        .is_some_and(|(subject, cutoff)| {
-                            subject != &grant.subject || grant.auth_time <= *cutoff
-                        })
+                    || !f.accepts_saved_sign_in(&grant.subject, grant.auth_time)
                 {
                     store.cleanup(tx, f.domain, &grant.cleanup).await?;
                     f.step = flow::Step::Invitation;

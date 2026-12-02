@@ -327,30 +327,38 @@ def routing(f, api):
     settings["channel"]["defaultRevision"] = revision
     settings["channel"]["routes"][0]["enabled"] = True
     api.call("PUT", path + "/invitation-delivery", settings, tag=tag, key="enable-hosted-route")
+    return invite_first_admin(
+        api, path, "hosted-first-admin", "Example school", "invitee@example.test"
+    )
+
+
+def invite_first_admin(api, path, identifier, name, recipient):
     org, _ = api.call(
         "POST",
         path + "/organizations",
-        {"externalId": "hosted-first-admin", "reason": "invite first admin"},
-        key="hosted-organization",
+        {"externalId": identifier, "reason": "invite first admin"},
+        key=identifier + "-organization",
     )
     org_path = path + "/organizations/" + org["id"]
-    update(
+    _, tag = api.call("GET", org_path + "/display")
+    api.call(
         "PUT",
         org_path + "/display",
-        "",
-        {"displayName": "Example school", "reason": "show recipient organization"},
+        {"displayName": name, "reason": "show recipient organization"},
+        tag=tag,
+        key=identifier + "-name",
     )
     _, tag = api.call("GET", org_path)
     invitation, _ = api.call(
         "POST",
         org_path + "/invitations",
         {
-            "recipient": "invitee@example.test",
+            "recipient": recipient,
             "roles": ["admin"],
             "lifetimeSeconds": 3600,
             "reason": "first administrator",
         },
         tag=tag,
-        key="first-admin",
+        key=identifier + "-invitation",
     )
     return org["id"], invitation["id"]

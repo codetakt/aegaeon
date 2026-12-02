@@ -252,6 +252,7 @@ pub(super) async fn act(
             f.retire(store, tx).await?;
             f.identity = None;
             f.expected_subject = None;
+            f.saved_purpose = None;
             f.session = None;
             f.session_subject = None;
             f.handle = Uuid::new_v4();
@@ -272,6 +273,8 @@ pub(super) async fn act(
         } if f.step == IdentityReady => {
             complete_identity(state, admission, f, password, password_confirmation, clock).await?;
         }
+        // A second submission after the BFF committed the save may read its result.
+        Action::IdentityComplete { .. } if f.awaiting_saved_sign_in() => {}
         Action::Status { .. }
             if f.grant.is_some() && !matches!(f.step, AcceptPending | SendPending | Complete) =>
         {
@@ -364,6 +367,7 @@ async fn complete_identity(
         },
     )
     .await?;
+    f.saved_purpose = Some(i.purpose);
     f.expected_subject = Some((
         response["subject"]
             .as_str()

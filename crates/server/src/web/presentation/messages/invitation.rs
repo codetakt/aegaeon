@@ -75,6 +75,18 @@ invitation_catalog! {
         "招待を承諾して組織に参加";
     original_browser: "Open the email link in the browser profile where you requested it. If you are on a different device, open the original invitation there, sign in and explicitly request a new challenge.",
         "確認メールのリンクは、メールを要求したブラウザープロファイルで開いてください。別の端末を使う場合は、その端末で元の招待を開き、サインインして新しい確認メールを要求してください。";
+    registration_saved: "Account created and password saved",
+        "アカウントを登録し、パスワードを保存しました";
+    recovery_saved: "Password reset complete",
+        "パスワードを再設定しました";
+    password_saved: "Password saved",
+        "パスワードを保存しました";
+    saved_sign_in_help: "Sign in with the account whose password you just saved to continue this invitation. If you have returned here after signing in, sign in again with that account.",
+        "この招待を続けるには、パスワードを保存したアカウントでサインインしてください。サインイン後にこの画面に戻った場合は、同じアカウントでもう一度サインインしてください。";
+    sign_in_to_invitation: "Sign in to this invitation",
+        "この招待にサインイン";
+    leave_procedure: "Leave this invitation for now",
+        "招待の手続きを中断";
     continue_invitation: "Continue your invitation",
         "招待の手続きを続ける";
     login_pending: "You have already started signing in. To register or recover your account instead, cancel this flow and reopen the original invitation email.",

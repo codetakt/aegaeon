@@ -110,6 +110,17 @@ async function click(action, en, ja, purpose) {
   assert.equal(await evaluate(target + '.disabled'), false);
   await evaluate(target + '.click()');
 }
+async function savedActions(action) {
+  const tree = await protocol.send('Accessibility.getFullAXTree', {}, session);
+  const buttons = tree.nodes.filter(node => !node.ignored && node.role?.value === 'button');
+  const names = buttons.map(node => node.name.value);
+  const signIn = localized('Sign in to this invitation', 'この招待にサインイン');
+  const leave = localized('Leave this invitation for now', '招待の手続きを中断');
+  assert.deepEqual(names, [signIn, leave]);
+  const selected = buttons.find(node => node.name.value === (action === 'login' ? signIn : leave));
+  const {object} = await protocol.send('DOM.resolveNode', {backendNodeId: selected.backendDOMNodeId}, session);
+  await protocol.send('Runtime.callFunctionOn', {objectId: object.objectId, functionDeclaration: 'function () { this.click(); }'}, session);
+}
 async function openMail(encoded) {
   mail = encoded;
   await protocol.send('Page.navigate', { url: mailbox + '/' }, session);
@@ -235,8 +246,20 @@ async function walkthrough() {
     await textIncludes(localized('Set your password', 'パスワードを設定'));
     await evaluate("document.querySelector('[name=password]').value='synthetic-password'; document.querySelector('[name=passwordConfirmation]').value='synthetic-password'");
     await click('identityComplete', 'Save credentials', '認証情報を保存');
-    await exchange({ action: 'identityComplete', password: 'synthetic-password', passwordConfirmation: 'synthetic-password', flow }, { step: 'invitation' });
-    await textIncludes(localized('Continue your invitation', '招待の手続きを続ける'));
+    const registration = template === 'organization_identity_registration';
+    const saved = { step: 'passwordSaved', completedPurpose: registration ? 'registration' : 'password_recovery' };
+    await exchange({ action: 'identityComplete', password: 'synthetic-password', passwordConfirmation: 'synthetic-password', flow }, saved);
+    const heading = registration ? localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました')
+      : localized('Password reset complete', 'パスワードを再設定しました');
+    await textIncludes(heading);
+    await protocol.send('Page.reload', {}, session);
+    await exchange({ action: 'resume', flow }, saved, browserCsrf);
+    await textIncludes(heading);
+    const action = registration ? 'cancel' : 'login';
+    await savedActions(action);
+    await exchange({action, flow}, { step: registration ? 'closed' : 'passwordSaved', completedPurpose: saved.completedPurpose });
+    if (registration) await textIncludes(localized('Invitation flow closed', '招待の手続きは終了しました'));
+    else await textIncludes(heading);
   }
   await readMail(invitation, 'signedIn', { account });
   await textIncludes(localized('Verify the invited address', '招待先のアドレスを確認'));
