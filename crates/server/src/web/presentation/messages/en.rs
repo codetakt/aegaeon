@@ -53,6 +53,8 @@ pub(super) const MESSAGES: Messages = Messages {
     new_password_label: "New password",
     confirm_password_label: "Confirm password",
     password_rule: "Passwords must be at least 12 bytes long.",
+    form_post_title: "Submitting…",
+    form_post_no_script: "JavaScript is disabled. Click Continue to proceed.",
     continue_link: "Continue",
     consent_heading: "Allow application access",
     application_label: "Application (client ID)",

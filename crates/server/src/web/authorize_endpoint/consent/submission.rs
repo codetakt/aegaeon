@@ -93,6 +93,9 @@ async fn process(
         saved.par_continuation,
         &state.issuer,
         pending.id.to_string(),
+        saved
+            .locale
+            .unwrap_or_else(|| state.presentation_for(headers, None).locale),
     )
     .await?;
     ctx.locale = saved.locale;

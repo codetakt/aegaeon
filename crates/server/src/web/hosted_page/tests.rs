@@ -62,13 +62,18 @@ async fn browser_journey(locale: crate::web::Locale) {
         "synthetic-landing-csrf",
         1_800_000_000,
     );
-    let headers: std::collections::BTreeMap<_, _> = response
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
-        .collect();
-    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
-    let page = serde_json::json!({"locale":locale.tag(),"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()});
+    let mut page = browser_page(response).await;
+    page["locale"] = locale.tag().into();
+    let callback = "https://mail.example.org/callback";
+    let state = Some("opaque & state");
+    page["formPost"] = serde_json::json!({
+        "success": browser_page(crate::form_post::authorization_success_localized(
+            callback, "example+code", state, issuer, locale
+        ).unwrap()).await,
+        "denial": browser_page(crate::form_post::authorization_error_localized(
+            callback, "access_denied", Some("consent denied"), state, issuer, locale
+        ).unwrap()).await
+    });
     tokio::task::spawn_blocking(move || run_browser(page))
         .await
         .unwrap();
@@ -98,4 +103,14 @@ pub(in crate::web) fn run_browser(page: serde_json::Value) {
         .write_all(page.to_string().as_bytes())
         .unwrap();
     assert!(node.wait().unwrap().success());
+}
+
+async fn browser_page(response: axum::response::Response) -> serde_json::Value {
+    let headers: std::collections::BTreeMap<_, _> = response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
+        .collect();
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()})
 }

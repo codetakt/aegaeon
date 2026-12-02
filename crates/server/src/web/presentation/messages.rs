@@ -83,6 +83,8 @@ catalog! {
     new_password_label,
     confirm_password_label,
     password_rule,
+    form_post_title,
+    form_post_no_script,
     continue_link,
     consent_heading,
     application_label,

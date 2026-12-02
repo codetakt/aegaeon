@@ -261,6 +261,9 @@ Hosted page presentation (`presentation`, optional; normative):
   A language range with multiple quality parameters is ignored.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
+- OAuth `form_post` success and error pages use the authorization's selected language for
+  the page title and manual submit control. Both languages use the registered destination,
+  the original protocol field values and the same nonce-protected submission script.
 - RP-initiated logout resolves its validated `ui_locales` at initiation. Without a supported
   explicit preference it uses the initial browser preference, then the Environment default.
   The issuer stores the selected catalog in the five-minute confirmation transaction and uses

@@ -7,6 +7,7 @@ async fn localized_uri(state: &AppState, sid: &str, source: &str) -> TestResult<
     );
     match source {
         "direct" => Ok(plain),
+        "direct-form-post" => Ok(format!("{plain}&response_mode=form_post")),
         "browser" => authorize_uri(state, Some("login consent")),
         "pushed" => {
             let fields: Vec<(String, String)> =
@@ -44,6 +45,7 @@ async fn journey(
     uri: &str,
     expected: &str,
     initial_language: &'static str,
+    form_post_decision: Option<&str>,
 ) -> TestResult {
     let lang = format!(r#"<html lang="{expected}">"#);
     let mut browser = Browser {
@@ -113,19 +115,81 @@ async fn journey(
             "/auth/consent",
             Some(vec![
                 ("transaction", transaction(&consent.body)?),
-                ("decision", "deny"),
+                ("decision", form_post_decision.unwrap_or("deny")),
             ]),
         )
         .await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     assert!(done.body.contains(&lang), "decision continuation language");
-    let heading = if expected == "ja" {
-        "アプリケーションに戻っています"
+    if let Some(decision) = form_post_decision {
+        verify_form_post(&done, &browser, replica, expected, decision).await?;
     } else {
-        "Returning to the application"
+        let heading = if expected == "ja" {
+            "アプリケーションに戻っています"
+        } else {
+            "Returning to the application"
+        };
+        assert!(done.body.contains(&format!("<h1>{heading}</h1>")));
+        assert!(continuation_destination(&done.body)?.contains("access_denied"));
+    }
+    Ok(())
+}
+
+async fn invalid_prompt_form(state: &AppState, locale: &str) -> TestResult {
+    let uri = format!(
+        "{}&response_mode=form_post&ui_locales={locale}",
+        authorize_uri(state, Some("none consent"))?
+    );
+    let mut browser = Browser {
+        language: Some(if locale == "en" { "ja" } else { "en" }),
+        ..Browser::default()
     };
-    assert!(done.body.contains(&format!("<h1>{heading}</h1>")));
-    assert!(continuation_destination(&done.body)?.contains("access_denied"));
+    let page = browser.request(state, &uri, None).await?;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(&format!(r#"<html lang="{locale}">"#)));
+    assert_eq!(field(&page.body, "error")?, "invalid_request");
+    assert_eq!(field(&page.body, "iss")?, state.issuer.as_str());
+    assert!(page.location.is_none());
+    assert!(browser.cookies.is_empty());
+    Ok(())
+}
+
+async fn verify_form_post(
+    page: &Page,
+    browser: &Browser,
+    state: &AppState,
+    locale: &str,
+    decision: &str,
+) -> TestResult {
+    let (title, button, hint) = if locale == "ja" {
+        ("送信しています…", "続行", "JavaScript が無効です。")
+    } else {
+        ("Submitting…", "Continue", "JavaScript is disabled.")
+    };
+    assert!(page.body.contains(&format!("<title>{title}</title>")));
+    assert!(page.body.contains(hint));
+    assert!(page
+        .body
+        .contains(&format!(r#"<button type="submit">{button}</button>"#)));
+    assert!(page
+        .body
+        .contains(r#"method="post" action="https://client.example.com/callback""#));
+    assert!(page.location.is_none());
+    assert_eq!(page.cache_control.as_deref(), Some("no-store"));
+    assert_eq!(field(&page.body, "iss")?, state.issuer.as_str());
+    assert!(!field(&page.body, "state")?.is_empty());
+    if decision == "approve" {
+        let code = field(&page.body, "code")?;
+        let sid = browser
+            .cookies
+            .get("aegaeon_auth_session")
+            .ok_or("sign-in cookie")?;
+        let token = redeem(state, sid, &serde_json::json!({"code":code}).to_string()).await?;
+        assert!(token["access_token"].is_string());
+    } else {
+        assert_eq!(field(&page.body, "error")?, "access_denied");
+        assert!(!page.body.contains(r#"name="code""#));
+    }
     Ok(())
 }
 
@@ -135,14 +199,22 @@ async fn shared_redis_authorization_locale_survives_sign_in_and_consent() -> Tes
     let pool = test_pg_pool()
         .await?
         .ok_or("AEGAEON_DATABASE_URL is required")?;
-    for (source, expected) in [
-        ("direct", "ja"),
-        ("browser", "ja"),
-        ("pushed", "ja"),
-        ("jar-login-consent-locale-ja", "ja"),
-        ("par-jar-login-consent-locale-ja", "ja"),
-        ("jar-login-consent", "en"),
-        ("par-jar-login-consent", "en"),
+    for (source, expected, decision) in [
+        ("direct", "ja", None),
+        ("browser", "ja", None),
+        ("pushed", "ja", None),
+        ("jar-login-consent-locale-ja", "ja", None),
+        ("par-jar-login-consent-locale-ja", "ja", None),
+        ("jar-login-consent", "en", None),
+        ("par-jar-login-consent", "en", None),
+        ("direct-form-post", "ja", Some("approve")),
+        ("jar-form-post-login-consent-locale-ja", "ja", Some("deny")),
+        (
+            "par-form-post-login-consent-locale-ja",
+            "ja",
+            Some("approve"),
+        ),
+        ("par-form-post-login-consent", "en", Some("deny")),
     ] {
         let env = setup_test_environment(&pool).await?;
         let result = async {
@@ -151,8 +223,16 @@ async fn shared_redis_authorization_locale_survives_sign_in_and_consent() -> Tes
                 policy.strict_authorize_redirect = true
             })
             .await?;
+            if source == "direct-form-post" {
+                for locale in ["en", "ja"] {
+                    invalid_prompt_form(&primary, locale).await?;
+                }
+            }
             user(&pool, &env).await?;
             let mut replica = test_app_state(pool.clone(), &env).await?;
+            // Both replicas use the same test issuer signing key, as the token
+            // endpoint now redeems the code returned by the localized form.
+            replica.keys.access_token = primary.keys.access_token.clone();
             request_objects::shared_protocol_stores(&mut primary).await?;
             request_objects::shared_protocol_stores(&mut replica).await?;
             let uri = localized_uri(&primary, &sid, source).await?;
@@ -162,6 +242,7 @@ async fn shared_redis_authorization_locale_survives_sign_in_and_consent() -> Tes
                 &uri,
                 expected,
                 if source == "browser" { "ja" } else { "en" },
+                decision,
             )
             .await
         }

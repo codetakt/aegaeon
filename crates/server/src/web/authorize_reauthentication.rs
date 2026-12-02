@@ -124,6 +124,7 @@ pub(super) async fn create(
 async fn rebuild(
     state: &AppState,
     pending: &storage::Pending,
+    headers: &HeaderMap,
     request_id: String,
 ) -> Result<AuthorizeRequestContext, Response> {
     let saved = super::authorization_snapshot::AuthorizationSnapshot::decode(&pending.snapshot)
@@ -137,6 +138,9 @@ async fn rebuild(
         saved.par_continuation,
         &state.issuer,
         request_id,
+        saved
+            .locale
+            .unwrap_or_else(|| state.presentation_for(headers, None).locale),
     )
     .await?;
     ctx.locale = saved.locale;
@@ -179,7 +183,7 @@ pub(super) async fn complete(
     };
     let browser = browser_cookie(headers)?;
     let pending = storage::load(state, &token, &browser, None).await?;
-    let ctx = rebuild(state, &pending, pending.id.to_string()).await?;
+    let ctx = rebuild(state, &pending, headers, pending.id.to_string()).await?;
     let session = state
         .browser_auth
         .auth_sessions
@@ -222,7 +226,7 @@ pub(super) async fn resume_context(
         .ok_or_else(invalid)?;
     let session = session_snapshot(&sid, &session);
     let pending = storage::load(state, &token, &browser, Some(&session)).await?;
-    let mut ctx = rebuild(state, &pending, request_id).await?;
+    let mut ctx = rebuild(state, &pending, headers, request_id).await?;
     storage::consume(state, &pending, &token, &browser, &session).await?;
     ctx.reauthenticated = true;
     ctx.reauthentication_session = Some(session);

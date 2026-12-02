@@ -51,6 +51,8 @@ pub(super) const MESSAGES: Messages = Messages {
     new_password_label: "新しいパスワード",
     confirm_password_label: "新しいパスワード（確認）",
     password_rule: "パスワードは12バイト以上にしてください。",
+    form_post_title: "送信しています…",
+    form_post_no_script: "JavaScript が無効です。「続行」を押して次に進んでください。",
     continue_link: "続行",
     consent_heading: "アプリケーションへのアクセス許可",
     application_label: "アプリケーション（クライアント ID）",

@@ -12,7 +12,7 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { locale, headers, html, outages } = JSON.parse(Buffer.concat(chunks).toString());
+const { locale, headers, html, outages, formPost } = JSON.parse(Buffer.concat(chunks).toString());
 if (!outages) assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
@@ -44,6 +44,7 @@ let session;
 let server;
 const observed = [];
 let outageBackend;
+const callbackForms = [];
 
 async function until(test, description, timeout = 10000) {
   const deadline = performance.now() + timeout;
@@ -62,6 +63,22 @@ async function route(req, res) {
   assert(!req.url.includes(invitation.capability) && !req.url.includes('#'));
   const path = new URL(req.url, issuer).pathname;
   observed.push([req.method, path]);
+  if (path === '/form-post/success' || path === '/form-post/denial') {
+    assert.equal(req.headers.host, 'issuer.example.test');
+    assert.equal(req.method, 'GET');
+    const page = formPost[path.split('/').pop()];
+    res.writeHead(200, page.headers); res.end(page.html); return;
+  }
+  if (path === '/callback') {
+    assert.equal(req.headers.host, 'mail.example.org');
+    assert.equal(req.method, 'POST');
+    assert.equal(req.headers['content-type'], 'application/x-www-form-urlencoded');
+    assert.equal(req.headers.referer, undefined);
+    const raw = [];
+    for await (const chunk of req) raw.push(chunk);
+    callbackForms.push(Array.from(new URLSearchParams(Buffer.concat(raw).toString())));
+    res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Callback received'); return;
+  }
   if (req.headers.host === 'mail.example.org' && req.method === 'GET' && path === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end('<a id="mail" href="' + issuer + landing + '#aegaeon=' + mail + '">Open message</a>'); return;
@@ -98,6 +115,38 @@ async function route(req, res) {
   for await (const chunk of req) raw.push(chunk);
   assert(!pending);
   pending = { body: JSON.parse(Buffer.concat(raw).toString()), csrf: req.headers['x-csrf-token'], res };
+}
+async function checkFormPost() {
+  for (const scripted of [true, false]) {
+    await protocol.send('Emulation.setScriptExecutionDisabled', { value: !scripted }, session);
+    for (const result of ['success', 'denial']) {
+      const expected = result === 'success'
+        ? [['code', 'example+code'], ['iss', issuer], ['state', 'opaque & state']]
+        : [['error', 'access_denied'], ['iss', issuer], ['error_description', 'consent denied'], ['state', 'opaque & state']];
+      const before = callbackForms.length;
+      await protocol.send('Page.navigate', { url: issuer + '/form-post/' + result }, session);
+      if (!scripted) {
+        let nodeId;
+        await until(async () => {
+          const { root } = await protocol.send('DOM.getDocument', { depth: 0 }, session);
+          ({ nodeId } = await protocol.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'noscript button' }, session));
+          return nodeId;
+        }, 'manual form button');
+        const { outerHTML } = await protocol.send('DOM.getOuterHTML', { nodeId }, session);
+        assert.equal(outerHTML, '<button type="submit">' + localized('Continue', '続行') + '</button>');
+        const { model } = await protocol.send('DOM.getBoxModel', { nodeId }, session);
+        assert(model.width > 0 && model.height > 0);
+        assert.equal(callbackForms.length, before);
+        const x = (model.content[0] + model.content[4]) / 2;
+        const y = (model.content[1] + model.content[5]) / 2;
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await protocol.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, session);
+        }
+      }
+      await until(() => callbackForms.length === before + 1, 'RP callback ' + locale + '/' + result + (scripted ? ' (automatic)' : ' (manual)'));
+      assert.deepEqual(callbackForms[before], expected);
+    }
+  }
 }
 async function evaluate(expression) {
   const result = await protocol.send('Runtime.evaluate', { expression, returnByValue: true }, session);
@@ -481,6 +530,7 @@ async function walkthrough() {
   }
   assert.equal(observed.filter(([method]) => method === 'POST').length, count);
   assert.equal(await evaluate('localStorage.length + sessionStorage.length'), 0);
+  await checkFormPost();
   if (fatal) throw fatal;
   console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');
 }
