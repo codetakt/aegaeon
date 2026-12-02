@@ -14,6 +14,7 @@ import signal
 import ssl
 import sys
 import threading
+import time
 from collections import Counter
 from email.parser import BytesParser
 from urllib.parse import parse_qs
@@ -366,6 +367,20 @@ def verify_accepted_memberships(f, org, invitation):
 
 
 def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_clock):
+    if controlled_clock:
+        # This isolated database belongs to one deployment. Let previous
+        # recipients' local-login buckets expire before creating a new invitation.
+        # The two sign-ins at the cutoff and the next second then need no wait.
+        with connect(f.admin) as db:
+            remaining = db.execute(
+                "SELECT COALESCE(ceil(extract(epoch FROM max(expires_at)-clock_timestamp())),0) "
+                "FROM aegaeon.runtime_security_budgets WHERE namespace LIKE %s "
+                "AND expires_at>clock_timestamp()",
+                ("%:rate-limit:local-login",),
+            ).fetchone()[0]
+        require(0 <= remaining <= 60, "bounded previous local sign-in window")
+        if remaining:
+            time.sleep(float(remaining) + 1)
     second_org, second_invitation = invite_first_admin(
         api,
         api.base + "/organization-domains/" + f.domain,

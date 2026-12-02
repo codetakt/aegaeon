@@ -12,6 +12,7 @@ for await (const chunk of process.stdin) input.push(chunk);
 const { directory, issuer, organization, password, locale, delegated, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
+const loginWindowSeconds = 60;
 const budget = remaining => localized(remaining + ' of 5', '5回のうち残り' + remaining + '回');
 const accepted = localized('Invitation accepted', '招待を承諾しました');
 const savedRegistration = localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました');
@@ -188,7 +189,8 @@ async function loginAs(identifier, value) {
     await until(() => evaluate("!document.querySelector('form[data-submitted]') && (document.body?.innerText.includes(" + JSON.stringify(consent) + ") || document.body?.innerText.includes(" + JSON.stringify(limited) + "))"), 'issuer sign-in response');
     if (await evaluate("document.body.innerText.includes(" + JSON.stringify(consent) + ")")) break;
     assert.equal(attempt, 0, 'issuer still rate-limited after its full window');
-    await delay(61000);
+    assert.ok(!issuerClock, 'controlled sign-ins fit in the fresh rate-limit window');
+    await delay((loginWindowSeconds + 1) * 1000);
   }
   await waitText(identifier);
   await checkLayout('main h1');
