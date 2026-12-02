@@ -6,17 +6,25 @@ use crate::web::hosted::{cookies, flow::Step, hosted_page::MailLink};
 use axum::http::{header, HeaderMap, HeaderValue};
 
 async fn setup_schema(pool: &PgPool, role: &str) -> anyhow::Result<()> {
-    let schema = include_str!("../../../../../../db/hosted-invitations/setup.sql");
-    let ddl = schema
-        .lines()
-        .filter(|l| !l.starts_with('\\'))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .replace(
-            ":\"serving_role\"",
-            &crate::test_utils::postgres_cleanup::quote_database_identifier(role),
-        );
-    sqlx::raw_sql(&ddl).execute(pool).await?;
+    let role = crate::test_utils::postgres_cleanup::quote_database_identifier(role);
+    let mut tx = pool.begin().await?;
+    for migration in schema::REVISIONS {
+        sqlx::raw_sql(std::str::from_utf8(migration)?)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for (version, migration) in (1..).zip(schema::REVISIONS) {
+        sqlx::query("INSERT INTO hosted_invitation.schema_migrations VALUES($1,$2)")
+            .bind(version)
+            .bind(sha256_digest(migration).as_slice())
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::raw_sql(&format!("GRANT USAGE ON SCHEMA hosted_invitation TO {role};
+        GRANT SELECT,INSERT,UPDATE,DELETE ON hosted_invitation.flow,hosted_invitation.cleanup TO {role};
+        GRANT SELECT ON hosted_invitation.schema_migrations TO {role}"))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 

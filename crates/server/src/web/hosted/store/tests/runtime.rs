@@ -142,6 +142,8 @@ async fn exercise(f: &Fixture) -> anyhow::Result<()> {
     let file = PrivateFile::new(&config)?;
     config["key"] = aegaeon_crypto::rand::random_base64url(32).into();
     let replacement_file = PrivateFile::new(&config)?;
+    check_startup_history(f, &file, environment).await?;
+    check_history_writer(f, &file, environment).await?;
     let first = Store::from_file(&file.0, ISSUER, environment).await?;
     assert!(first.available().await);
     let second = Store::from_file(&file.0, ISSUER, environment).await?;
@@ -213,4 +215,56 @@ async fn pg_hosted_store_restarted_replicas_refuse_prior_generation_authorizatio
     let result = exercise(&fixture).await;
     fixture.finish().await?;
     result
+}
+
+async fn check_startup_history(
+    f: &Fixture,
+    file: &PrivateFile,
+    environment: Uuid,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE hosted_invitation.schema_migrations SET checksum=sha256('wrong'::bytea) WHERE version=1")
+        .execute(&f.database).await?;
+    let refused = Store::from_file(&file.0, ISSUER, environment).await.err();
+    anyhow::ensure!(refused.is_some_and(|e| e
+        .to_string()
+        .contains("unsupported hosted invitation migration history")));
+    sqlx::query("UPDATE hosted_invitation.schema_migrations SET checksum=$1 WHERE version=1")
+        .bind(sha256_digest(schema::REVISIONS[0]).as_slice())
+        .execute(&f.database)
+        .await?;
+    sqlx::query("ALTER TABLE hosted_invitation.flow ADD COLUMN unexpected text")
+        .execute(&f.database)
+        .await?;
+    let refused = Store::from_file(&file.0, ISSUER, environment).await.err();
+    anyhow::ensure!(refused.is_some_and(|e| e
+        .to_string()
+        .contains("unsupported hosted invitation catalog")));
+    sqlx::query("ALTER TABLE hosted_invitation.flow DROP COLUMN unexpected")
+        .execute(&f.database)
+        .await?;
+    Ok(())
+}
+
+async fn check_history_writer(
+    f: &Fixture,
+    file: &PrivateFile,
+    environment: Uuid,
+) -> anyhow::Result<()> {
+    let login =
+        crate::test_utils::postgres_cleanup::quote_database_identifier(f.endpoint.get_username());
+    let writer = format!("hosted_ledger_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(&format!(
+        "CREATE ROLE {writer} NOLOGIN;
+         GRANT UPDATE(checksum) ON hosted_invitation.schema_migrations TO {writer};
+         GRANT {writer} TO {login} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&f.database)
+    .await?;
+    let refused = Store::from_file(&file.0, ISSUER, environment).await.err();
+    sqlx::raw_sql(&format!("DROP OWNED BY {writer}; DROP ROLE {writer}"))
+        .execute(&f.database)
+        .await?;
+    anyhow::ensure!(refused
+        .is_some_and(|e| e.to_string() == "hosted serving login can alter migration history"));
+    Ok(())
 }

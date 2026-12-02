@@ -23,7 +23,24 @@ their own adapter and recipient contract.
    BFF. As its separate schema owner run
    `psql -X -v serving_role=HOSTED_LOGIN -f db/hosted-invitations/setup.sql` in
    that database. Use a verified TLS connection for a remote database. Replicas
-   of the same Environment must use the same writable primary.
+   of the same Environment must use the same writable primary. The same command
+   upgrades a populated installation created by the original setup script.
+   It verifies the PostgreSQL 18 flow and cleanup catalogs before adopting them,
+   then records the ordered migration file checksums in
+   `hosted_invitation.schema_migrations`. Live handles, sealed flows and queued
+   revocations keep their original values and deadlines. The serving login
+   needs read access to the ledger and a separate owner performs all migrations.
+   Apply the same read-only limit to individual ledger columns and to every
+   role the serving login can select with `SET ROLE`.
+
+   Keep every issuer replica that serves hosted invitations stopped until both
+   databases are ready. You can apply the issuer Atlas migrations first and
+   then update the hosted database, or update the hosted database first and
+   then apply Atlas to the issuer. The hosted command serializes concurrent
+   owners and commits its schema and ledger together. If it is interrupted,
+   rerun it against the same primary. If a catalog or checksum is unknown,
+   investigate it against the backup and the released migration files before
+   restarting. Never edit the ledger to force a replica to start.
 3. Register the Environment/domain confidential client through team client
    creation with `hostedInvitationDomainId`. Set the fixed HTTPS callback to
    `{issuer}/organization-invitations/hosted/callback`. The source resource is
@@ -155,8 +172,14 @@ credential. Each server processes the durable cleanup queue. An acknowledged
 revoke removes the cleanup handle. Issuer family deadlines bound authority even
 during outages. Monitor `hosted invitation cleanup unavailable` and the count
 and oldest retry time in `hosted_invitation.cleanup`; restrict access to the
-encrypted payloads. On restore, activate the fresh runtime generation before
-traffic and restart every replica with the selected client and flow keys.
+encrypted payloads. If the hosted database alone is restored to an earlier point,
+stop hosted traffic, select a fresh issuer runtime generation, and restart every
+replica with that selection before reopening traffic. Check that a restored
+predecessor handle is refused and a new flow can proceed. Rotating the flow key
+alone cannot invalidate issuer-side authority. If the backup lost a revocation
+handle, its issuer-enforced family deadline is at most 1,800 seconds from the
+original flow start, shortened by any earlier expiry. Retrying the restore or
+resuming a flow does not extend that deadline.
 Successful historical confirmation is limited to the established BFF session
 and five minutes. If the BFF could not confirm a response before expiry, check
 membership through an independently authorized application.

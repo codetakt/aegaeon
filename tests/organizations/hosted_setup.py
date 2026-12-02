@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from current_database import connect
 from delivery_journey import require
+from hosted_schema import install
 from issuer_configuration import GRANTS
 from protocol_setup import ADMIN, READ
 from psycopg import sql
@@ -113,13 +114,11 @@ def configure_store(f):
             )
         )
         connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+        connection.execute("CREATE DATABASE hosted_empty_fixture")
     admin = urlsplit(f.admin)._replace(path="/" + database).geturl()
-    script = f.root / "db/hosted-invitations/setup.sql"
-    require(
-        f.run(["psql", "-Xq", "-d", admin, "-v", "serving_role=" + role, "-f", script]).returncode
-        == 0,
-        "dedicated BFF schema",
-    )
+    empty = urlsplit(f.admin)._replace(path="/hosted_empty_fixture").geturl()
+    install(f, empty, role, populated=False)
+    install(f, admin, role, populated=True)
     primary = urlsplit(f.primary)
     url = urlunsplit(
         primary._replace(

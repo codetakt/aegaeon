@@ -15,6 +15,8 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod schema;
+
 const CHECK_SCHEMA: &str =
     "SELECT f.sealed,c.retry_at FROM hosted_invitation.flow f,hosted_invitation.cleanup c LIMIT 0";
 
@@ -99,10 +101,7 @@ impl Store {
             .connect(&config.database_url)
             .await
             .map_err(|_| anyhow::anyhow!("hosted database unavailable"))?;
-        sqlx::query(CHECK_SCHEMA)
-            .execute(&pool)
-            .await
-            .map_err(|_| anyhow::anyhow!("hosted schema unavailable"))?;
+        schema::verify(&pool).await?;
         let store = Arc::new(Self {
             issuer_http_client,
             wake: Arc::new(tokio::sync::Notify::new()),

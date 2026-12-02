@@ -23,6 +23,7 @@ from current_database import connect
 from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
+from hosted_schema import stored_rows
 from hosted_setup import (
     RETURN_URL,
     SCOPE,
@@ -239,12 +240,9 @@ def observe_hosted_protocol(transport, store, client):
 
 def verify_callback_head(transport, store):
     callback = "/organization-invitations/hosted/callback"
-    query = (
-        "SELECT (SELECT count(*) FROM hosted_invitation.flow), "
-        "(SELECT count(*) FROM hosted_invitation.cleanup)"
-    )
     with connect(store) as db:
-        require(db.execute(query).fetchone() == (0, 0), "empty fresh BFF store")
+        before = stored_rows(db)
+        require(tuple(map(len, before)) == (1, 1), "retained legacy BFF rows before HEAD")
         body = transport.request("HEAD", callback, expected=405)
         _, headers = transport.last_response
         require(
@@ -255,7 +253,7 @@ def verify_callback_head(transport, store):
             and "set-cookie" not in headers,
             "bare HEAD advertises GET without redirecting or opening a session",
         )
-        require(db.execute(query).fetchone() == (0, 0), "HEAD created no BFF flow or cleanup work")
+        require(stored_rows(db) == before, "HEAD preserved all flow and cleanup rows")
         require(
             transport.frontend.hosted_trace == [("HEAD", callback, 405)], "HEAD made no issuer call"
         )
@@ -517,6 +515,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "hosted_token_grant_types": grants,
             "accepted_events": events,
             "cross_replica_continuation": True,
+            "hosted_schema": "fresh-and-populated-interrupted-and-retried",
             "lost_revocation_ack_replayed": True,
             "issuer_ca_reused_after_file_removal": True,
             "invalid_issuer_ca_rejected_at_startup": True,

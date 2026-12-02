@@ -1,31 +1,42 @@
--- Apply once as the schema owner in the dedicated BFF database. Supply
--- serving_role using psql -v serving_role=... . No issuer tables are used.
+-- Run as the dedicated owner while all hosted replicas are stopped. Run again
+-- after interruption. Each revision is SHA-256 over the exact migration file.
 \set ON_ERROR_STOP on
-BEGIN;
-CREATE SCHEMA hosted_invitation;
-REVOKE ALL ON SCHEMA hosted_invitation FROM PUBLIC;
-CREATE TABLE hosted_invitation.flow (
-    id uuid PRIMARY KEY,
-    environment uuid NOT NULL,
-    browser_tag text NOT NULL,
-    domain_id uuid NOT NULL,
-    invitation uuid NOT NULL,
-    handle uuid NOT NULL UNIQUE,
-    oauth_tag text UNIQUE,
-    deadline bigint NOT NULL,
-    sealed bytea NOT NULL CHECK (octet_length(sealed) <= 65536),
-    UNIQUE(environment,browser_tag,domain_id,invitation)
-);
-CREATE INDEX flow_expiry ON hosted_invitation.flow(environment,deadline);
-CREATE TABLE hosted_invitation.cleanup (
-    id uuid PRIMARY KEY,
-    environment uuid NOT NULL,
-    deadline bigint NOT NULL,
-    retry_at bigint NOT NULL DEFAULT 0,
-    sealed bytea NOT NULL
-);
-CREATE INDEX cleanup_due ON hosted_invitation.cleanup(environment,retry_at);
-REVOKE ALL ON ALL TABLES IN SCHEMA hosted_invitation FROM PUBLIC;
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL lock_timeout = '30s';
+SELECT pg_advisory_xact_lock(1752134516, 1718382455);
+
+SELECT to_regnamespace('hosted_invitation') IS NULL AS fresh \gset
+\if :fresh
+    \ir migrations/001_flows.sql
+\endif
+
+LOCK TABLE hosted_invitation.flow, hosted_invitation.cleanup IN SHARE MODE;
+\ir verify-catalog.sql
+CREATE TEMP TABLE expected_hosted_revisions (version integer PRIMARY KEY, checksum bytea NOT NULL) ON COMMIT DROP;
+INSERT INTO pg_temp.expected_hosted_revisions VALUES
+    (1, decode('84e34ae12cb70d4a12c546af64e82fc81ecbf19b7ae3352a422befeb081ef530', 'hex')),
+    (2, decode('256afbfad20b0be70a5e27543ccaafe4f0826c60d9c31369c200bacff5b9d4a6', 'hex'));
+
+SELECT to_regclass('hosted_invitation.schema_migrations') IS NULL AS adopt \gset
+\if :adopt
+    \ir migrations/002_version_ledger.sql
+    INSERT INTO hosted_invitation.schema_migrations SELECT version, checksum FROM pg_temp.expected_hosted_revisions;
+\endif
+LOCK TABLE hosted_invitation.schema_migrations IN SHARE MODE;
+\ir verify-catalog.sql
+DO $history$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_temp.expected_hosted_revisions e FULL JOIN hosted_invitation.schema_migrations m USING (version)
+        WHERE e.checksum IS DISTINCT FROM m.checksum
+    ) THEN
+        RAISE EXCEPTION 'unsupported hosted invitation migration history';
+    END IF;
+END
+$history$;
 GRANT USAGE ON SCHEMA hosted_invitation TO :"serving_role";
-GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA hosted_invitation TO :"serving_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_invitation.flow, hosted_invitation.cleanup TO :"serving_role";
+REVOKE ALL ON hosted_invitation.schema_migrations FROM :"serving_role";
+GRANT SELECT ON hosted_invitation.schema_migrations TO :"serving_role";
 COMMIT;
