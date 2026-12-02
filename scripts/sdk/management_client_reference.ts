@@ -715,6 +715,10 @@ function validateClient(value: unknown): Readonly<Client> {
     name: requireString(client.name, "client.name"),
     clientType: requireString(client.clientType, "client.clientType"),
     redirectUris: requireArrayOfStrings(client.redirectUris, "client.redirectUris"),
+    postLogoutRedirectUris: requireArrayOfStrings(
+      client.postLogoutRedirectUris === undefined ? [] : client.postLogoutRedirectUris,
+      "client.postLogoutRedirectUris",
+    ),
     allowedGrantTypes: requireArrayOfStrings(client.allowedGrantTypes, "client.allowedGrantTypes"),
     allowedResponseTypes: requireArrayOfStrings(
       client.allowedResponseTypes,
@@ -1053,7 +1057,7 @@ function validatePolicyPatchResponse(value: unknown): Readonly<PolicyPatchRespon
 export const MANAGEMENT_OPENAPI_METADATA = Object.freeze({
   title: "Aegaeon Management API",
   version: "v1",
-  pathCount: 106,
+  pathCount: 111,
   sourceArtifact: "generated/openapi/aegaeon-management-api.v1.json",
 });
 
@@ -1975,6 +1979,12 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
     operationId: "delete_user",
     method: "DELETE",
     path: "/teams/{teamId}/environments/{environmentId}/users/{userId}",
+    responseType: "empty",
+  }),
+  finalizeWithdrawal: Object.freeze({
+    operationId: "finalize_withdrawal",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/users/{userId}/finalizeWithdrawal",
     responseType: "empty",
   }),
   restoreUser: Object.freeze({
@@ -3493,7 +3503,7 @@ export function createManagementClient({
       return requestOperation("replaceLocalAttributes", {
         pathParams: { teamId, environmentId, userId },
         body: { baseRevision, values: snapshotAttributeValues(values) },
-        headers: ifMatch == null ? undefined : { "if-match": requireString(ifMatch, "ifMatch") },
+        ...(ifMatch == null ? {} : { headers: { "if-match": requireString(ifMatch, "ifMatch") } }),
       });
     },
     updateUser({
@@ -3510,6 +3520,12 @@ export function createManagementClient({
     deleteUser({ teamId = null, environmentId, userId }: MethodInput<"deleteUser">) {
       return requestOperation("deleteUser", {
         pathParams: { teamId, environmentId, userId },
+      });
+    },
+    finalizeWithdrawal({ teamId = null, environmentId, userId }: MethodInput<"finalizeWithdrawal">) {
+      return requestOperation("finalizeWithdrawal", {
+        pathParams: { teamId, environmentId, userId },
+        body: {},
       });
     },
     restoreUser({ teamId = null, environmentId, userId }: MethodInput<"restoreUser">) {

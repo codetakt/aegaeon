@@ -12,6 +12,7 @@ pub mod commands;
 pub(crate) mod consent;
 pub mod delegation;
 pub(crate) mod discovery;
+pub(crate) mod environment_delivery;
 pub mod http_input;
 pub(crate) mod identity;
 pub mod invitation_capabilities;

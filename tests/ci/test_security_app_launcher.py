@@ -340,7 +340,7 @@ class SecurityAppLauncherProgramTests(unittest.TestCase):
                     )
                     self.assertEqual(observed.stderr, b"")
 
-    def test_fixed_vet_stage_selects_only_cargo_vet(self) -> None:
+    def test_fixed_audit_stages_reject_stage_overrides(self) -> None:
         bash, nix = shutil.which("bash"), shutil.which("nix")
         if bash is None or nix is None:
             self.fail("The supported test environment requires Bash and Nix")
@@ -348,14 +348,20 @@ class SecurityAppLauncherProgramTests(unittest.TestCase):
             script = Path(tmp) / "record"
             script.write_text("printf '%s\\n' \"$@\"")
             dispatch = Path(tmp) / "dispatch"
-            dispatch.write_text(self.generated_dispatch_text(nix, bash, script, stage="cargo-vet"))
-            selected = subprocess.run([bash, str(dispatch)], capture_output=True, check=True)
-            self.assertEqual(selected.stdout.splitlines(), [b"--stage", b"cargo-vet"])
-            changed = subprocess.run(
-                [bash, str(dispatch), "--stage", "fuzz"], capture_output=True, check=False
-            )
-            self.assertEqual(changed.returncode, 2)
-            self.assertEqual(changed.stdout, b"")
+            for stage in ("cargo-vet", "supply-chain", "sbom"):
+                with self.subTest(stage=stage):
+                    dispatch.write_text(
+                        self.generated_dispatch_text(nix, bash, script, stage=stage)
+                    )
+                    selected = subprocess.run(
+                        [bash, str(dispatch)], capture_output=True, check=True
+                    )
+                    self.assertEqual(selected.stdout.splitlines(), [b"--stage", stage.encode()])
+                    changed = subprocess.run(
+                        [bash, str(dispatch), "--stage", "fuzz"], capture_output=True, check=False
+                    )
+                    self.assertEqual(changed.returncode, 2)
+                    self.assertEqual(changed.stdout, b"")
 
     def test_actual_flake_program_matches_installed_wrapper_destination(self) -> None:
         nix = shutil.which("nix")

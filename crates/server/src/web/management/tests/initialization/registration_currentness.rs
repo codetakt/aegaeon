@@ -105,7 +105,9 @@ async fn pg_registration_currentness_preserves_management_metadata_and_profile(
             *patch.method_mut() = Method::PATCH;
             let managed_app = management.clone();
             let mut managed = tokio::spawn(async move { managed_app.oneshot(patch).await });
-            let observed = waiter(&pool, pid, "FOR UPDATE OF c").await;
+            // pg_stat_activity truncates the end of this statement at the default
+            // 1024 bytes. Match its client projection while the held row blocks it.
+            let observed = waiter(&pool, pid, "FROM aegaeon.clients c%LEFT JOIN aegaeon.dynamic_client_registrations dcr").await;
             let management_pid = match observed {
                 Ok(pid) => pid,
                 Err(error) => { managed.abort(); let _ = managed.await; blocker.rollback().await?; return Err(error); }

@@ -384,6 +384,7 @@ async function main() {
 
   await writeJson(path.join(runtimeNodeDir, "package.json"), runtimePackageJson("@aegaeon/runtime-node", version));
   await ensureDir(path.join(runtimeNodeDir, "src"));
+  await fs.copyFile(path.join(MODULE_DIR, "runtime_fields.ts"), path.join(runtimeNodeDir, "src", "runtime_fields.ts"));
   await ensureDir(path.join(runtimeNodeDir, "dist"));
   const runtimeNodeIndexSource = runtimeNodeIndex();
   await writeText(path.join(runtimeNodeDir, "src", "index.ts"), runtimeNodeIndexSource);
@@ -397,6 +398,7 @@ async function main() {
 
   await writeJson(path.join(runtimeWebDir, "package.json"), runtimePackageJson("@aegaeon/runtime-web", version));
   await ensureDir(path.join(runtimeWebDir, "src"));
+  await fs.copyFile(path.join(MODULE_DIR, "runtime_fields.ts"), path.join(runtimeWebDir, "src", "runtime_fields.ts"));
   await ensureDir(path.join(runtimeWebDir, "dist"));
   const runtimeWebIndexSource = runtimeWebIndex();
   await writeText(path.join(runtimeWebDir, "src", "index.ts"), runtimeWebIndexSource);

@@ -12,14 +12,6 @@ on:
       test-sha:
         required: true
         type: string
-      pr-title:
-        required: false
-        type: string
-        default: ""
-      pr-author:
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -40,12 +32,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-nix-ci
-      - name: Check documentation and PR metadata
+      - name: Check documentation and commit messages
         env:
           PR_BASE_SHA: ${{ inputs.base }}
           PR_HEAD_SHA: ${{ inputs.source-head }}
-          PR_TITLE: ${{ inputs.pr-title }}
-          PR_AUTHOR_LOGIN: ${{ inputs.pr-author }}
         run: nix develop .#docs --command bash scripts/ci/run_docs_metadata.sh
 
   helpers:
