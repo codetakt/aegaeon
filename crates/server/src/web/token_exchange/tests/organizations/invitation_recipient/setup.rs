@@ -156,13 +156,14 @@ pub(super) async fn token(
     f: &RecipientFixture,
     key: &aegaeon_crypto::signing::Ed25519KeyData,
 ) -> TestResult<(Value, String)> {
-    token_with_deadline(f, key, None).await
+    exchange_token(f, key, None, None).await
 }
 
-pub(super) async fn token_with_deadline(
+pub(super) async fn exchange_token(
     f: &RecipientFixture,
     key: &aegaeon_crypto::signing::Ed25519KeyData,
     deadline: Option<std::time::SystemTime>,
+    expiry_format: Option<&str>,
 ) -> TestResult<(Value, String)> {
     let state = &f.state;
     let proof = crate::web::test_support::native_dpop::proof(state, key, json!({}))?;
@@ -199,30 +200,24 @@ pub(super) async fn token_with_deadline(
     .await?;
     assert_eq!(status, StatusCode::OK, "{parent}");
     let proof = crate::web::test_support::native_dpop::proof(state, key, json!({}))?;
-    let (status, selected) = http(
-        state,
-        "/token",
-        OWNER,
-        &[
-            ("grant_type", TOKEN_EXCHANGE_GRANT_TYPE),
-            (
-                "subject_token",
-                parent["access_token"].as_str().ok_or("parent")?,
-            ),
-            (
-                "subject_token_type",
-                "urn:ietf:params:oauth:token-type:access_token",
-            ),
-            (
-                "audience",
-                &format!("{}/organization-invitations", state.issuer),
-            ),
-            ("scope", SCOPE),
-        ],
-        Some(&proof),
-        false,
-    )
-    .await?;
+    let target = format!("{}/organization-invitations", state.issuer);
+    let mut fields = vec![
+        ("grant_type", TOKEN_EXCHANGE_GRANT_TYPE),
+        (
+            "subject_token",
+            parent["access_token"].as_str().ok_or("parent")?,
+        ),
+        (
+            "subject_token_type",
+            "urn:ietf:params:oauth:token-type:access_token",
+        ),
+        ("audience", &target),
+        ("scope", SCOPE),
+    ];
+    if let Some(format) = expiry_format {
+        fields.push(("aegaeon_invitation_expiry_format", format));
+    }
+    let (status, selected) = http(state, "/token", OWNER, &fields, Some(&proof), false).await?;
     assert_eq!(status, StatusCode::OK, "{selected}");
 
     let child = selected["access_token"].as_str().ok_or("recipient token")?;
@@ -234,9 +229,17 @@ pub(super) async fn token_with_deadline(
             .await?
             .ok_or("published recipient token")?;
         let expiry = crate::util::unix_epoch_secs(record.created_at)? + record.expires_in;
-        assert_eq!(selected["expires_at"], expiry);
+        let (expected, absent) = if expiry_format.is_some() {
+            ("aegaeon_invitation_expires_at", "expires_at")
+        } else {
+            ("expires_at", "aegaeon_invitation_expires_at")
+        };
+        assert_eq!(selected[expected], expiry);
+        assert!(selected.get(absent).is_none());
+        assert_eq!(selected["expires_in"], record.expires_in);
     } else {
         assert!(selected.get("expires_at").is_none());
+        assert!(selected.get("aegaeon_invitation_expires_at").is_none());
     }
     Ok((parent, child.to_owned()))
 }
