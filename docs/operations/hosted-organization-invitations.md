@@ -117,6 +117,9 @@ Serve the landing URL directly, including for signed-out users. A proxy must
 preserve the 200 response and its CSP, no-store and no-referrer headers. Exclude
 the hosted paths, authorization query strings, cookies, request bodies and
 provider mail content from access logs, analytics, caching and tracing.
+During an issuer restart or a flow-store outage, the landing page clears the
+fragment and asks the recipient to reopen the email link after service returns.
+Forward this HTML response to the browser so it can clear the link.
 Configure no redirect or tracking wrapper around a proof-bearing mail link.
 See the [adapter contract](../design/organizations/notification-adapter-v2.md).
 

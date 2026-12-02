@@ -27,11 +27,6 @@ async fn public_mail_landing_is_direct_self_contained_and_disables_caching() {
 #[tokio::test]
 #[ignore = "requires Node, OpenSSL and AEGAEON_CHROMIUM"]
 async fn hosted_browser_walkthrough() {
-    use std::{
-        io::Write,
-        path::Path,
-        process::{Command, Stdio},
-    };
     let issuer = "https://issuer.example.test";
     let environment = Uuid::from_u128(1);
     let response = landing(issuer, environment, "synthetic-landing-csrf", 1_800_000_000);
@@ -42,6 +37,17 @@ async fn hosted_browser_walkthrough() {
         .collect();
     let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
     let page = serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()});
+    tokio::task::spawn_blocking(move || run_browser(page))
+        .await
+        .unwrap();
+}
+
+pub(in crate::web) fn run_browser(page: serde_json::Value) {
+    use std::{
+        io::Write,
+        path::Path,
+        process::{Command, Stdio},
+    };
     let script = std::env::var_os("AEGAEON_HOSTED_BROWSER_TEST_SCRIPT").map_or_else(
         || {
             Path::new(env!("CARGO_MANIFEST_DIR"))
