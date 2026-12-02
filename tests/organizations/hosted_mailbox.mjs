@@ -9,10 +9,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, organization, password, locale, delegated, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, organization, password, locale, delegated, memberSignInId, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
+const credentialLayout = {};
+const viewportWidth = locale === 'ja' ? 390 : 1024;
 const budget = remaining => localized(remaining + ' of 5', '5回のうち残り' + remaining + '回');
 const accepted = localized('Invitation accepted', '招待を承諾しました');
 const savedRegistration = localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました');
@@ -133,8 +135,65 @@ async function checkLayout(heading) {
     heading: document.querySelector(${JSON.stringify(heading)}).getBoundingClientRect().width,
   })`);
   assert.equal(layout.language, locale);
-  assert.equal(layout.viewport, locale === 'ja' ? 390 : 1024);
+  assert.equal(layout.viewport, viewportWidth);
   assert.ok(layout.heading > 0 && layout.content <= layout.viewport, 'visible heading and no horizontal scroll');
+}
+async function renderedFonts(selector) {
+  const {root} = await protocol.send('DOM.getDocument', {}, session);
+  const {nodeId} = await protocol.send('DOM.querySelector', {nodeId: root.nodeId, selector}, session);
+  const {fonts} = await protocol.send('CSS.getPlatformFontsForNode', {nodeId}, session);
+  assert.ok(fonts.length && fonts.every(font => font.glyphCount > 0 && !font.isCustomFont),
+    'credential screens render with installed fonts');
+  return fonts.map(font => font.familyName);
+}
+async function measureCredentialSpacing() {
+  return evaluate(`(() => {
+    const form = document.querySelector('input[name="password"]').form;
+    const fields = [...form.querySelectorAll('input:not([type="hidden"])')];
+    const last = fields.at(-1);
+    const previous = fields.at(-2);
+    const rect = element => element.getBoundingClientRect();
+    return {
+      viewport: innerWidth,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      fieldGap: rect(last.labels[0]).top - rect(previous).bottom,
+      submitGap: rect(form.querySelector('button[type="submit"]')).top - rect(last).bottom,
+    };
+  })()`);
+}
+async function checkCredentialLayout(screen) {
+  if (credentialLayout[screen]) return;
+  await evaluate('document.fonts.ready.then(() => true)');
+  const layout = {widths: []};
+  for (const width of [viewportWidth === 390 ? 1024 : 390, viewportWidth]) {
+    await setViewport(session, width);
+    const spacing = await measureCredentialSpacing();
+    assert.equal(spacing.viewport, width);
+    assert.ok(spacing.fieldGap >= spacing.rem && spacing.submitGap >= spacing.fieldGap,
+      screen + ' field and submit gaps: ' + JSON.stringify(spacing));
+    layout.widths.push(spacing);
+  }
+  if (screen === 'signIn') {
+    const label = 'label[for="identifier"]';
+    assert.equal(await evaluate("document.querySelector('#identifier').labels[0].textContent"),
+      localized('Email address or account ID', 'メールアドレスまたはアカウントID'));
+    await protocol.send('DOM.enable', {}, session);
+    await protocol.send('CSS.enable', {}, session);
+    const selectors = [label];
+    if (locale === 'ja') selectors.push('footer.attribution span');
+    layout.fonts = {};
+    for (const selector of selectors) {
+      layout.fonts[selector] = await renderedFonts(selector);
+      const proportional = await evaluate(`(() => {
+        const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        return ctx.measureText('WWWW').width > ctx.measureText('iiii').width;
+      })()`);
+      assert.ok(proportional, 'proportional Latin glyphs in ' + selector + ': ' + layout.fonts[selector]);
+    }
+  }
+  credentialLayout[screen] = layout;
 }
 async function inputValue(name, value) {
   const selector = JSON.stringify('[name=' + name + ']');
@@ -211,6 +270,7 @@ async function applicationCheck(path, text) {
 async function submitLogin(identifier, value) {
   await inputValue('identifier', identifier);
   await checkLayout('main h1');
+  await checkCredentialLayout('signIn');
   await inputValue('password', value);
   await evaluate("document.querySelector('[name=identifier]').form.dataset.submitted='1'; document.querySelector('[name=identifier]').form.requestSubmit()");
 }
@@ -303,6 +363,7 @@ async function reviewDetails(count, identifier, role, name = 'Example school') {
 async function savePassword(value, heading, browserContextId) {
   const original = session;
   await inputValue('password', value);
+  await checkCredentialLayout('passwordSetup');
   await inputValue('passwordConfirmation', value);
   const boundUrl = await evaluate('location.href');
   // Keep the actual save form from the same bound flow in a second tab.
@@ -348,15 +409,17 @@ async function setBrowserLanguage(target, browserLanguage) {
   const { userAgent } = await protocol.send('Browser.getVersion');
   await protocol.send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: browserLanguage }, target);
 }
+async function setViewport(target, width) {
+  await protocol.send('Emulation.setDeviceMetricsOverride', {
+    width, height: width === 390 ? 844 : 768, deviceScaleFactor: 1, mobile: width === 390,
+  }, target);
+}
 async function tab(browserContextId, browserLanguage = locale) {
   const { targetId } = await protocol.send('Target.createTarget', {url: 'about:blank', browserContextId});
   const connected = await protocol.send('Target.attachToTarget', { targetId, flatten: true });
   await protocol.send('Page.enable', {}, connected.sessionId);
   await setBrowserLanguage(connected.sessionId, browserLanguage);
-  await protocol.send('Emulation.setDeviceMetricsOverride', {
-    width: locale === 'ja' ? 390 : 1024, height: locale === 'ja' ? 844 : 768,
-    deviceScaleFactor: 1, mobile: locale === 'ja',
-  }, connected.sessionId);
+  await setViewport(connected.sessionId, viewportWidth);
   return connected.sessionId;
 }
 async function setIssuerClock(second) {
@@ -625,7 +688,9 @@ async function acceptInvitation() {
     await waitText(localized('Unable to confirm this step', 'この手順の結果を確認できませんでした'));
     session = switched;
     await click(controls.switchAccount);
-    await loginAs(identifier, password);
+    // This member signed in by email earlier. Select the same account by its other accepted ID.
+    assert.ok(memberSignInId && !memberSignInId.includes('@'));
+    await loginAs(memberSignInId, password);
     await click(controls.allow);
     await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
     await click(controls.budget);
@@ -668,6 +733,10 @@ try {
   session = await tab();
   if (secondOrganization) await recoverAndJoinSecondOrganization();
   else await acceptInvitation();
+  if (!delegated && !secondOrganization) {
+    assert.ok(credentialLayout.signIn && credentialLayout.passwordSetup);
+    await writeFile(join(directory, 'hosted-form-layout.json'), JSON.stringify(credentialLayout));
+  }
 } finally {
   if (issuerClock) await setIssuerClock(null);
   protocol?.close();

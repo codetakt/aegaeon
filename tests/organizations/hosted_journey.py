@@ -481,7 +481,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
         require(api.port != replica.port, "independently running serving replicas")
         # The second recipient already has credentials from a separate,
         # independently administered account.
-        _, activate = user(api)
+        member, activate = user(api)
         admin_password = "Test-" + secrets.token_urlsafe(24) + "-1!"
         member_password = "Member-" + secrets.token_urlsafe(24) + "-2!"
         with (
@@ -522,6 +522,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "issuerClock": issuer_clock if second_org else None,
                             "password": password,
                             "delegated": scenario == "member",
+                            "memberSignInId": member["subject"] if scenario == "member" else None,
                             "locale": locale,
                             "returnUrl": RETURN_URL,
                             "previousPassword": member_password
@@ -584,6 +585,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
         memberships, events = verify_accepted_memberships(f, org, invitation)
         return {
             "hosted_token_grant_types": grants,
+            "credential_layout": json.loads((directory / "hosted-form-layout.json").read_text()),
             "accepted_events": events,
             "cross_replica_continuation": True,
             "controlled_same_second_recovery": bool(issuer_clock),

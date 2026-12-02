@@ -179,7 +179,7 @@ mod tests {
             "<p>続行するには サンプル &lt;学園&gt; のアカウントでサインインしてください。</p>"
         ));
         assert!(
-            html.contains(r#"<label for="identifier">メールアドレスまたはサブジェクト</label>"#)
+            html.contains(r#"<label for="identifier">メールアドレスまたはアカウントID</label>"#)
         );
         assert!(html.contains(r#"<button type="submit">サインイン</button>"#));
         assert!(html.contains(r#"<span class="brand-name">サンプル &lt;学園&gt;</span>"#));
