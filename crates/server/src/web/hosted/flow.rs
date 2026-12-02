@@ -264,7 +264,7 @@ impl Flow {
     }
     pub async fn retire(&mut self, store: &Store, tx: &mut PgTransaction<'_>) -> Result<()> {
         if let Some(grant) = self.grant.take() {
-            store.cleanup(tx, self.domain, &grant.cleanup).await?
+            store.cleanup(tx, self, &grant.cleanup).await?
         }
         self.prepared = None;
         self.challenge = None;

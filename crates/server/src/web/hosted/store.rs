@@ -15,14 +15,23 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const CHECK_SCHEMA: &str =
-    "SELECT f.sealed,c.retry_at FROM hosted_invitation.flow f,hosted_invitation.cleanup c LIMIT 0";
+mod capacity;
+mod landing_import;
+mod schema;
+
+// The LIMIT 0 checks serving privileges without reading any flow or receipt.
+const LANDING_CLOCK: &str = "SELECT floor(extract(epoch FROM clock_timestamp()))::bigint
+    WHERE NOT EXISTS (SELECT f.sealed,c.retry_at,i.expires_at,i.domain_id,i.invitation,i.original_invitation,
+    s.flow_id,s.slot FROM hosted_invitation.flow f, hosted_invitation.cleanup c,
+    hosted_invitation.landing_import i, hosted_invitation.cleanup_scope s LIMIT 0)";
 
 pub(crate) struct Store {
     pub(super) pool: PgPool,
+    pub(in crate::web) issuer_http_client: reqwest::Client,
     wake: Arc<tokio::sync::Notify>,
     key: Zeroizing<[u8; 32]>,
     mac: HmacSha256Key,
+    pub(super) landing_namespace: String,
     clients: BTreeMap<Uuid, Zeroizing<String>>,
     issuer: String,
     environment: Uuid,
@@ -40,11 +49,12 @@ impl Store {
     pub(crate) async fn configured(
         issuer: &str,
         environment: Uuid,
+        namespace: &crate::config::RuntimeStateNamespace,
     ) -> anyhow::Result<Option<Arc<Self>>> {
         let Some(path) = std::env::var_os("AEGAEON_HOSTED_INVITATION_CONFIG_FILE") else {
             return Ok(None);
         };
-        Self::from_file(path.as_ref(), issuer, environment)
+        Self::from_file(path.as_ref(), issuer, environment, namespace)
             .await
             .map(Some)
     }
@@ -53,6 +63,7 @@ impl Store {
         path: &std::path::Path,
         issuer: &str,
         environment: Uuid,
+        namespace: &crate::config::RuntimeStateNamespace,
     ) -> anyhow::Result<Arc<Self>> {
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -88,17 +99,20 @@ impl Store {
             "invalid hosted credentials"
         );
         let (key, mac) = flow_keys(&master)?;
+        let ca_path = std::env::var_os("AEGAEON_HOSTED_INVITATION_CA_FILE");
+        let issuer_http_client =
+            oauth::issuer_http_client(ca_path.as_deref().map(std::path::Path::new))
+                .map_err(|_| anyhow::anyhow!("hosted issuer HTTPS configuration unavailable"))?;
         let pool = PgPoolOptions::new()
             .max_connections(12)
             .acquire_timeout(Duration::from_secs(3))
             .connect(&config.database_url)
             .await
             .map_err(|_| anyhow::anyhow!("hosted database unavailable"))?;
-        sqlx::query(CHECK_SCHEMA)
-            .execute(&pool)
-            .await
-            .map_err(|_| anyhow::anyhow!("hosted schema unavailable"))?;
+        schema::verify(&pool).await?;
         let store = Arc::new(Self {
+            issuer_http_client,
+            landing_namespace: namespace.replay_namespace("hosted-mail-entry"),
             wake: Arc::new(tokio::sync::Notify::new()),
             pool,
             key,
@@ -173,17 +187,20 @@ impl Store {
         );
         serde_json::from_slice(&plain).map_err(|_| Error::Unavailable)
     }
-    pub(super) async fn available(&self) -> bool {
-        // A scanner GET only checks access to the two tables needed by a flow.
-        let probe = sqlx::query(CHECK_SCHEMA).execute(&self.pool);
-        matches!(
-            tokio::time::timeout(Duration::from_secs(3), probe).await,
-            Ok(Ok(_))
-        )
+    pub(super) async fn landing_clock(&self) -> Option<i64> {
+        let probe = sqlx::query_scalar(LANDING_CLOCK).fetch_one(&self.pool);
+        tokio::time::timeout(Duration::from_secs(3), probe)
+            .await
+            .ok()?
+            .ok()
     }
 
     pub(super) async fn begin(&self) -> Result<PgTransaction<'static>> {
-        let mut tx = self.pool.begin().await?;
+        // Capacity checks after an advisory-lock wait must read the committed predecessor.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
         sqlx::query("SELECT set_config('lock_timeout','3s',true),set_config('statement_timeout','10s',true),set_config('idle_in_transaction_session_timeout','20s',true)").execute(&mut *tx).await?;
         Ok(tx)
     }
@@ -279,31 +296,6 @@ impl Store {
             .await?;
         Ok(())
     }
-    pub(super) async fn reserve(&self, tx: &mut PgTransaction<'_>) -> Result<()> {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-            .bind(format!("hosted-flow:{}", self.environment))
-            .execute(&mut **tx)
-            .await?;
-        let n: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM hosted_invitation.flow WHERE environment=$1")
-                .bind(self.environment)
-                .fetch_one(&mut **tx)
-                .await?;
-        if n >= 10000 {
-            return Err(Error::Unavailable);
-        }
-        Ok(())
-    }
-    pub(super) async fn cleanup(
-        &self,
-        tx: &mut PgTransaction<'_>,
-        domain: Uuid,
-        cleanup: &oauth::Cleanup,
-    ) -> Result<()> {
-        let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO hosted_invitation.cleanup(id,environment,deadline,sealed) VALUES($1,$2,$3,$4)").bind(id).bind(self.environment).bind(cleanup.deadline).bind(self.seal("cleanup",id,&(domain,cleanup))?).execute(&mut **tx).await?;
-        Ok(())
-    }
     async fn maintain(&self) -> Result<()> {
         self.maintain_at(super::now()?).await
     }
@@ -359,6 +351,7 @@ impl Store {
                     .await?;
             }
         }
+        self.prune_landing_imports(&mut due).await?;
         due.commit().await?;
         sqlx::query("DELETE FROM hosted_invitation.cleanup WHERE id IN
                      (SELECT id FROM hosted_invitation.cleanup WHERE environment=$1 AND deadline <= $2
@@ -387,7 +380,11 @@ impl Store {
             );
             let acknowledged = match handle {
                 Ok((domain, handle)) if handle.deadline > now => match self.secret(domain) {
-                    Ok(secret) => oauth::revoke(&self.issuer, secret, &handle).await.is_ok(),
+                    Ok(secret) => {
+                        oauth::revoke(&self.issuer_http_client, &self.issuer, secret, &handle)
+                            .await
+                            .is_ok()
+                    }
                     Err(_) => false,
                 },
                 _ => false,

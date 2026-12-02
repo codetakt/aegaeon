@@ -1,32 +1,75 @@
 use super::*;
+mod capacity;
 mod landing;
+mod landing_import;
 mod outcome;
 mod runtime;
 use crate::web::hosted::{cookies, flow::Step, hosted_page::MailLink};
 use axum::http::{header, HeaderMap, HeaderValue};
 
 async fn setup_schema(pool: &PgPool, role: &str) -> anyhow::Result<()> {
-    let schema = include_str!("../../../../../../db/hosted-invitations/setup.sql");
-    let ddl = schema
-        .lines()
-        .filter(|l| !l.starts_with('\\'))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .replace(
-            ":\"serving_role\"",
-            &crate::test_utils::postgres_cleanup::quote_database_identifier(role),
-        );
-    sqlx::raw_sql(&ddl).execute(pool).await?;
+    let role = crate::test_utils::postgres_cleanup::quote_database_identifier(role);
+    let mut tx = pool.begin().await?;
+    for migration in schema::REVISIONS {
+        sqlx::raw_sql(std::str::from_utf8(migration)?)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for (version, migration) in (1..).zip(schema::REVISIONS) {
+        sqlx::query("INSERT INTO hosted_invitation.schema_migrations VALUES($1,$2)")
+            .bind(version)
+            .bind(sha256_digest(migration).as_slice())
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::raw_sql(&format!("GRANT USAGE ON SCHEMA hosted_invitation TO {role};
+        GRANT SELECT,INSERT,UPDATE,DELETE ON hosted_invitation.flow,hosted_invitation.cleanup TO {role};
+        GRANT SELECT,INSERT,DELETE ON hosted_invitation.landing_import TO {role};
+        GRANT SELECT,INSERT ON hosted_invitation.cleanup_scope TO {role};
+        GRANT SELECT ON hosted_invitation.schema_migrations TO {role}"))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
+}
+
+async fn with_hosted_schema(
+    exercise: impl AsyncFnOnce(&PgPool) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use crate::test_utils::postgres_cleanup::{finish_database, quote_database_identifier};
+    let options: sqlx::postgres::PgConnectOptions =
+        std::env::var("AEGAEON_TEST_ADMIN_DATABASE_URL")?.parse()?;
+    let database = format!("hosted_store_{}", Uuid::new_v4().simple());
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.clone())
+        .await?;
+    sqlx::query(&format!(
+        "CREATE DATABASE {}",
+        quote_database_identifier(&database)
+    ))
+    .execute(&admin)
+    .await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_lazy_with(options.database(&database));
+    let result = async {
+        setup_schema(&pool, pool.connect_options().get_username()).await?;
+        exercise(&pool).await
+    }
+    .await;
+    finish_database(&admin, &pool, &database, Duration::from_secs(5)).await?;
+    result
 }
 
 fn replica(pool: PgPool, key: u8, environment: Uuid) -> Store {
     let (key, mac) = flow_keys(&[key; 32]).unwrap();
     Store {
+        issuer_http_client: oauth::issuer_http_client(None).unwrap(),
         wake: Arc::new(tokio::sync::Notify::new()),
         pool,
         key,
         mac,
+        landing_namespace: environment.to_string(),
         clients: BTreeMap::new(),
         issuer: "https://issuer.example".into(),
         environment,
@@ -158,28 +201,13 @@ async fn browser_and_flow_envelopes_bind_key_issuer_scope_and_record_identity() 
     let cookie = cookies::new_browser(&store);
     let handle = Uuid::new_v4();
     let csrf = cookies::landing_csrf(&store, &cookie, Some(handle), 100);
-    assert!(cookies::valid_landing(
-        &store,
-        &cookie,
-        Some(handle),
-        &csrf,
-        1899
-    ));
-    assert!(!cookies::valid_landing(
-        &store,
-        &cookie,
-        Some(handle),
-        &csrf,
-        1900
-    ));
-    assert!(!cookies::valid_landing(&store, &cookie, None, &csrf, 100));
-    assert!(!cookies::valid_landing(
-        &store,
-        "other",
-        Some(handle),
-        &csrf,
-        100
-    ));
+    let issued = cookies::landing_nonce(&store, &cookie, Some(handle), &csrf).unwrap();
+    assert!(!issued.valid_at(99));
+    assert!(issued.valid_at(100));
+    assert!(issued.valid_at(399));
+    assert!(!issued.valid_at(400));
+    assert!(cookies::landing_nonce(&store, &cookie, None, &csrf).is_none());
+    assert!(cookies::landing_nonce(&store, "other", Some(handle), &csrf).is_none());
     headers.insert(
         header::COOKIE,
         HeaderValue::from_str(&format!("{}={cookie}", cookies::BROWSER)).unwrap(),
@@ -313,7 +341,7 @@ async fn pg_hosted_store_replicas_preserve_pending_authorization_and_expire_aban
         let state = auth.state.clone();
         f.authorization = Some(auth);
         let mut tx = a.begin().await.unwrap();
-        a.reserve(&mut tx).await.unwrap();
+        a.reserve(&mut tx, f.domain, f.invitation).await.unwrap();
         a.save(&mut tx, &f).await.unwrap();
         tx.commit().await?;
         let mut tx = b.begin().await.unwrap();
@@ -412,13 +440,13 @@ async fn pg_hosted_store_replicas_preserve_pending_authorization_and_expire_aban
             "deadline": now + 120, "refresh": refresh
         }))?;
         let mut tx = a.begin().await.unwrap();
-        a.cleanup(&mut tx, f.domain, &handle).await.unwrap();
+        a.cleanup(&mut tx, &f, &handle).await.unwrap();
         tx.rollback().await?;
         let queued =
             || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hosted_invitation.cleanup");
         anyhow::ensure!(queued().fetch_one(&pool).await? == 0);
         let mut tx = a.begin().await.unwrap();
-        a.cleanup(&mut tx, f.domain, &handle).await.unwrap();
+        a.cleanup(&mut tx, &f, &handle).await.unwrap();
         tx.commit().await?;
         b.maintain().await.unwrap();
         let (id, sealed, retry_at): (Uuid, Vec<u8>, i64) =

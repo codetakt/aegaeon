@@ -72,7 +72,7 @@ fn landing_tag(store: &Store, browser: &str, flow: Option<Uuid>, payload: &str) 
         Some(handle) => format!("{browser}/{handle}/{payload}"),
         None => format!("{browser}//{payload}"),
     };
-    store.mac("mail-entry", &binding)
+    store.mac(&store.landing_namespace, &binding)
 }
 
 /// Before fragment import the server only knows the anonymous browser. Issue
@@ -83,28 +83,33 @@ pub(super) fn landing_csrf(store: &Store, browser: &str, flow: Option<Uuid>, now
     let tag = landing_tag(store, browser, flow, &payload);
     format!("{payload}.{tag}")
 }
-pub(super) fn valid_landing(
+const LANDING_SECONDS: i64 = 300;
+
+pub(super) struct LandingNonce {
+    pub id: Uuid,
+    pub issued_at: i64,
+    pub expires_at: i64,
+}
+
+pub(super) fn landing_nonce(
     store: &Store,
     browser: &str,
     flow: Option<Uuid>,
     value: &str,
-    now: i64,
-) -> bool {
-    let Some((payload, tag)) = value.rsplit_once('.') else {
-        return false;
-    };
-    let Some((timestamp, nonce)) = payload.split_once('.') else {
-        return false;
-    };
-    if value.len() > 128
-        || nonce.len() != 36
-        || Uuid::parse_str(nonce).is_err()
-        || timestamp
-            .parse::<i64>()
-            .ok()
-            .is_none_or(|t| t > now || t <= now.saturating_sub(1800))
-    {
-        return false;
+) -> Option<LandingNonce> {
+    if value.len() > 128 {
+        return None;
     }
-    equal(tag, &landing_tag(store, browser, flow, payload))
+    let (payload, tag) = value.rsplit_once('.')?;
+    let (timestamp, nonce) = payload.split_once('.')?;
+    let issued_at: i64 = timestamp.parse().ok()?;
+    let expires_at = issued_at.checked_add(LANDING_SECONDS)?;
+    if nonce.len() != 36 || !equal(tag, &landing_tag(store, browser, flow, payload)) {
+        return None;
+    }
+    Some(LandingNonce {
+        id: Uuid::parse_str(nonce).ok()?,
+        issued_at,
+        expires_at,
+    })
 }

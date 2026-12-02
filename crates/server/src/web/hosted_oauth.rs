@@ -2,6 +2,7 @@
 //! enter a browser redirect. All requests use fixed issuer endpoints over TLS.
 mod protocol;
 mod transport;
+pub(super) use transport::client as issuer_http_client;
 
 use crate::organizations::operators::mutations::delivery::registration::{
     hosted_client_identifier, HOSTED_CALLBACK as CALLBACK, HOSTED_CLIENT_PREFIX,

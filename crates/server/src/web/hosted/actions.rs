@@ -74,7 +74,9 @@ pub(super) async fn import(
     }
     if previous.is_none() && original {
         // Hold the installation capacity lock only after primary proof verification.
-        store.reserve(tx).await?;
+        store
+            .reserve(tx, link.domain_id, link.invitation_id)
+            .await?;
     }
     let start = |link| {
         Flow::start(

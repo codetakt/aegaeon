@@ -107,6 +107,9 @@ async fn redeem_callback(
             .await
             .map_err(|_| Error::Unavailable)?
             .ok_or(Error::Refused)?;
+        // The callback owns the flow row through commit. Keep room for the
+        // issued family to retire even when the issuer cannot acknowledge it.
+        store.next_cleanup_slot(tx, f.id).await?;
         match oauth::redeem(state, auth, code, store.secret(f.domain)?).await {
             Ok(grant) => {
                 let live_until = i64::try_from(session.expires_at_epoch_secs)
@@ -119,7 +122,7 @@ async fn redeem_callback(
                     || live_until <= now()?
                     || !f.accepts_saved_sign_in(&grant.subject, grant.auth_time)
                 {
-                    store.cleanup(tx, f.domain, &grant.cleanup).await?;
+                    store.cleanup(tx, f, &grant.cleanup).await?;
                     f.step = flow::Step::Invitation;
                 } else {
                     let token = aegaeon_crypto::rand::random_base64url(32);
@@ -135,7 +138,7 @@ async fn redeem_callback(
             Err(err) => {
                 let retry = err.reason == oauth::Error::Unavailable;
                 if let Some(cleanup) = err.cleanup {
-                    store.cleanup(tx, f.domain, &cleanup).await?
+                    store.cleanup(tx, f, &cleanup).await?
                 }
                 f.step = if retry {
                     flow::Step::LoginUnavailable

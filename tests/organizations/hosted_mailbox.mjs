@@ -222,10 +222,10 @@ async function checkNoReturn() {
   })()`);
   assert.deepEqual(result, {status:400, ordinary:200, step:'complete', allowed:false, redirect:false});
 }
-async function waitForMail(subject, count) {
+async function waitForMail(subject, count, folder = delegated ? 'member' : '') {
   const end = performance.now() + 18000;
   for (;;) {
-    await protocol.send('Page.navigate', { url: 'https://mailbox.example.org/' + (delegated ? 'member' : '') }, session);
+    await protocol.send('Page.navigate', { url: 'https://mailbox.example.org/' + folder }, session);
     await until(() => evaluate("document.title==='Test mailbox'"), 'mailbox navigation');
     const delivered = await evaluate("Array.from(document.querySelectorAll('a')).filter(a => a.textContent===" +
       JSON.stringify(subject) + ").length");
@@ -234,10 +234,79 @@ async function waitForMail(subject, count) {
     await delay(300);
   }
 }
-async function openMail(subject, count = 1) {
-  await waitForMail(subject, count);
+async function openMail(subject, count = 1, folder = delegated ? 'member' : '') {
+  await waitForMail(subject, count, folder);
   await evaluate("Array.from(document.querySelectorAll('a')).filter(a => a.textContent===" + JSON.stringify(subject) + ").at(-1).click()");
   await until(() => evaluate('location.origin===' + JSON.stringify(issuer) + ' && !location.hash'), 'sanitized mail landing');
+}
+async function openPendingInvitation() {
+  const main = session;
+  session = await tab();
+  await openMail('Organization invitation', 1, 'pending');
+  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  const pending = {tab: session, url: await evaluate('location.href')};
+  assert.ok(new URL(pending.url).searchParams.has('flow'), 'pending invitation has a handle');
+  session = main;
+  return pending;
+}
+async function verifyInvitationAdmission(pending) {
+  const main = session;
+  async function openOnNewDevice(folder, expectedStatus) {
+    const {browserContextId} = await protocol.send('Target.createBrowserContext');
+    try {
+      session = await tab(browserContextId);
+      const target = session;
+      let status;
+      const onResponse = ({data}) => {
+        const event = JSON.parse(data);
+        if (event.sessionId === target && event.method === 'Network.responseReceived' &&
+            event.params.response.url === issuer + '/organization-invitations/hosted/actions') {
+          status = event.params.response.status;
+        }
+      };
+      await protocol.send('Network.enable', {}, target);
+      protocol.socket.addEventListener('message', onResponse);
+      try {
+        await openMail('Organization invitation', 1, folder);
+        await until(() => status !== undefined, 'invitation import response');
+        assert.equal(status, expectedStatus);
+        if (expectedStatus === 200) await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+      } finally {
+        protocol.socket.removeEventListener('message', onResponse);
+      }
+    } finally {
+      session = main;
+      await protocol.send('Target.disposeBrowserContext', {browserContextId});
+    }
+  }
+  // The pending invitation already has one admitted device.
+  for (let device = 1; device < 16; device++) await openOnNewDevice('pending', 200);
+  await openOnNewDevice('pending', 503);
+  await openOnNewDevice('member', 200);
+  await resumePendingInvitation(pending);
+}
+async function resumePendingInvitation(pending) {
+  const main = session;
+  session = pending.tab;
+  await protocol.send('Page.navigate', {url: 'about:blank'}, session);
+  await until(() => evaluate("location.href==='about:blank'"), 'clear previous page');
+  await protocol.send('Page.navigate', {url: pending.url}, session);
+  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  assert.ok(await evaluate('location.href') === pending.url, 'same anonymous flow resumed');
+  session = main;
+}
+async function forgetPromotedSession(pending) {
+  const names = JSON.parse(await readFile(join(directory, 'member-cookie-names.json'), 'utf8'));
+  assert.ok(names.length > 0);
+  for (const name of names) {
+    await protocol.send('Network.deleteCookies', {name, url: issuer}, session);
+  }
+  const promoted = await evaluate('location.href');
+  await protocol.send('Page.navigate', {url: 'about:blank'}, session);
+  await until(() => evaluate("location.href==='about:blank'"), 'clear completed invitation');
+  await protocol.send('Page.navigate', {url: promoted}, session);
+  await waitText(localized('Unable to confirm this step', 'この手順の結果を確認できませんでした'));
+  await resumePendingInvitation(pending);
 }
 async function concurrentResume(expected) {
   const tabs = await Promise.all([tab(), tab(undefined, locale === 'ja' ? 'en' : 'ja')]);
@@ -530,6 +599,8 @@ async function acceptInvitation() {
     await savePassword(password + '2', savedRecovery);
   }
   const anonymousHandle = await evaluate('location.href');
+  const pending = delegated ? await openPendingInvitation() : null;
+  if (pending) await verifyInvitationAdmission(pending);
   if (delegated) await startSignInWithPendingIdentityChecks(identifier);
   else {
     await click(controls.resumeSaved);
@@ -577,6 +648,8 @@ async function acceptInvitation() {
     session = authenticated;
   }
   if (delegated) {
+    assert.ok(await evaluate('location.href') !== anonymousHandle, 'callback rotated the flow handle');
+    await resumePendingInvitation(pending);
     await applicationCheck('session', 'Original application session');
     await applicationCheck('start', 'Application observed member');
     await click(controls.cancel);
@@ -720,6 +793,7 @@ async function acceptInvitation() {
     await click(controls.back);
   }
   await checkNoReturn();
+  if (pending) await forgetPromotedSession(pending);
 }
 
 try {
