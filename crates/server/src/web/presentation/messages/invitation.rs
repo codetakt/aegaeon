@@ -31,6 +31,12 @@ invitation_catalog! {
         "手続きを始めたブラウザーで、元の招待メールのリンクを開き直してください。";
     signed_in_account: "Signed-in account",
         "サインイン中のアカウント";
+    current_account: "The account signed in to this browser",
+        "このブラウザーでサインイン中のアカウント";
+    technical_details: "Technical details",
+        "技術情報";
+    role_identifiers: "Role identifiers",
+        "ロールの識別子";
     subject: "Account subject",
         "アカウントの主体識別子";
     switch_notice: "Signing in replaces the active issuer login in this browser profile. Other applications can see the new account on their next single sign-on request. To keep accounts separate, open the original invitation in a separate browser profile.",
@@ -192,10 +198,44 @@ invitation_catalog! {
 }
 
 impl Locale {
+    pub(in crate::web) fn invitation_account_label<'a>(
+        self,
+        identifier: &'a str,
+        subject: &str,
+    ) -> &'a str {
+        // Older hosted grants store the subject as the identifier when no account label exists.
+        if identifier.trim().is_empty() || identifier == subject {
+            self.invitation_messages().current_account
+        } else {
+            identifier
+        }
+    }
+
     pub(in crate::web) const fn invitation_messages(self) -> &'static InvitationMessages {
         match self {
             Self::En => &EN,
             Self::Ja => &JA,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Locale;
+
+    #[test]
+    fn missing_or_legacy_account_labels_use_the_selected_language() {
+        for locale in Locale::SUPPORTED {
+            let fallback = locale.invitation_messages().current_account;
+            assert_eq!(
+                locale.invitation_account_label("regular name", "subject"),
+                "regular name"
+            );
+            assert_eq!(
+                locale.invitation_account_label("subject", "subject"),
+                fallback
+            );
+            assert_eq!(locale.invitation_account_label(" ", "subject"), fallback);
         }
     }
 }

@@ -310,7 +310,10 @@ impl Flow {
             v["canRecover"] = json!(self.allows_identity_request(Purpose::PasswordRecovery));
         }
         if let Some(g) = &self.grant {
-            v["account"] = json!({"identifier":g.account,"subject":g.subject})
+            v["account"] = json!({
+                "identifier": self.locale.invitation_account_label(&g.account, &g.subject),
+                "subject": g.subject,
+            })
         }
         if let Some(c) = &self.challenge {
             v["expiresAt"] = json!(c.expires);

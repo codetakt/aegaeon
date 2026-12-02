@@ -196,9 +196,9 @@ pub(in crate::web) async fn account(
     let id = Uuid::parse_str(&profile.user_id).map_err(|_| Error::Refused)?;
     let account = profile
         .email
-        .or(profile.display_name)
-        .filter(|s| !s.trim().is_empty())
-        // The stable subject itself is also an accepted local login identifier.
+        .into_iter()
+        .chain(profile.display_name)
+        .find(|label| !label.trim().is_empty() && label != subject)
         .unwrap_or(profile.subject);
     Ok((id, account))
 }

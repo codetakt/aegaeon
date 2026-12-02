@@ -350,7 +350,7 @@ async function checkFailedLogin(identifier) {
   assert.equal(await evaluate("document.querySelector('[role=alert]').textContent"),
     localized('Sign-in failed.', 'サインインできませんでした。'));
 }
-async function loginAs(identifier, value) {
+async function loginAs(identifier, value, accountLabel = identifier) {
   const limited = localized('Too many sign-in attempts. Please wait and try again.', 'サインインの試行回数が上限に達しました。時間をおいてもう一度お試しください。');
   const consent = localized('Invitation access', '招待へのアクセス');
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -361,7 +361,7 @@ async function loginAs(identifier, value) {
     assert.ok(!issuerClock, 'controlled sign-ins fit in the fresh rate-limit window');
     await delay((loginWindowSeconds + 1) * 1000);
   }
-  await waitText(identifier);
+  await waitText(accountLabel);
   await checkLayout('main h1');
 }
 async function startSignInWithPendingIdentityChecks(identifier) {
@@ -426,7 +426,12 @@ async function reviewDetails(count, identifier, role, name = 'Example school') {
   await openMail('Confirm your invitation', count);
   await waitText(localized('Review the invitation', '招待を確認'));
   await click(controls.preview);
-  for (const text of [localized('Confirm organization membership', '組織への参加を確認'), name, role, identifier, organization]) await waitText(text);
+  for (const text of [localized('Confirm organization membership', '組織への参加を確認'), name, role, identifier]) await waitText(text);
+  assert.equal(await evaluate('document.querySelector("#view details").open'), false);
+  assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(organization) + ')'), false);
+  await evaluate('document.querySelector("#view details > summary").click()');
+  await waitText(organization);
+  await evaluate('document.querySelector("#view details > summary").click()');
   await checkLayout('#view h2');
 }
 async function savePassword(value, heading, browserContextId) {
@@ -608,6 +613,12 @@ async function acceptInvitation() {
   }
   await loginAs(identifier, delegated ? password : password + '2');
   for (const text of [identifier, issuer + '/userinfo', 'openid', 'read', 'offline_access', 'organization.invitation.accept']) await waitText(text);
+  const disclosure = await evaluate(`(() => {
+    const details = document.querySelector('section details');
+    return {label: details.querySelector('summary').textContent, open: details.open,
+            exposesSubject: document.body.innerText.includes(details.querySelector('dd').textContent)};
+  })()`);
+  assert.deepEqual(disclosure, {label: localized('Technical details', '技術情報'), open: false, exposesSubject: false});
   assert.equal(await evaluate("document.body.innerText.includes('Example school')"), false);
   if (delegated) {
     // Denial returns without a recipient exchange or mail allocation.
@@ -763,7 +774,10 @@ async function acceptInvitation() {
     await click(controls.switchAccount);
     // This member signed in by email earlier. Select the same account by its other accepted ID.
     assert.ok(memberSignInId && !memberSignInId.includes('@'));
-    await loginAs(memberSignInId, password);
+    await loginAs(memberSignInId, password, identifier);
+    assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(memberSignInId) + ')'), false);
+    await evaluate('document.querySelector("section details > summary").click()');
+    await waitText(memberSignInId);
     await click(controls.allow);
     await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
     await click(controls.budget);

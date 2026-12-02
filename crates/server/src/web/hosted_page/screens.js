@@ -28,8 +28,9 @@ function detail(list, term, value) {
 }
 function account(state) {
     const list = element("dl");
-    detail(list, messages.signed_in_account, state.account.identifier);
-    detail(list, messages.subject, state.account.subject);
+    const {identifier, subject} = state.account;
+    // A page may resume a flow on a replica still returning the older account label.
+    detail(list, messages.signed_in_account, identifier === subject ? messages.current_account : identifier);
 }
 function loginNotice() {
     paragraph(messages.switch_notice);
@@ -118,14 +119,26 @@ function verifyAccount(state) {
     heading(messages.confirm_membership);
     account(state);
     const list = element("dl");
-    detail(list, messages.issuer, preview.issuer);
     detail(list, messages.organization, preview.organizationName);
-    detail(list, messages.organization_id, preview.organizationId);
     element("h2", messages.roles);
-    const roles = element("dl");
-    for (const role of preview.roles) detail(roles, requiredText(role.label), role.key);
-    if (!preview.roles.length) paragraph(messages.no_roles);
+    if (preview.roles.length) {
+        const roles = element("ul");
+        for (const role of preview.roles) element("li", requiredText(role.label), roles);
+    } else {
+        paragraph(messages.no_roles);
+    }
     paragraph(messages.join_notice);
+    const details = element("details");
+    element("summary", messages.technical_details, details);
+    const identifiers = element("dl", null, details);
+    detail(identifiers, messages.subject, state.account.subject);
+    detail(identifiers, messages.issuer, preview.issuer);
+    detail(identifiers, messages.organization_id, preview.organizationId);
+    if (preview.roles.length) {
+        element("h3", messages.role_identifiers, details);
+        const keys = element("dl", null, details);
+        for (const role of preview.roles) detail(keys, role.label, role.key);
+    }
     post(messages.join, "confirm", {confirmation: requiredText(state.confirmation)});
     newAccount();
 }

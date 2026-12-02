@@ -25,7 +25,8 @@ const flowCsrf = 'synthetic-flow-csrf';
 const account = { identifier: 'Registrar <test@example.test>', subject: 'subject-1' };
 const details = {
   issuer, organizationId: '00000000-0000-0000-0000-000000000008',
-  organizationName: '<untrusted display text>', roles: [{ key: 'admin', label: 'Admin & owner' }],
+  organizationName: '<untrusted display text>',
+  roles: [{ key: 'registrar', label: 'Registrar & owner' }, { key: 'school-registrar', label: 'Registrar & owner' }],
 };
 const encode = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
 const invitation = {
@@ -330,7 +331,10 @@ async function walkthrough() {
     if (registration) await textIncludes(localized('Invitation flow closed', '招待の手続きは終了しました'));
     else await textIncludes(heading);
   }
-  await readMail(invitation, 'signedIn', { account });
+  // A resumed grant from an older replica can use its subject as the account identifier.
+  await readMail(invitation, 'signedIn', { account: {identifier: account.subject, subject: account.subject} });
+  await textIncludes(localized('The account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+  assert.equal(await evaluate('document.getElementById("view").textContent.includes(' + JSON.stringify(account.subject) + ')'), false);
   await textIncludes(localized('Verify the invited address', '招待先のアドレスを確認'));
   await click('status', 'Check available challenge requests', '確認メールの要求可能回数を確認');
   await exchange({ action: 'status', flow }, { step: 'sendReady', remainingChallenges: 1, expiresAt: invitation.expiresAt, account, confirmation: 'send-1' });
@@ -342,7 +346,26 @@ async function walkthrough() {
   await textIncludes(localized('Review the invitation', '招待を確認'));
   await click('preview', 'Show invitation details', '招待の詳細を表示');
   await exchange({ action: 'preview', flow }, { step: 'confirm', account, preview: details, confirmation: 'preview-1' });
-  for (const value of [details.organizationName, details.organizationId, details.roles[0].label, account.identifier, account.subject]) await textIncludes(value);
+  for (const value of [details.organizationName, details.roles[0].label, account.identifier]) await textIncludes(value);
+  const summary = localized('Technical details', '技術情報');
+  assert.equal(await evaluate('document.querySelector("#view details > summary").textContent'), summary);
+  assert.equal(await evaluate('document.querySelector("#view details").open'), false);
+  const technicalValues = [details.organizationId, ...details.roles.map(role => role.key), account.subject, issuer];
+  const visibleNames = async () => (await protocol.send('Accessibility.getFullAXTree', {}, session)).nodes
+    .filter(node => !node.ignored && node.role?.value === 'StaticText').map(node => node.name?.value);
+  const closedNames = await visibleNames();
+  assert.ok(technicalValues.every(value => !closedNames.includes(value)), 'secondary identifiers start collapsed');
+  await evaluate('document.querySelector("#view details > summary").focus()');
+  const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyDown', text: '\r'}, session);
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyUp'}, session);
+  await until(() => evaluate('document.querySelector("#view details").open'), 'open technical details using the keyboard');
+  const openNames = await visibleNames();
+  assert.ok(technicalValues.every(value => openNames.includes(value)), 'authorized identifiers are accessible on demand');
+  const listedRoles = await evaluate('Array.from(document.querySelectorAll("#view details h3 + dl dt"), dt => ({label: dt.textContent, key: dt.nextElementSibling.textContent}))');
+  assert.deepEqual(listedRoles, details.roles, 'equal role labels remain distinguishable by key');
+  const expanded = await evaluate('document.querySelector("#view details").textContent');
+  for (const value of [invitation.capability, flow, flowCsrf, 'preview-1']) assert.ok(!expanded.includes(value));
   assert.equal(await evaluate("Boolean(document.querySelector('untrusted'))"), false);
   await click('confirm', 'Accept and join organization', '招待を承諾して組織に参加');
   await exchange({ action: 'confirm', flow, confirmation: 'preview-1' }, { step: 'complete' });
