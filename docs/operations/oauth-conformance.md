@@ -354,7 +354,8 @@ its bigint, UUID and timestamp types are finite test witnesses, not mandated
 external storage types. Reader relations resolve through the dedicated connection's
 trusted search path. Matching binding rows contribute their union; the reader
 does not detect ambiguous mappings or enforce external uniqueness constraints.
-Configure `AEGAEON_INORII_AUTHORITY_DATABASE_URL` with separate SELECT-only credentials
+Configure the [application authority database connection](../configurations/environment/core-system.md#application-authority-database-connection)
+with separate SELECT-only credentials
 for `authorization_subject_bindings`, `organization_users` and `organizations`.
 The adapter requires an exact HTTPS issuer/subject mapping to the authority's
 user identifier. Provision that mapping through the authority's privileged,
