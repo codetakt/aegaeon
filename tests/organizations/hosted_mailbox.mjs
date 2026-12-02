@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, importStoreBusy, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, importStoreBusy, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -370,6 +370,34 @@ async function checkFailedLogin(identifier) {
   assert.equal(await evaluate("document.querySelector('[role=alert]').textContent"),
     localized('Sign-in failed.', 'サインインできませんでした。'));
 }
+async function checkInvitationConsent(accountLabel) {
+  const page = await evaluate(`(() => {
+    const visible = selector => Array.from(document.querySelectorAll(selector)).filter(el => el.checkVisibility());
+    return {
+      lang: document.documentElement.lang,
+      heading: document.querySelector('main h1').innerText,
+      fields: Object.fromEntries(visible('main dt').map(dt => [dt.innerText, dt.nextElementSibling.innerText])),
+      notice: document.querySelector('main section p').innerText,
+      actions: visible('form button[name=decision]').map(button => [button.value, button.innerText]),
+    };
+  })()`);
+  assert.equal(page.lang, locale);
+  assert.equal(page.heading, localized('Allow application access', 'アプリケーションへのアクセス許可'));
+  assert.equal(page.fields[localized('Application (client ID)', 'アプリケーション（クライアント ID）')], hostedClientId);
+  assert.equal(page.fields[localized('Signed-in account', 'サインイン中のアカウント')], accountLabel);
+  assert.equal(page.fields[localized('Resource', 'リソース')], issuer + '/userinfo');
+  const scopes = page.fields[localized('Requested permissions', '要求された権限')].split(/\s+/).sort();
+  assert.deepEqual(scopes, ['offline_access', 'openid', 'read']);
+  const endpoint = issuer + '/organization-invitations';
+  assert.ok(page.notice.includes(localized(
+    'Allow this client to verify your invitation at ' + endpoint + ' with permission organization.invitation.accept',
+    'このクライアントが ' + endpoint + ' で招待を確認することを、権限 organization.invitation.accept により')));
+  assert.match(page.notice, locale === 'ja' ? /最長 [0-9]+ 秒間/ : /for up to [0-9]+ seconds/);
+  assert.ok(page.notice.endsWith(localized(
+    'It never uses it to renew access. You will review the organization and roles before choosing whether to join.',
+    'アクセスの更新には使用しません。参加するかどうかを決める前に、組織とロールを確認できます。')));
+  assert.deepEqual(page.actions, [['approve', controls.allow[1]], ['deny', controls.deny[1]]]);
+}
 async function loginAs(identifier, value, accountLabel = identifier) {
   const limited = localized('Too many sign-in attempts. Please wait and try again.', 'サインインの試行回数が上限に達しました。時間をおいてもう一度お試しください。');
   const consent = localized('Invitation access', '招待へのアクセス');
@@ -381,7 +409,7 @@ async function loginAs(identifier, value, accountLabel = identifier) {
     assert.ok(!issuerClock, 'controlled sign-ins fit in the fresh rate-limit window');
     await delay((loginWindowSeconds + 1) * 1000);
   }
-  await waitText(accountLabel);
+  await checkInvitationConsent(accountLabel);
   await checkLayout('main h1');
 }
 async function startSignInWithPendingIdentityChecks(identifier) {
@@ -711,7 +739,6 @@ async function acceptInvitation() {
     await checkFailedLogin(identifier);
   }
   await loginAs(identifier, delegated ? password : password + '2');
-  for (const text of [identifier, issuer + '/userinfo', 'openid', 'read', 'offline_access', 'organization.invitation.accept']) await waitText(text);
   const disclosure = await evaluate(`(() => {
     const details = document.querySelector('section details');
     return {label: details.querySelector('summary').textContent, open: details.open,

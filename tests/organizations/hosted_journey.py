@@ -642,6 +642,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                         {
                             "directory": str(directory),
                             "issuer": issuer,
+                            "hostedClientId": f.registered["client"]["clientIdentifier"],
                             "organization": second_org or org,
                             "secondOrganization": second_org is not None,
                             "recoveryIdentifier": recovery_identifier,
