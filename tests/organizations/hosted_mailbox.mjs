@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, organization, password, locale, delegated, secondOrganization, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, organization, password, locale, delegated, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const budget = remaining => localized(remaining + ' of 5', '5回のうち残り' + remaining + '回');
@@ -317,6 +317,36 @@ async function tab(browserContextId, browserLanguage = locale) {
   }, connected.sessionId);
   return connected.sessionId;
 }
+async function setIssuerClock(second) {
+  const time = second === null ? '+0' : new Date(second * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  await writeFile(issuerClock + '.next', time + '\n');
+  await rename(issuerClock + '.next', issuerClock);
+}
+async function signInAtCutoff(identifier) {
+  const callback = issuer + '/organization-invitations/hosted/callback';
+  let redirects = 0;
+  const observe = ({data}) => {
+    const event = JSON.parse(data);
+    if (event.sessionId !== session || event.method !== 'Network.requestWillBeSent') return;
+    const response = event.params.redirectResponse;
+    if (response?.url.split('?')[0] === callback && response.status === 303) redirects++;
+  };
+  await protocol.send('Network.enable', {}, session);
+  protocol.socket.addEventListener('message', observe);
+  try {
+    await click(controls.resumeSaved);
+    await loginAs(identifier, password);
+    await click(controls.allow);
+    await waitText(savedRecovery);
+    await waitText(localized('sign in again with that account', '同じアカウントでもう一度サインインしてください'));
+    assert.equal(redirects, 1, 'callback returned to the saved flow at the cutoff');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)"),
+      [controls.resumeSaved[1], controls.leaveSaved[1]]);
+  } finally {
+    protocol.socket.removeEventListener('message', observe);
+    await protocol.send('Network.disable', {}, session);
+  }
+}
 async function recoverAndJoinSecondOrganization() {
   const identifier = 'invitee@example.test';
   const {browserContextId} = await protocol.send('Target.createBrowserContext');
@@ -327,10 +357,16 @@ async function recoverAndJoinSecondOrganization() {
   await click(controls.recover);
   await waitText(localized('Check your email', 'メールを確認'));
   await openMail('Recover your account', 2);
+  const cutoff = Math.floor(Date.now() / 1000);
+  if (issuerClock) await setIssuerClock(cutoff);
   await savePassword(password, savedRecovery, browserContextId);
   // The mail flow already selected a language. Change the browser preference
   // before authorization to exercise the saved ui_locales through sign-in and consent.
   await setBrowserLanguage(session, locale === 'ja' ? 'en' : 'ja');
+  if (issuerClock) {
+    await signInAtCutoff(identifier);
+    await setIssuerClock(cutoff + 1);
+  }
   await click(controls.resumeSaved);
   await loginAs('person@example.test', previousPassword);
   await click(controls.allow);
@@ -339,6 +375,7 @@ async function recoverAndJoinSecondOrganization() {
   await loginAs(identifier, password);
   await click(controls.allow);
   await waitText(verifyAddress);
+  if (issuerClock) await setIssuerClock(null);
   await click(controls.budget);
   await waitText(budget(5));
   await click(controls.send);
@@ -347,6 +384,7 @@ async function recoverAndJoinSecondOrganization() {
   await click(controls.accept);
   await waitText(accepted);
   await checkNoReturn();
+  if (issuerClock) await writeFile(join(directory, 'hosted-cutoff.json'), JSON.stringify(cutoff));
   await protocol.send('Target.disposeBrowserContext', {browserContextId});
 }
 async function acceptInvitation() {
@@ -586,6 +624,7 @@ try {
   if (secondOrganization) await recoverAndJoinSecondOrganization();
   else await acceptInvitation();
 } finally {
+  if (issuerClock) await setIssuerClock(null);
   protocol?.close();
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   await exit;

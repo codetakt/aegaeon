@@ -365,7 +365,7 @@ def verify_accepted_memberships(f, org, invitation):
     return records[1], len(accepted)
 
 
-def verify_second_organization_recovery(f, api, org, run_browser):
+def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_clock):
     second_org, second_invitation = invite_first_admin(
         api,
         api.base + "/organization-domains/" + f.domain,
@@ -382,6 +382,15 @@ def verify_second_organization_recovery(f, api, org, run_browser):
             "AND b.organization_id=%s AND b.state='active'",
             (org, second_org),
         ).fetchone()
+        if controlled_clock:
+            cutoff = json.loads((f.directory / "hosted-cutoff.json").read_text())
+            recorded = db.execute(
+                "SELECT u.organization_reauthentication_after "
+                "FROM aegaeon.end_users u JOIN aegaeon.organization_memberships m "
+                "ON m.end_user_id=u.id WHERE m.organization_id=%s AND m.state='active'",
+                (second_org,),
+            ).fetchall()
+            require(recorded == [(cutoff,)], "password reset stored the exact controlled cutoff")
         events = db.execute(
             "SELECT count(*) FROM aegaeon.organization_authority_events "
             "WHERE organization_id=%s "
@@ -415,7 +424,8 @@ def check_delivered_messages(spool):
 
 
 def exercise(directory, package, connection, helpers, browser_settings):  # noqa: PLR0915 — ordered, real browser and worker lifecycle.
-    chromium, locale = browser_settings
+    chromium, locale, clock_environment = browser_settings
+    issuer_clock = clock_environment.get("FAKETIME_TIMESTAMP_FILE")
     f = Fixture(directory, package, connection, helpers, retain_operator_session=True)
     issuer = f.receipt["issuer"]
     for usage in ["OIDC_ID_TOKEN_SIGNING", "JWT_ACCESS_TOKEN_SIGNING"]:
@@ -492,6 +502,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "issuer": issuer,
                             "organization": second_org or org,
                             "secondOrganization": second_org is not None,
+                            "issuerClock": issuer_clock if second_org else None,
                             "password": password,
                             "delegated": scenario == "member",
                             "locale": locale,
@@ -532,7 +543,9 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                     member_password=member_password,
                     accept_member=lambda sso: run_browser(member_password, "member", sso),
                 )
-                verify_second_organization_recovery(f, api, org, run_browser)
+                verify_second_organization_recovery(
+                    f, api, org, run_browser, controlled_clock=bool(issuer_clock)
+                )
                 worker.send_signal(signal.SIGTERM)
 
             worker = f.run(
@@ -556,6 +569,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "hosted_token_grant_types": grants,
             "accepted_events": events,
             "cross_replica_continuation": True,
+            "controlled_same_second_recovery": bool(issuer_clock),
             "locale": locale,
             "lost_revocation_ack_replayed": True,
             "first_admin": True,
@@ -569,7 +583,12 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
     try:
         return f.serve(
             "hosted-mailbox",
-            lambda api: f.serve("hosted-mailbox-replica", lambda replica: browser(api, replica)),
+            lambda api: f.serve(
+                "hosted-mailbox-replica",
+                lambda replica: browser(api, replica),
+                extra_environment=clock_environment,
+            ),
+            extra_environment=clock_environment,
         ) | {"passed": True}
     finally:
         (directory / "hosted-management.json").write_text(json.dumps(f.journal))

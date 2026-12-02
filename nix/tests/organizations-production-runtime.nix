@@ -109,6 +109,7 @@ pkgs.runCommand "aegaeon-organizations-production-runtime"
         --root ${source} --package ${databaseTests} --server-package ${serverPackage} \
         --postgres-bin ${pkgs.postgresql_18}/bin --atlas-bin ${pkgs.atlas}/bin \
         --chromium ${pkgs.chromium}/bin/chromium --hosted-locale "$locale" \
+        --hosted-clock-library ${pkgs.libfaketime}/lib/libfaketimeMT.so.1 \
         --output "$TMPDIR/evidence/hosted-$locale"; then
         cat "$TMPDIR/evidence/hosted-$locale/result.json"
         exit 1
