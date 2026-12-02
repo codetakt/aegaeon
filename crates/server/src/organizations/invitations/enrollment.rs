@@ -63,8 +63,7 @@ struct Pending {
 
 async fn lock(tx: &mut Transaction<'_, Postgres>, scope: Scope) -> Result<(), RepositoryError> {
     scope.validate()?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('organization.identity-policy:' || $1::text,0))")
-        .bind(scope.environment_id.to_string()).execute(&mut **tx).await?;
+    identity_policy::lock_environment(tx, scope.environment_id).await?;
     Ok(())
 }
 
@@ -114,10 +113,16 @@ pub(crate) async fn request(
             .channel
             .is_some(),
     )?;
-    let digest = aegaeon_crypto::hash::sha256_digest(&serde_json::to_vec(&serde_json::json!({
-        "purpose":input.purpose,"identifier":input.login_identifier,
-        "invitation_revision":stored.delivery_revision,"policy_revision":policy_revision,
-    }))?);
+    let digest = request_digest(
+        tx,
+        input.scope.environment_id,
+        &stored.recipient,
+        input.purpose,
+        input.login_identifier,
+        stored.delivery_revision,
+        policy_revision,
+    )
+    .await?;
     let old = sqlx::query("SELECT id,request_digest,expires_at FROM aegaeon.organization_identity_requests WHERE environment_id=$1 AND domain_id=$2 AND invitation_id=$3 AND request_key=$4")
         .bind(input.scope.environment_id).bind(input.scope.domain_id).bind(input.invitation).bind(input.key).fetch_optional(&mut **tx).await?;
     if let Some(old) = old {
@@ -156,6 +161,32 @@ pub(crate) async fn request(
     Ok(id)
 }
 
+async fn request_digest(
+    tx: &mut Transaction<'_, Postgres>,
+    environment: Uuid,
+    address: &str,
+    purpose: Purpose,
+    identifier: Option<&str>,
+    invitation_revision: i64,
+    policy_revision: i64,
+) -> Result<[u8; 32], RepositoryError> {
+    let mut binding = serde_json::json!({
+        "purpose":purpose,"identifier":identifier,
+        "invitation_revision":invitation_revision,"policy_revision":policy_revision,
+    });
+    if purpose == Purpose::Registration {
+        if let Some(generation) =
+            crate::local_credentials::registration_generation::current(tx, environment, address)
+                .await?
+        {
+            binding["address_generation"] = serde_json::json!(generation);
+        }
+    }
+    Ok(aegaeon_crypto::hash::sha256_digest(&serde_json::to_vec(
+        &binding,
+    )?))
+}
+
 fn validate_identifier(input: &Request<'_>) -> Result<(), AuthorityError> {
     match input.purpose {
         Purpose::Registration => require(input.login_identifier.is_none()),
@@ -188,7 +219,14 @@ async fn find_target(
 ) -> Result<Option<(Uuid, i64)>, RepositoryError> {
     // Match ordinary password login before considering mailbox ownership, so
     // ambiguity is refused instead of choosing whichever account has a proof.
-    let rows = sqlx::query("SELECT u.id,u.organization_identity_revision AS revision,u.email,p.email_verified,p.verified_delivery_address FROM aegaeon.end_users u JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE' LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id WHERE u.environment_id=$1 AND u.status='ACTIVE' AND (($3 AND u.email=lower($2)) OR (NOT $3 AND u.subject=$2 COLLATE \"C\")) ORDER BY u.id LIMIT 2 FOR SHARE OF u,c")
+    let rows = sqlx::query(r#"SELECT u.id,u.organization_identity_revision AS revision,u.email,p.email_verified,p.verified_delivery_address
+        FROM aegaeon.end_users u
+        JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE'
+        LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
+        WHERE u.environment_id=$1 AND u.status='ACTIVE'
+          AND (($3 AND lower(u.email COLLATE "C")=lower($2 COLLATE "C"))
+               OR (NOT $3 AND u.subject=$2 COLLATE "C"))
+        ORDER BY u.id LIMIT 2 FOR SHARE OF u,c"#)
         .bind(scope.environment_id).bind(identifier).bind(identifier.contains('@')).fetch_all(&mut **tx).await?;
     if rows.len() != 1 {
         return Ok(None);
@@ -236,6 +274,19 @@ async fn pending(
                 now,
             ),
     )?;
+    if purpose == Purpose::Registration {
+        let expected = request_digest(
+            tx,
+            scope.environment_id,
+            &stored.recipient,
+            purpose,
+            None,
+            stored.delivery_revision,
+            row.try_get("policy_revision")?,
+        )
+        .await?;
+        require(row.try_get::<Vec<u8>, _>("request_digest")? == expected)?;
+    }
     let result: Option<CompletionResult> = row
         .try_get::<Option<serde_json::Value>, _>("result")?
         .map(serde_json::from_value)

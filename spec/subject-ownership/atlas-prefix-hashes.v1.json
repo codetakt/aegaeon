@@ -35,6 +35,27 @@
       "published_revision": "46eaed0497fc2005cc10dc483803c108df68865b",
       "prefix_hash": "5nadHdz9PJb1iAoqYMwYl1GtXbTPFnlJP4rSlukBbtg=",
       "atlas_sum_sha256": "ef14c1f2c5a6ade4ad313265e9cf2ba1e672ee6243b6882edb4c1ba650ad37f6"
+    },
+    {
+      "migration": "20261126020000_managed_post_logout_redirects.sql",
+      "source_sha256": "3f0b8a13fb00b15b76a6de104237619ed8e652ee93f93ea711eff30e5ac6237a",
+      "published_revision": "49d3edf2d1cb4ac4b5b4af51c2e3e6f901df7633",
+      "prefix_hash": "h4w3/jliN7puEsfF6BfyKofeatO99ExrwBy+5sqtfjM=",
+      "atlas_sum_sha256": "f8e2f23104f44dd720008912233198be39c9578dafd3f1ffacd269359968ce13"
+    },
+    {
+      "migration": "20261126100000_public_notification_capacity.sql",
+      "source_sha256": "0bc581fb52fc904c24910e095f396fdcc7956bb9de57dc199c2798fdce9ef4d6",
+      "published_revision": "c672c2b841b6f7656b47ee80fec50d20548d6420",
+      "prefix_hash": "AJZH0cfQJzC7yJLXXnja4bkSvOWuy0mYMEiX7EICK34=",
+      "atlas_sum_sha256": "e2d14b3a4fcd581333adc7775b9805c1ddbf665568257c7262c9a3c10efbba12"
+    },
+    {
+      "migration": "20261126110000_registration_after_withdrawal.sql",
+      "source_sha256": "efe4ff8ed96e7493518fe49bed43d3558b876d2a1d290e39ad22b4e451aa6376",
+      "published_revision": "9eb3b9f5ec23257efe437bb05f80e4e7373a5dc8",
+      "prefix_hash": "csz1B656UX4eKyJl0QumK8RTj9GTbxSfcXvt/W4nbVY=",
+      "atlas_sum_sha256": "cbb51ed8824e17250bb77b5e2839027064c9399afdc068114f94b1a2b354aadb"
     }
   ]
 }

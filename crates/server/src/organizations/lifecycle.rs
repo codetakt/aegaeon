@@ -103,13 +103,17 @@ fn refused() -> sqlx::Error {
 
 /// Drain a lifecycle pool after its owners have released their connections.
 ///
-/// SQLx 0.8.6 can finish its close loop when a concurrent return publishes the
-/// final idle connection. The first pass waits for all permits; the second drains
-/// those late returns with new acquisitions already disabled. Callers retain
-/// their shutdown deadline; database activation still checks actual session locks.
+/// SQLx 0.8.6 can finish a close pass while a connection is being returned.
+/// Keep the closed pool until its physical connection count reaches zero.
+/// Callers retain their shutdown deadlines. Activation checks the database locks.
 pub async fn close_pool(pool: &PgPool) {
-    pool.close().await;
-    pool.close().await;
+    loop {
+        pool.close().await;
+        if pool.size() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[cfg(test)]

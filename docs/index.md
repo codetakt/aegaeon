@@ -70,7 +70,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/audit-transitions.md` | design | Audit transition provenance | active plan | 2026-10-30 | Engineering | Implementers and security reviewers |
 | `docs/design/organizations/authority-integration.md` | design | Organizations Authority Integration | active plan | 2026-10-30 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/browser-authorization.md` | design | Organizations browser authorization | active plan | 2026-10-30 | Engineering | implementers and protocol reviewers |
-| `docs/design/organizations/ci-repair.md` | design | Organizations candidate CI and review repair | current implementation baseline | 2026-11-06 | Engineering / Verification | implementers, reviewers and operators |
+| `docs/design/organizations/ci-repair.md` | design | Organizations candidate CI and review repair | current implementation baseline | 2026-11-20 | Engineering / Verification | implementers, reviewers and operators |
 | `docs/design/organizations/cutover-credentials.md` | design | Credential replacement before Organizations cutover | historical record | 2026-11-04 | Engineering | implementers and recovery operators |
 | `docs/design/organizations/delegated-invitations.md` | design | Delegated Organizations invitations | active plan | 2026-10-30 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/design.md` | design | Organizations Design and Security Contract | active plan | 2026-10-29 | Engineering | implementers, security reviewers, integrators |
@@ -188,7 +188,7 @@ Audience: contributors, maintainers
 | --- | --- | --- | --- | --- | --- | --- |
 | `docs/automation/README.md` | index | Automation Overview | current implementation baseline | 2026-09-08 | CI / Automation | CI maintainers, contributors |
 | `docs/automation/ci-cd-guide.md` | automation | Automation & CI/CD (GitHub Actions + Nix flake) | current implementation baseline | 2026-11-03 | CI / Automation | CI maintainers, contributors |
-| `docs/automation/ci-diagnostics.md` | automation | CI Diagnostics and Evidence | current implementation baseline | 2026-10-29 | CI / Automation | contributors, security reviewers, CI maintainers |
+| `docs/automation/ci-diagnostics.md` | automation | CI Diagnostics and Evidence | current implementation baseline | 2026-11-25 | CI / Automation | contributors, security reviewers, CI maintainers |
 | `docs/automation/ci-optimization.md` | automation | CI execution efficiency | current implementation baseline | 2026-10-27 | CI / Automation | contributors, reviewers, repository administrators |
 | `docs/automation/ffi-contract-check.md` | automation | FFI source drift check inputs | current implementation baseline | 2026-10-24 | CI / Automation | contributors, reviewers, repository administrators |
 | `docs/automation/flakehub-preview.md` | automation | Private FlakeHub server preview | current implementation baseline | 2026-09-09 | CI / Automation | maintainer using Aegaeon in internal development projects |
@@ -459,7 +459,7 @@ Audience: contributors, maintainers
 | `docs/operations/device-authorization.md` | runbook | Device Authorization Confirmation | current implementation baseline | 2026-10-27 | Operations | operators, maintainers |
 | `docs/operations/dpop-replay-store.md` | runbook | DPoP Replay Store Operations Guide | current implementation baseline | 2026-10-11 | Operations | operators, maintainers |
 | `docs/operations/hardened-reference-deployment.md` | runbook | Hardened Reference Deployment Guide | current implementation baseline | 2026-05-19 | Operations | operators, maintainers |
-| `docs/operations/hosted-organization-invitations.md` | runbook | Hosted Organization invitations | active plan | 2026-11-20 | Engineering | deployment operators and security reviewers |
+| `docs/operations/hosted-organization-invitations.md` | runbook | Hosted Organization invitations | active plan | 2026-11-30 | Engineering | deployment operators and security reviewers |
 | `docs/operations/jwks-fingerprint-state.md` | runbook | Shared Client JWKS Fingerprint State | current implementation baseline | 2026-10-01 | Operations | operators, maintainers |
 | `docs/operations/jwks-operations.md` | runbook | JWKS Operations | current implementation baseline | 2026-10-27 | Operations | operators, maintainers |
 | `docs/operations/jwt-bearer.md` | runbook | JWT Bearer Grant Operations (RFC 7523) | current implementation baseline | 2026-07-07 | Operations | operators, maintainers |

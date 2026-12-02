@@ -18,6 +18,16 @@ pub(super) async fn transport_security_middleware(
     mut req: axum::http::Request<Body>,
     next: Next,
 ) -> Response {
+    if let Err(response) = admit_transport(&state, &mut req) {
+        return response;
+    }
+    next.run(req).await
+}
+
+pub(super) fn admit_transport(
+    state: &AppState,
+    req: &mut axum::http::Request<Body>,
+) -> Result<(), Response> {
     if should_enforce_transport_for_route(req.uri().path()) {
         let remote = req
             .extensions()
@@ -31,7 +41,7 @@ pub(super) async fn transport_security_middleware(
                 req.extensions_mut().insert(certificate);
             }
             Ok(None) => {}
-            Err(kind) => return transport_rejection_for_route(&state, kind, req.uri().path()),
+            Err(kind) => return Err(transport_rejection_for_route(state, kind, req.uri().path())),
         }
     }
     if let Err(error) = validate_uri_credentials(
@@ -39,27 +49,27 @@ pub(super) async fn transport_security_middleware(
         uri_credential_policy_for_request(req.method(), req.uri().path()),
     ) {
         if super::resource_authentication::protected_resource_matched_route(
-            &state,
+            state,
             req.method(),
             req.extensions().get::<MatchedPath>(),
         ) {
-            return super::resource_authentication::resource_uri_rejection(
+            return Err(super::resource_authentication::resource_uri_rejection(
                 error,
                 state.issuer.as_str(),
                 req.headers(),
-            );
+            ));
         }
-        return query_rejection_response(
+        return Err(query_rejection_response(
             error,
             state.issuer.as_str(),
             requires_bearer_for_matched_route(
-                &state,
+                state,
                 req.method(),
                 req.extensions().get::<MatchedPath>(),
             ),
-        );
+        ));
     }
-    next.run(req).await
+    Ok(())
 }
 
 fn should_enforce_transport_for_route(path: &str) -> bool {

@@ -143,6 +143,7 @@ async fn exercise(f: &Fixture) -> anyhow::Result<()> {
     config["key"] = aegaeon_crypto::rand::random_base64url(32).into();
     let replacement_file = PrivateFile::new(&config)?;
     let first = Store::from_file(&file.0, ISSUER, environment).await?;
+    assert!(first.available().await);
     let second = Store::from_file(&file.0, ISSUER, environment).await?;
     let replaced_key = Store::from_file(&replacement_file.0, ISSUER, environment).await?;
     let current = runtime(f, f.selected, environment).await?;
@@ -160,6 +161,7 @@ async fn exercise(f: &Fixture) -> anyhow::Result<()> {
     .await;
     current.close().await;
     first.pool.close().await;
+    assert!(!first.available().await);
     second.pool.close().await;
     replaced_key.pool.close().await;
     let state = before?;
