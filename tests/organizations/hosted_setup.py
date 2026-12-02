@@ -352,11 +352,12 @@ def routing(f, api):
     settings["channel"]["routes"][0]["enabled"] = True
     api.call("PUT", path + "/invitation-delivery", settings, tag=tag, key="enable-hosted-route")
     return invite_first_admin(
-        api, path, "hosted-first-admin", "Example school", "invitee@example.test"
+        api, path, ("hosted-first-admin", "Example school"), "invitee@example.test"
     )
 
 
-def invite_first_admin(api, path, identifier, name, recipient):
+def invite_first_admin(api, path, organization, recipient, *, lifetime_seconds=3600):
+    identifier, name = organization
     org, _ = api.call(
         "POST",
         path + "/organizations",
@@ -379,7 +380,7 @@ def invite_first_admin(api, path, identifier, name, recipient):
         {
             "recipient": recipient,
             "roles": ["admin"],
-            "lifetimeSeconds": 3600,
+            "lifetimeSeconds": lifetime_seconds,
             "reason": "first administrator",
         },
         tag=tag,

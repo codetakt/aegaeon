@@ -19,6 +19,12 @@ invitation_catalog! {
         "招待を開けませんでした";
     invalid_help: "Open the original invitation from your email. Use the same browser profile for an address or challenge link. If the invitation remains unavailable, contact the inviter.",
         "招待メールの元のリンクを開いてください。アドレスや本人確認用のリンクは、手続きを始めたブラウザープロファイルで開きます。それでも開けない場合は、招待した方にお問い合わせください。";
+    mail_link_expired: "This email link has expired",
+        "このメールのリンクは有効期限が切れています";
+    expired_invitation_help: "Ask the inviter for a new invitation.",
+        "招待した方に新しい招待を依頼してください。";
+    expired_step_help: "Reopen the original invitation email in the browser where you started. If that invitation has expired, ask the inviter for a new one.",
+        "手続きを始めたブラウザーで、元の招待メールを開き直してください。その招待も期限切れの場合は、招待した方に新しい招待を依頼してください。";
     step_error: "Unable to confirm this step",
         "この手順の結果を確認できませんでした";
     uncertain_acceptance: "Outcome unconfirmed. Check your membership using an independently authorized application before starting again.",

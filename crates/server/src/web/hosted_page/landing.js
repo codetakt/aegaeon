@@ -24,6 +24,8 @@ const nil = "00000000-0000-0000-0000-000000000000";
 const opaque = /^[a-zA-Z0-9_-]{16,256}$/;
 const fields = new Set(["issuer", "environmentId", "domainId", "invitationId", "objectId",
     "template", "deliveryRevision", "capability", "expiresAt"]);
+const landingTime = Number(configuration.now);
+const landingStarted = performance.now();
 let csrf = configuration.csrf;
 let flow = null;
 let sending = false;
@@ -62,7 +64,7 @@ function readObject(text) {
     return JSON.parse(text);
 }
 
-function validateMail(fragment) {
+function readMailLink(fragment, now) {
     if (!fragment.startsWith("#aegaeon=")) throw new Error();
     const encoded = fragment.slice(9);
     const bytes = base64url(encoded, 8192);
@@ -75,10 +77,9 @@ function validateMail(fragment) {
             "organization_identity_recovery"].includes(link.template) ||
         ((link.invitationId === link.objectId) !== (link.template === "organization_invitation")) ||
         !Number.isInteger(link.deliveryRevision) || link.deliveryRevision < 1 || link.deliveryRevision > 5 ||
-        !Number.isSafeInteger(link.expiresAt) || link.expiresAt <= Number(configuration.now) ||
-        link.expiresAt > Number(configuration.now) + 86400 ||
+        !Number.isSafeInteger(link.expiresAt) || link.expiresAt < 1 || link.expiresAt > now + 86400 ||
         typeof link.capability !== "string" || base64url(link.capability, 32).length !== 32) throw new Error();
-    return encoded;
+    return {encoded, link};
 }
 
 function invalidLink() {
@@ -140,8 +141,19 @@ async function submit(action, input = {}) {
 }
 
 function importMail(fragment) {
-    try { void submit("import", {fragment: validateMail(fragment)}); }
-    catch { invalidLink(); }
+    try {
+        // A second mail link can reach the same document after its initial GET.
+        const now = landingTime + Math.floor((performance.now() - landingStarted) / 1000);
+        const {encoded, link} = readMailLink(fragment, now);
+        if (link.expiresAt <= now) {
+            view.replaceChildren();
+            heading(messages.mail_link_expired);
+            paragraph(link.template === "organization_invitation" ?
+                messages.expired_invitation_help : messages.expired_step_help);
+            return;
+        }
+        void submit("import", {fragment: encoded});
+    } catch { invalidLink(); }
 }
 
 function start() {

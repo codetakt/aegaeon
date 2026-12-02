@@ -243,6 +243,22 @@ async function openMail(subject, count = 1, folder = delegated ? 'member' : '') 
   await evaluate("Array.from(document.querySelectorAll('a')).filter(a => a.textContent===" + JSON.stringify(subject) + ").at(-1).click()");
   await until(() => evaluate('location.origin===' + JSON.stringify(issuer) + ' && !location.hash'), 'sanitized mail landing');
 }
+async function checkExpiredMail(subject, folder, guidance) {
+  const original = session;
+  const {browserContextId} = await protocol.send('Target.createBrowserContext');
+  try {
+    session = await tab(browserContextId);
+    await openMail(subject, 1, folder);
+    await waitText(localized('This email link has expired', 'このメールのリンクは有効期限が切れています'));
+    await waitText(guidance);
+    const actionsUrl = issuer + '/organization-invitations/hosted/actions';
+    assert.equal(await evaluate('performance.getEntriesByName(' + JSON.stringify(actionsUrl) + ').length'), 0);
+    assert.equal(await evaluate('document.documentElement.lang'), locale);
+  } finally {
+    session = original;
+    await protocol.send('Target.disposeBrowserContext', {browserContextId});
+  }
+}
 async function openPendingInvitation() {
   const main = session;
   session = await tab();
@@ -599,6 +615,8 @@ async function recoverAndJoinSecondOrganization() {
   await waitText(accepted);
   await checkNoReturn();
   if (issuerClock) await writeFile(join(directory, 'hosted-cutoff.json'), JSON.stringify(cutoff));
+  await checkExpiredMail('Organization invitation', 'expired', localized(
+    'Ask the inviter for a new invitation.', '招待した方に新しい招待を依頼してください。'));
   await checkSignOutLanguage();
   await protocol.send('Target.disposeBrowserContext', {browserContextId});
 }
@@ -769,6 +787,9 @@ async function acceptInvitation() {
     // Let the actual configured parent and first challenge expire. Asking
     // to review a replacement must not send it during reauthorization.
     await delay((parentLifetimeSeconds + 1) * 1000);
+    await checkExpiredMail('Confirm your invitation', '', localized(
+      'Reopen the original invitation email in the browser where you started.',
+      '手続きを始めたブラウザーで、元の招待メールを開き直してください。'));
     await click(controls.replacement);
     if (await evaluate('document.body.innerText.includes(' + JSON.stringify(localized('The challenge has expired', '確認メールの有効期限が切れました')) + ')')) {
       await click(controls.remaining);

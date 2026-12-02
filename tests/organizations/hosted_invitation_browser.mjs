@@ -131,6 +131,35 @@ async function openMail(encoded) {
   await until(() => evaluate('location.origin === ' + JSON.stringify(mailbox) + ' && Boolean(document.querySelector("#mail"))'), 'test mailbox');
   await evaluate('document.querySelector("#mail").click()');
 }
+async function checkMailExpiry() {
+  const now = 1800000000; // The server timestamp in this landing fixture.
+  const heading = localized('This email link has expired', 'このメールのリンクは有効期限が切れています');
+  for (const link of [invitation, proof('organization_identity_registration'),
+    proof('organization_identity_recovery'), proof('organization_recipient_challenge')]) {
+    await readMail({...link, expiresAt: now + 1}, 'invitation');
+    await textIncludes(localized('Continue your invitation', '招待の手続きを続ける'));
+    const before = observed.length;
+    for (const expiresAt of [now, now - 1]) {
+      await openMail(encode({...link, expiresAt}));
+      await textIncludes(heading);
+      await textIncludes(link === invitation
+        ? localized('Ask the inviter for a new invitation.', '招待した方に新しい招待を依頼してください。')
+        : localized('Reopen the original invitation email in the browser where you started.', '手続きを始めたブラウザーで、元の招待メールを開き直してください。'));
+      assert.equal(await evaluate('document.documentElement.lang'), locale);
+      assert.equal(await evaluate('location.hash'), '');
+      assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
+    }
+    assert.ok(!observed.slice(before).some(([method]) => method === 'POST'));
+  }
+  // A second mail navigation can deliver a fragment to the already-open page.
+  const before = observed.length;
+  await delay(1100);
+  const url = issuer + landing + '#aegaeon=' + encode({...invitation, expiresAt: now + 1});
+  await protocol.send('Page.navigate', {url}, session);
+  await textIncludes(localized('Ask the inviter for a new invitation.', '招待した方に新しい招待を依頼してください。'));
+  assert.equal(await evaluate('location.hash'), '');
+  assert.ok(!observed.slice(before).some(([method]) => method === 'POST'));
+}
 async function exchange(expected, response, token = flowCsrf) {
   await until(() => pending != null, expected.action);
   const packet = pending;
@@ -424,8 +453,9 @@ async function walkthrough() {
   await readMail(invitation, 'unconfirmed', { locale: other });
   await textIncludes(other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません');
   assert.equal(await evaluate('document.documentElement.lang'), other);
+  await checkMailExpiry();
   const count = observed.filter(([method]) => method === 'POST').length;
-  for (const bad of ['_', encode({ ...invitation, expiresAt: 1800000000 }), encode({ ...invitation, template: 'organization_identity_recovery' }),
+  for (const bad of ['_', encode({ ...invitation, expiresAt: 1800000000, capability: '' }), encode({ ...invitation, template: 'organization_identity_recovery' }),
     encode('{"domain\\u0049d": "bad",' + JSON.stringify(invitation).slice(1)), encode({ ...invitation, extra: 1 }),
     encode(JSON.stringify(invitation).replace('"deliveryRevision":1', '"deliveryRevision":1e0')),
     encode({ ...invitation, issuer: 'https://other.example.test' }), 'A'.repeat(10924)]) {
@@ -436,5 +466,5 @@ async function walkthrough() {
   assert.equal(observed.filter(([method]) => method === 'POST').length, count);
   assert.equal(await evaluate('localStorage.length + sessionStorage.length'), 0);
   if (fatal) throw fatal;
-  console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language and eight invalid fragments.');
+  console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');
 }

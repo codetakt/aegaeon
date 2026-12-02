@@ -137,6 +137,7 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             "/": "invitee@example.test",
             "/member": "person@example.test",
             "/pending": "pending@example.test",
+            "/expired": "expired@example.test",
         }
         if self.path not in recipients or self.headers.get("host") != "mailbox.example.org":
             self.send_error(404)
@@ -423,6 +424,32 @@ def verify_accepted_memberships(f, org, invitation):
     return records[1], len(accepted)
 
 
+def activate_existing_member(api, transport):
+    member, activation = user(api)
+    password = "Member-" + secrets.token_urlsafe(24) + "-2!"
+    transport.form(
+        "/auth/activate",
+        {
+            "token": activation["token"],
+            "password": password,
+            "password_confirmation": password,
+        },
+        json_response=False,
+    )
+    return member, password
+
+
+def wait_until_invitation_expires(f, invitation):
+    with connect(f.admin) as db:
+        remaining = db.execute(
+            "SELECT greatest(0, expires_at - floor(extract(epoch FROM clock_timestamp()))) "
+            "FROM aegaeon.organization_invitations WHERE id=%s",
+            (invitation,),
+        ).fetchone()[0]
+    require(0 <= remaining <= 60, "short invitation deadline")
+    time.sleep(float(remaining))
+
+
 def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_clock):
     if controlled_clock:
         # This isolated database belongs to one deployment. Let previous
@@ -441,8 +468,7 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
     second_org, second_invitation = invite_first_admin(
         api,
         api.base + "/organization-domains/" + f.domain,
-        "hosted-second-org",
-        "Second school",
+        ("hosted-second-org", "Second school"),
         "invitee@example.test",
     )
     # Four CJK ideographs exercise the 12-byte minimum through recovery and sign-in.
@@ -516,7 +542,7 @@ def check_delivered_messages(spool):
     require(
         messages
         == {
-            "Organization invitation": 4,
+            "Organization invitation": 5,
             "Complete account registration": 1,
             "Recover your account": 3,
             "Confirm your invitation": 8,
@@ -567,25 +593,12 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
 
     def browser(api, replica):
         require(api.port != replica.port, "independently running serving replicas")
-        # The second recipient already has credentials from a separate,
-        # independently administered account.
-        member, activate = user(api)
         admin_password = "Test-" + secrets.token_urlsafe(24) + "-1!"
-        member_password = "Member-" + secrets.token_urlsafe(24) + "-2!"
         with (
             frontend(f, api.port, port=443) as transport,
             delivery_and_mailbox(f) as (spool, mailbox),
         ):
-            transport.form(
-                "/auth/activate",
-                {
-                    "token": activate["token"],
-                    "password": member_password,
-                    "password_confirmation": member_password,
-                },
-                json_response=False,
-            )
-
+            member, member_password = activate_existing_member(api, transport)
             lost_revoke = observe_hosted_protocol(
                 transport, hosted_store, f.registered["client"]["clientIdentifier"], replica.port
             )
@@ -635,6 +648,13 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 # Route the browser's retry to an independently started BFF
                 # once the first recipient challenge has actually committed.
                 transport.frontend.hosted_replay_backend = replica.port
+                _, short_invitation = invite_first_admin(
+                    api,
+                    api.base + "/organization-domains/" + f.domain,
+                    ("hosted-expiry", "Expiry school"),
+                    "expired@example.test",
+                    lifetime_seconds=60,
+                )
                 run_browser(admin_password, "admin")
                 require(
                     not transport.frontend.drop_hosted_responses
@@ -656,6 +676,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                     member_password=member_password,
                     accept_member=lambda sso: run_browser(member_password, "member", sso),
                 )
+                wait_until_invitation_expires(f, short_invitation)
                 verify_second_organization_recovery(
                     f, api, org, run_browser, controlled_clock=bool(issuer_clock)
                 )
@@ -682,6 +703,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "credential_layout": json.loads((directory / "hosted-form-layout.json").read_text()),
             "accepted_events": events,
             "cross_replica_continuation": True,
+            "expired_mail_links": ["invitation", "recipient_challenge"],
             "controlled_same_second_recovery": bool(issuer_clock),
             "locale": locale,
             "hosted_schema": "fresh-and-populated-interrupted-and-retried",
