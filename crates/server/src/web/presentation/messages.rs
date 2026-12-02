@@ -93,6 +93,8 @@ catalog! {
     save_credentials,
     invitation_heading,
     opening_invitation,
+    invitation_unavailable_heading,
+    invitation_retry_from_email,
     enable_javascript,
 }
 

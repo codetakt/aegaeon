@@ -69,7 +69,10 @@ async function route(req, res) {
   assert.equal(req.headers.host, 'issuer.example.test');
   if (path === landing && req.method === 'GET') {
     if (outageBackend) {
-      const page = await fetch(new URL(landing, outageBackend), { redirect: 'error' });
+      const page = await fetch(new URL(landing, outageBackend), {
+        redirect: 'error',
+        headers: { 'accept-language': req.headers['accept-language'] },
+      });
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type'), /^text\/html/);
       assert.equal(page.headers.get('cache-control'), 'no-store');
@@ -180,6 +183,7 @@ try {
   await protocol.ready();
   if (outages) await checkOutageLandings();
   else {
+    await checkWithoutJavaScript();
     await openPage();
     await walkthrough();
   }
@@ -200,25 +204,59 @@ async function openPage(browserContextId) {
   await protocol.send('Page.enable', {}, session);
 }
 
+async function checkWithoutJavaScript() {
+  const { browserContextId } = await protocol.send('Target.createBrowserContext');
+  try {
+    await openPage(browserContextId);
+    await protocol.send('Emulation.setScriptExecutionDisabled', { value: true }, session);
+    const before = observed.length;
+    await protocol.send('Page.navigate', { url: issuer + landing + '#aegaeon=' + encode(invitation) }, session);
+    const help = localized('Enable JavaScript and reopen the link from your email.',
+      'JavaScript を有効にして、メールのリンクを開き直してください。');
+    await until(async () => {
+      const { nodes } = await protocol.send('Accessibility.getFullAXTree', {}, session);
+      return nodes.some(node => node.role?.value === 'StaticText' && node.name?.value === help);
+    }, 'visible instructions when JavaScript is disabled');
+    assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', landing]]);
+    console.log('Verified ' + locale + ' invitation instructions with JavaScript disabled.');
+  } finally {
+    await protocol.send('Target.disposeBrowserContext', { browserContextId });
+  }
+}
+
 async function checkOutageLandings() {
   for (const [condition, backend] of outages) {
-    const { browserContextId } = await protocol.send('Target.createBrowserContext');
-    try {
-      await openPage(browserContextId);
-      outageBackend = backend;
-      const before = observed.length;
-      await openMail(encode(invitation));
-      await until(() => evaluate('document.querySelector("h1")?.textContent === "Invitation temporarily unavailable" && location.hash === ""'), condition);
-      assert.equal(await evaluate("document.querySelectorAll('button, form, a').length"), 0);
-      await evaluate("location.hash = 'second-mail-link'");
-      await until(() => evaluate('location.hash === ""'), condition + ' second fragment');
-      assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', '/'], ['GET', landing]], condition);
-      console.log('Verified browser landing: ' + condition);
-    } finally {
-      await protocol.send('Target.disposeBrowserContext', { browserContextId });
+    outageBackend = backend;
+    for (const [preference, expected] of [['ja-JP', 'ja'], ['en-US', 'en'], ['fr', 'ja']]) {
+      await checkOutageLanguage(condition, preference, expected);
     }
   }
   if (fatal) throw fatal;
+}
+
+async function checkOutageLanguage(condition, preference, expected) {
+  const { browserContextId } = await protocol.send('Target.createBrowserContext');
+  try {
+    await openPage(browserContextId);
+    await protocol.send('Network.enable', {}, session);
+    await protocol.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': preference } }, session);
+    const before = observed.length;
+    await openMail(encode(invitation));
+    await until(() => evaluate('document.querySelector("main h1") && location.hash === ""'), condition);
+    assert.equal(await evaluate('document.documentElement.lang'), expected);
+    const japanese = expected === 'ja';
+    assert.equal(await evaluate('document.querySelector("h1").textContent'),
+      japanese ? '現在、招待を開けません' : 'Invitation temporarily unavailable');
+    assert.equal(await evaluate('document.querySelector("main p").textContent'),
+      japanese ? '時間をおいて、招待メールのリンクをもう一度開いてください。' : 'Reopen the link from your email to try again later.');
+    assert.equal(await evaluate("document.querySelectorAll('button, form, a').length"), 0);
+    await evaluate("location.hash = 'second-mail-link'");
+    await until(() => evaluate('location.hash === ""'), condition + ' second fragment');
+    assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', '/'], ['GET', landing]], condition);
+    console.log('Verified browser landing: ' + condition + ' (' + preference + ' → ' + expected + ')');
+  } finally {
+    await protocol.send('Target.disposeBrowserContext', { browserContextId });
+  }
 }
 
 async function walkthrough() {

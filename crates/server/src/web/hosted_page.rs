@@ -62,18 +62,23 @@ start();
 
 /// A mail link can reach a replica whose authority or stores are unavailable.
 /// Strip the fragment without reading it, issuing a handle or contacting any service.
-pub(super) fn unavailable() -> Response {
+pub(super) fn unavailable(locale: super::Locale) -> Response {
+    let messages = locale.messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; img-src data:"
     );
     let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><script nonce="{nonce}">
+        r#"<!doctype html><html lang="{}"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><script nonce="{nonce}">
 const clearFragment = () => history.replaceState(null, "", location.pathname + location.search);
 clearFragment();
 window.addEventListener("hashchange", clearFragment);
-</script><title>Organization invitation</title><link rel="icon" href="data:,"></head>
-<body><main><h1>Invitation temporarily unavailable</h1><p>Reopen the link from your email to try again later.</p></main></body></html>"#
+</script><title>{}</title><link rel="icon" href="data:,"></head>
+<body><main><h1>{}</h1><p>{}</p></main></body></html>"#,
+        locale.tag(),
+        text(messages.invitation_heading),
+        text(messages.invitation_unavailable_heading),
+        text(messages.invitation_retry_from_email),
     );
     html_response(html, &csp)
 }

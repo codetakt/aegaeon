@@ -96,13 +96,13 @@ async fn landing(
 ) -> Response {
     let presentation = state.presentation_for(&headers, None);
     let Some(store) = state.hosted.as_ref() else {
-        return hosted_page::unavailable();
+        return hosted_page::unavailable(presentation.locale);
     };
     let Ok(clock) = now() else {
-        return hosted_page::unavailable();
+        return hosted_page::unavailable(presentation.locale);
     };
     if state.require_subject_namespace().is_err() || !store.available().await {
-        return hosted_page::unavailable();
+        return hosted_page::unavailable(presentation.locale);
     }
     let browser = cookies::browser(store, &headers).unwrap_or_else(|| cookies::new_browser(store));
     let handle = query

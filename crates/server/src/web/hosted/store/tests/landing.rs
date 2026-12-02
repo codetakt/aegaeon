@@ -85,6 +85,7 @@ async fn check_landings(f: &Fixture) -> TestResult {
 }
 
 async fn browser_cases(mut state: AppState, f: &Fixture, dispatch: &Dispatcher) -> TestResult {
+    state.presentation = Arc::new(crate::web::PresentationSettings::new(None, Some("ja"))?);
     let environment = state.environment_id;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
