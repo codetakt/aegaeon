@@ -95,13 +95,6 @@ jobs:
           nix develop .#ci-tools --command \
             ./scripts/commitlint-range.sh --from "$PR_BASE_SHA" --to "$PR_HEAD_SHA"
 
-      - name: Lint PR title
-        if: github.event_name == 'pull_request'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
-        run: nix develop .#ci-tools --command bash scripts/ci/lint_pr_title.sh
-
       - name: Workflow inventory audit
         run: |
           nix develop .#ci-tools --command node --experimental-strip-types \

@@ -27,7 +27,7 @@ jobs:
           - stage: supply-chain
             label: Security / Supply Chain
             timeout: 45
-            command: nix run .#security-suite -- --stage supply-chain
+            command: nix run .#security-supply-chain
           - stage: runtime-tests
             label: Security / Runtime Tests
             timeout: 45
@@ -52,7 +52,7 @@ jobs:
           - stage: sbom
             label: Security / SBOM
             timeout: 75
-            command: nix run .#security-suite -- --stage sbom
+            command: nix run .#security-sbom-stage
           - stage: geiger
             label: Security / Cargo Geiger
             timeout: 90

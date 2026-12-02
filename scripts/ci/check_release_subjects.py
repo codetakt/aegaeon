@@ -18,7 +18,7 @@ RELEASE_FIELDS = ("RELEASE_PACKAGE", "RELEASE_BIN", "RELEASE_PROFILE", "RELEASE_
 CARGO_OUTPUT_OVERRIDES = ("CARGO_BUILD_TARGET", "CARGO_TARGET_DIR")
 SUBJECT_INPUT = "${{ env.RELEASE_BINARY }}"
 BUILD_COMMAND = (
-    "nix develop .#ci --command cargo build --locked "
+    "nix develop .#release-server --command cargo build --locked "
     '--profile "$RELEASE_PROFILE" --package "$RELEASE_PACKAGE" --bin "$RELEASE_BIN"'
 )
 
