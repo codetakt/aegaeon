@@ -94,8 +94,8 @@ async fn process(
         &state.issuer,
         pending.id.to_string(),
     )
-    .await?
-    .with_accept_language(headers);
+    .await?;
+    ctx.locale = saved.locale;
     let selected_state = state_for_authorization_observation(state, &ctx.observation);
     let state = &selected_state;
     // Only a consent row already bound to this subject/session may carry the
@@ -108,6 +108,8 @@ async fn process(
     {
         return Err(storage::rejected("consent_request_snapshot_mismatch"));
     }
+    let mut ctx = ctx.with_browser_locale(state, headers);
+    let presentation = ctx.presentation(state);
     let decision = authorize_decide_session(state, headers, &ctx, &state.issuer).await?;
     if decision.needs_login || decision.stepup_required {
         return Err(storage::rejected("consent_reauthentication_required"));
@@ -138,7 +140,7 @@ async fn process(
         super::super::finish_authorization(state, ctx, &session).await
     };
     Ok(crate::web::browser_continuation::authorization_response(
-        state.presentation_for(headers, None),
+        presentation,
         response,
     ))
 }

@@ -131,7 +131,7 @@ async fn rebuild(
     if saved.reauthenticated || !saved.matches_client(&pending.client_id) {
         return Err(invalid());
     }
-    let ctx = super::authorize_context::build_authorize_input_context(
+    let mut ctx = super::authorize_context::build_authorize_input_context(
         state,
         saved.input,
         saved.par_continuation,
@@ -139,6 +139,7 @@ async fn rebuild(
         request_id,
     )
     .await?;
+    ctx.locale = saved.locale;
     if ctx.req.client_id != pending.client_id || snapshot(&ctx)? != pending.snapshot {
         return Err(invalid());
     }
@@ -150,9 +151,9 @@ pub(super) async fn bind_form(
     headers: &HeaderMap,
     return_to: Option<&str>,
     csrf: &str,
-) -> Result<(), Response> {
+) -> Result<Option<super::presentation::Locale>, Response> {
     let Some(token) = return_to.map(continuation).transpose()?.flatten() else {
-        return Ok(());
+        return Ok(None);
     };
     let browser = browser_cookie(headers)?;
     let pending = storage::load(state, &token, &browser, None).await?;
@@ -161,7 +162,8 @@ pub(super) async fn bind_form(
     if saved.reauthenticated || !saved.matches_client(&pending.client_id) {
         return Err(invalid());
     }
-    storage::bind_form(state, &pending, &token, &browser, csrf).await
+    storage::bind_form(state, &pending, &token, &browser, csrf).await?;
+    Ok(saved.locale)
 }
 
 /// Return only the revalidated, bound request for the local step-up adapter.

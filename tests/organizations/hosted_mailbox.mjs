@@ -302,12 +302,15 @@ async function savePassword(value, heading, browserContextId) {
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)"),
     [controls.resumeSaved[1], controls.leaveSaved[1]]);
 }
+async function setBrowserLanguage(target, browserLanguage) {
+  const { userAgent } = await protocol.send('Browser.getVersion');
+  await protocol.send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: browserLanguage }, target);
+}
 async function tab(browserContextId, browserLanguage = locale) {
   const { targetId } = await protocol.send('Target.createTarget', {url: 'about:blank', browserContextId});
   const connected = await protocol.send('Target.attachToTarget', { targetId, flatten: true });
   await protocol.send('Page.enable', {}, connected.sessionId);
-  const { userAgent } = await protocol.send('Browser.getVersion');
-  await protocol.send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: browserLanguage }, connected.sessionId);
+  await setBrowserLanguage(connected.sessionId, browserLanguage);
   await protocol.send('Emulation.setDeviceMetricsOverride', {
     width: locale === 'ja' ? 390 : 1024, height: locale === 'ja' ? 844 : 768,
     deviceScaleFactor: 1, mobile: locale === 'ja',
@@ -325,6 +328,9 @@ async function recoverAndJoinSecondOrganization() {
   await waitText(localized('Check your email', 'メールを確認'));
   await openMail('Recover your account', 2);
   await savePassword(password, savedRecovery, browserContextId);
+  // The mail flow already selected a language. Change the browser preference
+  // before authorization to exercise the saved ui_locales through sign-in and consent.
+  await setBrowserLanguage(session, locale === 'ja' ? 'en' : 'ja');
   await click(controls.resumeSaved);
   await loginAs('person@example.test', previousPassword);
   await click(controls.allow);

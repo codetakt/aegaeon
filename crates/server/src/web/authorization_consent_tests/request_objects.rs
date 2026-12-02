@@ -26,6 +26,11 @@ fn signed_request_with_prompt(
         "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
         "code_challenge_method": "S256"
     });
+    if mode.contains("locale-ja") {
+        claims["ui_locales"] = json!("fr ja-JP en");
+    } else if mode.ends_with("bad-locale") {
+        claims["ui_locales"] = json!(["ja"]);
+    }
     if mode.contains("form-post") {
         claims["response_mode"] = json!("form_post");
     }
@@ -125,6 +130,7 @@ async fn rejected_request(state: &AppState, sid: &str, jwt: &str, mode: &str) ->
             ("nonce", "unsigned"),
             ("response_mode", "query"),
             ("login_hint", "unsigned-user"),
+            ("ui_locales", "ja"),
         ] {
             let (status, body) = send(
                 state,
@@ -149,6 +155,17 @@ async fn rejected_request(state: &AppState, sid: &str, jwt: &str, mode: &str) ->
                 "{field}: {body}"
             );
         }
+    } else if mode == "par-bad-locale" {
+        let (status, body) = send(
+            state,
+            sid,
+            "/par",
+            Some(vec![("client_id", CLIENT), ("request", jwt)]),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(serde_json::from_str::<Value>(&body)?["request_uri"].is_null());
     } else {
         let uri = authorization_uri(state, sid, jwt, mode).await?;
         let (status, body) = send(state, sid, &uri, None, None).await?;
@@ -186,6 +203,7 @@ async fn run_signed(mode: &str) -> TestResult {
             "expired",
             "bad-signature",
             "bad-prompt",
+            "bad-locale",
             "outer-fields",
         ]
         .iter()
@@ -346,6 +364,8 @@ signed_http_test!(offline_consent_http_jar_wrong_client, "jar-wrong-client");
 signed_http_test!(offline_consent_http_jar_expired, "jar-expired");
 signed_http_test!(offline_consent_http_jar_bad_signature, "jar-bad-signature");
 signed_http_test!(offline_consent_http_jar_bad_prompt, "jar-bad-prompt");
+signed_http_test!(offline_consent_http_jar_malformed_locale, "jar-bad-locale");
+signed_http_test!(offline_consent_http_par_malformed_locale, "par-bad-locale");
 signed_http_test!(offline_consent_http_par_jar_approve_refresh, "par-approve");
 signed_http_test!(offline_consent_http_par_jar_deny, "par-deny");
 signed_http_test!(offline_consent_http_par_jar_no_prompt, "par-no-prompt");

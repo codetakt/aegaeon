@@ -16,6 +16,7 @@ use super::json_error_with_iss;
 pub(super) struct ParAuthorizeRequest {
     pub(super) request: AuthzReq,
     pub(super) prompt: Option<String>,
+    pub(super) ui_locales: Option<String>,
     pub(super) response_mode: Option<String>,
     pub(super) continuation: String,
 }
@@ -232,11 +233,13 @@ fn finish_par_request(
     }
     let response_mode = par_req.response_mode.clone();
     let prompt = par_req.prompt.clone();
+    let ui_locales = par_req.ui_locales.clone();
     let request = authz_req_from_par_request(request_uri, iss, par_req)
         .map_err(|err| par_authorize_error_response(issuer_base, &err))?;
     Ok(ParAuthorizeRequest {
         request,
         prompt,
+        ui_locales,
         response_mode,
         continuation,
     })

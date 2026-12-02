@@ -178,7 +178,8 @@ async fn local_recovery_success_response(
         if let Some(return_to) = submission.return_to.as_deref() {
             let login =
                 super::authorize_login_redirect::build_local_login_redirect(return_to, None);
-            return browser_continuation::local_response(presentation, &login).unwrap_or_else(|error| error);
+            return browser_continuation::local_response(presentation, &login)
+                .unwrap_or_else(|error| error);
         }
         return local_auth_response(
             StatusCode::OK,

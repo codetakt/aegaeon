@@ -18,6 +18,13 @@ impl Locale {
     /// Supported catalogs in the order `ui_locales_supported` advertises them.
     pub(crate) const SUPPORTED: [Self; 2] = [Self::En, Self::Ja];
 
+    pub(crate) fn supported_tags() -> Vec<String> {
+        Self::SUPPORTED
+            .iter()
+            .map(|locale| locale.tag().to_owned())
+            .collect()
+    }
+
     /// The BCP 47 tag used for `lang`, `ui_locales_supported` and storage.
     pub(crate) const fn tag(self) -> &'static str {
         match self {
@@ -102,7 +109,7 @@ fn well_formed_range(range: &str) -> bool {
 }
 
 /// OIDC `ui_locales`: space-separated BCP 47 tags in preference order.
-fn from_ui_locales(value: &str) -> Option<Locale> {
+pub(in crate::web) fn from_ui_locales(value: &str) -> Option<Locale> {
     value
         .split(' ')
         .filter(|tag| !tag.is_empty())

@@ -56,12 +56,21 @@ pub(in crate::web::local_auth) async fn local_login_form_response_async(
             Ok(token) => token,
             Err(response) => return response,
         };
-    if let Err(response) =
-        super::super::authorize_reauthentication::bind_form(state, headers, return_to, &csrf_token)
-            .await
+    let bound_locale = match super::super::authorize_reauthentication::bind_form(
+        state,
+        headers,
+        return_to,
+        &csrf_token,
+    )
+    .await
     {
-        return response;
-    }
+        Ok(locale) => locale,
+        Err(response) => return response,
+    };
+    let presentation = state.presentation_for(
+        headers,
+        bound_locale.map(crate::web::presentation::Locale::tag),
+    );
     local_auth_response_with_csrf_cookie(
         status,
         render_local_login_form(presentation, return_to, acr, &csrf_token, Some(message)),

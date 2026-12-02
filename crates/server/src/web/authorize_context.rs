@@ -13,6 +13,7 @@ use super::authorize_validation::{
     AuthorizeValidationContext,
 };
 use super::oauth_errors::registry_state_error_response;
+use super::presentation::{from_ui_locales, Locale};
 use super::profile_policy::{record_downstream_profile_rejection, record_downstream_profile_usage};
 use super::prompt::Prompt;
 use super::AppState;
@@ -33,15 +34,19 @@ pub(super) struct AuthorizeRequestContext {
     pub(super) redirect_uri_for_error: Option<String>,
     pub(super) pkce_required: bool,
     pub(super) profile_pkce_required: bool,
-    /// The current request's `Accept-Language`, for pages this request renders.
-    /// It is display-only and never part of the stored authorization.
-    pub(super) accept_language: Option<String>,
+    /// Bundled catalog selected for this interaction.
+    pub(super) locale: Option<Locale>,
 }
 
 impl AuthorizeRequestContext {
-    /// Record the browser's language preference from the current request.
-    pub(super) fn with_accept_language(mut self, headers: &axum::http::HeaderMap) -> Self {
-        self.accept_language = super::presentation::accept_language_fields(headers);
+    /// Select once, after the effective request or continuation has been admitted.
+    pub(super) fn with_browser_locale(
+        mut self,
+        state: &AppState,
+        headers: &axum::http::HeaderMap,
+    ) -> Self {
+        self.locale
+            .get_or_insert_with(|| state.presentation_for(headers, None).locale);
         self
     }
 
@@ -52,7 +57,7 @@ impl AuthorizeRequestContext {
     ) -> super::presentation::Presentation<'a> {
         state
             .presentation
-            .for_request(None, self.accept_language.as_deref())
+            .for_request(self.locale.map(Locale::tag), None)
     }
 }
 
@@ -155,6 +160,7 @@ async fn authorize_parse_request_context(
         crate::runtime_configuration::AuthorizationObservation,
         AuthzReq,
         Prompt,
+        Option<Locale>,
         crate::form_post::ResponseMode,
         Option<String>,
     ),
@@ -192,10 +198,21 @@ async fn authorize_parse_request_context(
         })?;
     let prompt =
         authorize_prompt_from_request(state, &req, parsed.prompt, response_mode, issuer_base)?;
+    let ui_locales = match req.request_object_claims.as_ref() {
+        Some(claims) => request_object_extra_string(claims, "ui_locales").map_err(|err| {
+            authorize_error_response(
+                authorize_error_context(state, &req, response_mode, issuer_base),
+                err.error,
+                Some(&err.error_description),
+            )
+        })?,
+        None => parsed.ui_locales,
+    };
     Ok((
         observation,
         req,
         prompt,
+        ui_locales.as_deref().and_then(from_ui_locales),
         response_mode,
         parsed.par_authorize_continuation,
     ))
@@ -317,7 +334,7 @@ pub(super) async fn build_authorize_input_context(
     issuer_base: &str,
     request_id: String,
 ) -> Result<AuthorizeRequestContext, Response> {
-    let (observation, req, prompt, response_mode, par_authorize_continuation) =
+    let (observation, req, prompt, locale, response_mode, par_authorize_continuation) =
         authorize_parse_request_context(state, &input, par_continuation.as_deref(), issuer_base)
             .await?;
     let selected_state = state_for_authorization_observation(state, &observation);
@@ -350,7 +367,7 @@ pub(super) async fn build_authorize_input_context(
         reauthentication_session: None,
         pkce_required: policy.pkce_required,
         profile_pkce_required: policy.profile_pkce_required,
-        accept_language: None,
+        locale,
     })
 }
 

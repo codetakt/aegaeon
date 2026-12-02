@@ -95,7 +95,7 @@ impl AuthorizationServerMetadata {
             token_endpoint_auth_methods_supported: Some(endpoint_auth_methods.clone()),
             token_endpoint_auth_signing_alg_values_supported: client_jwt_alg_metadata.clone(),
             service_documentation: Some(format!("{base_url}/docs")),
-            ui_locales_supported: Some(vec!["en-US".to_string()]),
+            ui_locales_supported: Some(crate::web::Locale::supported_tags()),
             op_policy_uri: Some(format!("{base_url}/policy")),
             op_tos_uri: Some(format!("{base_url}/terms")),
             revocation_endpoint: Some(format!("{base_url}/revoke")),

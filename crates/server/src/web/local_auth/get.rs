@@ -56,7 +56,7 @@ pub(in crate::web) async fn local_login_get(
             Ok(token) => token,
             Err(response) => return response,
         };
-    if let Err(response) = super::super::authorize_reauthentication::bind_form(
+    let bound_locale = match super::super::authorize_reauthentication::bind_form(
         &state,
         &headers,
         return_to.as_deref(),
@@ -64,8 +64,13 @@ pub(in crate::web) async fn local_login_get(
     )
     .await
     {
-        return response;
-    }
+        Ok(locale) => locale,
+        Err(response) => return response,
+    };
+    let presentation = state.presentation_for(
+        &headers,
+        bound_locale.map(crate::web::presentation::Locale::tag),
+    );
     local_auth_response_with_csrf_cookie(
         StatusCode::OK,
         render_local_login_form(

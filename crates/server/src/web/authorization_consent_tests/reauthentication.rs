@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 mod authorization_post;
 mod dpop_binding;
+mod locales;
 mod negative;
 mod pushed_response_modes;
 mod recovery;
@@ -12,6 +13,7 @@ const PASSWORD: &str = "local-reauthentication-test-password";
 #[derive(Clone, Default)]
 struct Browser {
     cookies: BTreeMap<String, String>,
+    language: Option<&'static str>,
 }
 
 struct Page {
@@ -34,6 +36,9 @@ impl Browser {
         } else {
             Request::get(uri)
         };
+        if let Some(language) = self.language {
+            request = request.header(header::ACCEPT_LANGUAGE, language);
+        }
         request = request.header(
             header::COOKIE,
             self.cookies

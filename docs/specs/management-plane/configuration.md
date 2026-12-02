@@ -267,6 +267,18 @@ Hosted page presentation (`presentation`, optional; normative):
 - Upgrade all configuration readers before activating a document with `presentation`. Before
   downgrading any reader, activate a version that omits the entire field and verify readiness.
 
+The authorization endpoint resolves `ui_locales` from the direct request, signed Request Object,
+or pushed request that it validates. Signed and pushed requests ignore an outer browser locale.
+If the request has no supported preference, the browser header and then the Environment default
+select the catalog. The issuer saves the selected tag with the login and consent transactions.
+Sign-in, consent and their browser continuations reuse it on later requests.
+
+Locale-aware replicas can resume older version 3 transactions. New version 4 transactions
+carry the chosen catalog and require a locale-aware reader. During rollout, switch interactive
+authorization traffic to a pool of upgraded readers before it creates new transactions. During
+downgrade, drain new authorization, login and consent transactions on those readers through
+completion or their ordinary expiry before returning traffic to the previous release.
+
 Canonicalisation rules (MUST):
 
 - Control-plane writers MUST serialise `configurationDocument` with deterministic ordering (sorted

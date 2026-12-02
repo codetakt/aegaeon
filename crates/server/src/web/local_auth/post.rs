@@ -81,10 +81,15 @@ async fn local_login_success_response(
         Ok(sid) => sid,
         Err(response) => return response,
     };
-    if let Err(response) = complete_authorization_login(state, headers, submission, &sid, now).await
-    {
-        return response;
-    }
+    let bound_locale =
+        match complete_authorization_login(state, headers, submission, &sid, now).await {
+            Ok(locale) => locale,
+            Err(response) => return response,
+        };
+    let presentation = state.presentation_for(
+        headers,
+        bound_locale.map(crate::web::presentation::Locale::tag),
+    );
     let cookie = build_session_set_cookie(&sid, state.browser_auth.auth_sessions.cookie_ttl_secs());
 
     if let Some(return_to) = submission.return_to.as_deref() {
@@ -119,7 +124,7 @@ async fn complete_authorization_login(
     submission: &LocalLoginSubmission,
     sid: &str,
     now: u64,
-) -> Result<(), Response> {
+) -> Result<Option<crate::web::presentation::Locale>, Response> {
     if let Some(ctx) = super::super::authorize_reauthentication::complete(
         state,
         headers,
@@ -140,8 +145,9 @@ async fn complete_authorization_login(
             now,
         )
         .await;
+        return Ok(ctx.locale);
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]
