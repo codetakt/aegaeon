@@ -388,7 +388,9 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
         "Second school",
         "invitee@example.test",
     )
-    run_browser("Reset-" + secrets.token_urlsafe(24) + "-3!", "second-org", second_org=second_org)
+    # Four CJK ideographs exercise the 12-byte minimum through recovery and sign-in.
+    password = "".join(chr(secrets.choice(range(0x4E00, 0xA000))) for _ in range(4))
+    run_browser(password, "second-org", second_org=second_org)
     with connect(f.admin) as db:
         subjects = db.execute(
             "SELECT count(*) FROM aegaeon.organization_memberships a "

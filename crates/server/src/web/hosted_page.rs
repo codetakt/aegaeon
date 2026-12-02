@@ -34,12 +34,16 @@ pub(super) fn landing(
     let script = format!(
         r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}" data-catalogs="{}">(() => {{ "use strict";
 {SCRIPT}
+const passwordMinBytes = {minimum};
+const passwordMaxBytes = {maximum};
 {SCREENS}
 start();
 }})();</script>"#,
         attribute(issuer),
         attribute(csrf),
         attribute(&serde_json::json!(catalogs).to_string()),
+        minimum = crate::local_credentials::MIN_PASSWORD_BYTES,
+        maximum = crate::local_credentials::MAX_PASSWORD_BYTES,
     );
     let messages = presentation.messages();
     let main = format!(

@@ -55,6 +55,14 @@ invitation_catalog! {
         "新しいパスワード";
     confirm_password: "Confirm password",
         "新しいパスワードをもう一度入力";
+    required_login_id: "Enter your sign-in identifier.",
+        "サインイン識別子を入力してください。";
+    invalid_login_id: "Use at most 255 bytes, without leading or trailing whitespace or control characters.",
+        "識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。";
+    required_password: "Enter a password.",
+        "パスワードを入力してください。";
+    password_size: "Use a password between {min} and {max} bytes.",
+        "パスワードは{min}〜{max}バイトで入力してください。";
     password_mismatch: "The two passwords must match.",
         "2つのパスワードが一致していません。";
     confirm_membership: "Confirm organization membership",

@@ -259,6 +259,25 @@ async function checkOutageLanguage(condition, preference, expected) {
   }
 }
 
+async function typeField(name, value) {
+  await evaluate(`(() => {
+    const field = document.querySelector('[name=' + ${JSON.stringify(name)} + ']');
+    field.focus();
+    field.select();
+  })()`);
+  await protocol.send('Input.insertText', {text: value}, session);
+}
+
+async function rejectedField(name, expected) {
+  const state = await evaluate(`(() => {
+    const field = document.querySelector('[name=' + ${JSON.stringify(name)} + ']');
+    field.form.requestSubmit();
+    return {focused: document.activeElement === field, message: field.validationMessage};
+  })()`);
+  assert.deepEqual(state, {focused: true, message: expected});
+  assert.equal(pending, undefined);
+}
+
 async function walkthrough() {
   await readMail(invitation, 'invitation', { canRegister: true, canRecover: true });
   await textIncludes(localized('separate browser profile', '別のブラウザープロファイル'));
@@ -275,6 +294,9 @@ async function walkthrough() {
     assert.ok(layout.height > layout.lineHeight);
   }
   await protocol.send('Emulation.clearDeviceMetricsOverride', {}, session);
+  await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'サインイン識別子を入力してください。'));
+  await typeField('loginIdentifier', 'あ'.repeat(86));
+  await rejectedField('loginIdentifier', localized('Use at most 255 bytes, without leading or trailing whitespace or control characters.', '識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。'));
   assert.deepEqual(observed.filter(([method]) => method === 'POST').length, 1);
   await click('identityRequest', 'Send registration email', '登録メールを送信', 'registration');
   await exchange({ action: 'identityRequest', purpose: 'registration', flow }, { step: 'identityWaiting' });
@@ -282,11 +304,20 @@ async function walkthrough() {
   for (const template of ['organization_identity_registration', 'organization_identity_recovery']) {
     await readMail(proof(template), 'identityReady');
     await textIncludes(localized('Set your password', 'パスワードを設定'));
-    await evaluate("document.querySelector('[name=password]').value='synthetic-password'; document.querySelector('[name=passwordConfirmation]').value='synthetic-password'");
-    await click('identityComplete', 'Save credentials', '認証情報を保存');
+    const size = localized('Use a password between 12 and 1024 bytes.', 'パスワードは12〜1024バイトで入力してください。');
+    await typeField('password', 'あああab'); // 11 UTF-8 bytes
+    await rejectedField('password', size);
+    await typeField('password', 'あ'.repeat(341) + 'ab'); // 1025 bytes
+    await rejectedField('password', size);
     const registration = template === 'organization_identity_registration';
+    const value = registration ? 'あいうえ' : 'あ'.repeat(341) + 'a'; // inclusive byte boundaries
+    await typeField('password', value);
+    await typeField('passwordConfirmation', 'different-password');
+    await rejectedField('passwordConfirmation', localized('The two passwords must match.', '2つのパスワードが一致していません。'));
+    await typeField('passwordConfirmation', value);
+    await click('identityComplete', 'Save credentials', '認証情報を保存');
     const saved = { step: 'passwordSaved', completedPurpose: registration ? 'registration' : 'password_recovery' };
-    await exchange({ action: 'identityComplete', password: 'synthetic-password', passwordConfirmation: 'synthetic-password', flow }, saved);
+    await exchange({ action: 'identityComplete', password: value, passwordConfirmation: value, flow }, saved);
     const heading = registration ? localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました')
       : localized('Password reset complete', 'パスワードを再設定しました');
     await textIncludes(heading);

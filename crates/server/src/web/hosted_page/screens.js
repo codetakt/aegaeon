@@ -52,18 +52,20 @@ function field(form, text, type, name, limits) {
     const label = element("label", text, form);
     const input = element("input", null, label);
     Object.assign(input, {type, name, required: true}, limits);
+    input.addEventListener("input", () => input.setCustomValidity(""));
     return input;
 }
 function form(text, action, collect) {
     const block = element("form");
     block.method = "post";
+    block.noValidate = true;
     const values = collect(block);
     const control = element("button", text, block);
     control.type = "submit";
     control.dataset.action = action;
     block.addEventListener("submit", event => {
         event.preventDefault();
-        if (!sending && block.reportValidity()) values();
+        if (!sending) values();
     });
 }
 function identityOptions(state) {
@@ -72,26 +74,37 @@ function identityOptions(state) {
     }
     if (state.canRegister) post(messages.send_registration, "identityRequest", {purpose: "registration"});
     if (state.canRecover) form(messages.send_recovery, "identityRequest", block => {
-        const login = field(block, messages.login_id, "text", "loginIdentifier",
-            {maxLength: 255, autocomplete: "username"});
-        return () => { void submit("identityRequest", {purpose: "password_recovery", loginIdentifier: login.value}); };
+        const login = field(block, messages.login_id, "text", "loginIdentifier", {autocomplete: "username"});
+        return () => {
+            const value = login.value;
+            let error = "";
+            if (!value) error = messages.required_login_id;
+            else if (value.length > 255 || utf8.encode(value).length > 255 ||
+                /^\p{White_Space}|\p{White_Space}$|\p{Cc}/u.test(value)) error = messages.invalid_login_id;
+            login.setCustomValidity(error);
+            if (block.reportValidity()) void submit("identityRequest", {purpose: "password_recovery", loginIdentifier: value});
+        };
     });
+}
+const utf8 = new TextEncoder();
+function passwordError(value) {
+    if (!value) return messages.required_password;
+    const size = value.length > passwordMaxBytes ? value.length : utf8.encode(value).length;
+    if (size >= passwordMinBytes && size <= passwordMaxBytes) return "";
+    return messages.password_size.replace("{min}", passwordMinBytes).replace("{max}", passwordMaxBytes);
 }
 function completeIdentity() {
     heading(messages.set_password);
     paragraph(messages.credentials_help);
     form(messages.save_credentials, "identityComplete", block => {
-        const options = {minLength: 12, maxLength: 1024, autocomplete: "new-password"};
+        const options = {autocomplete: "new-password"};
         const password = field(block, messages.new_password, "password", "password", options);
         const repeat = field(block, messages.confirm_password, "password", "passwordConfirmation", options);
         return () => {
-            if (password.value !== repeat.value) {
-                repeat.setCustomValidity(messages.password_mismatch);
-                repeat.reportValidity();
-                repeat.addEventListener("input", () => repeat.setCustomValidity(""), {once: true});
-                password.addEventListener("input", () => repeat.setCustomValidity(""), {once: true});
-                return;
-            }
+            password.setCustomValidity(passwordError(password.value));
+            repeat.setCustomValidity(passwordError(repeat.value) ||
+                (password.value === repeat.value ? "" : messages.password_mismatch));
+            if (!block.reportValidity()) return;
             const input = {password: password.value, passwordConfirmation: repeat.value};
             password.value = ""; repeat.value = "";
             void submit("identityComplete", input);
