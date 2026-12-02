@@ -49,17 +49,8 @@ def hosted_store() -> tuple[tuple[str, ...], str, dict[str, tuple[str, ...]]]:
     return ("sudo", "-n", "-H", "--", "/nix/var/nix/profiles/default/bin/nix"), store, outputs
 
 
-def build_reference(destination: Path, *, hosted: bool = False) -> None:
-    if hosted:
-        executable, store, outputs = hosted_store()
-    else:
-        executable = ("nix",)
-        store = tempfile.mkdtemp(prefix="preview-reference-", dir=os.environ["RUNNER_TEMP"])
-        outputs = OUTPUTS
-    nix = (
-        *executable,
-        "--store",
-        f"local?root={store}",
+def upstream_only_options() -> tuple[str, ...]:
+    return (
         "--option",
         "sandbox",
         "true",
@@ -91,6 +82,16 @@ def build_reference(destination: Path, *, hosted: bool = False) -> None:
         "require-sigs",
         "true",
     )
+
+
+def build_reference(destination: Path, *, hosted: bool = False) -> None:
+    if hosted:
+        executable, store, outputs = hosted_store()
+    else:
+        executable = ("nix",)
+        store = tempfile.mkdtemp(prefix="preview-reference-", dir=os.environ["RUNNER_TEMP"])
+        outputs = OUTPUTS
+    nix = (*executable, "--store", f"local?root={store}", *upstream_only_options())
     if subprocess.check_output([*nix, "path-info", "--all"]).strip():
         raise ValueError("Expected an empty preview reference store")
     result = {}

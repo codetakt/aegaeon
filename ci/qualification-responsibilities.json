@@ -108,6 +108,10 @@
       "kind": "publication"
     },
     {
+      "id": "flakehub-preview-validation.yml/repair",
+      "kind": "publication"
+    },
+    {
       "id": "flakehub-preview-validation.yml/consume",
       "kind": "functional"
     },

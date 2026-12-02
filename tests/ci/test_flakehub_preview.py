@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 import check_preview_ci as gate  # noqa: E402
+import preview_cache_repair as repair  # noqa: E402
 import preview_inputs  # noqa: E402
 import preview_manifest as manifest  # noqa: E402
 
@@ -178,7 +182,7 @@ class PreviewGateTests(unittest.TestCase):
         assert writes[0]["with"]["repository"] == gate.REPOSITORY
         assert any("preview_inputs.py build --hosted" in s.get("run", "") for s in publish["steps"])
         consumer = workflow["jobs"]["consume"]
-        assert consumer["needs"] == "publish"
+        assert consumer["needs"] == ["publish", "repair"]
         for guard in (
             "github.ref == 'refs/heads/main'",
             "github.ref_protected",
@@ -191,7 +195,7 @@ class PreviewGateTests(unittest.TestCase):
         artifact = next(step for step in steps if "download-artifact@" in step.get("uses", ""))
         assert (
             artifact["with"]["run-id"]
-            == "${{ github.run_number == 2 && '46373640479' || github.run_id }}"
+            == "${{ github.run_number >= 2 && '46373640479' || github.run_id }}"
         )
         assert artifact["with"]["name"] == "server-preview-publication"
         pinned = next(
@@ -200,7 +204,7 @@ class PreviewGateTests(unittest.TestCase):
         fetch = next(
             i for i, step in enumerate(steps) if '"$fh_out/bin/fh" fetch' in step.get("run", "")
         )
-        assert steps[pinned]["if"] == "github.run_number == 2"
+        assert steps[pinned]["if"] == "github.run_number >= 2"
         assert steps.index(artifact) < pinned < fetch
         assert (
             'FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch'
@@ -214,6 +218,158 @@ class PreviewGateTests(unittest.TestCase):
                 f"preview_manifest.py {operation} --qualification " in s.get("run", "")
                 for s in job["steps"]
             )
+
+    def test_repair_only_restores_the_attested_paths_before_cold_consumption(self):
+        job = QUALIFICATION["jobs"]["repair"]
+        for guard in (
+            "github.repository == 'codetakt/aegaeon'",
+            "github.ref == 'refs/heads/main'",
+            "github.ref_protected",
+            "github.event_name == 'workflow_dispatch'",
+            "github.run_number == 3 && github.run_attempt == 1",
+        ):
+            assert guard in job["if"]
+        steps = job["steps"]
+        cache = next(s for s in steps if "flakehub-cache-action@" in s.get("uses", ""))
+        assert cache["with"]["flakehub-flake-name"] == manifest.QUALIFICATION_FLAKE
+        assert cache["with"]["diff-store"] == "false"
+        assert cache["with"]["use-gha-cache"] == "disabled"
+        assert cache["with"]["listen"] == "127.0.0.1:37515"
+        assert not any("flakehub-push@" in s.get("uses", "") for s in steps)
+        selection = steps.index(cache)
+        assert any("preview_cache_repair.py prepare" in s.get("run", "") for s in steps[:selection])
+        assert "preview_cache_repair.py enqueue" in steps[selection + 1]["run"]
+        before = next(s for s in steps if "check_preview_ci.py" in s.get("run", ""))
+        assert steps.index(before) < selection
+        download = next(s for s in steps if "download-artifact@" in s.get("uses", ""))
+        assert download["with"]["run-id"] == "46373640479"
+        consumer = QUALIFICATION["jobs"]["consume"]
+        assert (
+            "github.run_number == 3 && needs.publish.result == 'skipped' "
+            "&& needs.repair.result == 'success'" in consumer["if"]
+        )
+        consumer_steps = consumer["steps"]
+        for step in consumer_steps:
+            if "flakehub-cache-action@" in step.get("uses", ""):
+                assert step["if"] == "github.run_number == 1"
+        fetch = next(
+            s["run"] for s in consumer_steps if '"$fh_out/bin/fh" fetch' in s.get("run", "")
+        )
+        assert fetch.index("require-sigs = true") < fetch.index('"$fh_out/bin/fh" fetch')
+        assert "substituters =\nextra-substituters =\n" in fetch
+        assert fetch.index("nix store verify --recursive --sigs-needed 1") < fetch.index(
+            "preview_manifest.py verify --qualification"
+        )
+
+    def test_fetch_diagnostic_prints_only_observed_hosts_and_codes(self):
+        steps = QUALIFICATION["jobs"]["consume"]["steps"]
+        fetch = next(s["run"] for s in steps if '"$fh_out/bin/fh" fetch' in s.get("run", ""))
+        start = fetch.index("sed -nE")
+        report = fetch[start : fetch.index('| tee "$PREVIEW_EVIDENCE/fetch.log"', start)]
+        sample = (
+            "Resolved example to /nix/store/" + "a" * 32 + "-server\n"
+            "warning: unable to download 'https://edge.cache.flakehub.com/secret': HTTP error 404\n"
+            "warning: unable to download 'https://cache.flakehub.com/path?token=secret': "
+            "HTTP error 401\n"
+            "unrelated authorization diagnostics including a secret\n"
+        )
+        program, *args = shlex.split(report.replace("\\\n", " "))
+        sed = shutil.which("sed")
+        assert program == "sed"
+        assert sed is not None
+        result = subprocess.run(  # noqa: S603 - the workflow's sed filter on synthetic input
+            [sed, *args], input=sample, capture_output=True, text=True, check=True
+        )
+        assert result.stdout.splitlines() == [
+            "version resolved",
+            "edge.cache.flakehub.com HTTP 404",
+            "cache.flakehub.com HTTP 401",
+        ]
+
+
+class CacheRepairTests(unittest.TestCase):
+    def test_changed_artifact_and_missing_reference_stop_before_loading_store_inputs(self):
+        server = {"path": "server", "closure": {str(i): "nar" for i in range(7)}}
+        record = {"store_path": server["path"], "closure": server["closure"]}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name, value in (("manifest.json", record), ("reference.json", {"server": server})):
+                (root / name).write_text(json.dumps(value))
+            digests = {p.name: manifest.digest(p) for p in root.iterdir()}
+            with patch.object(repair, "ARTIFACT_HASHES", digests):
+                assert repair.read_manifest(root) == record
+                (root / "reference.json").write_text("{}")
+                with pytest.raises(ValueError, match="digest mismatch"):
+                    repair.read_manifest(root)
+
+    def test_wrong_build_output_stops_before_verification(self):
+        record = {
+            "repository": gate.REPOSITORY,
+            "revision": REVISION,
+            "attribute": manifest.ATTRIBUTE,
+            "store_path": "server",
+        }
+        with (
+            patch.object(repair.subprocess, "check_output", return_value="other") as build,
+            patch.object(repair, "verify_store") as verify,
+            pytest.raises(ValueError, match="published store path"),
+        ):
+            repair.prepare(record)
+        assert (
+            build.call_args.args[0][-1]
+            == f"github:{gate.REPOSITORY}/{REVISION}?dir=.flakehub#{manifest.ATTRIBUTE}"
+        )
+        verify.assert_not_called()
+
+    def test_wrong_cache_or_invalid_store_never_contacts_daemon(self):
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(repair.http.client, "HTTPConnection") as daemon,
+        ):
+            for store_error in (ValueError("damaged"), None):
+                with (
+                    self.subTest(store_error=store_error),
+                    patch.object(repair, "verify_store", side_effect=store_error),
+                    patch.object(
+                        repair.subprocess,
+                        "check_output",
+                        return_value=b'{"organization_uuid_v7":"org","project_uuid_v7":"different"}',
+                    ),
+                    pytest.raises(ValueError, match=r"damaged|dedicated cache project"),
+                ):
+                    repair.enqueue({}, Path(temp))
+            daemon.assert_not_called()
+
+    def test_receipt_requires_exact_daemon_acknowledgement(self):
+        record = {"closure": {"b": "nar2", "a": "nar1"}, "flakeref_exact": REFERENCE}
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(repair, "verify_store"),
+            patch.object(repair, "PROJECT_SHA256", hashlib.sha256(b"org:target").hexdigest()),
+            patch.object(
+                repair.subprocess,
+                "check_output",
+                return_value=b'{"organization_uuid_v7":"org","project_uuid_v7":"target"}',
+            ),
+            patch.object(repair.http.client, "HTTPConnection") as daemon,
+        ):
+            connection = daemon.return_value
+            response = connection.getresponse.return_value
+            receipt = Path(temp) / "cache-enqueued.json"
+            for status, body in ((403, b"{}"), (200, b'{"error":true}')):
+                response.status = status
+                response.read.return_value = body
+                with self.subTest(status=status), pytest.raises(ValueError, match="acknowledge"):
+                    repair.enqueue(record, Path(temp))
+                assert not receipt.exists()
+            response.status = 200
+            response.read.return_value = b"{}"
+            repair.enqueue(record, Path(temp))
+            assert daemon.call_args.args == ("127.0.0.1", 37515)
+            method, path, payload, _ = connection.request.call_args.args
+            assert (method, path) == ("POST", "/api/enqueue-paths")
+            assert json.loads(payload) == {"store_paths": ["a", "b"]}
+            assert json.loads(receipt.read_text())["paths"] == ["a", "b"]
 
 
 class PreviewReferenceTests(unittest.TestCase):

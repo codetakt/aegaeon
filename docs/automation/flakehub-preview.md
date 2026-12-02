@@ -1,6 +1,6 @@
 # Private FlakeHub server preview
 
-Last updated: 2026-09-09
+Last updated: 2026-12-03
 
 Status: current implementation baseline
 
@@ -101,6 +101,23 @@ and failed steps and any available artifacts. If the publisher may have written
 the version, have the administrator check the private destination and record its
 exact reference before deciding on recovery. Leave the version private. A
 second publication, retrieval attempt or deletion requires a separate decision.
+
+The first publisher created the dedicated private version. Two fresh runners
+resolved that version, but the cache returned HTTP 401 during retrieval.
+The first publisher selected the repository's default cache project. The
+repair targets the existing version and the seven paths recorded in its
+publication manifest. [First run](https://github.com/codetakt/aegaeon/actions/runs/46373640479)
+and [second run](https://github.com/codetakt/aegaeon/actions/runs/46406284442).
+
+For an approved repair, use the third dispatch, attempt one, on protected
+main. The repair verifies the original manifest and reference digests,
+reconstructs the server closure, checks the dedicated project's identity,
+and submits those seven paths to its cache. The consumer runs on a fresh
+runner after the repair job finishes. Check the exact version, the cache
+response diagnostics, the recursive signatures and hashes, and the
+executable check. Retain the repair and consumption artifacts with both
+job results. Acknowledgement from the cache daemon records submission.
+Successful retrieval establishes availability for the scoped credential.
 
 ## Publish a preview
 
