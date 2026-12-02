@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 use url::Url;
 use uuid::Uuid;
 
+pub(in crate::web) const EXPIRY_FORMAT: &str = "aegaeon_invitation_expiry_format";
+pub(in crate::web) const RECIPIENT_EXPIRES_AT: &str = "aegaeon_invitation_expires_at";
 const SOURCE_SCOPES: &str = "openid read offline_access";
 pub(crate) use crate::organizations::invitations::recipient::PRIVILEGE as RECIPIENT_SCOPE;
 

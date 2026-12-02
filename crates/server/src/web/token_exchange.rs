@@ -143,11 +143,15 @@ pub(super) async fn handle_token_exchange_grant(
         }
     };
     let hosted_expires_at = if hosted {
+        let field = match request::hosted_expiry_field(&ctx.params, issuer_base) {
+            Ok(field) => field,
+            Err(response) => return response,
+        };
         match crate::util::unix_epoch_secs(now)
             .ok()
             .and_then(|issued| issued.checked_add(expires_in))
         {
-            Some(deadline) => Some(deadline),
+            Some(deadline) => Some((field, deadline)),
             None => return token_internal_error_response("token_exchange_deadline", None),
         }
     } else {

@@ -52,3 +52,42 @@ pub(super) fn parse_token_exchange_request(
     }
     Ok(TokenExchangeRequest { subject_token })
 }
+
+pub(super) fn hosted_expiry_field(
+    params: &[(String, String)],
+    issuer_base: &str,
+) -> Result<&'static str, Response> {
+    use crate::web::hosted_oauth::{EXPIRY_FORMAT, RECIPIENT_EXPIRES_AT};
+
+    match optional_token_param(params, EXPIRY_FORMAT, issuer_base)?.as_deref() {
+        None => Ok("expires_at"),
+        Some("2") => Ok(RECIPIENT_EXPIRES_AT),
+        Some(_) => Err(token_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            Some("unsupported invitation expiry format"),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosted_exchange_refuses_unknown_and_repeated_expiry_formats() {
+        for formats in [vec!["3"], vec!["2", "2"], vec!["2", "3"]] {
+            let params = formats
+                .into_iter()
+                .map(|format| {
+                    (
+                        "aegaeon_invitation_expiry_format".to_owned(),
+                        format.to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let error = hosted_expiry_field(&params, "https://issuer.example").unwrap_err();
+            assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+}
