@@ -15,6 +15,9 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+const CHECK_SCHEMA: &str =
+    "SELECT f.sealed,c.retry_at FROM hosted_invitation.flow f,hosted_invitation.cleanup c LIMIT 0";
+
 pub(crate) struct Store {
     pub(super) pool: PgPool,
     wake: Arc<tokio::sync::Notify>,
@@ -91,7 +94,10 @@ impl Store {
             .connect(&config.database_url)
             .await
             .map_err(|_| anyhow::anyhow!("hosted database unavailable"))?;
-        sqlx::query("SELECT f.sealed,c.retry_at FROM hosted_invitation.flow f,hosted_invitation.cleanup c LIMIT 0").execute(&pool).await.map_err(|_|anyhow::anyhow!("hosted schema unavailable"))?;
+        sqlx::query(CHECK_SCHEMA)
+            .execute(&pool)
+            .await
+            .map_err(|_| anyhow::anyhow!("hosted schema unavailable"))?;
         let store = Arc::new(Self {
             wake: Arc::new(tokio::sync::Notify::new()),
             pool,
@@ -167,6 +173,15 @@ impl Store {
         );
         serde_json::from_slice(&plain).map_err(|_| Error::Unavailable)
     }
+    pub(super) async fn available(&self) -> bool {
+        // A scanner GET only checks access to the two tables needed by a flow.
+        let probe = sqlx::query(CHECK_SCHEMA).execute(&self.pool);
+        matches!(
+            tokio::time::timeout(Duration::from_secs(3), probe).await,
+            Ok(Ok(_))
+        )
+    }
+
     pub(super) async fn begin(&self) -> Result<PgTransaction<'static>> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT set_config('lock_timeout','3s',true),set_config('statement_timeout','10s',true),set_config('idle_in_transaction_session_timeout','20s',true)").execute(&mut *tx).await?;

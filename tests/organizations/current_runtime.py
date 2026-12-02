@@ -502,6 +502,28 @@ try:
         report["hosted"] = hosted_exercise(
             temporary, a.server_package, (primary, admin_db), (root, env, run), a.chromium
         )
+        selector = (
+            "web::hosted::store::tests::landing::pg_hosted_landing_browser_during_unavailability"
+        )
+        browser_log = setup(
+            [a.package / "libexec/aegaeon_server", selector, "--exact", "--ignored", "--nocapture"],
+            environment=env
+            | {
+                "AEGAEON_DATABASE_URL": supplier["urls"]["runtime"],
+                "AEGAEON_TEST_DATABASE_FIXTURE_DIRECTORY": str(directory),
+                "AEGAEON_CHROMIUM": str(a.chromium),
+                "AEGAEON_HOSTED_BROWSER_TEST_SCRIPT": str(
+                    root / "tests/organizations/hosted_invitation_browser.mjs"
+                ),
+            },
+        )
+        cases = ["unconfigured", "unreachable", "restart pending"]
+        if "1 passed; 0 failed" not in browser_log or not all(
+            f"Verified browser landing: {case}" in browser_log for case in cases
+        ):
+            message = "hosted outage browser evidence incomplete"
+            raise RuntimeError(message)
+        report["hosted"]["outage_landings"] = cases
         report["passed"] = report["hosted"]["passed"]
     elif a.custom_issuer:
         from current_issuer import exercise as issuer_exercise

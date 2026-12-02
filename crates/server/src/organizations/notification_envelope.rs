@@ -21,8 +21,10 @@ pub use keys::{KeyVersion, PrivateDeliveryKey, PrivateKeyRing, PublicDeliveryKey
 /// Application payload limit, before base64 encoding. No compression is used.
 pub const MAX_PAYLOAD_BYTES: usize = 8192;
 const MAX_HEADER_BYTES: usize = 4096;
+pub(super) const MAX_ENCODED_HEADER_BYTES: i32 = (MAX_HEADER_BYTES * 8).div_ceil(6) as i32;
 const MAX_WRAPPED_KEY_BYTES: usize = 1024;
-const PROFILE: &str = "https://github.com/codetakt/aegaeon/spec/notification-envelope/v1";
+pub(super) const PROFILE: &str =
+    "https://github.com/codetakt/aegaeon/spec/notification-envelope/v1";
 const TYPE: &str = "application/aegaeon-notification+jwe";
 
 const fn encoded_limit(bytes: usize) -> usize {

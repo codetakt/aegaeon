@@ -9,6 +9,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../db/migrations/20261105000000_organizations.sql",
         "../../db/migrations/20261112000000_notification_outbox.sql",
         "../../db/migrations/20261120000000_organization_display.sql",
+        "../../db/migrations/20261126110000_registration_after_withdrawal.sql",
+        "../../db/migrations/20261130100000_hosted_catalog_convergence.sql",
     ];
     for migration in migrations {
         println!("cargo:rerun-if-changed={migration}");

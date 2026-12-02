@@ -101,16 +101,15 @@ async fn landing(
         service_name: state.presentation.service_name(),
     };
     let Some(store) = state.hosted.as_ref() else {
-        return hosted_page::landing(
-            presentation,
-            &state.issuer,
-            state.environment_id,
-            "",
-            now().unwrap_or(0),
-        );
+        return hosted_page::unavailable();
     };
+    let Ok(clock) = now() else {
+        return hosted_page::unavailable();
+    };
+    if state.require_subject_namespace().is_err() || !store.available().await {
+        return hosted_page::unavailable();
+    }
     let browser = cookies::browser(store, &headers).unwrap_or_else(|| cookies::new_browser(store));
-    let clock = now().unwrap_or(0);
     let handle = query
         .as_deref()
         .and_then(|v| v.strip_prefix("flow="))

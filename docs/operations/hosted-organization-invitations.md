@@ -1,6 +1,6 @@
 # Hosted Organization invitations
 
-Last updated: 2026-11-20
+Last updated: 2026-11-30
 
 Status: active plan
 
@@ -15,8 +15,8 @@ their own adapter and recipient contract.
 
 ## Prepare the installation
 
-1. During the stopped upgrade, apply the display migration and ordinary serving
-   grants. Give the domain's provision operator an organization name to publish.
+1. During the stopped upgrade, follow [Primary database migration](#primary-database-migration)
+   and apply the ordinary serving grants. Give the domain's provision operator an organization name to publish.
    The configure operator sets labels for every offered role. The management
    resources, ETags and writer grants are specified in [role policy](../design/organizations/role-policy.md).
 2. Create a dedicated PostgreSQL database and a dedicated serving login for the
@@ -64,12 +64,62 @@ their own adapter and recipient contract.
    password recovery separately. Record the deployment, generation, browser,
    mail provider, result and delivery times without storing proof-bearing URLs.
 
+## Primary database migration
+
+Stop all primary database writers, including servers and delivery workers, and
+take a recoverable backup. Use the release migration owner and the selected
+primary. Keep the BFF database and its separate schema owner out of this step.
+
+On a fresh primary, use the release's normal linear Atlas migration. On an
+upgrade, inspect the ledger before applying any SQL. The display revision is
+`20261120000000`. A primary already running the hosted candidate may have
+applied it. Continue linearly when it is present and verified, or when all
+applied versions precede it. A primary that already has a later revision from
+the logout or notification changes may be missing the display revision.
+
+For this last case, rehearse the following procedure on a restored copy first.
+Keep the release files, the previously deployed migration directory and its
+authenticated manifest available throughout the upgrade.
+
+1. Read `version, hash, applied, total, error` from
+   `public.atlas_schema_revisions` on the writable primary. Verify a complete
+   match of versions and hashes against the previously deployed manifest. Each
+   row must be complete (`applied = total > 0`) and free of errors. Compare the
+   bytes of every previously deployed SQL file with its counterpart in the
+   release. Stop for reconciliation if the history or files differ. Preserve
+   the original ledger and the backup.
+2. Copy the previously deployed SQL files into a private empty directory and
+   add only `20261120000000_organization_display.sql` from the release. Run
+   `atlas migrate hash --dir "file://$DISPLAY_UPGRADE_DIR"` there and verify
+   that the display revision is the **only** revision in that directory missing
+   from the ledger. An earlier applied row's recorded hash can differ from its
+   new cumulative Atlas prefix after inserting an older file. Use the original
+   manifest when verifying the existing rows.
+3. Apply that one version using the deployment's Atlas connection settings.
+   For example, from the project root, with the migration owner's connection
+   supplied through the existing `local` environment:
+
+   ```sh
+   atlas migrate apply 1 --env local --dir "file://$DISPLAY_UPGRADE_DIR" \
+     --revisions-schema public --exec-order non-linear
+   ```
+
+4. Read the ledger again. The only addition must be the complete display
+   revision with its expected hash. All previously recorded versions and
+   hashes must match the pre-upgrade record. Resume the ordinary linear
+   migration from the complete release directory, apply the serving grants,
+   and run the catalog and startup checks before returning traffic. Retain
+   both ledger snapshots and the catalog check result with the release record.
+
 ## Operation
 
 Serve the landing URL directly, including for signed-out users. A proxy must
 preserve the 200 response and its CSP, no-store and no-referrer headers. Exclude
 the hosted paths, authorization query strings, cookies, request bodies and
 provider mail content from access logs, analytics, caching and tracing.
+During an issuer restart or a flow-store outage, the landing page clears the
+fragment and asks the recipient to reopen the email link after service returns.
+Forward this HTML response to the browser so it can clear the link.
 Configure no redirect or tracking wrapper around a proof-bearing mail link.
 See the [adapter contract](../design/organizations/notification-adapter-v2.md).
 

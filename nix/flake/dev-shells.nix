@@ -28,9 +28,30 @@ let
     export PATH="$AEG_TOOL_PATH:$PATH"
   '';
 in
-{
+rec {
+  sbom-scan = pkgs.mkShell {
+    packages = [
+      rustToolchain
+      pkgs.cargo-cyclonedx
+      pkgs.grype
+      pkgs.trivy
+      pkgs.jq
+      pkgs.git
+      pkgs.python3
+      pkgs.bash
+      pkgs.coreutils
+    ];
+  };
+
   typescript = pkgs.mkShellNoCC {
     packages = [ nodejsRuntime ];
+  };
+
+  sdk-validation = pkgs.mkShellNoCC {
+    packages = [
+      nodejsRuntime
+      (pkgs.python3.withPackages (ps: [ ps.jsonschema ]))
+    ];
   };
 
   docs = pkgs.mkShellNoCC {
@@ -108,6 +129,33 @@ in
       ];
       marker = "Cargo.toml";
     } pre-commit-check.shellHook;
+  };
+
+  lint = pkgs.mkShellNoCC {
+    inputsFrom = [ ci-tools ];
+    # The release-subject check reads workflow YAML and runs cargo metadata.
+    packages = [
+      (pkgs.python3.withPackages (ps: [ ps.pyyaml ]))
+      rustToolchain
+    ];
+  };
+
+  release-server = pkgs.mkShell {
+    inputsFrom = [ cargoArtifacts ];
+    packages = [
+      rustToolchain
+      pkgs.cmake
+      llvmPackages.libclang
+    ];
+    shellHook = ''
+      export PATH="${karamel}/bin:${llvmPackages.bintools}/bin:${llvmPackages.clang}/bin:${rustToolchain}/bin:$PATH"
+      export CC="${llvmPackages.clang}/bin/clang" CXX="${llvmPackages.clang}/bin/clang++"
+      export AR="${llvmPackages.bintools}/bin/ar" LD="${llvmPackages.bintools}/bin/ld.lld"
+      # Cargo can inherit a target-specific linker independently of CC.
+      export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$CC"
+      export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_AR="$AR"
+      pkg-config --print-errors --exists mbedtls libsodium evercrypt || exit 1
+    '';
   };
 
   ci = pkgs.mkShell {

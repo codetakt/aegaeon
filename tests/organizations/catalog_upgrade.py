@@ -77,8 +77,19 @@ ORGANIZATIONS = "20261105000000_organizations.sql"
 MANAGEMENT = "20261106010000_management_authority.sql"
 DISCOVERY = "20261106020000_organization_discovery.sql"
 NOTIFICATIONS = "20261112000000_notification_outbox.sql"
-FINAL = "20261120000000_organization_display.sql"
+DISPLAY = "20261120000000_organization_display.sql"
+LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
+CAPACITY = "20261126100000_public_notification_capacity.sql"
+WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
+FINAL = "20261130100000_hosted_catalog_convergence.sql"
 CORRUPTIONS = [
+    (
+        "ALTER TABLE aegaeon.end_user_registration_generations "
+        "DROP CONSTRAINT end_user_registration_generations_pkey"
+    ),
+    "GRANT DELETE ON aegaeon.end_user_registration_generations TO catalog_runtime",
+    "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
+    "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
     "ALTER TABLE aegaeon.application_organizations DROP COLUMN display_revision",
     "ALTER TABLE aegaeon.organization_role_definitions DROP COLUMN display_label",
     "ALTER TABLE aegaeon.authorization_domain_targets DROP COLUMN membership_discovery CASCADE",
@@ -139,12 +150,12 @@ CORRUPTIONS = [
 ]
 
 
-def sql(database, statement):
+def sql(database, statement, parameters=None):
     with (
         psycopg.connect(dbname=database, autocommit=True) as connection,
         connection.cursor() as cursor,
     ):
-        cursor.execute(statement)
+        cursor.execute(statement, parameters)
         return cursor.fetchall() if cursor.description else None
 
 
@@ -339,6 +350,10 @@ class Fixture:
             MANAGEMENT,
             DISCOVERY,
             NOTIFICATIONS,
+            DISPLAY,
+            LOGOUT,
+            CAPACITY,
+            WITHDRAWAL,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -396,6 +411,12 @@ class Fixture:
         observed_revisions = dict(sql("upgraded", REVISIONS))
         assert all(observed_revisions[version] == digest for version, digest in revisions)
         assert preserved("upgraded") == before
+        # The client and its ordinary login redirect predate this migration.
+        assert sql(
+            "upgraded",
+            """SELECT redirect_uris,managed_post_logout_redirect_uris
+          FROM aegaeon.clients WHERE client_identifier='tool'""",
+        ) == [(["https://tool.example/launch"], [])]
         self.provision("upgraded")
         self.migrate("fresh", self.args.migrations)
         self.provision("fresh")
@@ -467,6 +488,10 @@ class Fixture:
             MANAGEMENT,
             DISCOVERY,
             NOTIFICATIONS,
+            DISPLAY,
+            LOGOUT,
+            CAPACITY,
+            WITHDRAWAL,
             FINAL,
         ]:
             source = (self.args.migrations / name).read_text()
@@ -494,7 +519,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 5
+        assert len(rejected) == 9
         return rejected
 
     def notification_upgrade(self):
@@ -574,13 +599,102 @@ class Fixture:
             "DROP EVENT TRIGGER reject_notification_fixture; "
             "DROP FUNCTION public.reject_notification_fixture()",
         )
-        self.migrate(database, self.args.migrations)
+        self.public_capacity_upgrade(database, directory)
         self.provision(database)
         assert sql(database, query) == before
         verify_initial_display_metadata(database)
-        assert sql(database, REVISIONS)[:-2] == revisions
-        assert sql(database, "SELECT count(*) FROM aegaeon.notification_messages")[0][0] == 0
+        upgraded_revisions = sql(database, REVISIONS)
+        assert upgraded_revisions[: len(revisions)] == revisions
+        assert [version for version, _ in upgraded_revisions[len(revisions) :]] == [
+            NOTIFICATIONS.split("_", 1)[0],
+            DISPLAY.split("_", 1)[0],
+            LOGOUT.split("_", 1)[0],
+            CAPACITY.split("_", 1)[0],
+            WITHDRAWAL.split("_", 1)[0],
+            FINAL.split("_", 1)[0],
+        ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
+
+    def public_capacity_upgrade(self, database, directory):
+        for migration in (NOTIFICATIONS, DISPLAY, LOGOUT):
+            shutil.copyfile(self.args.migrations / migration, directory / migration)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        assert sql(database, "SELECT count(*) FROM aegaeon.notification_messages") == [(0,)]
+        sql(
+            database,
+            """
+          WITH fixture(purpose, scope, terminal) AS (VALUES
+            ('public_registration', 'environment', false),
+            ('password_recovery', 'environment', true),
+            ('contact_verification', 'environment', false),
+            ('contact_changed', 'environment', true),
+            ('organization_invitation', 'organization', false)
+          ), rows AS MATERIALIZED (
+            SELECT gen_random_uuid() AS id, e.id AS environment_id, purpose, scope, terminal,
+              CASE WHEN scope='organization' THEN d.id END AS domain_id,
+              CASE WHEN scope='organization' THEN o.id END AS organization_id,
+              gen_random_uuid() AS deployment_id, gen_random_uuid() AS generation
+            FROM fixture CROSS JOIN aegaeon.environments e
+            JOIN aegaeon.authorization_domains d ON d.environment_id=e.id
+            JOIN aegaeon.application_organizations o ON o.domain_id=d.id
+          )
+          INSERT INTO aegaeon.notification_messages
+            (id, environment_id, domain_id, organization_id, object_id, deployment_id,
+             runtime_generation, purpose, key_version, context, encrypted_payload, created_at,
+             expires_at, available_at, state, terminal_at, terminal_reason)
+          SELECT id, environment_id, domain_id, organization_id, id, deployment_id, generation,
+            purpose, 'fixture', jsonb_build_object('message_id',id,'purpose',purpose,
+              'deployment_id',deployment_id,'runtime_generation',generation,'expires_at',200,
+              'scope',jsonb_strip_nulls(jsonb_build_object('kind',scope,'environment_id',environment_id,
+                'domain_id',domain_id,'organization_id',organization_id))),
+            CASE WHEN NOT terminal THEN 'retained fixture' END, 100, 200, 100,
+            CASE WHEN terminal THEN 'terminal' ELSE 'pending' END,
+            CASE WHEN terminal THEN 105 END, CASE WHEN terminal THEN 'accepted' END FROM rows
+        """,
+        )
+        inventory = "SELECT to_jsonb(m) FROM aegaeon.notification_messages m ORDER BY id"
+        columns = """SELECT attname FROM pg_attribute
+          WHERE attrelid='aegaeon.notification_queue_capacity'::regclass
+            AND attnum>0 AND NOT attisdropped ORDER BY attnum"""
+        messages = sql(database, inventory)
+        assert len(messages) == 5
+        predecessor = sql(database, REVISIONS)
+        original_columns = sql(database, columns)
+        for damage in (
+            None,  # Messages without a physical capacity row.
+            (2, 5),  # The active count disagrees with the message states.
+            (3, 4),  # The retained count omits one message.
+        ):
+            if damage is not None:
+                sql(
+                    database,
+                    """INSERT INTO aegaeon.notification_queue_capacity
+                       SELECT id,%s,%s FROM aegaeon.environments
+                       ON CONFLICT (environment_id) DO UPDATE SET
+                         active_messages=excluded.active_messages,
+                         retained_messages=excluded.retained_messages""",
+                    damage,
+                )
+            counts = "SELECT * FROM aegaeon.notification_queue_capacity ORDER BY environment_id"
+            damaged = sql(database, counts)
+            failure = self.migrate(database, self.args.migrations, succeeds=False)
+            assert "notification queue physical inventory mismatch" in failure
+            assert sql(database, REVISIONS) == predecessor
+            assert sql(database, columns) == original_columns
+            assert sql(database, inventory) == messages
+            assert sql(database, counts) == damaged
+
+        sql(database, "UPDATE aegaeon.notification_queue_capacity SET retained_messages=5")
+        self.migrate(database, self.args.migrations)
+        assert sql(database, inventory) == messages
+        counters = sql(
+            database,
+            """SELECT active_messages, retained_messages,
+                      public_active_messages, public_retained_messages
+               FROM aegaeon.notification_queue_capacity""",
+        )
+        assert counters == [(3, 5, 1, 2)]
 
     def schema(self):
         # Physical shape only: never invent an Atlas history for the schema artifact.
@@ -713,6 +827,7 @@ def main():
             "linear_upgrade_preserves_old_ledger": True,
             "notification_upgrade_preserves_legacy_proofs_without_synthesizing_messages": True,
             "notification_installation_failure_rolls_back_before_same_source_retry": True,
+            "populated_public_backfill_and_physical_mismatch_rollback": True,
             "actual_runtime_grants_and_maintenance_activation_script": True,
             "injected_late_failure_rolls_back_and_same_source_retry_succeeds": True,
             "predecessor_checkers_rejected": rejected,

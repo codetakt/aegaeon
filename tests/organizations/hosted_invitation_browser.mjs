@@ -12,7 +12,7 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { headers, html } = JSON.parse(Buffer.concat(chunks).toString());
+const { headers, html, outages } = JSON.parse(Buffer.concat(chunks).toString());
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
 const issuer = 'https://issuer.example.test';
 const mailbox = 'https://mail.example.org';
@@ -40,6 +40,7 @@ let protocol;
 let session;
 let server;
 const observed = [];
+let outageBackend;
 
 async function until(test, description, timeout = 10000) {
   const deadline = performance.now() + timeout;
@@ -65,6 +66,21 @@ async function route(req, res) {
   if (path === '/favicon.ico') { res.writeHead(404); res.end(); return; }
   assert.equal(req.headers.host, 'issuer.example.test');
   if (path === landing && req.method === 'GET') {
+    if (outageBackend) {
+      const page = await fetch(new URL(landing, outageBackend), { redirect: 'error' });
+      assert.equal(page.status, 200);
+      assert.match(page.headers.get('content-type'), /^text\/html/);
+      assert.equal(page.headers.get('cache-control'), 'no-store');
+      assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+      assert.match(page.headers.get('content-security-policy'), /connect-src 'none'/);
+      assert.equal(page.headers.get('x-frame-options'), 'DENY');
+      assert.equal(page.headers.has('set-cookie'), false);
+      const responseHeaders = Object.fromEntries(page.headers);
+      // The local TLS frontend owns downstream framing.
+      delete responseHeaders['transfer-encoding'];
+      delete responseHeaders['connection'];
+      res.writeHead(200, responseHeaders); res.end(await page.text()); return;
+    }
     res.writeHead(200, headers); res.end(html); return;
   }
   assert.equal(path, landing + '/actions');
@@ -145,9 +161,50 @@ try {
   }, 'Chromium startup', 45000);
   protocol = new BrowserProtocol(new WebSocket(devtools));
   await protocol.ready();
-  const { targetId } = await protocol.send('Target.createTarget', { url: 'about:blank' });
+  if (outages) await checkOutageLandings();
+  else {
+    await openPage();
+    await walkthrough();
+  }
+} finally {
+  protocol?.close();
+  if (chromium?.pid && chromium.exitCode === null && chromium.signalCode === null) {
+    const exited = new Promise(resolve => chromium.once('exit', resolve)); stopBrowser(); await exited;
+  }
+  process.removeListener('exit', stopBrowser);
+  server?.closeAllConnections();
+  if (server?.listening) await new Promise(resolve => server.close(resolve));
+  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+}
+
+async function openPage(browserContextId) {
+  const { targetId } = await protocol.send('Target.createTarget', { url: 'about:blank', browserContextId });
   ({ sessionId: session } = await protocol.send('Target.attachToTarget', { targetId, flatten: true }));
   await protocol.send('Page.enable', {}, session);
+}
+
+async function checkOutageLandings() {
+  for (const [condition, backend] of outages) {
+    const { browserContextId } = await protocol.send('Target.createBrowserContext');
+    try {
+      await openPage(browserContextId);
+      outageBackend = backend;
+      const before = observed.length;
+      await openMail(encode(invitation));
+      await until(() => evaluate('document.querySelector("h1")?.textContent === "Invitation temporarily unavailable" && location.hash === ""'), condition);
+      assert.equal(await evaluate("document.querySelectorAll('button, form, a').length"), 0);
+      await evaluate("location.hash = 'second-mail-link'");
+      await until(() => evaluate('location.hash === ""'), condition + ' second fragment');
+      assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', '/'], ['GET', landing]], condition);
+      console.log('Verified browser landing: ' + condition);
+    } finally {
+      await protocol.send('Target.disposeBrowserContext', { browserContextId });
+    }
+  }
+  if (fatal) throw fatal;
+}
+
+async function walkthrough() {
   await readMail(invitation, 'invitation', { canRegister: true, canRecover: true });
   await textIncludes('separate browser profile');
   for (const width of [320, 375]) {
@@ -206,13 +263,4 @@ try {
   assert.equal(await evaluate('localStorage.length + sessionStorage.length'), 0);
   if (fatal) throw fatal;
   console.log('Chromium verified four HTTPS mail landings, form actions, explicit send/accept, escaped details and eight invalid fragments.');
-} finally {
-  protocol?.close();
-  if (chromium?.pid && chromium.exitCode === null && chromium.signalCode === null) {
-    const exited = new Promise(resolve => chromium.once('exit', resolve)); stopBrowser(); await exited;
-  }
-  process.removeListener('exit', stopBrowser);
-  server?.closeAllConnections();
-  if (server?.listening) await new Promise(resolve => server.close(resolve));
-  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
 }

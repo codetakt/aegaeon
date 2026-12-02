@@ -157,11 +157,6 @@ fn redis_ttl_millis_at(
 }
 
 #[cfg(test)]
-fn redis_ttl_millis_until(expires_at: SystemTime) -> Result<u64, UpstreamAuthStorageError> {
-    redis_ttl_millis_at(expires_at, SystemTime::now())
-}
-
-#[cfg(test)]
 impl RedisUpstreamAuthStoreBackend {
     pub(super) fn new(
         url: &str,
@@ -195,22 +190,31 @@ impl RedisUpstreamAuthStoreBackend {
         )
     }
 
+    pub(super) fn insert_command(
+        &self,
+        request: &UpstreamAuthRequest,
+        now: impl FnOnce() -> SystemTime,
+    ) -> Result<redis::Cmd, UpstreamAuthStorageError> {
+        let dto = StoredUpstreamAuthRequest::from_request(request)?;
+        let payload = serde_json::to_string(&dto)
+            .map_err(|err| UpstreamAuthStorageError::Codec(err.to_string()))?;
+        let ttl_millis = redis_ttl_millis_at(request.expires_at, now())?;
+        let mut cmd = redis::cmd("SET");
+        cmd.arg(self.state_key(&request.state))
+            .arg(payload)
+            .arg("NX")
+            .arg("PX")
+            .arg(ttl_millis);
+        Ok(cmd)
+    }
+
     pub(super) fn insert(
         &self,
         request: &UpstreamAuthRequest,
     ) -> Result<(), UpstreamAuthStorageError> {
-        let dto = StoredUpstreamAuthRequest::from_request(request)?;
-        let payload = serde_json::to_string(&dto)
-            .map_err(|err| UpstreamAuthStorageError::Codec(err.to_string()))?;
-        let ttl_millis = redis_ttl_millis_until(request.expires_at)?;
-        let key = self.state_key(&request.state);
+        let cmd = self.insert_command(request, SystemTime::now)?;
         let mut conn = self.connection()?;
-        match redis::cmd("SET")
-            .arg(key)
-            .arg(payload)
-            .arg("NX")
-            .arg("PX")
-            .arg(ttl_millis)
+        match cmd
             .query::<redis::Value>(&mut conn)
             .map_err(|err| UpstreamAuthStorageError::BackendUnavailable(err.to_string()))?
         {
