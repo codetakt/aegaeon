@@ -85,6 +85,21 @@ their own adapter and recipient contract.
    password recovery separately. Record the deployment, generation, browser,
    mail provider, result and delivery times without storing proof-bearing URLs.
 
+A landing GET issues a browser-bound nonce valid for five minutes. Importing
+a mail link spends it once across all replicas. The import checks the mail
+expiry, and the receipt commits with the flow. After an expired nonce, a
+duplicate submission or an interrupted response, reopen the original email.
+The new landing can resume the same invitation without allocating a challenge.
+A flow-specific resume token cannot import mail. Taking a fresh runtime
+generation invalidates predecessor landing tokens. During the stopped upgrade,
+also stop replicas running the previous 30-minute landing protocol before
+applying hosted migration 003.
+
+Each Environment can retain 10,000 import receipts. A receipt contains only the
+Environment, random nonce identifier and expiry. A full store returns HTTP 503
+for a new import. Existing signed-in flow actions continue independently.
+Imports and periodic cleanup remove expired receipts in batches of up to 128.
+
 ## Primary database migration
 
 Stop all primary database writers, including servers and delivery workers, and

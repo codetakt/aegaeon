@@ -1,5 +1,6 @@
 use super::*;
 mod landing;
+mod landing_import;
 mod outcome;
 mod runtime;
 use crate::web::hosted::{cookies, flow::Step, hosted_page::MailLink};
@@ -22,6 +23,7 @@ async fn setup_schema(pool: &PgPool, role: &str) -> anyhow::Result<()> {
     }
     sqlx::raw_sql(&format!("GRANT USAGE ON SCHEMA hosted_invitation TO {role};
         GRANT SELECT,INSERT,UPDATE,DELETE ON hosted_invitation.flow,hosted_invitation.cleanup TO {role};
+        GRANT SELECT,INSERT,DELETE ON hosted_invitation.landing_import TO {role};
         GRANT SELECT ON hosted_invitation.schema_migrations TO {role}"))
         .execute(&mut *tx).await?;
     tx.commit().await?;
@@ -36,6 +38,7 @@ fn replica(pool: PgPool, key: u8, environment: Uuid) -> Store {
         pool,
         key,
         mac,
+        landing_namespace: environment.to_string(),
         clients: BTreeMap::new(),
         issuer: "https://issuer.example".into(),
         environment,
@@ -141,28 +144,13 @@ async fn browser_and_flow_envelopes_bind_key_issuer_scope_and_record_identity() 
     let cookie = cookies::new_browser(&store);
     let handle = Uuid::new_v4();
     let csrf = cookies::landing_csrf(&store, &cookie, Some(handle), 100);
-    assert!(cookies::valid_landing(
-        &store,
-        &cookie,
-        Some(handle),
-        &csrf,
-        1899
-    ));
-    assert!(!cookies::valid_landing(
-        &store,
-        &cookie,
-        Some(handle),
-        &csrf,
-        1900
-    ));
-    assert!(!cookies::valid_landing(&store, &cookie, None, &csrf, 100));
-    assert!(!cookies::valid_landing(
-        &store,
-        "other",
-        Some(handle),
-        &csrf,
-        100
-    ));
+    let issued = cookies::landing_nonce(&store, &cookie, Some(handle), &csrf).unwrap();
+    assert!(!issued.valid_at(99));
+    assert!(issued.valid_at(100));
+    assert!(issued.valid_at(399));
+    assert!(!issued.valid_at(400));
+    assert!(cookies::landing_nonce(&store, &cookie, None, &csrf).is_none());
+    assert!(cookies::landing_nonce(&store, "other", Some(handle), &csrf).is_none());
     headers.insert(
         header::COOKIE,
         HeaderValue::from_str(&format!("{}={cookie}", cookies::BROWSER)).unwrap(),

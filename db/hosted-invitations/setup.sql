@@ -16,14 +16,31 @@ LOCK TABLE hosted_invitation.flow, hosted_invitation.cleanup IN SHARE MODE;
 CREATE TEMP TABLE expected_hosted_revisions (version integer PRIMARY KEY, checksum bytea NOT NULL) ON COMMIT DROP;
 INSERT INTO pg_temp.expected_hosted_revisions VALUES
     (1, decode('84e34ae12cb70d4a12c546af64e82fc81ecbf19b7ae3352a422befeb081ef530', 'hex')),
-    (2, decode('256afbfad20b0be70a5e27543ccaafe4f0826c60d9c31369c200bacff5b9d4a6', 'hex'));
+    (2, decode('256afbfad20b0be70a5e27543ccaafe4f0826c60d9c31369c200bacff5b9d4a6', 'hex')),
+    (3, decode('26a4d9519d21b036141f88a9d08d50c0746b65c78123db51d30c1739cefaa651', 'hex'));
 
 SELECT to_regclass('hosted_invitation.schema_migrations') IS NULL AS adopt \gset
 \if :adopt
     \ir migrations/002_version_ledger.sql
-    INSERT INTO hosted_invitation.schema_migrations SELECT version, checksum FROM pg_temp.expected_hosted_revisions;
+    INSERT INTO hosted_invitation.schema_migrations SELECT version, checksum FROM pg_temp.expected_hosted_revisions WHERE version <= 2;
 \endif
 LOCK TABLE hosted_invitation.schema_migrations IN SHARE MODE;
+SELECT to_regclass('hosted_invitation.landing_import') IS NULL AS add_import_receipts \gset
+\if :add_import_receipts
+    DO $baseline$
+    BEGIN
+        IF EXISTS (
+            SELECT 1 FROM (SELECT * FROM pg_temp.expected_hosted_revisions WHERE version <= 2) e
+            FULL JOIN hosted_invitation.schema_migrations m USING (version)
+            WHERE e.checksum IS DISTINCT FROM m.checksum
+        ) THEN
+            RAISE EXCEPTION 'unsupported hosted invitation migration history';
+        END IF;
+    END
+    $baseline$;
+    \ir migrations/003_landing_imports.sql
+    INSERT INTO hosted_invitation.schema_migrations SELECT version, checksum FROM pg_temp.expected_hosted_revisions WHERE version = 3;
+\endif
 \ir verify-catalog.sql
 DO $history$
 BEGIN
@@ -37,6 +54,7 @@ END
 $history$;
 GRANT USAGE ON SCHEMA hosted_invitation TO :"serving_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON hosted_invitation.flow, hosted_invitation.cleanup TO :"serving_role";
+GRANT SELECT, INSERT, DELETE ON hosted_invitation.landing_import TO :"serving_role";
 REVOKE ALL ON hosted_invitation.schema_migrations FROM :"serving_role";
 GRANT SELECT ON hosted_invitation.schema_migrations TO :"serving_role";
 COMMIT;

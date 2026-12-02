@@ -113,7 +113,7 @@ async fn browser_cases(mut state: AppState, f: &Fixture, dispatch: &Dispatcher) 
         .connect_with(f.endpoint.clone())
         .await?;
     let online = Arc::new(replica(dedicated, 1, environment));
-    assert!(online.available().await);
+    assert!(online.landing_clock().await.is_some());
     state.hosted = Some(online.clone());
     // This router represents a separate replica with its own restart signal.
     state.runtime_restart = Default::default();

@@ -4,9 +4,10 @@ use anyhow::{ensure, Context};
 use sqlx::PgPool;
 
 const CATALOG: &str = include_str!("../../../../../../db/hosted-invitations/verify-catalog.sql");
-pub(super) const REVISIONS: [&[u8]; 2] = [
+pub(super) const REVISIONS: [&[u8]; 3] = [
     include_bytes!("../../../../../../db/hosted-invitations/migrations/001_flows.sql"),
     include_bytes!("../../../../../../db/hosted-invitations/migrations/002_version_ledger.sql"),
+    include_bytes!("../../../../../../db/hosted-invitations/migrations/003_landing_imports.sql"),
 ];
 
 pub(super) async fn verify(pool: &PgPool) -> anyhow::Result<()> {
@@ -52,7 +53,7 @@ pub(super) async fn verify(pool: &PgPool) -> anyhow::Result<()> {
         !writable_history,
         "hosted serving login can alter migration history"
     );
-    sqlx::query(super::CHECK_SCHEMA).execute(&mut *tx).await?;
+    sqlx::query(super::LANDING_CLOCK).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }

@@ -229,13 +229,34 @@ def delivery_and_mailbox(f):
             require(mailbox.application_returns == 1, "one exact secret-free application return")
 
 
-def observe_hosted_protocol(transport, store, client):
+def observe_hosted_protocol(transport, store, client, other_replica):
     transport.frontend.hosted_trace = []
+    transport.frontend.hosted_import_observer = ImportObserver(other_replica)
     transport.frontend.observed_oauth_client = client
     revocation = LostRevocationReply()
     transport.frontend.hosted_revocation = revocation
     verify_callback_head(transport, store)
     return revocation
+
+
+class ImportObserver:
+    def __init__(self, other_replica):
+        self.other_replica = other_replica
+        self.imports = 0
+
+    def __call__(self, path, body, headers):
+        if not self.imports:
+            # The browser's first valid import has just committed on the primary
+            # replica. Its exact retry goes to the second server in the fixture.
+            other = http.client.HTTPConnection("127.0.0.1", self.other_replica, timeout=10)
+            try:
+                other.request("POST", path, body, headers)
+                response = other.getresponse()
+                require(response.status == 403, "second replica refuses consumed landing nonce")
+                response.read()
+            finally:
+                other.close()
+        self.imports += 1
 
 
 def verify_callback_head(transport, store):
@@ -363,6 +384,19 @@ def verify_accepted_memberships(f, org, invitation):
     return records[1], len(accepted)
 
 
+def check_hosted_protocol(transport, store):
+    with connect(store) as db:
+        receipts = db.execute("SELECT count(*) FROM hosted_invitation.landing_import").fetchone()[0]
+    imports = transport.frontend.hosted_import_observer.imports
+    require(
+        imports > 1 and receipts == imports,
+        "fresh landings resume across tabs with one receipt per completed import",
+    )
+    grants = sorted(transport.frontend.observed_grant_types)
+    require(grants == ["authorization_code", "token_exchange"], "hosted OAuth grant types")
+    return grants
+
+
 def check_delivered_messages(spool):
     with contextlib.closing(spool.connect()) as db:
         messages = Counter(
@@ -432,7 +466,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             )
 
             lost_revoke = observe_hosted_protocol(
-                transport, hosted_store, f.registered["client"]["clientIdentifier"]
+                transport, hosted_store, f.registered["client"]["clientIdentifier"], replica.port
             )
             # After the first explicit return has reached the independent app,
             # the domain operator changes the destination on the actual issuer.
@@ -507,8 +541,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             )
             require(worker.returncode == 0, "worker drain")
             require(lost_revoke.replayed.wait(45), "retry acknowledged for the same revoked family")
-            grants = sorted(transport.frontend.observed_grant_types)
-            require(grants == ["authorization_code", "token_exchange"], "hosted OAuth grant types")
+            grants = check_hosted_protocol(transport, hosted_store)
             messages = check_delivered_messages(spool)
         memberships, events = verify_accepted_memberships(f, org, invitation)
         return {
@@ -519,6 +552,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "lost_revocation_ack_replayed": True,
             "issuer_ca_reused_after_file_removal": True,
             "invalid_issuer_ca_rejected_at_startup": True,
+            "single_use_landing_imports": True,
             "first_admin": True,
             "delegated_member": True,
             "mail_templates": len(messages),
