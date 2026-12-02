@@ -307,7 +307,9 @@ impl Flow {
         if matches!(self.step, Invitation) {
             v["signInPending"] = json!(self.authorization.is_some());
             v["canRegister"] = json!(self.allows_identity_request(Purpose::Registration));
-            v["canRecover"] = json!(self.allows_identity_request(Purpose::PasswordRecovery));
+            let can_recover = self.allows_identity_request(Purpose::PasswordRecovery);
+            v["canRecover"] = json!(can_recover);
+            v["canRecoverToInvitationAddress"] = json!(can_recover);
         }
         if let Some(g) = &self.grant {
             v["account"] = json!({

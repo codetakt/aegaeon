@@ -325,6 +325,8 @@ async fn request_identity(
         admission,
         f,
         IdentityAction::Request {
+            use_invitation_address: purpose == Purpose::PasswordRecovery
+                && login_identifier.is_none(),
             purpose,
             invitation_capability: f.capability.clone().ok_or(Error::Refused)?,
             login_identifier,

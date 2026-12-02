@@ -42,6 +42,7 @@ pub(crate) struct Request<'a> {
     pub capability: &'a str,
     pub purpose: Purpose,
     pub login_identifier: Option<&'a str>,
+    pub use_invitation_address: bool,
     pub key: &'a str,
     pub now: i64,
 }
@@ -90,7 +91,11 @@ pub(crate) async fn request(
     runtime: Option<&delegated::Runtime<'_>>,
 ) -> Result<Uuid, RepositoryError> {
     request_key(input.key)?;
-    validate_identifier(input)?;
+    validate_identifier(
+        input.purpose,
+        input.login_identifier,
+        input.use_invitation_address,
+    )?;
     lock(tx, input.scope).await?;
     let stored = load(tx, input.scope, input.invitation).await?;
     let org = current_with_runtime(tx, input.scope, &stored, input.now, runtime).await?;
@@ -133,11 +138,12 @@ pub(crate) async fn request(
         return Ok(old.try_get("id")?);
     }
     capacity(tx, input.scope, input.invitation).await?;
-    let target = match (input.purpose, input.login_identifier) {
-        (Purpose::PasswordRecovery, Some(identifier)) => {
+    let target = match input.purpose {
+        Purpose::Registration => None,
+        Purpose::PasswordRecovery => {
+            let identifier = input.login_identifier.unwrap_or(&stored.recipient);
             find_target(tx, input.scope, identifier, &stored.recipient).await?
         }
-        _ => None,
     };
     let id = Uuid::new_v4();
     let expires = input
@@ -187,13 +193,21 @@ async fn request_digest(
     )?))
 }
 
-fn validate_identifier(input: &Request<'_>) -> Result<(), AuthorityError> {
-    match input.purpose {
-        Purpose::Registration => require(input.login_identifier.is_none()),
-        Purpose::PasswordRecovery => require(input.login_identifier.is_some_and(|v| {
-            !v.is_empty() && v.len() <= 255 && v.trim() == v && !v.chars().any(char::is_control)
-        })),
-    }
+fn validate_identifier(
+    purpose: Purpose,
+    identifier: Option<&str>,
+    use_invitation_address: bool,
+) -> Result<(), AuthorityError> {
+    require(match (purpose, identifier, use_invitation_address) {
+        (Purpose::Registration, None, false) | (Purpose::PasswordRecovery, None, true) => true,
+        (Purpose::PasswordRecovery, Some(value), false) => {
+            !value.is_empty()
+                && value.len() <= 255
+                && value.trim() == value
+                && !value.chars().any(char::is_control)
+        }
+        _ => false,
+    })
 }
 
 async fn capacity(
@@ -308,4 +322,23 @@ async fn pending(
         outcome: row.try_get("delivery_outcome")?,
         hash: row.try_get("capability_hash")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{validate_identifier, Purpose::*};
+
+    #[test]
+    fn only_hosted_recovery_can_use_the_invitation_address() {
+        assert!(validate_identifier(Registration, None, false).is_ok());
+        assert!(validate_identifier(PasswordRecovery, None, true).is_ok());
+        assert!(validate_identifier(PasswordRecovery, None, false).is_err());
+        assert!(validate_identifier(Registration, None, true).is_err());
+        assert!(validate_identifier(PasswordRecovery, Some("local-user"), false).is_ok());
+        assert!(validate_identifier(PasswordRecovery, Some("local-user"), true).is_err());
+        assert!(validate_identifier(Registration, Some("local-user"), false).is_err());
+        for invalid in ["", " login", "login\n", &"名".repeat(86)] {
+            assert!(validate_identifier(PasswordRecovery, Some(invalid), false).is_err());
+        }
+    }
 }

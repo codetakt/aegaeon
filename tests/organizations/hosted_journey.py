@@ -396,6 +396,12 @@ def verify_accepted_memberships(f, org, invitation):
             (org, org, invitation),
         ).fetchone()
         require(records == ("active", 2, "accepted"), "activated organization with two members")
+        recovery = db.execute(
+            "SELECT target_user_id IS NOT NULL FROM aegaeon.organization_identity_requests "
+            "WHERE invitation_id=%s AND purpose='password_recovery'",
+            (invitation,),
+        ).fetchall()
+        require(sorted(recovery) == [(False,), (True,)], "only registered recipient can recover")
         pending = db.execute(
             "SELECT i.state, count(c.id) FROM aegaeon.organization_invitations i "
             "LEFT JOIN aegaeon.organization_invitation_challenges c ON c.invitation_id=i.id "
@@ -441,7 +447,12 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
     )
     # Four CJK ideographs exercise the 12-byte minimum through recovery and sign-in.
     password = "".join(chr(secrets.choice(range(0x4E00, 0xA000))) for _ in range(4))
-    run_browser(password, "second-org", second_org=second_org)
+    with connect(f.admin) as db:
+        identifier = db.execute(
+            "SELECT subject FROM aegaeon.end_users WHERE environment_id=%s AND email=%s",
+            (f.receipt["environment"], "invitee@example.test"),
+        ).fetchone()[0]
+    run_browser(password, "second-org", second_org=second_org, recovery_identifier=identifier)
     with connect(f.admin) as db:
         subjects = db.execute(
             "SELECT count(*) FROM aegaeon.organization_memberships a "
@@ -507,7 +518,7 @@ def check_delivered_messages(spool):
         == {
             "Organization invitation": 4,
             "Complete account registration": 1,
-            "Recover your account": 2,
+            "Recover your account": 3,
             "Confirm your invitation": 8,
         },
         "one email per explicit request, including the five shared admin challenges",
@@ -583,7 +594,9 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 f, api, "https://client.example.test/changed"
             )
 
-            def run_browser(password, scenario, sso=None, *, second_org=None):
+            def run_browser(
+                password, scenario, sso=None, *, second_org=None, recovery_identifier=None
+            ):
                 mailbox.application = sso
                 result = f.run(
                     ["node", f.root / "tests/organizations/hosted_mailbox.mjs"],
@@ -595,6 +608,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "issuer": issuer,
                             "organization": second_org or org,
                             "secondOrganization": second_org is not None,
+                            "recoveryIdentifier": recovery_identifier,
                             "issuerClock": issuer_clock if second_org else None,
                             "password": password,
                             "delegated": scenario == "member",

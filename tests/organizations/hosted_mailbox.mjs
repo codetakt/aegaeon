@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, organization, password, locale, delegated, memberSignInId, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -28,6 +28,10 @@ const controls = {
   continueLogin: ['button[data-action="login"]', localized('Continue sign-in', 'サインインを続ける')],
   switchAccount: ['button[data-action="switch"]', localized('Switch account', 'アカウントを切り替える')],
   register: ['button[data-action="identityRequest"][data-purpose="registration"]', localized('Send registration email', '登録メールを送信')],
+  recoverBound: ['#recovery > button', localized('Send recovery email', 'パスワード回復メールを送信')],
+  registrationChoice: ['#registration > summary', localized('Create an account', 'アカウントを作成する')],
+  recoveryChoice: ['#recovery > summary', localized('Recover your password', 'パスワードを再設定する')],
+  alternateChoice: ['#alternate-login > summary', localized('Use a different sign-in identifier', '別のサインイン識別子を使う')],
   recover: ['form button[data-action="identityRequest"]', localized('Send recovery email', 'パスワード回復メールを送信')],
   save: ['button[data-action="identityComplete"]', localized('Save credentials', '認証情報を保存')],
   allow: ['button[name="decision"][value="approve"]', localized('Allow access', 'アクセスを許可')],
@@ -90,7 +94,7 @@ async function waitText(text) {
 async function click([selector, label]) {
   await until(() => evaluate(`(() => {
     const control = document.querySelector(${JSON.stringify(selector)});
-    if (!control || control.disabled || control.textContent !== ${JSON.stringify(label)}) return false;
+    if (!control?.checkVisibility() || control.disabled || control.textContent !== ${JSON.stringify(label)}) return false;
     control.click();
     return true;
   })()`), 'button ' + label);
@@ -370,8 +374,12 @@ async function startSignInWithPendingIdentityChecks(identifier) {
   for (const control of [controls.register, controls.recover]) {
     session = await tab();
     await openMail('Organization invitation');
+    await click(control === controls.register ? controls.registrationChoice : controls.recoveryChoice);
+    if (control === controls.recover) {
+      await click(controls.alternateChoice);
+      await inputValue('loginIdentifier', identifier);
+    }
     await waitText(control[1]);
-    if (control === controls.recover) await inputValue('loginIdentifier', identifier);
     stale.push({target: session, control});
   }
   session = original;
@@ -532,10 +540,14 @@ async function recoverAndJoinSecondOrganization() {
   session = await tab(browserContextId);
   await openMail('Organization invitation', 2);
   await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
-  await inputValue('loginIdentifier', identifier);
+  await checkPrivateEntry();
+  await click(controls.recoveryChoice);
+  await click(controls.alternateChoice);
+  assert.ok(recoveryIdentifier && recoveryIdentifier !== identifier);
+  await inputValue('loginIdentifier', recoveryIdentifier);
   await click(controls.recover);
   await waitText(localized('Check your email', 'メールを確認'));
-  await openMail('Recover your account', 2);
+  await openMail('Recover your account', 3);
   const cutoff = Math.floor(Date.now() / 1000);
   if (issuerClock) await setIssuerClock(cutoff);
   await savePassword(password, savedRecovery, browserContextId);
@@ -566,14 +578,61 @@ async function recoverAndJoinSecondOrganization() {
   if (issuerClock) await writeFile(join(directory, 'hosted-cutoff.json'), JSON.stringify(cutoff));
   await protocol.send('Target.disposeBrowserContext', {browserContextId});
 }
+async function checkPrivateEntry() {
+  assert.equal(await evaluate('document.querySelector("#view").outerHTML.includes("@example.test")'), false);
+  assert.equal(await evaluate('document.querySelector("[name=loginIdentifier]")?.value'), '');
+  assert.equal(await evaluate('document.querySelector("#view button").dataset.action'), 'login');
+  assert.equal(await evaluate('document.querySelectorAll("#view details[open]").length'), 0);
+}
+async function requestRecoveryToInvitationAddress() {
+  await click(controls.recoveryChoice);
+  const target = session;
+  const actions = issuer + '/organization-invitations/hosted/actions';
+  let response;
+  const observe = ({data}) => {
+    const event = JSON.parse(data);
+    if (event.sessionId === target && event.method === 'Network.responseReceived'
+        && event.params.response.url === actions) response = event.params;
+  };
+  await protocol.send('Network.enable', {}, target);
+  protocol.socket.addEventListener('message', observe);
+  try {
+    await click(controls.recoverBound);
+    await waitText(localized('Check your email', 'メールを確認'));
+    await until(() => response, 'recovery request received');
+    assert.equal(response.response.status, 200);
+    const {body} = await protocol.send('Network.getResponseBody', {requestId: response.requestId}, target);
+    const state = JSON.parse(body);
+    assert.deepEqual(Object.keys(state).sort(), ['csrfToken', 'flow', 'locale', 'step']);
+    assert.equal(state.step, 'identityWaiting');
+    assert.equal(state.locale, locale);
+    return await evaluate('document.querySelector("#view").innerText');
+  } finally {
+    protocol.socket.removeEventListener('message', observe);
+    await protocol.send('Network.disable', {}, target);
+  }
+}
+
 async function acceptInvitation() {
   await openMail('Organization invitation');
   await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
   assert.equal(await evaluate('document.documentElement.lang'), locale);
   assert.equal(await evaluate("document.querySelector('.brand-name').textContent"),
     localized('Aegaeon', '利用者ポータル'));
+  await checkPrivateEntry();
   const identifier = delegated ? 'person@example.test' : 'invitee@example.test';
   if (!delegated) {
+    // The recipient has no account yet. Use a separate profile for this request
+    // so the original browser can continue the ordinary registration journey.
+    const registrationTab = session;
+    const context = await protocol.send('Target.createBrowserContext');
+    session = await tab(context.browserContextId);
+    await openMail('Organization invitation');
+    const beforeRegistration = await requestRecoveryToInvitationAddress();
+    await waitForMail('Recover your account', 1);
+    await protocol.send('Target.disposeBrowserContext', context);
+    session = registrationTab;
+    await click(controls.registrationChoice);
     await click(controls.register);
     await waitText(localized('Check your email', 'メールを確認'));
     await openMail('Complete account registration');
@@ -589,18 +648,16 @@ async function acceptInvitation() {
     await openMail('Organization invitation');
     await waitText(localized('Restart this invitation', '招待を最初からやり直す'));
     await click(controls.restart);
-    await inputValue('loginIdentifier', identifier);
-    await click(controls.recover);
-    await waitText(localized('Check your email', 'メールを確認'));
+    assert.equal(await requestRecoveryToInvitationAddress(), beforeRegistration);
     const bound = session;
     const other = await protocol.send('Target.createBrowserContext');
     session = await tab(other.browserContextId);
-    await openMail('Recover your account');
+    await openMail('Recover your account', 2);
     await waitText(localized('Unable to open this invitation', '招待を開けませんでした'));
     assert.equal(await evaluate('location.search'), '');
     await protocol.send('Target.disposeBrowserContext', other);
     session = bound;
-    await openMail('Recover your account');
+    await openMail('Recover your account', 2);
     await savePassword(password + '2', savedRecovery);
   }
   const anonymousHandle = await evaluate('location.href');

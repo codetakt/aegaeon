@@ -43,6 +43,16 @@ invitation_catalog! {
         "サインインすると、このブラウザープロファイルで認証に使うアカウントが切り替わります。他のアプリでも、次のシングルサインオンから新しいアカウントが使われます。アカウントを分けるには、別のブラウザープロファイルで元の招待を開いてください。";
     switch_account: "Switch account",
         "アカウントを切り替える";
+    create_account: "Create an account",
+        "アカウントを作成する";
+    recover_password: "Recover your password",
+        "パスワードを再設定する";
+    use_different_id: "Use a different sign-in identifier",
+        "別のサインイン識別子を使う";
+    login_id_example: "For example, name@example.com or your account ID.",
+        "例：name@example.com またはアカウントID";
+    recovery_guidance: "If your account has a different verified email address, sign in as usual or use your account’s regular recovery process.",
+        "アカウントで確認済みのメールアドレスが招待先と異なる場合は、通常のサインインまたはアカウントのパスワード回復手続きをご利用ください。";
     identity_budget: "Registration and recovery use a separate email proof. Each request uses one of five identity requests and can expire in up to ten minutes. You will sign in separately afterward.",
         "登録とパスワード回復には、それぞれ別の確認メールを使います。メールを要求できるのは合計5回までです。確認リンクの有効期限は最長10分です。手続きの後、改めてサインインしてください。";
     send_registration: "Send registration email",

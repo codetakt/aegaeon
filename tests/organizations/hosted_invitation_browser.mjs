@@ -279,8 +279,20 @@ async function rejectedField(name, expected) {
   assert.equal(pending, undefined);
 }
 
+async function openIdentityChoice(id, label) {
+  const section = 'document.getElementById(' + JSON.stringify(id) + ')';
+  assert.equal(await evaluate(section + '.open'), false);
+  assert.equal(await evaluate(section + '.firstElementChild.textContent'), label);
+  await evaluate(section + '.firstElementChild.focus()');
+  const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyDown', text: '\r'}, session);
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyUp'}, session);
+  await until(() => evaluate(section + '.open'), 'open ' + id);
+  assert.equal(pending, undefined);
+}
+
 async function walkthrough() {
-  await readMail(invitation, 'invitation', { canRegister: true, canRecover: true });
+  await readMail(invitation, 'invitation', { canRegister: true, canRecover: true, canRecoverToInvitationAddress: true });
   await textIncludes(localized('separate browser profile', '別のブラウザープロファイル'));
   for (const width of [320, 375]) {
     await protocol.send('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: true }, session);
@@ -295,6 +307,14 @@ async function walkthrough() {
     assert.ok(layout.height > layout.lineHeight);
   }
   await protocol.send('Emulation.clearDeviceMetricsOverride', {}, session);
+  const closed = await protocol.send('Accessibility.getFullAXTree', {}, session);
+  assert.deepEqual(closed.nodes.filter(n => !n.ignored && n.role?.value === 'button').map(n => n.name.value), [
+    localized('Sign in', 'サインイン'), localized('Cancel invitation flow', '招待の手続きをキャンセル')
+  ]);
+  await openIdentityChoice('registration', localized('Create an account', 'アカウントを作成する'));
+  await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
+  const alternate = localized('Use a different sign-in identifier', '別のサインイン識別子を使う');
+  await openIdentityChoice('alternate-login', alternate);
   await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'サインイン識別子を入力してください。'));
   await typeField('loginIdentifier', 'あ'.repeat(86));
   await rejectedField('loginIdentifier', localized('Use at most 255 bytes, without leading or trailing whitespace or control characters.', '識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。'));
@@ -302,6 +322,24 @@ async function walkthrough() {
   await click('identityRequest', 'Send registration email', '登録メールを送信', 'registration');
   await exchange({ action: 'identityRequest', purpose: 'registration', flow }, { step: 'identityWaiting' });
   await textIncludes(localized('Check your email', 'メールを確認'));
+  // An older replica offers the existing manual form. The hosted default is only
+  // available when the serving replica explicitly advertises it.
+  for (const bound of [false, true]) {
+    await readMail(invitation, 'invitation', bound ? {canRecover: true, canRecoverToInvitationAddress: true} : {canRecover: true});
+    await textIncludes(localized('Recover your password', 'パスワードを再設定する'));
+    await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
+    const request = {action: 'identityRequest', purpose: 'password_recovery', flow};
+    if (bound) {
+      await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信', 'password_recovery');
+    } else {
+      assert.equal(await evaluate('document.getElementById("alternate-login")'), null);
+      request.loginIdentifier = 'local-user';
+      await typeField('loginIdentifier', request.loginIdentifier);
+      await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信');
+    }
+    await exchange(request, {step: 'identityWaiting'});
+    await textIncludes(localized('Check your email', 'メールを確認'));
+  }
   for (const template of ['organization_identity_registration', 'organization_identity_recovery']) {
     await readMail(proof(template), 'identityReady');
     await textIncludes(localized('Set your password', 'パスワードを設定'));

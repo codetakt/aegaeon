@@ -6,15 +6,15 @@ function element(tag, text, parent = view) {
 }
 function heading(text) { element("h2", text); }
 function paragraph(text) { element("p", text); }
-function button(text, handler, secondary = false) {
-    const control = element("button", text);
+function button(text, handler, secondary = false, parent = view) {
+    const control = element("button", text, parent);
     control.type = "button";
     if (secondary) control.className = "secondary";
     control.addEventListener("click", handler);
     return control;
 }
-function post(label, action, input = {}, secondary = false) {
-    const control = button(label, () => { void submit(action, input); }, secondary);
+function post(label, action, input = {}, secondary = false, parent = view) {
+    const control = button(label, () => { void submit(action, input); }, secondary, parent);
     control.dataset.action = action;
     if (input.purpose) control.dataset.purpose = input.purpose;
 }
@@ -56,13 +56,14 @@ function field(form, text, type, name, limits) {
     input.addEventListener("input", () => input.setCustomValidity(""));
     return input;
 }
-function form(text, action, collect) {
-    const block = element("form");
+function form(text, action, collect, parent = view) {
+    const block = element("form", null, parent);
     block.method = "post";
     block.noValidate = true;
     const values = collect(block);
     const control = element("button", text, block);
     control.type = "submit";
+    if (action === "identityRequest") control.className = "secondary";
     control.dataset.action = action;
     block.addEventListener("submit", event => {
         event.preventDefault();
@@ -70,12 +71,25 @@ function form(text, action, collect) {
     });
 }
 function identityOptions(state) {
-    if (state.canRegister || state.canRecover) {
-        paragraph(messages.identity_budget);
+    if (state.canRegister) {
+        const registration = disclosure("registration", messages.create_account, view);
+        element("p", messages.identity_budget, registration);
+        post(messages.send_registration, "identityRequest", {purpose: "registration"}, true, registration);
     }
-    if (state.canRegister) post(messages.send_registration, "identityRequest", {purpose: "registration"});
-    if (state.canRecover) form(messages.send_recovery, "identityRequest", block => {
+    if (!state.canRecover) return;
+    const recovery = disclosure("recovery", messages.recover_password, view);
+    element("p", messages.identity_budget, recovery);
+    element("p", messages.recovery_guidance, recovery);
+    let manual = recovery;
+    if (state.canRecoverToInvitationAddress) {
+        post(messages.send_recovery, "identityRequest", {purpose: "password_recovery"}, true, recovery);
+        manual = disclosure("alternate-login", messages.use_different_id, recovery);
+    }
+    form(messages.send_recovery, "identityRequest", block => {
         const login = field(block, messages.login_id, "text", "loginIdentifier", {autocomplete: "username"});
+        const hint = element("p", messages.login_id_example, block);
+        hint.id = "login-id-example";
+        login.setAttribute("aria-describedby", hint.id);
         return () => {
             const value = login.value;
             let error = "";
@@ -85,7 +99,13 @@ function identityOptions(state) {
             login.setCustomValidity(error);
             if (block.reportValidity()) void submit("identityRequest", {purpose: "password_recovery", loginIdentifier: value});
         };
-    });
+    }, manual);
+}
+function disclosure(id, label, parent) {
+    const section = element("details", null, parent);
+    section.id = id;
+    element("summary", label, section);
+    return section;
 }
 const utf8 = new TextEncoder();
 function passwordError(value) {

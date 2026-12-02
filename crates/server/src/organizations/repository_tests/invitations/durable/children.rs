@@ -99,6 +99,7 @@ async fn exercise(kind: u8) -> TestResult {
                 request_id:"durable-child", scope, invitation:invitation.id, capability,
                 purpose: if kind == 1 { enrollment::Purpose::Registration } else { enrollment::Purpose::PasswordRecovery },
                 login_identifier: (kind == 2).then_some(f.request.recipient.as_str()),
+                use_invitation_address: false,
                 key:"durable-child", now:105,
             }, None).await?
         };

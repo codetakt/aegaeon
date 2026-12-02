@@ -293,6 +293,7 @@ async fn verify_delivered_proof(
                 capability: &capability,
                 purpose: enrollment::Purpose::Registration,
                 login_identifier: None,
+                use_invitation_address: false,
                 key: "lost-reply-proof-use",
                 now: i64::try_from(crate::util::now_unix_epoch_secs()?)?,
             };
