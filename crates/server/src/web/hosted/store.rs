@@ -299,9 +299,7 @@ impl Store {
     async fn maintain(&self) -> Result<()> {
         self.maintain_at(super::now()?).await
     }
-    async fn maintain_at(&self, now: i64) -> Result<()> {
-        // The issuer independently bounds each family and root to this deadline.
-        // At verified wall-clock expiry there is no remaining grant to revoke.
+    async fn expire_flows(&self, now: i64) -> Result<()> {
         let mut due = self.begin().await?;
         let rows = sqlx::query(
             "SELECT id,sealed FROM hosted_invitation.flow
@@ -353,6 +351,13 @@ impl Store {
         }
         self.prune_landing_imports(&mut due).await?;
         due.commit().await?;
+        Ok(())
+    }
+
+    async fn maintain_at(&self, now: i64) -> Result<()> {
+        self.expire_flows(now).await?;
+        // The issuer independently bounds each family and root to this deadline.
+        // At verified wall-clock expiry there is no remaining grant to revoke.
         sqlx::query("DELETE FROM hosted_invitation.cleanup WHERE id IN
                      (SELECT id FROM hosted_invitation.cleanup WHERE environment=$1 AND deadline <= $2
                       ORDER BY deadline LIMIT 256 FOR UPDATE SKIP LOCKED)")
