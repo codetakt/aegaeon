@@ -131,6 +131,21 @@ async function openMail(encoded) {
   await until(() => evaluate('location.origin === ' + JSON.stringify(mailbox) + ' && Boolean(document.querySelector("#mail"))'), 'test mailbox');
   await evaluate('document.querySelector("#mail").click()');
 }
+async function checkImportFailures() {
+  const fragment = encode(invitation);
+  for (const status of [400, 403, 503]) {
+    await openMail(fragment);
+    await exchange({action: 'import', fragment}, {step: 'unavailable'}, browserCsrf, status);
+    const temporary = status === 503;
+    await textIncludes(temporary
+      ? localized('Invitation temporarily unavailable', '現在、招待を開けません')
+      : localized('Unable to open this invitation', '招待を開けませんでした'));
+    if (temporary) await textIncludes(localized('Reopen the link from your email to try again later.',
+      '時間をおいて、招待メールのリンクをもう一度開いてください。'));
+    assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
+  }
+}
+
 async function checkMailExpiry() {
   const now = 1800000000; // The server timestamp in this landing fixture.
   const heading = localized('This email link has expired', 'このメールのリンクは有効期限が切れています');
@@ -160,7 +175,7 @@ async function checkMailExpiry() {
   assert.equal(await evaluate('location.hash'), '');
   assert.ok(!observed.slice(before).some(([method]) => method === 'POST'));
 }
-async function exchange(expected, response, token = flowCsrf) {
+async function exchange(expected, response, token = flowCsrf, status = 200) {
   await until(() => pending != null, expected.action);
   const packet = pending;
   // Observe the already-clean browser URL while the first request is still
@@ -169,7 +184,7 @@ async function exchange(expected, response, token = flowCsrf) {
   assert.deepEqual(packet.body, expected);
   assert.equal(packet.csrf, token);
   pending = undefined;
-  packet.res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  packet.res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   packet.res.end(JSON.stringify({ flow, csrfToken: flowCsrf, ...response }));
 }
 async function readMail(template, step, extra = {}) {
@@ -453,6 +468,7 @@ async function walkthrough() {
   await readMail(invitation, 'unconfirmed', { locale: other });
   await textIncludes(other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません');
   assert.equal(await evaluate('document.documentElement.lang'), other);
+  await checkImportFailures();
   await checkMailExpiry();
   const count = observed.filter(([method]) => method === 'POST').length;
   for (const bad of ['_', encode({ ...invitation, expiresAt: 1800000000, capability: '' }), encode({ ...invitation, template: 'organization_identity_recovery' }),

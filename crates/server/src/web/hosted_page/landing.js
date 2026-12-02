@@ -110,7 +110,16 @@ async function submit(action, input = {}) {
             headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, "Accept-Language": document.documentElement.lang},
             body: JSON.stringify(body)
         });
-        if (!response.ok && action === "import") { invalidLink(); return; }
+        if (!response.ok && action === "import") {
+            if (response.status === 503) {
+                view.replaceChildren();
+                heading(messages.unavailable_heading);
+                paragraph(messages.retry_from_email);
+            } else {
+                invalidLink();
+            }
+            return;
+        }
         if (!response.ok) throw new Error();
         const state = await response.json();
         if (state.navigateTo) { changeLocation(state.navigateTo, action); return; }

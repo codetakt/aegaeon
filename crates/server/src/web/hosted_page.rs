@@ -67,7 +67,7 @@ start();
 /// A mail link can reach a replica whose authority or stores are unavailable.
 /// Strip the fragment without reading it, issuing a handle or contacting any service.
 pub(super) fn unavailable(locale: super::Locale) -> Response {
-    let messages = locale.messages();
+    let invitation = locale.invitation_messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; img-src data:"
@@ -80,9 +80,9 @@ window.addEventListener("hashchange", clearFragment);
 </script><title>{}</title><link rel="icon" href="data:,"></head>
 <body><main><h1>{}</h1><p>{}</p></main></body></html>"#,
         locale.tag(),
-        text(messages.invitation_heading),
-        text(messages.invitation_unavailable_heading),
-        text(messages.invitation_retry_from_email),
+        text(locale.messages().invitation_heading),
+        text(invitation.unavailable_heading),
+        text(invitation.retry_from_email),
     );
     html_response(html, &csp)
 }

@@ -100,7 +100,5 @@ pub(super) const MESSAGES: Messages = Messages {
     save_credentials: "認証情報を保存",
     invitation_heading: "組織への招待",
     opening_invitation: "招待を開いています…",
-    invitation_unavailable_heading: "現在、招待を開けません",
-    invitation_retry_from_email: "時間をおいて、招待メールのリンクをもう一度開いてください。",
     enable_javascript: "JavaScript を有効にして、メールのリンクを開き直してください。",
 };

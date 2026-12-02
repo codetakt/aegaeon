@@ -15,6 +15,10 @@ macro_rules! invitation_catalog {
 }
 
 invitation_catalog! {
+    unavailable_heading: "Invitation temporarily unavailable",
+        "現在、招待を開けません";
+    retry_from_email: "Reopen the link from your email to try again later.",
+        "時間をおいて、招待メールのリンクをもう一度開いてください。";
     invalid_heading: "Unable to open this invitation",
         "招待を開けませんでした";
     invalid_help: "Open the original invitation from your email. Use the same browser profile for an address or challenge link. If the invitation remains unavailable, contact the inviter.",

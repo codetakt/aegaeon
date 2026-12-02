@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, importStoreBusy, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -921,9 +921,17 @@ try {
   protocol = new BrowserProtocol(new WebSocket(devtools));
   await protocol.ready();
   session = await tab();
-  if (secondOrganization) await recoverAndJoinSecondOrganization();
+  if (importStoreBusy) {
+    await openMail('Organization invitation');
+    await waitText(localized('Invitation temporarily unavailable', '現在、招待を開けません'));
+    await waitText(localized('Reopen the link from your email to try again later.',
+      '時間をおいて、招待メールのリンクをもう一度開いてください。'));
+    assert.equal(await evaluate('document.documentElement.lang'), locale);
+    assert.equal(await evaluate('location.search + location.hash'), '');
+    assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
+  } else if (secondOrganization) await recoverAndJoinSecondOrganization();
   else await acceptInvitation();
-  if (!delegated && !secondOrganization) {
+  if (!importStoreBusy && !delegated && !secondOrganization) {
     assert.ok(credentialLayout.signIn && credentialLayout.passwordSetup);
     await writeFile(join(directory, 'hosted-form-layout.json'), JSON.stringify(credentialLayout));
   }

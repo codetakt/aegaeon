@@ -102,7 +102,5 @@ pub(super) const MESSAGES: Messages = Messages {
     save_credentials: "Save credentials",
     invitation_heading: "Organization invitation",
     opening_invitation: "Opening the invitation…",
-    invitation_unavailable_heading: "Invitation temporarily unavailable",
-    invitation_retry_from_email: "Reopen the link from your email to try again later.",
     enable_javascript: "Enable JavaScript and reopen the link from your email.",
 };

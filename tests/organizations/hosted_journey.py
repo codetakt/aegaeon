@@ -264,6 +264,28 @@ class ImportObserver:
         self.imports += 1
 
 
+def check_import_recovery(hosted_store, trace, run_browser, password):
+    # A shared lock allows the initial HTTP GET to check the store. The import
+    # then reaches its normal write timeout. Release the lock before the main
+    # journey reopens the same message.
+    first = len(trace)
+    with connect(hosted_store) as db, db.transaction():
+        db.execute("LOCK TABLE hosted_invitation.landing_import IN SHARE MODE")
+        before = stored_rows(db)
+        count = "SELECT count(*) FROM hosted_invitation.landing_import"
+        receipts = db.execute(count).fetchone()
+        run_browser(password, "busy-import")
+        require(stored_rows(db) == before, "failed import left the flow store intact")
+        require(db.execute(count).fetchone() == receipts, "failed import consumed no receipt")
+    landing = "/organization-invitations/hosted"
+    requests = [row for row in trace[first:] if row[1].startswith(landing)]
+    require(
+        requests == [("GET", landing, 200), ("POST", landing + "/actions", 503)],
+        "healthy mail landing followed by a single unavailable import",
+    )
+    run_browser(password, "admin")
+
+
 def verify_callback_head(transport, store):
     callback = "/organization-invitations/hosted/callback"
     with connect(store) as db:
@@ -624,6 +646,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "secondOrganization": second_org is not None,
                             "recoveryIdentifier": recovery_identifier,
                             "issuerClock": issuer_clock if second_org else None,
+                            "importStoreBusy": scenario == "busy-import",
                             "password": password,
                             "delegated": scenario == "member",
                             "memberSignInId": member["subject"] if scenario == "member" else None,
@@ -655,7 +678,9 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                     "expired@example.test",
                     lifetime_seconds=60,
                 )
-                run_browser(admin_password, "admin")
+                check_import_recovery(
+                    hosted_store, transport.frontend.hosted_trace, run_browser, admin_password
+                )
                 require(
                     not transport.frontend.drop_hosted_responses
                     and transport.frontend.hosted_replay_backend is None
@@ -703,6 +728,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "credential_layout": json.loads((directory / "hosted-form-layout.json").read_text()),
             "accepted_events": events,
             "cross_replica_continuation": True,
+            "reopened_mail_after_import_503": True,
             "expired_mail_links": ["invitation", "recipient_challenge"],
             "controlled_same_second_recovery": bool(issuer_clock),
             "locale": locale,
