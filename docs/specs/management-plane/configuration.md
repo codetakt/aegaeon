@@ -261,6 +261,13 @@ Hosted page presentation (`presentation`, optional; normative):
   A language range with multiple quality parameters is ignored.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
+- RP-initiated logout resolves its validated `ui_locales` at initiation. Without a supported
+  explicit preference it uses the initial browser preference, then the Environment default.
+  The issuer stores the selected catalog in the five-minute confirmation transaction and uses
+  it on the confirmation, completion and cancellation screens. Transactions issued by an older
+  reader use the existing browser/default fallback. Upgrade all logout readers before relying
+  on locale continuity across replicas. The separate local session endpoint,
+  `POST /auth/logout`, redirects the browser without rendering a confirmation page.
 - Replicas hold the active values in memory, so rendering performs no database lookup. Activating a
   version that changes only `presentation` follows the same revision change and replica restart as
   any other configuration version; it does not rotate the Organizations runtime generation.

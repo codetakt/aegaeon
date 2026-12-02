@@ -534,6 +534,29 @@ async function signInAtCutoff(identifier) {
     await protocol.send('Network.disable', {}, session);
   }
 }
+async function checkSignOutLanguage() {
+  const other = locale === 'ja' ? 'en' : 'ja';
+  const heading = localized('Sign out of this browser?', 'このブラウザからサインアウトしますか？');
+  const confirm = ['button[value="confirm"]', localized('Confirm sign-out', 'サインアウトする')];
+  const cancel = ['button[value="cancel"]', localized('Cancel', 'キャンセル')];
+  for (const decision of ['cancel', 'confirm']) {
+    // First choose the language in the request, then exercise the browser-only fallback.
+    const explicit = decision === 'cancel';
+    await setBrowserLanguage(session, explicit ? other : locale);
+    const url = new URL('/logout', issuer);
+    if (explicit) url.searchParams.set('ui_locales', locale === 'ja' ? 'ja-JP' : 'en-US');
+    await protocol.send('Page.navigate', {url: url.href}, session);
+    await waitText(heading);
+    assert.equal(await evaluate('document.documentElement.lang'), locale);
+    await setBrowserLanguage(session, other);
+    await protocol.send('Page.reload', {}, session);
+    await waitText(heading);
+    await click(explicit ? cancel : confirm);
+    await waitText(explicit ? localized('Sign-out cancelled', 'サインアウトをキャンセルしました')
+      : localized('You are signed out of this browser.', 'このブラウザからサインアウトしました。'));
+    assert.equal(await evaluate('document.documentElement.lang'), locale);
+  }
+}
 async function recoverAndJoinSecondOrganization() {
   const identifier = 'invitee@example.test';
   const {browserContextId} = await protocol.send('Target.createBrowserContext');
@@ -576,6 +599,7 @@ async function recoverAndJoinSecondOrganization() {
   await waitText(accepted);
   await checkNoReturn();
   if (issuerClock) await writeFile(join(directory, 'hosted-cutoff.json'), JSON.stringify(cutoff));
+  await checkSignOutLanguage();
   await protocol.send('Target.disposeBrowserContext', {browserContextId});
 }
 async function checkPrivateEntry() {

@@ -11,11 +11,24 @@ async fn start_logout(
     client: &str,
     target: &str,
 ) -> crate::web::test_support::TestResult<axum::response::Response> {
-    let query = serde_urlencoded::to_string([
+    start_with_locale(app, client, target, None).await
+}
+
+async fn start_with_locale(
+    app: &Router,
+    client: &str,
+    target: &str,
+    locale: Option<&str>,
+) -> crate::web::test_support::TestResult<axum::response::Response> {
+    let mut parameters = vec![
         ("client_id", client),
         ("post_logout_redirect_uri", target),
         ("state", "return-state"),
-    ])?;
+    ];
+    if let Some(locale) = locale {
+        parameters.push(("ui_locales", locale));
+    }
+    let query = serde_urlencoded::to_string(parameters)?;
     let req = Request::get(format!("/logout?{query}"))
         .extension(ConnectInfo(
             "127.0.0.1:43210".parse::<std::net::SocketAddr>()?,
@@ -24,8 +37,13 @@ async fn start_logout(
     Ok(app.clone().oneshot(req).await?)
 }
 
-async fn confirm_logout(app: &Router, env: &TestEnvironment, client: &str) -> ManagementTestResult {
-    let started = start_logout(app, client, REPLACEMENT).await?;
+async fn confirm_logout(
+    app: &Router,
+    env: &TestEnvironment,
+    client: &str,
+    locale: Option<&str>,
+) -> ManagementTestResult {
+    let started = start_with_locale(app, client, REPLACEMENT, locale).await?;
     assert_eq!(started.status(), StatusCode::SEE_OTHER);
     let transaction = started.headers()[header::LOCATION]
         .to_str()?
@@ -42,8 +60,13 @@ async fn confirm_logout(app: &Router, env: &TestEnvironment, client: &str) -> Ma
             "127.0.0.1:43210".parse::<std::net::SocketAddr>()?,
         ))
         .header(header::COOKIE, cookie)
+        .header(header::ACCEPT_LANGUAGE, "en")
         .body(Body::empty())?;
-    assert_eq!(app.clone().oneshot(page).await?.status(), StatusCode::OK);
+    let shown = app.clone().oneshot(page).await?;
+    assert_eq!(shown.status(), StatusCode::OK);
+    let html = body::to_bytes(shown.into_body(), 65536).await?;
+    let expected = if locale.is_some() { "ja" } else { "en" };
+    assert!(std::str::from_utf8(&html)?.contains(&format!(r#"<html lang="{expected}">"#)));
     let form =
         serde_urlencoded::to_string([("transaction", transaction), ("decision", "confirm")])?;
     let req = Request::post("/logout/confirm")
@@ -70,7 +93,8 @@ async fn check_runtime(
 ) -> ManagementTestResult {
     let state = test_app_state(pool.clone(), env).await?;
     let app = crate::web::build_router(state);
-    confirm_logout(&app, env, identifier).await?;
+    confirm_logout(&app, env, identifier, None).await?;
+    confirm_logout(&app, env, identifier, Some("ja-JP")).await?;
     for (client, uri) in [
         (identifier, ORIGINAL),
         (identifier, LOGIN),
@@ -241,7 +265,7 @@ async fn check_registration(pool: &PgPool) -> ManagementTestResult {
         patch(&app, &cookie, &dynamic_uri, update(json!([REPLACEMENT]))).await?;
     assert_eq!(status, StatusCode::OK, "{dynamic}");
     let reloaded = crate::web::build_router(test_app_state(pool.clone(), &env).await?);
-    confirm_logout(&reloaded, &env, "registered-by-dcr").await?;
+    confirm_logout(&reloaded, &env, "registered-by-dcr", None).await?;
     assert_eq!(
         start_logout(&reloaded, "registered-by-dcr", ORIGINAL)
             .await?

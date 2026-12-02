@@ -18,13 +18,15 @@ def login(api):
     )
 
 
-def policy(api, *, extra_scopes=(), access_token_ttl=300, presentation=None):
+def policy(api, *, extra_scopes=(), access_token_ttl=300, presentation=None, enable_logout=False):
     environment, _ = api.call("GET", api.base)
     current = environment["activeConfigurationVersionId"]
     version, _ = api.call("GET", api.base + "/configurationVersions/" + current)
     document = version["configurationDocument"]
     if presentation is not None:
         document["presentation"] = presentation
+    if enable_logout:
+        document["policy"]["oidcEnableLogout"] = True
     document["scopeAllowlist"] = ["openid", "read", "offline_access", *extra_scopes]
     document["policy"].update(
         oidcEnabled=True,

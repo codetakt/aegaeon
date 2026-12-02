@@ -18,6 +18,10 @@ async fn scenario(name: &str) -> TestResult {
         match name {
             "cookie_slot" => cookie_slot::replacement(&fixture).await,
             "browser" => browser::sessions(&fixture).await,
+            "locale" => {
+                let replica = crate::web::test_support::test_app_state(pool.clone(), &env).await?;
+                browser::locale(&fixture, &replica).await
+            }
             "bindings" => rejection::bindings(&fixture).await,
             "admission" => rejection::admission(&fixture).await,
             "retention" => retention::limits(&fixture).await,
@@ -68,4 +72,10 @@ async fn shared_redis_logout_confirmation_preserves_upstream_relay_and_cookie_he
 #[ignore = "requires private PostgreSQL and Redis"]
 async fn shared_redis_logout_confirmation_bounded_cookie_and_neutral_requester() -> TestResult {
     scenario("cookie_slot").await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL and Redis"]
+async fn shared_redis_logout_locale_survives_confirmation_and_replica_change() -> TestResult {
+    scenario("locale").await
 }

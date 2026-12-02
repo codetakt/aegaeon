@@ -543,6 +543,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             extra_scopes=[SCOPE, "documents"],
             access_token_ttl=30,
             presentation=presentation,
+            enable_logout=True,
         ),
         restarts=True,
     )
