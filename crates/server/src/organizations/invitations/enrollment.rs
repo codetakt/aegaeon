@@ -219,7 +219,14 @@ async fn find_target(
 ) -> Result<Option<(Uuid, i64)>, RepositoryError> {
     // Match ordinary password login before considering mailbox ownership, so
     // ambiguity is refused instead of choosing whichever account has a proof.
-    let rows = sqlx::query("SELECT u.id,u.organization_identity_revision AS revision,u.email,p.email_verified,p.verified_delivery_address FROM aegaeon.end_users u JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE' LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id WHERE u.environment_id=$1 AND u.status='ACTIVE' AND (($3 AND u.email=lower($2)) OR (NOT $3 AND u.subject=$2 COLLATE \"C\")) ORDER BY u.id LIMIT 2 FOR SHARE OF u,c")
+    let rows = sqlx::query(r#"SELECT u.id,u.organization_identity_revision AS revision,u.email,p.email_verified,p.verified_delivery_address
+        FROM aegaeon.end_users u
+        JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE'
+        LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
+        WHERE u.environment_id=$1 AND u.status='ACTIVE'
+          AND (($3 AND lower(u.email COLLATE "C")=lower($2 COLLATE "C"))
+               OR (NOT $3 AND u.subject=$2 COLLATE "C"))
+        ORDER BY u.id LIMIT 2 FOR SHARE OF u,c"#)
         .bind(scope.environment_id).bind(identifier).bind(identifier.contains('@')).fetch_all(&mut **tx).await?;
     if rows.len() != 1 {
         return Ok(None);

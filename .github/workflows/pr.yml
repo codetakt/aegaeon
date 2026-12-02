@@ -14,8 +14,9 @@ permissions:
 
 concurrency:
   group: >-
-    pr-validation-${{ (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.merged == true)
-      && format('merged-edit-{0}-{1}', github.run_id, github.run_attempt)
+    pr-validation-${{ (github.event_name == 'pull_request' && github.event.action == 'edited' &&
+      (github.event.pull_request.merged == true || github.event.changes.base == null))
+      && format('isolated-edit-{0}-{1}', github.run_id, github.run_attempt)
       || format('{0}-{1}', github.event_name, github.event.pull_request.number || github.event.merge_group.head_ref || github.ref) }}
   cancel-in-progress: true
 
@@ -24,23 +25,38 @@ env:
 
 jobs:
   exception:
-    name: Check scoped security exception
-    if: >-
-      !(github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.merged == true)
+    name: >-
+      ${{ github.event_name == 'pull_request' && github.event.action == 'edited'
+          && 'Classify PR edit' || 'Check scoped security exception' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      metadata: ${{ steps.route.outputs.metadata }}
       admitted: ${{ steps.admission.outputs.admitted || 'false' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Classify the native edit before selecting checks
+        id: route
+        if: github.event_name == 'pull_request' && github.event.action == 'edited'
+        run: |
+          metadata=$(jq -r '
+            .action == "edited" and
+            (.pull_request.merged == true or
+             (.changes | type == "object" and all(.[]; . != null) and
+              (keys | IN(["body"], ["title"], ["body", "title"]))))
+          ' "$GITHUB_EVENT_PATH")
+          [[ "$metadata" == true || "$metadata" == false ]]
+          echo "metadata=$metadata" >> "$GITHUB_OUTPUT"
+      - if: steps.route.outputs.metadata != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Bind the exception to PR228 and its unchanged product source
         id: admission
         if: >-
-          (github.event_name == 'pull_request' && github.event.pull_request.number == 228) ||
-          (github.event_name == 'merge_group' && startsWith(github.event.merge_group.head_ref, 'refs/heads/gh-readonly-queue/main/pr-228-'))
+          steps.route.outputs.metadata != 'true' &&
+          ((github.event_name == 'pull_request' && github.event.pull_request.number == 228) ||
+          (github.event_name == 'merge_group' && startsWith(github.event.merge_group.head_ref, 'refs/heads/gh-readonly-queue/main/pr-228-')))
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/rustls_exception.py
@@ -88,7 +104,7 @@ jobs:
   plan:
     name: Select checks
     needs: exception
-    if: needs.exception.outputs.admitted != 'true'
+    if: needs.exception.outputs.metadata != 'true' && needs.exception.outputs.admitted != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -302,8 +318,6 @@ jobs:
       base: ${{ needs.plan.outputs.base }}
       source-head: ${{ needs.plan.outputs.source_head }}
       test-sha: ${{ needs.plan.outputs.test_sha }}
-      pr-title: ${{ github.event.pull_request.title || '' }}
-      pr-author: ${{ github.event.pull_request.user.login || '' }}
 
   integrity:
     name: Assurance integrity
@@ -399,25 +413,51 @@ jobs:
 
   required:
     name: >-
-      ${{ (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.merged == true)
-        && 'PR metadata edit' || 'Required checks' }}
+      ${{ needs.exception.result == 'success' && needs.exception.outputs.metadata == 'true'
+          && 'PR metadata edit' || 'Required checks' }}
     if: ${{ always() }}
     needs: [exception, security_patch, plan, docs, integrity, core, lint, security, verification, compliance, kms, container]
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
     steps:
       - name: Preserve the native PR event for this attempt
         if: github.event_name == 'pull_request'
         uses: codetakt/aegaeon/.github/actions/record-pr-event@05ab287176ebd82476440ea90a2682f7a5acc4ac
-      - name: Record the edit to a merged PR
-        if: needs.exception.result == 'skipped'
+      - name: Record the metadata edit
+        if: needs.exception.outputs.metadata == 'true'
         env:
           PR_NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           test "$GITHUB_EVENT_NAME" = pull_request
-          jq -e '.action == "edited" and .pull_request.merged == true' "$GITHUB_EVENT_PATH" >/dev/null
-          jq -e 'length > 0 and all(.[]; .result == "skipped")' <<<"$PR_NEEDS_JSON" >/dev/null
-          jq -r '"Edited merged PR #\(.number) at \(.pull_request.head.sha)."' \
+          jq -e '
+            .action == "edited" and
+            (.pull_request.merged == true or
+             (.changes | type == "object" and all(.[]; . != null) and
+              (keys | IN(["body"], ["title"], ["body", "title"]))))
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          jq -e '
+            .exception.result == "success" and .exception.outputs.metadata == "true" and
+            (del(.exception) | length > 0 and all(.[]; .result == "skipped"))
+          ' <<<"$PR_NEEDS_JSON" >/dev/null
+          jq -r '"Edited PR #\(.number) at \(.pull_request.head.sha)."' \
             "$GITHUB_EVENT_PATH" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check out the reviewed merge group validator
+        if: github.event_name == 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 569a8a702854c9d787a2d3798e93716242efd234
+          path: group-validator
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Verify member base changes against their original PR events
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 group-validator/scripts/ci/check_group_base_changes.py
       - name: Check out the scoped exception evaluator
         if: needs.exception.outputs.admitted == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -431,7 +471,7 @@ jobs:
           python3 scripts/ci/rustls_exception.py --results
           printf '%s\n' 'PR228 scoped CI exception: security checks passed; full/timing CI is explicitly outside this result.' >> "$GITHUB_STEP_SUMMARY"
       - name: Require a validated protected base
-        if: needs.exception.result != 'skipped' && needs.exception.outputs.admitted != 'true'
+        if: needs.exception.outputs.metadata != 'true' && needs.exception.outputs.admitted != 'true'
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           BASE_SHA: ${{ needs.plan.outputs.base }}
@@ -439,7 +479,7 @@ jobs:
           [[ "$PLAN_RESULT" == success ]]
           [[ "$BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.exception.result != 'skipped' && needs.exception.outputs.admitted != 'true'
+        if: needs.exception.outputs.metadata != 'true' && needs.exception.outputs.admitted != 'true'
         with:
           ref: ${{ needs.plan.outputs.base }}
           persist-credentials: false
@@ -453,7 +493,7 @@ jobs:
           Release remains blocked. See ci/evidence/dudect-ci-transition-20261023.json.
           SUMMARY
       - name: Require success of every selected check
-        if: needs.exception.result != 'skipped' && needs.exception.outputs.admitted != 'true'
+        if: needs.exception.outputs.metadata != 'true' && needs.exception.outputs.admitted != 'true'
         env:
           PR_NEEDS_JSON: ${{ toJSON(needs) }}
         run: |

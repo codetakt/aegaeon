@@ -204,8 +204,8 @@ async fn shared_redis_organizations_enrollment_recovery_invalidates_siblings_and
             .bind(user).bind(crate::local_credentials::hash_password("previous-private-password")?).execute(&f.base.pool).await?;
         let subject: String = sqlx::query_scalar("SELECT subject FROM aegaeon.end_users WHERE id=$1").bind(user).fetch_one(&f.base.pool).await?;
         let mut proofs = Vec::new();
-        for key in ["first","second"] {
-            let (status,value) = request(&f,"password_recovery",&subject,key).await?;assert_eq!(status,StatusCode::OK,"{value}");
+        for (key, identifier) in [("first", "INVITEE@EXAMPLE.TEST"), ("second", subject.as_str())] {
+            let (status,value) = request(&f,"password_recovery",identifier,key).await?;assert_eq!(status,StatusCode::OK,"{value}");
             let id = Uuid::parse_str(value["requestId"].as_str().ok_or("id")?)?;
             let envelope = delivered(&f,id,&transport).await?;
             assert_eq!(envelope["template"],"organization_identity_recovery");
@@ -214,6 +214,21 @@ async fn shared_redis_organizations_enrollment_recovery_invalidates_siblings_and
         assert_eq!(post(&f,completion(proofs[0].0,&proofs[0].1,PASSWORD),None).await?.0,StatusCode::OK);
         assert_ne!(post(&f,completion(proofs[1].0,&proofs[1].1,"a-different-new-password"),None).await?.0,StatusCode::OK);
         assert!(crate::local_credentials::authenticate_local_user(&f.base.pool,&f.state.issuer,&subject,PASSWORD).await?.is_some());
+        let login = crate::local_credentials::authenticate_local_user(&f.base.pool,&f.state.issuer,"INVITEE@example.test",PASSWORD).await?.ok_or("email login")?;
+        assert_eq!(login.end_user_id, user);
+        // Dotted capital I is a distinct alias even in a database locale that folds it to i.
+        let distinct_alias = "\u{0130}nvitee@example.test";
+        let distinct_login = crate::local_credentials::authenticate_local_user(
+            &f.base.pool, &f.state.issuer, distinct_alias, PASSWORD,
+        ).await?;
+        assert!(distinct_login.is_none());
+        let (status, value) = request(&f, "password_recovery", distinct_alias, "distinct").await?;
+        assert_eq!(status, StatusCode::OK);
+        let distinct_request = Uuid::parse_str(value["requestId"].as_str().ok_or("id")?)?;
+        let target: Option<Uuid> = sqlx::query_scalar(
+            "SELECT target_user_id FROM aegaeon.organization_identity_requests WHERE id=$1",
+        ).bind(distinct_request).fetch_one(&f.base.pool).await?;
+        assert!(target.is_none());
         assert!(crate::local_credentials::authenticate_local_user(&f.base.pool,&f.state.issuer,&subject,"previous-private-password").await?.is_none());
         // A registration proof never attaches an existing login alias.
         let value = request(&f,"registration","","existing").await?.1;

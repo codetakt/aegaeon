@@ -18,6 +18,7 @@ const SERVER_SCRIPT = path.join(
 );
 const DEFAULT_HOST = process.env.AEGAEON_BROWSER_SMOKE_HOST ?? "127.0.0.1";
 const DEFAULT_PORT = Number(process.env.AEGAEON_BROWSER_SMOKE_PORT ?? "41731");
+const CHROME_STARTUP_TIMEOUT_MS = 60_000;
 
 function parseArgs(argv) {
   const options = {
@@ -161,15 +162,15 @@ async function startChrome(targetUrl, { userDataDir, allowFileAccess = false } =
     let settled = false;
     let stderr = "";
 
-    const timeout = setTimeout(() => {
+    const timeout = setTimeout(async () => {
       if (!settled) {
         settled = true;
-        child.kill("SIGTERM");
+        await stopChild(child);
         const error = new Error("timed out waiting for chrome devtools endpoint");
         error.stderr = stderr;
         reject(error);
       }
-    }, 15000);
+    }, CHROME_STARTUP_TIMEOUT_MS);
 
     function finish(browserWsUrl) {
       if (settled) {
@@ -357,7 +358,7 @@ async function stopChild(child) {
   if (!child) {
     return;
   }
-  if (child.exitCode !== null) {
+  if (child.exitCode !== null || child.signalCode !== null) {
     return;
   }
   await new Promise((resolve) => {
