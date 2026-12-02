@@ -119,6 +119,12 @@ async fn journey(
         .await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     assert!(done.body.contains(&lang), "decision continuation language");
+    let heading = if expected == "ja" {
+        "アプリケーションに戻っています"
+    } else {
+        "Returning to the application"
+    };
+    assert!(done.body.contains(&format!("<h1>{heading}</h1>")));
     assert!(continuation_destination(&done.body)?.contains("access_denied"));
     Ok(())
 }

@@ -67,7 +67,7 @@ async fn local_continuation_escapes_target_and_keeps_script_static() {
     assert!(body.contains("&quot;&#39;&gt;&lt;script&gt;"));
     assert_eq!(body.matches("<script").count(), 1);
     assert!(
-        body.contains(">Continue</a>"),
+        body.contains("<h1>Continuing to the next step</h1>") && body.contains(">Continue</a>"),
         "fallback must be an ordinary anchor"
     );
     assert!(!body.contains("<form"));

@@ -44,24 +44,29 @@ fn invalid(presentation: Presentation<'_>, mut response: Response, status: Statu
     response
 }
 
-fn navigate(presentation: Presentation<'_>, mut response: Response, destination: &str) -> Response {
+fn navigate(
+    presentation: Presentation<'_>,
+    mut response: Response,
+    destination: &str,
+    heading: &str,
+    link: &str,
+) -> Response {
     let nonce = aegaeon_crypto::rand::random_base64url(16);
     let csp = format!("default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'");
     let Ok(csp) = HeaderValue::from_str(&csp) else {
         return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let messages = presentation.messages();
     let main = format!(
         "<h1>{}</h1><p><a id=\"aegaeon-continuation\" href=\"{}\">{}</a></p>",
-        text(messages.continue_heading),
+        text(heading),
         escape_attribute(destination),
-        text(messages.continue_link),
+        text(link),
     );
     let script = format!("<script nonce=\"{nonce}\">{CONTINUE_SCRIPT}</script>");
     let html = Page {
         style_nonce: Some(&nonce),
         after_main: &script,
-        ..Page::new(presentation, messages.continue_heading, &main)
+        ..Page::new(presentation, heading, &main)
     }
     .render();
     *response.status_mut() = StatusCode::OK;
@@ -84,6 +89,8 @@ pub(super) fn local_response(
             presentation,
             StatusCode::OK.into_response(),
             return_to,
+            presentation.messages().next_step_heading,
+            presentation.messages().continue_link,
         )),
         _ => Err(invalid(
             presentation,
@@ -123,7 +130,14 @@ pub(super) fn authorization_response(
         _ => return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR),
     };
     // Keep the original Location bytes; validation does not reserialize the URL.
-    navigate(presentation, response, &destination)
+    let messages = presentation.messages();
+    navigate(
+        presentation,
+        response,
+        &destination,
+        messages.returning_to_application,
+        messages.return_to_application,
+    )
 }
 
 #[cfg(test)]

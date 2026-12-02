@@ -94,6 +94,36 @@ async function click([selector, label]) {
   })()`), 'button ' + label);
 }
 // Inspect the same three screens on the named mobile and default desktop journeys.
+async function pressEnter() {
+  const key = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+  await protocol.send('Input.dispatchKeyEvent', {...key, type: 'keyDown', text: '\r'}, session);
+  await protocol.send('Input.dispatchKeyEvent', {...key, type: 'keyUp'}, session);
+}
+async function returnManually([selector, label]) {
+  await until(() => evaluate(`(() => {
+    const button = document.querySelector(${JSON.stringify(selector)});
+    if (!button || button.disabled || button.textContent !== ${JSON.stringify(label)}) return false;
+    button.focus();
+    return document.activeElement === button;
+  })()`), 'focus consent decision');
+  const heading = localized('Returning to the application', 'アプリケーションに戻っています');
+  const link = localized('Return to the application', 'アプリケーションに戻る');
+  let linkNode;
+  await protocol.send('Emulation.setScriptExecutionDisabled', {value: true}, session);
+  try {
+    await pressEnter();
+    await until(async () => {
+      const {nodes} = await protocol.send('Accessibility.getFullAXTree', {}, session);
+      linkNode = nodes.find(node => node.role?.value === 'link' && node.name?.value === link)?.backendDOMNodeId;
+      return linkNode && nodes.some(node => node.role?.value === 'heading' && node.name?.value === heading);
+    }, 'accessible return link with JavaScript disabled');
+    await protocol.send('DOM.focus', {backendNodeId: linkNode}, session);
+  } finally {
+    // The destination is the hosted invitation application and needs JavaScript.
+    await protocol.send('Emulation.setScriptExecutionDisabled', {value: false}, session);
+  }
+  await pressEnter();
+}
 async function checkLayout(heading) {
   await evaluate('document.fonts.ready.then(() => true)');
   const layout = await evaluate(`({
@@ -447,7 +477,7 @@ async function acceptInvitation() {
   assert.equal(await evaluate("document.body.innerText.includes('Example school')"), false);
   if (delegated) {
     // Denial returns without a recipient exchange or mail allocation.
-    await click(controls.deny);
+    await returnManually(controls.deny);
     await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
     await click(controls.login);
     // Start as the previous browser account, then explicitly switch before
@@ -466,7 +496,7 @@ async function acceptInvitation() {
     await waitText(localized('Unable to confirm this step', 'この手順の結果を確認できませんでした'));
     session = newTab;
   }
-  await click(controls.allow);
+  await returnManually(controls.allow);
   if (!delegated) {
     await until(() => evaluate(`document.body?.innerText.includes(${JSON.stringify(verifyAddress)}) || document.querySelector('h2')?.textContent === ${JSON.stringify(savedRecovery)}`), 'fresh sign-in result');
     if (await evaluate(`document.querySelector('h2')?.textContent === ${JSON.stringify(savedRecovery)}`)) {
