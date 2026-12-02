@@ -49,6 +49,13 @@
       "published_revision": "c672c2b841b6f7656b47ee80fec50d20548d6420",
       "prefix_hash": "AJZH0cfQJzC7yJLXXnja4bkSvOWuy0mYMEiX7EICK34=",
       "atlas_sum_sha256": "e2d14b3a4fcd581333adc7775b9805c1ddbf665568257c7262c9a3c10efbba12"
+    },
+    {
+      "migration": "20261126110000_registration_after_withdrawal.sql",
+      "source_sha256": "efe4ff8ed96e7493518fe49bed43d3558b876d2a1d290e39ad22b4e451aa6376",
+      "published_revision": "9eb3b9f5ec23257efe437bb05f80e4e7373a5dc8",
+      "prefix_hash": "csz1B656UX4eKyJl0QumK8RTj9GTbxSfcXvt/W4nbVY=",
+      "atlas_sum_sha256": "cbb51ed8824e17250bb77b5e2839027064c9399afdc068114f94b1a2b354aadb"
     }
   ]
 }
