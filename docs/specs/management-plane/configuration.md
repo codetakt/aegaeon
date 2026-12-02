@@ -258,9 +258,10 @@ Hosted page presentation (`presentation`, optional; normative):
   Omitting `colors` uses the built-in themes. The template derives muted text, subtle surfaces
   and control borders. It owns error colors, shadows, spacing and radii.
 - Validate every rendered combination against its actual background. Text needs 4.5:1, including
-  small headings in cards. The large service name on the page, control boundaries and keyboard
-  focus need 3:1. An invalid palette returns HTTP 400 with `details.field` equal to
-  `presentation.colors`. Each entry in `details.pairs` reports `scheme`, `foreground`,
+  small card headings, muted text and links on subtle surfaces. The service name and the
+  card title (h1) use the large-heading color at 3:1. Smaller headings use the body color.
+  Control boundaries and keyboard focus need 3:1. An invalid palette returns HTTP 400 with
+  `details.field` equal to `presentation.colors`. Each entry in `details.pairs` reports `scheme`, `foreground`,
   `background`, `measuredRatio` and `requiredRatio`. The measurement uses unrounded relative
   luminance. For example, white button text passes on `#356D79` and fails on `#5CA6B6`.
   Validate a new configuration version before activating it. These palette and font settings

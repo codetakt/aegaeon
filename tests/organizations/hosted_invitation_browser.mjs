@@ -187,7 +187,7 @@ try {
       assert.equal(styles.panel, scheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(24, 45, 48)');
       assert.equal(styles.field, styles.panel);
       assert.equal(styles.text, scheme === 'light' ? 'rgb(19, 43, 48)' : 'rgb(241, 250, 249)');
-      assert.equal(styles.heading, scheme === 'light' ? 'rgb(23, 73, 83)' : styles.text);
+      assert.equal(styles.heading, 'rgb(101, 123, 122)');
       assert.equal(styles.errorBorder, 'solid');
       assert.equal(styles.fontFaces, 0);
       assert.ok(styles.loads.every(p => p === '/favicon.ico'));
@@ -198,8 +198,8 @@ try {
   // The real mail landing admits only its nonce-bound stylesheet.
   assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(17, 33, 35)');
   assert.match(await evaluate('getComputedStyle(document.querySelector("h1")).fontFamily'), /Yu Mincho/);
-  for (const width of [320, 375]) {
-    await protocol.send('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: true }, session);
+  for (const width of [320, 375, 1024]) {
+    await protocol.send('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: width < 480 }, session);
     const layout = await evaluate(`(() => {
       const name = document.querySelector('.brand-name');
       const rect = name.getBoundingClientRect();
@@ -209,7 +209,28 @@ try {
     assert.equal(layout.name, 'W'.repeat(64));
     assert.ok(layout.left >= 0 && layout.right <= width && layout.pageWidth <= width);
     assert.ok(layout.height > layout.lineHeight);
+    for (const scheme of ['light', 'dark']) {
+      await protocol.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: scheme }],
+      }, session);
+      const headings = await evaluate(`['.brand-name', 'h1', 'h2'].map(selector => {
+        const style = getComputedStyle(document.querySelector(selector));
+        return { color: style.color, size: parseFloat(style.fontSize), font: style.fontFamily };
+      })`);
+      const [brand, title, subheading] = headings;
+      assert.ok(brand.size >= 24 && title.size >= 24 && subheading.size === 18);
+      assert.equal(brand.color, 'rgb(101, 123, 122)');
+      assert.equal(title.color, brand.color);
+      assert.equal(subheading.color, scheme === 'light' ? 'rgb(19, 43, 48)' : 'rgb(241, 250, 249)');
+      assert.equal(subheading.font, title.font);
+    }
   }
+  await protocol.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true }, session);
+  await protocol.send('Page.setFontSizes', { fontSizes: { standard: 12 } }, session);
+  const smallerDefault = await evaluate(`['body', '.brand-name', 'h1', 'h2'].map(selector =>
+    parseFloat(getComputedStyle(document.querySelector(selector)).fontSize))`);
+  assert.deepEqual(smallerDefault, [12, 24, 24, 13.5]);
+  await protocol.send('Page.setFontSizes', { fontSizes: { standard: 16 } }, session);
   await protocol.send('Emulation.clearDeviceMetricsOverride', {}, session);
   assert.deepEqual(observed.filter(([method]) => method === 'POST').length, 1);
   await click('Send registration email');

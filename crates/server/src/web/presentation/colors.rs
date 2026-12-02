@@ -68,7 +68,8 @@ impl Theme {
             }
         };
         let panel = ("surface", self.surface);
-        for surface in [("page", self.page), panel] {
+        let subtle_surface = ("subtleSurface", subtle);
+        for surface in [("page", self.page), panel, subtle_surface] {
             for text in [
                 ("bodyText", self.body_text),
                 ("mutedText", muted),
@@ -76,14 +77,14 @@ impl Theme {
             ] {
                 check(text, surface, 4.5);
             }
+        }
+        // Both the service name and h1 stay at least 24px on narrow screens.
+        // Smaller h2 headings inherit ordinary body text.
+        for surface in [("page", self.page), panel] {
+            check(("headingText", heading), surface, 3.0);
             check(("focus", self.focus), surface, 3.0);
         }
-        // The brand is at least 24px even on narrow screens; the card also contains small h2s.
-        check(("headingText", heading), ("page", self.page), 3.0);
-        check(("headingText", heading), panel, 4.5);
-        check(("bodyText", self.body_text), ("subtleSurface", subtle), 4.5);
         check(("controlBorder", control_border), panel, 3.0);
-        check(("mutedText", muted), ("subtleSurface", subtle), 3.0);
         for button in [
             ("primary", self.primary),
             ("primaryHover", self.primary_hover),
@@ -135,19 +136,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn contrast_uses_unrounded_values_and_checks_small_headings() {
+    fn large_heading_contrast_is_checked_without_rounding() {
         let mut value = crate::web::presentation::fixture_palette();
-        value["light"]["headingText"] = "#657b7a".into();
+        value["light"]["headingText"] = "#549d78".into();
         let palette: BrandColors = serde_json::from_value(value).unwrap();
         let failures = palette.stylesheet().unwrap_err();
         assert_eq!(failures.len(), 1);
         let failure = &failures[0];
         assert_eq!(
             (failure.scheme, failure.foreground, failure.background),
-            ("light", "headingText", "surface")
+            ("light", "headingText", "page")
         );
-        assert!((4.499..4.5).contains(&failure.measured_ratio));
-        assert_eq!(failure.required_ratio, 4.5);
+        assert!((2.999..3.0).contains(&failure.measured_ratio));
+        assert_eq!(failure.required_ratio, 3.0);
+    }
+
+    #[test]
+    fn muted_text_and_links_need_text_contrast_on_the_derived_surface() {
+        let mut value = crate::web::presentation::fixture_palette();
+        let light = &mut value["light"];
+        light["page"] = "#ffffff".into();
+        light["bodyText"] = "#505050".into();
+        light["border"] = "#1e1e1e".into();
+        light["link"] = "#6a6a6a".into();
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        let failures = palette.stylesheet().unwrap_err();
+        assert_eq!(failures.len(), 2);
+        for role in ["mutedText", "link"] {
+            assert!(failures.iter().any(|f| f.scheme == "light"
+                && f.foreground == role
+                && f.background == "subtleSurface"
+                && (3.0..4.5).contains(&f.measured_ratio)
+                && f.required_ratio == 4.5));
+        }
     }
 
     #[test]

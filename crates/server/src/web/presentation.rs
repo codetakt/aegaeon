@@ -196,10 +196,10 @@ pub(in crate::web) fn fixture_palette() -> serde_json::Value {
     serde_json::json!({
         "light": {"primary":"#356D79", "primaryHover":"#204B54", "onPrimary":"#ffffff",
             "link":"#245864", "focus":"#145966", "page":"#f2f7f6", "surface":"#ffffff",
-            "bodyText":"#132b30", "headingText":"#174953", "border":"#d4e3e2"},
+            "bodyText":"#132b30", "headingText":"#657b7a", "border":"#d4e3e2"},
         "dark": {"primary":"#94d1dc", "primaryHover":"#b9e0e6", "onPrimary":"#102428",
             "link":"#94d1dc", "focus":"#a4dae2", "page":"#112123", "surface":"#182d30",
-            "bodyText":"#f1faf9", "border":"#486264"}
+            "bodyText":"#f1faf9", "headingText":"#657b7a", "border":"#486264"}
     })
 }
 
@@ -356,8 +356,11 @@ mod tests {
                 ("--fg", "--bg", 4.5),
                 ("--fg", "--subtle", 4.5),
                 ("--link", "--panel", 4.5),
+                ("--link", "--subtle", 4.5),
                 ("--on-primary", "--primary", 4.5),
                 ("--on-primary", "--primary-hover", 4.5),
+                ("--primary", "--panel", 3.0),
+                ("--primary-hover", "--panel", 3.0),
                 ("--error-fg", "--error-bg", 4.5),
                 ("--focus", "--panel", 3.0),
                 // WCAG 1.4.11: an unfocused field is identified by its border.
