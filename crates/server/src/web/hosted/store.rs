@@ -20,6 +20,7 @@ const CHECK_SCHEMA: &str =
 
 pub(crate) struct Store {
     pub(super) pool: PgPool,
+    pub(in crate::web) issuer_http_client: reqwest::Client,
     wake: Arc<tokio::sync::Notify>,
     key: Zeroizing<[u8; 32]>,
     mac: HmacSha256Key,
@@ -88,6 +89,10 @@ impl Store {
             "invalid hosted credentials"
         );
         let (key, mac) = flow_keys(&master)?;
+        let ca_path = std::env::var_os("AEGAEON_HOSTED_INVITATION_CA_FILE");
+        let issuer_http_client =
+            oauth::issuer_http_client(ca_path.as_deref().map(std::path::Path::new))
+                .map_err(|_| anyhow::anyhow!("hosted issuer HTTPS configuration unavailable"))?;
         let pool = PgPoolOptions::new()
             .max_connections(12)
             .acquire_timeout(Duration::from_secs(3))
@@ -99,6 +104,7 @@ impl Store {
             .await
             .map_err(|_| anyhow::anyhow!("hosted schema unavailable"))?;
         let store = Arc::new(Self {
+            issuer_http_client,
             wake: Arc::new(tokio::sync::Notify::new()),
             pool,
             key,
@@ -387,7 +393,11 @@ impl Store {
             );
             let acknowledged = match handle {
                 Ok((domain, handle)) if handle.deadline > now => match self.secret(domain) {
-                    Ok(secret) => oauth::revoke(&self.issuer, secret, &handle).await.is_ok(),
+                    Ok(secret) => {
+                        oauth::revoke(&self.issuer_http_client, &self.issuer, secret, &handle)
+                            .await
+                            .is_ok()
+                    }
                     Err(_) => false,
                 },
                 _ => false,

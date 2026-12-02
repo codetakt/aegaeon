@@ -14,7 +14,7 @@ async fn start_logout(
     let query = serde_urlencoded::to_string([
         ("client_id", client),
         ("post_logout_redirect_uri", target),
-        ("state", "inorii"),
+        ("state", "return-state"),
     ])?;
     let req = Request::get(format!("/logout?{query}"))
         .extension(ConnectInfo(
@@ -58,7 +58,7 @@ async fn confirm_logout(app: &Router, env: &TestEnvironment, client: &str) -> Ma
     assert_eq!(done.status(), StatusCode::SEE_OTHER);
     assert_eq!(
         done.headers()[header::LOCATION].to_str()?,
-        format!("{REPLACEMENT}?state=inorii")
+        format!("{REPLACEMENT}?state=return-state")
     );
     Ok(())
 }

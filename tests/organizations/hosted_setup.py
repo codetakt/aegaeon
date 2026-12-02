@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import secrets
+import shutil
 import time
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
@@ -137,11 +138,35 @@ def configure_store(f):
             }
         )
     )
+    issuer_ca = f.directory / "hosted-issuer-ca.pem"
+    shutil.copyfile(f.directory / "trusted.crt", issuer_ca)
     f.env.update(
         AEGAEON_HOSTED_INVITATION_CONFIG_FILE=str(config),
-        AEGAEON_HOSTED_INVITATION_CA_FILE=str(f.directory / "trusted.crt"),
+        AEGAEON_HOSTED_INVITATION_CA_FILE=str(issuer_ca),
     )
     return admin
+
+
+def verify_issuer_ca_startup(f):
+    ca = f.directory / "issuer-trust-test.pem"
+    for contents in (
+        None,
+        b"not a certificate",
+        b"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n",
+    ):
+        if contents is not None:
+            ca.write_bytes(contents)
+        result = f.run(
+            [f.package / "bin/aegaeon-organizations-server", "--host", "127.0.0.1", "--port", "0"],
+            environment={**f.env, "AEGAEON_HOSTED_INVITATION_CA_FILE": str(ca)},
+            timeout=15,
+        )
+        require(
+            result.returncode != 0
+            and "runtime_build_failed" in result.stdout
+            and "Organizations owned startup failed" in result.stderr,
+            "replica must refuse missing or invalid issuer trust during startup",
+        )
 
 
 def keys(f):

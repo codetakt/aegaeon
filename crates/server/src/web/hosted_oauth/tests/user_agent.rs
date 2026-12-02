@@ -62,21 +62,24 @@ async fn issuer_receives_hosted_product_user_agent_on_forms_json_and_nonce_retri
         let url = format!("{}{path}", relay.endpoint);
         let (request, proof) = match path {
             "/token" => (
-                transport::form(&url, "client", "secret", &form)?,
+                transport::form(&relay.client, &url, "client", "secret", &form)?,
                 Some((&auth.key, None)),
             ),
             "/preview" => (
-                transport::json(&url, "access", &json!({}))?,
+                transport::json(&relay.client, &url, "access", &json!({}))?,
                 Some((&auth.key, Some("access"))),
             ),
             _ => (
-                transport::form(&url, "client", "secret", &[("token", "refresh")])?,
+                transport::form(
+                    &relay.client,
+                    &url,
+                    "client",
+                    "secret",
+                    &[("token", "refresh")],
+                )?,
                 None,
             ),
         };
-        // Keep the production request. The fixture client trusts the local TLS
-        // relay's certificate and routes the exact HTTPS authority to it.
-        let request = reqwest::RequestBuilder::from_parts(relay.client.clone(), request.build()?);
         assert_eq!(transport::send(request, &url, proof).await?.status, 200);
     }
     assert_eq!(relay.requests.load(Ordering::SeqCst), 5);

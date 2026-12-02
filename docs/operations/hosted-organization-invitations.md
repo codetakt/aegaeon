@@ -32,7 +32,11 @@ their own adapter and recipient contract.
    `organization.invitation.accept` from `read`. Enable explicit consent, DPoP,
    public subject identifiers and retained refresh-family revocation. The issuer
    must be reachable by HTTPS from each server. A deployment with a private CA
-   can supply the PEM bundle in `AEGAEON_HOSTED_INVITATION_CA_FILE`.
+   can supply the PEM bundle in `AEGAEON_HOSTED_INVITATION_CA_FILE`. The hosted
+   client loads this bundle at startup and reuses its HTTPS client for token
+   exchange, invitation operations and revocation. Restart each replica to
+   load a rotated CA bundle. Invalid or unreadable bundles prevent startup
+   of a replica configured for hosted invitations.
 4. On each server, point `AEGAEON_HOSTED_INVITATION_CONFIG_FILE` to the same
    private configuration, readable only by the service account (mode 0600 or
    0400). Supply a fresh random 32-byte flow key in unpadded base64url. Keep the

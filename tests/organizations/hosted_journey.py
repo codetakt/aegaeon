@@ -33,6 +33,7 @@ from hosted_setup import (
     register_domain,
     routing,
     set_return_destination,
+    verify_issuer_ca_startup,
 )
 from hosted_sso import Application
 from issuer_configuration import (
@@ -405,6 +406,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
     f.adapter_credential = secrets.token_urlsafe(32)
     f.public = keys(f)
     hosted_store = configure_store(f)
+    verify_issuer_ca_startup(f)
     try:
         org, invitation = f.serve("hosted-routing", lambda api: routing(f, api))
     finally:
@@ -479,6 +481,9 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                     and transport.frontend.backend == replica.port,
                     "second serving replica resumed the lost send and completed acceptance replay",
                 )
+                # Both replicas have loaded issuer trust. The second flow and cleanup
+                # must continue using those clients after the file disappears.
+                (directory / "hosted-issuer-ca.pem").unlink()
                 # The separate delegated flow opens with no registered destination.
                 set_return_destination(f, api, None)
                 verify_application_access(
@@ -513,6 +518,8 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "accepted_events": events,
             "cross_replica_continuation": True,
             "lost_revocation_ack_replayed": True,
+            "issuer_ca_reused_after_file_removal": True,
+            "invalid_issuer_ca_rejected_at_startup": True,
             "first_admin": True,
             "delegated_member": True,
             "mail_templates": len(messages),

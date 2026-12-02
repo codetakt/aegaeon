@@ -23,6 +23,7 @@ async fn setup_schema(pool: &PgPool, role: &str) -> anyhow::Result<()> {
 fn replica(pool: PgPool, key: u8, environment: Uuid) -> Store {
     let (key, mac) = flow_keys(&[key; 32]).unwrap();
     Store {
+        issuer_http_client: oauth::issuer_http_client(None).unwrap(),
         wake: Arc::new(tokio::sync::Notify::new()),
         pool,
         key,

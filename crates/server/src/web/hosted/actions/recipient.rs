@@ -9,7 +9,7 @@ pub(super) async fn prepare(
     clock: i64,
 ) -> Result<()> {
     let grant = f.grant.as_ref().ok_or(Error::Refused)?;
-    let child = match oauth::exchange(&state.issuer, store.secret(f.domain)?, grant).await {
+    let child = match oauth::exchange(state, store.secret(f.domain)?, grant).await {
         Ok(c) => c,
         Err(oauth::Error::Unavailable) => return Err(Error::Unavailable),
         Err(_) => {
@@ -20,7 +20,7 @@ pub(super) async fn prepare(
         }
     };
     let r = oauth::post(
-        &state.issuer,
+        state,
         grant,
         &child,
         f.domain,
@@ -124,7 +124,7 @@ pub(super) async fn send(
         return Err(Error::Refused);
     }
     let response = oauth::post(
-        &state.issuer,
+        state,
         f.grant.as_ref().ok_or(Error::Refused)?,
         &p.child,
         f.domain,
@@ -201,16 +201,7 @@ pub(super) async fn verify(
         oauth::Operation::Preview
     };
     let grant = f.grant.as_ref().ok_or(Error::Refused)?;
-    let response = oauth::post(
-        &state.issuer,
-        grant,
-        &c.child,
-        f.domain,
-        f.invitation,
-        op,
-        &fields,
-    )
-    .await;
+    let response = oauth::post(state, grant, &c.child, f.domain, f.invitation, op, &fields).await;
     match response {
         Ok(r) if r.status == 200 && confirmation.is_some() => {
             if uuid(&r.body, "userId")? != grant.user_id
