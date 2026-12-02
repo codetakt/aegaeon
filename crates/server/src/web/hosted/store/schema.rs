@@ -4,10 +4,11 @@ use anyhow::{ensure, Context};
 use sqlx::PgPool;
 
 const CATALOG: &str = include_str!("../../../../../../db/hosted-invitations/verify-catalog.sql");
-pub(super) const REVISIONS: [&[u8]; 3] = [
+pub(super) const REVISIONS: [&[u8]; 4] = [
     include_bytes!("../../../../../../db/hosted-invitations/migrations/001_flows.sql"),
     include_bytes!("../../../../../../db/hosted-invitations/migrations/002_version_ledger.sql"),
     include_bytes!("../../../../../../db/hosted-invitations/migrations/003_landing_imports.sql"),
+    include_bytes!("../../../../../../db/hosted-invitations/migrations/004_cleanup_scope.sql"),
 ];
 
 pub(super) async fn verify(pool: &PgPool) -> anyhow::Result<()> {

@@ -1,13 +1,22 @@
 //! Two replica transactions share the one-use decision and the Environment budget.
 use super::*;
-use crate::test_utils::postgres_cleanup::{finish_database, quote_database_identifier};
 use crate::web::hosted::cookies::LandingNonce;
 
 async fn consume(store: &Store, nonce: &LandingNonce, link_deadline: i64) -> Result<()> {
+    let link = invitation(store.environment, link_deadline);
+    consume_link(store, nonce, &link, link_deadline).await
+}
+
+async fn consume_link(
+    store: &Store,
+    nonce: &LandingNonce,
+    link: &MailLink,
+    deadline: i64,
+) -> Result<()> {
     let mut tx = store.begin().await?;
-    store.reserve_landing_import(&mut tx, nonce).await?;
+    store.reserve_landing_import(&mut tx, nonce, link).await?;
     store
-        .finish_landing_import(&mut tx, nonce, link_deadline)
+        .finish_landing_import(&mut tx, nonce, deadline)
         .await?;
     tx.commit().await?;
     Ok(())
@@ -56,9 +65,17 @@ async fn exercise(pool: &PgPool) -> anyhow::Result<()> {
         .bind(env).bind(deadline).execute(pool).await?;
     let rival_token = cookies::landing_csrf(&second, &browser, None, now);
     let rival = cookies::landing_nonce(&first, &browser, None, &rival_token).unwrap();
+    // The previous schema did not record the mail purpose. Preserve the last
+    // place for a follow-up when the original-invitation budget is exhausted.
+    assert!(matches!(
+        consume(&first, &next, deadline).await,
+        Err(Error::Unavailable)
+    ));
+    let mut proof = invitation(env, now);
+    proof.template = "organization_identity_registration".into();
     let (a, b) = tokio::join!(
-        consume(&first, &next, deadline),
-        consume(&second, &rival, deadline)
+        consume_link(&first, &next, &proof, deadline),
+        consume_link(&second, &rival, &proof, deadline)
     );
     assert!(matches!(
         (a, b),
@@ -99,27 +116,81 @@ async fn exercise(pool: &PgPool) -> anyhow::Result<()> {
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL for concurrent hosted imports"]
 async fn pg_hosted_landing_import_commits_once_and_bounds_receipts() -> anyhow::Result<()> {
-    let options: sqlx::postgres::PgConnectOptions =
-        std::env::var("AEGAEON_TEST_ADMIN_DATABASE_URL")?.parse()?;
-    let database = format!("hosted_nonce_{}", Uuid::new_v4().simple());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with(options.clone())
-        .await?;
-    sqlx::query(&format!(
-        "CREATE DATABASE {}",
-        quote_database_identifier(&database)
-    ))
-    .execute(&admin)
+    with_hosted_schema(exercise).await
+}
+
+async fn consume_fresh(store: &Store, link: &MailLink, now: i64) -> Result<()> {
+    let nonce = LandingNonce {
+        id: Uuid::new_v4(),
+        issued_at: now,
+        expires_at: now + 300,
+    };
+    consume_link(store, &nonce, link, link.expires_at).await
+}
+
+async fn receipt_partitions(pool: &PgPool) -> anyhow::Result<()> {
+    let env = Uuid::new_v4();
+    let first = replica(pool.clone(), 1, env);
+    let second = replica(pool.clone(), 1, env);
+    let now = crate::web::hosted::now().unwrap();
+    let original = invitation(env, now);
+    let mut related = original.clone();
+    related.template = "organization_recipient_challenge".into();
+
+    sqlx::query(
+        "INSERT INTO hosted_invitation.landing_import
+        SELECT $1,gen_random_uuid(),$2,$3,$4,true FROM generate_series(1,63)",
+    )
+    .bind(env)
+    .bind(now + 300)
+    .bind(original.domain_id)
+    .bind(original.invitation_id)
+    .execute(pool)
     .await?;
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .connect_lazy_with(options.database(&database));
-    let result = async {
-        setup_schema(&pool, pool.connect_options().get_username()).await?;
-        exercise(&pool).await
-    }
-    .await;
-    finish_database(&admin, &pool, &database, Duration::from_secs(5)).await?;
-    result
+    let (left, right) = tokio::join!(
+        consume_fresh(&first, &original, now),
+        consume_fresh(&second, &original, now)
+    );
+    assert!(matches!(
+        (left, right),
+        (Ok(()), Err(Error::Unavailable)) | (Err(Error::Unavailable), Ok(()))
+    ));
+    consume_fresh(&first, &related, now).await.unwrap();
+    let other = invitation(env, now);
+    consume_fresh(&second, &other, now).await.unwrap();
+
+    sqlx::query(
+        "INSERT INTO hosted_invitation.landing_import
+        SELECT $1,gen_random_uuid(),$2,$3,$4,false FROM generate_series(1,63)",
+    )
+    .bind(env)
+    .bind(now + 300)
+    .bind(original.domain_id)
+    .bind(original.invitation_id)
+    .execute(pool)
+    .await?;
+    assert!(matches!(
+        consume_fresh(&first, &related, now).await,
+        Err(Error::Unavailable)
+    ));
+    consume_fresh(&second, &other, now).await.unwrap();
+
+    sqlx::query("INSERT INTO hosted_invitation.landing_import
+        SELECT $1,gen_random_uuid(),$2,gen_random_uuid(),gen_random_uuid(),true FROM generate_series(1,7934)")
+        .bind(env).bind(now+300).execute(pool).await?;
+    assert!(matches!(
+        consume_fresh(&first, &other, now).await,
+        Err(Error::Unavailable)
+    ));
+    let mut next_proof = other;
+    next_proof.template = "organization_identity_registration".into();
+    consume_fresh(&second, &next_proof, now).await.unwrap();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL for hosted mail receipt budgets"]
+async fn pg_hosted_import_quota_preserves_capacity_for_proofs_and_other_invitations(
+) -> anyhow::Result<()> {
+    with_hosted_schema(receipt_partitions).await
 }

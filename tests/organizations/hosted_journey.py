@@ -131,7 +131,12 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
         if self.headers.get("host") == "client.example.test":
             self.application_page()
             return
-        if self.path not in {"/", "/member"} or self.headers.get("host") != "mailbox.example.org":
+        recipients = {
+            "/": "invitee@example.test",
+            "/member": "person@example.test",
+            "/pending": "pending@example.test",
+        }
+        if self.path not in recipients or self.headers.get("host") != "mailbox.example.org":
             self.send_error(404)
             return
         # This mailbox belongs to one synthetic test recipient. Decode the
@@ -140,10 +145,7 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
         with contextlib.closing(self.server.spool.connect()) as db:
             for (mail,) in db.execute("SELECT mail FROM accepted ORDER BY rowid"):
                 msg = BytesParser(policy=email.policy.default).parsebytes(mail)
-                expected = (
-                    "person@example.test" if self.path == "/member" else "invitee@example.test"
-                )
-                if str(msg["To"]) != expected:
+                if str(msg["To"]) != recipients[self.path]:
                     continue
                 links = [
                     line
@@ -280,7 +282,42 @@ def verify_callback_head(transport, store):
         )
 
 
-def verify_application_access(f, transport, org, *, admin_password, member_password, accept_member):  # noqa: PLR0913
+def invite_member(app, org, token, recipient, key):
+    context = app.resource("GET", "/organizations/context", token)
+    return app.resource(
+        "POST",
+        f"/organizations/{org}/invitations",
+        token,
+        body={
+            "recipient": recipient,
+            "roles": ["member"],
+            "lifetimeSeconds": 600,
+            "reason": "hosted member invitation",
+        },
+        headers={
+            "if-match": context["organization"]["versionTag"],
+            "idempotency-key": key,
+        },
+    )
+
+
+def record_cookie_names(f, hosted_store, invitation):
+    # Only public cookie names, derived from the fixture's flow row IDs.
+    # Chromium can forget this invitation's sign-in without exporting credentials.
+    with connect(hosted_store) as db:
+        rows = db.execute(
+            "SELECT id FROM hosted_invitation.flow WHERE environment=%s AND invitation=%s",
+            (f.receipt["environment"], invitation),
+        ).fetchall()
+    require(rows, "at least one hosted flow for the invitation")
+    (f.directory / "member-cookie-names.json").write_text(
+        json.dumps([f"__Host-aegaeon-invite-{row[0]}" for row in rows])
+    )
+
+
+def verify_application_access(  # noqa: PLR0913
+    f, transport, org, hosted_store, *, admin_password, member_password, accept_member
+):
     issuer = f.receipt["issuer"]
     transport.form(
         "/auth/login",
@@ -289,22 +326,8 @@ def verify_application_access(f, transport, org, *, admin_password, member_passw
     )
     app = Client(f, transport, f.app_secret)
     token = selected(app, {"identifier": "hosted-first-admin", "privileges": ADMIN})
-    context = app.resource("GET", "/organizations/context", token)
-    app.resource(
-        "POST",
-        f"/organizations/{org}/invitations",
-        token,
-        body={
-            "recipient": "person@example.test",
-            "roles": ["member"],
-            "lifetimeSeconds": 600,
-            "reason": "invite existing member",
-        },
-        headers={
-            "if-match": context["organization"]["versionTag"],
-            "idempotency-key": "hosted-member",
-        },
-    )
+    member = invite_member(app, org, token, "person@example.test", "hosted-member")
+    invite_member(app, org, token, "pending@example.test", "hosted-pending")
     transport.form(
         "/auth/login",
         {"identifier": "person@example.test", "password": member_password},
@@ -322,6 +345,7 @@ def verify_application_access(f, transport, org, *, admin_password, member_passw
     def check_before_accept():
         nonlocal preaccept, before
         require(preaccept is None, "one independent grant check before acceptance")
+        record_cookie_names(f, hosted_store, member["id"])
         preaccept = member_app.token(
             {"grant_type": "refresh_token", "refresh_token": member_root["refresh_token"]}
         )
@@ -370,6 +394,13 @@ def verify_accepted_memberships(f, org, invitation):
             (org, org, invitation),
         ).fetchone()
         require(records == ("active", 2, "accepted"), "activated organization with two members")
+        pending = db.execute(
+            "SELECT i.state, count(c.id) FROM aegaeon.organization_invitations i "
+            "LEFT JOIN aegaeon.organization_invitation_challenges c ON c.invitation_id=i.id "
+            "WHERE i.organization_id=%s AND i.recipient=%s GROUP BY i.id, i.state",
+            (org, "pending@example.test"),
+        ).fetchall()
+        require(pending == [("pending", 0)], "other tab kept its invitation and challenge budget")
         accepted = db.execute(
             "SELECT data->>'invitation_id', count(*) "
             "FROM aegaeon.organization_authority_events "
@@ -385,6 +416,14 @@ def verify_accepted_memberships(f, org, invitation):
 
 
 def check_hosted_protocol(transport, store):
+    # The last two navigations had the same anonymous binding. Only the
+    # unrelated pending invitation could resume after losing the sign-in cookie.
+    action_statuses = [
+        status
+        for method, path, status in transport.frontend.hosted_trace
+        if method == "POST" and path == "/organization-invitations/hosted/actions"
+    ]
+    require(action_statuses[-2:] == [403, 200], "promoted flow refused; pending flow resumed")
     with connect(store) as db:
         receipts = db.execute("SELECT count(*) FROM hosted_invitation.landing_import").fetchone()[0]
     imports = transport.frontend.hosted_import_observer.imports
@@ -406,7 +445,7 @@ def check_delivered_messages(spool):
     require(
         messages
         == {
-            "Organization invitation": 2,
+            "Organization invitation": 3,
             "Complete account registration": 1,
             "Recover your account": 1,
             "Confirm your invitation": 7,
@@ -522,6 +561,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                     f,
                     transport,
                     org,
+                    hosted_store,
                     admin_password=admin_password + "2",
                     member_password=member_password,
                     accept_member=lambda sso: run_browser(member_password, True, sso),
@@ -553,6 +593,8 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "issuer_ca_reused_after_file_removal": True,
             "invalid_issuer_ca_rejected_at_startup": True,
             "single_use_landing_imports": True,
+            "independent_browser_promotion": True,
+            "per_invitation_device_admission": True,
             "first_admin": True,
             "delegated_member": True,
             "mail_templates": len(messages),

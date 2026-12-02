@@ -1,4 +1,5 @@
 use super::*;
+mod capacity;
 mod landing;
 mod landing_import;
 mod outcome;
@@ -24,10 +25,40 @@ async fn setup_schema(pool: &PgPool, role: &str) -> anyhow::Result<()> {
     sqlx::raw_sql(&format!("GRANT USAGE ON SCHEMA hosted_invitation TO {role};
         GRANT SELECT,INSERT,UPDATE,DELETE ON hosted_invitation.flow,hosted_invitation.cleanup TO {role};
         GRANT SELECT,INSERT,DELETE ON hosted_invitation.landing_import TO {role};
+        GRANT SELECT,INSERT ON hosted_invitation.cleanup_scope TO {role};
         GRANT SELECT ON hosted_invitation.schema_migrations TO {role}"))
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
+}
+
+async fn with_hosted_schema(
+    exercise: impl AsyncFnOnce(&PgPool) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use crate::test_utils::postgres_cleanup::{finish_database, quote_database_identifier};
+    let options: sqlx::postgres::PgConnectOptions =
+        std::env::var("AEGAEON_TEST_ADMIN_DATABASE_URL")?.parse()?;
+    let database = format!("hosted_store_{}", Uuid::new_v4().simple());
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.clone())
+        .await?;
+    sqlx::query(&format!(
+        "CREATE DATABASE {}",
+        quote_database_identifier(&database)
+    ))
+    .execute(&admin)
+    .await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_lazy_with(options.database(&database));
+    let result = async {
+        setup_schema(&pool, pool.connect_options().get_username()).await?;
+        exercise(&pool).await
+    }
+    .await;
+    finish_database(&admin, &pool, &database, Duration::from_secs(5)).await?;
+    result
 }
 
 fn replica(pool: PgPool, key: u8, environment: Uuid) -> Store {
@@ -282,7 +313,7 @@ async fn pg_hosted_store_replicas_preserve_pending_authorization_and_expire_aban
         let state = auth.state.clone();
         f.authorization = Some(auth);
         let mut tx = a.begin().await.unwrap();
-        a.reserve(&mut tx).await.unwrap();
+        a.reserve(&mut tx, f.domain, f.invitation).await.unwrap();
         a.save(&mut tx, &f).await.unwrap();
         tx.commit().await?;
         let mut tx = b.begin().await.unwrap();
@@ -381,13 +412,13 @@ async fn pg_hosted_store_replicas_preserve_pending_authorization_and_expire_aban
             "deadline": now + 120, "refresh": refresh
         }))?;
         let mut tx = a.begin().await.unwrap();
-        a.cleanup(&mut tx, f.domain, &handle).await.unwrap();
+        a.cleanup(&mut tx, &f, &handle).await.unwrap();
         tx.rollback().await?;
         let queued =
             || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hosted_invitation.cleanup");
         anyhow::ensure!(queued().fetch_one(&pool).await? == 0);
         let mut tx = a.begin().await.unwrap();
-        a.cleanup(&mut tx, f.domain, &handle).await.unwrap();
+        a.cleanup(&mut tx, &f, &handle).await.unwrap();
         tx.commit().await?;
         b.maintain().await.unwrap();
         let (id, sealed, retry_at): (Uuid, Vec<u8>, i64) =

@@ -95,10 +95,36 @@ generation invalidates predecessor landing tokens. During the stopped upgrade,
 also stop replicas running the previous 30-minute landing protocol before
 applying hosted migration 003.
 
-Each Environment can retain 10,000 import receipts. A receipt contains only the
-Environment, random nonce identifier and expiry. A full store returns HTTP 503
-for a new import. Existing signed-in flow actions continue independently.
-Imports and periodic cleanup remove expired receipts in batches of up to 128.
+After sign-in, the callback gives the matched invitation a new flow handle and
+its own authenticated cookie. An already open tab for another invitation keeps
+its anonymous handle. If the authenticated cookie is lost, the anonymous
+browser binding alone cannot reopen the signed-in flow.
+
+A new browser can start a flow while fewer than 16 flow identities belong to
+the invitation and fewer than 10,000 belong to the Environment. An open flow,
+a terminal receipt and pending revocations for the same flow count once.
+Revocation work continues to count after the flow row expires. Each flow has
+two slots for outstanding revocations. If both are occupied, a callback returns
+HTTP 503 before redeeming its authorization code. The issuer acknowledgement
+or expiry of a queued revocation frees the slot. An already issued grant can
+still finish and submit its revocation at either flow limit.
+
+Each Environment can retain 10,000 landing import receipts for five minutes.
+Original invitation links can use up to 8,000 of those receipts. One invitation
+can use 128 receipts, including at most 64 for its original link. This reserves
+space for registration, recovery and recipient challenge mail. A full budget
+returns HTTP 503 for the affected import. Signed-in actions do not require an
+import receipt. Receipts record the nonce, expiry, Environment, domain,
+invitation and whether the link was an original invitation. Expiry removes up
+to 128 receipts per batch.
+
+During the stopped upgrade, apply hosted migration 004 before serving traffic.
+Existing flows and terminal rows already identify their invitation. Historical
+revocations and import receipts with no recorded invitation count against the
+Environment total until acknowledged or expired. An import receipt with an
+unknown mail purpose also counts against the original-link limit until expiry,
+preserving room for follow-up mail. Existing over-limit invitations can finish
+while new flow admissions wait for space.
 
 ## Primary database migration
 

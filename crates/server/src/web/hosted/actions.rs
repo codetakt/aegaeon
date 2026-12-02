@@ -74,31 +74,29 @@ pub(super) async fn import(
     }
     if previous.is_none() && original {
         // Hold the installation capacity lock only after primary proof verification.
-        store.reserve(tx).await?;
+        store
+            .reserve(tx, link.domain_id, link.invitation_id)
+            .await?;
     }
-    let mut f = match previous {
-        None if original => Flow::start(
+    let start = |link| {
+        Flow::start(
             browser,
             generation,
             c.client_registration_id,
             link,
             c.return_url,
             clock,
-        ),
+        )
+    };
+    let mut f = match previous {
+        None if original => start(link),
         Some(mut f) if original => {
             if !stale_binding && !matches && link.delivery_revision <= f.delivery_revision {
                 return Err(Error::Refused);
             }
             if stale_binding || !matches || f.step == Closed {
                 f.retire(store, tx).await?;
-                let mut next = Flow::start(
-                    browser,
-                    generation,
-                    c.client_registration_id,
-                    link,
-                    c.return_url,
-                    clock,
-                );
+                let mut next = start(link);
                 next.id = f.id;
                 next.step = Restart;
                 next

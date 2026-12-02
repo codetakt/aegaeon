@@ -45,7 +45,8 @@ BEGIN
     expected := CASE WHEN to_regclass('hosted_invitation.schema_migrations') IS NULL
         THEN '96e35d87342a0c29bf8233dfa3f7060138c5a91279e38682e8f3dc363a29396b'
         WHEN to_regclass('hosted_invitation.landing_import') IS NULL THEN '286d657c3697e4d56ff69c28fbdf809b58fc4185e2448da79557d62d9011472d'
-        ELSE 'bd93955877860f75898b0bec78b72c3509690a9c19ebbf535f9c3746a439fae5' END;
+        WHEN to_regclass('hosted_invitation.cleanup_scope') IS NULL THEN 'bd93955877860f75898b0bec78b72c3509690a9c19ebbf535f9c3746a439fae5'
+        ELSE 'c1f379aacdc264e420372a284599f2def1a97d3bf9e49e7859907f669b510f6b' END;
     IF fingerprint IS DISTINCT FROM expected THEN
         RAISE EXCEPTION 'unsupported hosted invitation catalog (%)', fingerprint;
     END IF;

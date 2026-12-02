@@ -251,7 +251,7 @@ async fn execute(
     let browser_tag = store.mac("binding", &browser);
     let mut tx = store.begin().await?;
     let (mut flow, mut extra, imported) = if let Some((nonce, link)) = import {
-        store.reserve_landing_import(&mut tx, &nonce).await?;
+        store.reserve_landing_import(&mut tx, &nonce, &link).await?;
         let link_deadline = link.expires_at;
         let (flow, response) = actions::import(
             state,

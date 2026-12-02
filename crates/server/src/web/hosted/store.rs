@@ -15,13 +15,15 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod capacity;
 mod landing_import;
 mod schema;
 
 // The LIMIT 0 checks serving privileges without reading any flow or receipt.
 const LANDING_CLOCK: &str = "SELECT floor(extract(epoch FROM clock_timestamp()))::bigint
-    WHERE NOT EXISTS (SELECT f.sealed,c.retry_at,i.expires_at FROM hosted_invitation.flow f,
-    hosted_invitation.cleanup c,hosted_invitation.landing_import i LIMIT 0)";
+    WHERE NOT EXISTS (SELECT f.sealed,c.retry_at,i.expires_at,i.domain_id,i.invitation,i.original_invitation,
+    s.flow_id,s.slot FROM hosted_invitation.flow f, hosted_invitation.cleanup c,
+    hosted_invitation.landing_import i, hosted_invitation.cleanup_scope s LIMIT 0)";
 
 pub(crate) struct Store {
     pub(super) pool: PgPool,
@@ -292,31 +294,6 @@ impl Store {
             ))
             .execute(&mut **tx)
             .await?;
-        Ok(())
-    }
-    pub(super) async fn reserve(&self, tx: &mut PgTransaction<'_>) -> Result<()> {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-            .bind(format!("hosted-flow:{}", self.environment))
-            .execute(&mut **tx)
-            .await?;
-        let n: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM hosted_invitation.flow WHERE environment=$1")
-                .bind(self.environment)
-                .fetch_one(&mut **tx)
-                .await?;
-        if n >= 10000 {
-            return Err(Error::Unavailable);
-        }
-        Ok(())
-    }
-    pub(super) async fn cleanup(
-        &self,
-        tx: &mut PgTransaction<'_>,
-        domain: Uuid,
-        cleanup: &oauth::Cleanup,
-    ) -> Result<()> {
-        let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO hosted_invitation.cleanup(id,environment,deadline,sealed) VALUES($1,$2,$3,$4)").bind(id).bind(self.environment).bind(cleanup.deadline).bind(self.seal("cleanup",id,&(domain,cleanup))?).execute(&mut **tx).await?;
         Ok(())
     }
     async fn maintain(&self) -> Result<()> {
