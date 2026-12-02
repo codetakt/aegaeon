@@ -9,7 +9,7 @@ pub(super) struct Response {
     pub(super) json: Value,
     pub(super) etag: Option<String>,
 }
-fn client() -> Result<reqwest::Client, Error> {
+pub(in crate::web) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, Error> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
@@ -19,7 +19,7 @@ fn client() -> Result<reqwest::Client, Error> {
         .timeout(Duration::from_secs(8));
     // A deployment can add its private issuer CA. Read a bounded regular PEM
     // file. The certificate chain and exact issuer hostname are still verified.
-    if let Some(path) = std::env::var_os("AEGAEON_HOSTED_INVITATION_CA_FILE") {
+    if let Some(path) = ca_file {
         use std::io::Read;
         use std::os::unix::fs::OpenOptionsExt;
         let file = std::fs::OpenOptions::new()
@@ -51,6 +51,7 @@ fn client() -> Result<reqwest::Client, Error> {
     builder.build().map_err(|_| Error::Unavailable)
 }
 pub(super) fn form(
+    http: &reqwest::Client,
     url: &str,
     client_id: &str,
     secret: &str,
@@ -59,7 +60,7 @@ pub(super) fn form(
     if secret.is_empty() {
         return Err(Error::Unavailable);
     }
-    Ok(client()?
+    Ok(http
         .post(url)
         .basic_auth(
             crate::oauth_basic::encode_component(client_id),
@@ -72,8 +73,13 @@ fn secret_header(value: &str) -> Result<reqwest::header::HeaderValue, Error> {
     header.set_sensitive(true);
     Ok(header)
 }
-pub(super) fn json(url: &str, token: &str, body: &Value) -> Result<reqwest::RequestBuilder, Error> {
-    Ok(client()?
+pub(super) fn json(
+    http: &reqwest::Client,
+    url: &str,
+    token: &str,
+    body: &Value,
+) -> Result<reqwest::RequestBuilder, Error> {
+    Ok(http
         .post(url)
         .header("Authorization", secret_header(&format!("DPoP {token}"))?)
         .json(body))

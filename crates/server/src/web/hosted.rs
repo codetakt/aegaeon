@@ -97,12 +97,12 @@ async fn landing(
     let Some(store) = state.hosted.as_ref() else {
         return hosted_page::unavailable();
     };
-    let Ok(clock) = now() else {
-        return hosted_page::unavailable();
-    };
-    if state.require_subject_namespace().is_err() || !store.available().await {
+    if state.require_subject_namespace().is_err() {
         return hosted_page::unavailable();
     }
+    let Some(clock) = store.landing_clock().await else {
+        return hosted_page::unavailable();
+    };
     let browser = cookies::browser(store, &headers).unwrap_or_else(|| cookies::new_browser(store));
     let handle = query
         .as_deref()
@@ -240,56 +240,59 @@ async fn execute(
             | Action::Status { .. }
             | Action::Send { .. }
     );
-    if matches!(action, Action::Import { .. })
-        && !cookies::valid_landing(store, &browser, None, csrf, clock)
-    {
-        return Err(Error::Refused);
-    }
+    let import = if let Action::Import { fragment } = &action {
+        let nonce = cookies::landing_nonce(store, &browser, None, csrf).ok_or(Error::Refused)?;
+        let link = hosted_page::parse_fragment(fragment, &state.issuer, environment, clock)
+            .ok_or(Error::Invalid)?;
+        Some((nonce, link))
+    } else {
+        None
+    };
     let browser_tag = store.mac("binding", &browser);
     let mut tx = store.begin().await?;
-    let (mut flow, mut extra) = match action {
-        Action::Import { fragment } => {
-            let link = hosted_page::parse_fragment(&fragment, &state.issuer, environment, clock)
-                .ok_or(Error::Invalid)?;
-            actions::import(
-                state,
-                admission,
-                store,
-                &mut tx,
-                &browser_tag,
-                headers,
-                link,
-            )
+    let (mut flow, mut extra, imported) = if let Some((nonce, link)) = import {
+        store.reserve_landing_import(&mut tx, &nonce, &link).await?;
+        let link_deadline = link.expires_at;
+        let (flow, response) = actions::import(
+            state,
+            admission,
+            store,
+            &mut tx,
+            &browser_tag,
+            headers,
+            link,
+        )
+        .await?;
+        (flow, response, Some((nonce, link_deadline)))
+    } else {
+        let handle = action.handle()?;
+        let mut flow = store
+            .find(&mut tx, Find::Handle(handle))
             .await?
+            .ok_or(Error::Refused)?;
+        flow.bound(&generation(environment)?, &browser_tag, headers, now()?)?;
+        if !cookies::equal(csrf, &flow.csrf(store)) {
+            if !matches!(action, Action::Resume { .. }) {
+                return Err(Error::Refused);
+            }
+            let nonce = cookies::landing_nonce(store, &browser, Some(handle), csrf)
+                .ok_or(Error::Refused)?;
+            nonce.check_at_store(&mut tx).await?;
         }
-        _ => {
-            let handle = action.handle()?;
-            let mut flow = store
+        if actions::record_intent(store, &mut flow, &action, clock)? {
+            store.save(&mut tx, &flow).await?;
+            admission.0.admit_commit().map_err(|_| Error::Unavailable)?;
+            tx.commit().await?;
+            tx = store.begin().await?;
+            flow = store
                 .find(&mut tx, Find::Handle(handle))
                 .await?
                 .ok_or(Error::Refused)?;
             flow.bound(&generation(environment)?, &browser_tag, headers, now()?)?;
-            let valid_csrf = cookies::equal(csrf, &flow.csrf(store))
-                || matches!(action, Action::Resume { .. })
-                    && cookies::valid_landing(store, &browser, Some(handle), csrf, clock);
-            if !valid_csrf {
-                return Err(Error::Refused);
-            }
-            if actions::record_intent(store, &mut flow, &action, clock)? {
-                store.save(&mut tx, &flow).await?;
-                admission.0.admit_commit().map_err(|_| Error::Unavailable)?;
-                tx.commit().await?;
-                tx = store.begin().await?;
-                flow = store
-                    .find(&mut tx, Find::Handle(handle))
-                    .await?
-                    .ok_or(Error::Refused)?;
-                flow.bound(&generation(environment)?, &browser_tag, headers, now()?)?;
-            }
-            let response =
-                actions::act(state, admission, store, &mut tx, &mut flow, action, clock).await?;
-            (flow, response)
         }
+        let response =
+            actions::act(state, admission, store, &mut tx, &mut flow, action, clock).await?;
+        (flow, response, None)
     };
     flow.finish_interaction(store, &mut tx, now()?).await?;
     let value = match extra.take() {
@@ -297,6 +300,11 @@ async fn execute(
         None => flow.view(store, now()?),
     };
     store.save(&mut tx, &flow).await?;
+    if let Some((nonce, link_deadline)) = imported {
+        store
+            .finish_landing_import(&mut tx, &nonce, link_deadline)
+            .await?;
+    }
     admission.0.admit_commit().map_err(|_| Error::Unavailable)?;
     tx.commit().await?;
     if may_retire && flow.grant.is_none() {

@@ -6,12 +6,14 @@ import base64
 import hashlib
 import json
 import secrets
+import shutil
 import time
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from current_database import connect
 from delivery_journey import require
+from hosted_schema import install
 from issuer_configuration import GRANTS
 from protocol_setup import ADMIN, READ
 from psycopg import sql
@@ -112,13 +114,11 @@ def configure_store(f):
             )
         )
         connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+        connection.execute("CREATE DATABASE hosted_empty_fixture")
     admin = urlsplit(f.admin)._replace(path="/" + database).geturl()
-    script = f.root / "db/hosted-invitations/setup.sql"
-    require(
-        f.run(["psql", "-Xq", "-d", admin, "-v", "serving_role=" + role, "-f", script]).returncode
-        == 0,
-        "dedicated BFF schema",
-    )
+    empty = urlsplit(f.admin)._replace(path="/hosted_empty_fixture").geturl()
+    install(f, empty, role, populated=False)
+    install(f, admin, role, populated=True)
     primary = urlsplit(f.primary)
     url = urlunsplit(
         primary._replace(
@@ -137,11 +137,35 @@ def configure_store(f):
             }
         )
     )
+    issuer_ca = f.directory / "hosted-issuer-ca.pem"
+    shutil.copyfile(f.directory / "trusted.crt", issuer_ca)
     f.env.update(
         AEGAEON_HOSTED_INVITATION_CONFIG_FILE=str(config),
-        AEGAEON_HOSTED_INVITATION_CA_FILE=str(f.directory / "trusted.crt"),
+        AEGAEON_HOSTED_INVITATION_CA_FILE=str(issuer_ca),
     )
     return admin
+
+
+def verify_issuer_ca_startup(f):
+    ca = f.directory / "issuer-trust-test.pem"
+    for contents in (
+        None,
+        b"not a certificate",
+        b"-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n",
+    ):
+        if contents is not None:
+            ca.write_bytes(contents)
+        result = f.run(
+            [f.package / "bin/aegaeon-organizations-server", "--host", "127.0.0.1", "--port", "0"],
+            environment={**f.env, "AEGAEON_HOSTED_INVITATION_CA_FILE": str(ca)},
+            timeout=15,
+        )
+        require(
+            result.returncode != 0
+            and "runtime_build_failed" in result.stdout
+            and "Organizations owned startup failed" in result.stderr,
+            "replica must refuse missing or invalid issuer trust during startup",
+        )
 
 
 def keys(f):
