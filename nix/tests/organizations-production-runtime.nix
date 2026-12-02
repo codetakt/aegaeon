@@ -70,8 +70,13 @@ pkgs.runCommand "aegaeon-organizations-production-runtime"
       iproute2
       procps
     ];
-    # The browser checks read rendered text in a sandbox without host fonts.
-    FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+    # Chromium renders both Latin and Japanese text inside the Nix sandbox.
+    FONTCONFIG_FILE = pkgs.makeFontsConf {
+      fontDirectories = [
+        pkgs.dejavu_fonts
+        pkgs.ipaexfont
+      ];
+    };
   }
   ''
     set -euo pipefail
@@ -99,14 +104,18 @@ pkgs.runCommand "aegaeon-organizations-production-runtime"
       ${databaseTests}/libexec/aegaeon_server --ignored --exact \
       web::hosted_page::tests::hosted_browser_walkthrough | tee "$out/hosted-browser.txt"
     grep -F '1 passed; 0 failed' "$out/hosted-browser.txt"
-    if ! python3 ${../../tests/organizations}/delivery_namespace.py --hosted-invitations \
-      --root ${source} --package ${databaseTests} --server-package ${serverPackage} \
-      --postgres-bin ${pkgs.postgresql_18}/bin --atlas-bin ${pkgs.atlas}/bin \
-      --chromium ${pkgs.chromium}/bin/chromium --output "$TMPDIR/evidence/hosted"; then
-      cat "$TMPDIR/evidence/hosted/result.json"
-      exit 1
-    fi
-    cp "$TMPDIR/evidence/hosted/result.json" "$out/hosted-invitations.json"
+    for locale in en ja; do
+      if ! python3 ${../../tests/organizations}/delivery_namespace.py --hosted-invitations \
+        --root ${source} --package ${databaseTests} --server-package ${serverPackage} \
+        --postgres-bin ${pkgs.postgresql_18}/bin --atlas-bin ${pkgs.atlas}/bin \
+        --chromium ${pkgs.chromium}/bin/chromium --hosted-locale "$locale" \
+        --output "$TMPDIR/evidence/hosted-$locale"; then
+        cat "$TMPDIR/evidence/hosted-$locale/result.json"
+        exit 1
+      fi
+    done
+    cp "$TMPDIR/evidence/hosted-en/result.json" "$out/hosted-invitations.json"
+    cp "$TMPDIR/evidence/hosted-ja/result.json" "$out/hosted-invitations-ja.json"
     for mode in once continuous lost-reply refusal-once refusal-continuous unavailable; do
       if ! python3 ${../../tests/organizations}/current_runtime.py \
         --root ${source} --package ${databaseTests} --server-package ${serverPackage} \

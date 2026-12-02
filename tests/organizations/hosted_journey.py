@@ -414,14 +414,23 @@ def check_delivered_messages(spool):
     return messages
 
 
-def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR0915 — ordered, real browser and worker lifecycle.
+def exercise(directory, package, connection, helpers, browser_settings):  # noqa: PLR0915 — ordered, real browser and worker lifecycle.
+    chromium, locale = browser_settings
     f = Fixture(directory, package, connection, helpers, retain_operator_session=True)
     issuer = f.receipt["issuer"]
     for usage in ["OIDC_ID_TOKEN_SIGNING", "JWT_ACCESS_TOKEN_SIGNING"]:
         f.serve(usage.lower(), lambda api, u=usage: provision_key(api, f.root, u), restarts=True)
+    presentation = (
+        {"serviceName": "利用者ポータル", "defaultLocale": "ja"} if locale == "ja" else None
+    )
     f.serve(
         "hosted-policy",
-        lambda api: policy(api, extra_scopes=[SCOPE, "documents"], access_token_ttl=30),
+        lambda api: policy(
+            api,
+            extra_scopes=[SCOPE, "documents"],
+            access_token_ttl=30,
+            presentation=presentation,
+        ),
         restarts=True,
     )
     f.serve("hosted-profile", profile)
@@ -485,6 +494,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                             "secondOrganization": second_org is not None,
                             "password": password,
                             "delegated": scenario == "member",
+                            "locale": locale,
                             "returnUrl": RETURN_URL,
                             "previousPassword": member_password
                             if second_org
@@ -546,6 +556,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "hosted_token_grant_types": grants,
             "accepted_events": events,
             "cross_replica_continuation": True,
+            "locale": locale,
             "lost_revocation_ack_replayed": True,
             "first_admin": True,
             "delegated_member": True,

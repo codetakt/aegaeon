@@ -30,6 +30,7 @@ mode = p.add_mutually_exclusive_group()
 mode.add_argument("--custom-issuer", action="store_true")
 mode.add_argument("--hosted-invitations", action="store_true")
 p.add_argument("--chromium", type=Path)
+p.add_argument("--hosted-locale", choices=["en", "ja"], default="en")
 mode.add_argument(
     "--notification-worker",
     choices=[
@@ -500,7 +501,11 @@ try:
         from hosted_journey import exercise as hosted_exercise
 
         report["hosted"] = hosted_exercise(
-            temporary, a.server_package, (primary, admin_db), (root, env, run), a.chromium
+            temporary,
+            a.server_package,
+            (primary, admin_db),
+            (root, env, run),
+            (a.chromium, a.hosted_locale),
         )
         selector = (
             "web::hosted::store::tests::landing::pg_hosted_landing_browser_during_unavailability"
@@ -518,12 +523,19 @@ try:
             },
         )
         cases = ["unconfigured", "unreachable", "restart pending"]
+        languages = {"ja-JP": "ja", "en-US": "en", "fr": "ja"}
+        expected = [
+            f"Verified browser landing: {case} ({preference} → {selected})"
+            for case in cases
+            for preference, selected in languages.items()
+        ]
         if "1 passed; 0 failed" not in browser_log or not all(
-            f"Verified browser landing: {case}" in browser_log for case in cases
+            line in browser_log for line in expected
         ):
             message = "hosted outage browser evidence incomplete"
             raise RuntimeError(message)
         report["hosted"]["outage_landings"] = cases
+        report["hosted"]["outage_languages"] = languages
         report["passed"] = report["hosted"]["passed"]
     elif a.custom_issuer:
         from current_issuer import exercise as issuer_exercise
