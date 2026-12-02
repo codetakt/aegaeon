@@ -277,7 +277,7 @@ try {
   await protocol.ready();
   if (outages) await checkOutageLandings();
   else {
-    await checkWithoutJavaScript();
+    await checkWithoutJavaScript(locale, locale);
     await openPage();
     await walkthrough();
   }
@@ -298,21 +298,23 @@ async function openPage(browserContextId) {
   await protocol.send('Page.enable', {}, session);
 }
 
-async function checkWithoutJavaScript() {
+async function checkWithoutJavaScript(preference, expected) {
   const { browserContextId } = await protocol.send('Target.createBrowserContext');
   try {
     await openPage(browserContextId);
+    await protocol.send('Network.enable', {}, session);
+    await protocol.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': preference } }, session);
     await protocol.send('Emulation.setScriptExecutionDisabled', { value: true }, session);
     const before = observed.length;
     await protocol.send('Page.navigate', { url: issuer + landing + '#aegaeon=' + encode(invitation) }, session);
-    const help = localized('Enable JavaScript and reopen the link from your email.',
-      'JavaScript を有効にして、メールのリンクを開き直してください。');
+    const help = expected === 'ja' ? 'JavaScript を有効にして、メールのリンクを開き直してください。'
+      : 'Enable JavaScript and reopen the link from your email.';
     await until(async () => {
       const { nodes } = await protocol.send('Accessibility.getFullAXTree', {}, session);
       return nodes.some(node => node.role?.value === 'StaticText' && node.name?.value === help);
     }, 'visible instructions when JavaScript is disabled');
-    assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', landing]]);
-    console.log('Verified ' + locale + ' invitation instructions with JavaScript disabled.');
+    assert.deepEqual(observed.slice(before), [['GET', landing]]);
+    console.log('Verified ' + expected + ' invitation instructions with JavaScript disabled.');
   } finally {
     await protocol.send('Target.disposeBrowserContext', { browserContextId });
   }
@@ -323,6 +325,7 @@ async function checkOutageLandings() {
     outageBackend = backend;
     for (const [preference, expected] of [['ja-JP', 'ja'], ['en-US', 'en'], ['fr', 'ja']]) {
       await checkOutageLanguage(condition, preference, expected);
+      await checkWithoutJavaScript(preference, expected);
     }
   }
   if (fatal) throw fatal;
@@ -339,6 +342,12 @@ async function checkOutageLanguage(condition, preference, expected) {
     await until(() => evaluate('document.querySelector("main h1") && location.hash === ""'), condition);
     assert.equal(await evaluate('document.documentElement.lang'), expected);
     const japanese = expected === 'ja';
+    const named = condition !== 'unconfigured';
+    assert.equal(await evaluate('document.querySelector("header .brand-name").textContent'),
+      named ? 'Example & Co' : 'Aegaeon');
+    assert.equal(await evaluate('document.querySelector("footer.attribution span")?.textContent ?? null'),
+      named ? (japanese ? '認証基盤: Aegaeon' : 'Sign-in powered by Aegaeon') : null);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("header.brand")).display'), 'flex');
     assert.equal(await evaluate('document.querySelector("h1").textContent'),
       japanese ? '現在、招待を開けません' : 'Invitation temporarily unavailable');
     assert.equal(await evaluate('document.querySelector("main p").textContent'),

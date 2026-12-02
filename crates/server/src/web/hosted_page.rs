@@ -66,24 +66,33 @@ start();
 
 /// A mail link can reach a replica whose authority or stores are unavailable.
 /// Strip the fragment without reading it, issuing a handle or contacting any service.
-pub(super) fn unavailable(locale: super::Locale) -> Response {
-    let invitation = locale.invitation_messages();
+pub(super) fn unavailable(presentation: Presentation<'_>) -> Response {
+    let invitation = presentation.locale.invitation_messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
-        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; img-src data:"
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
     );
-    let html = format!(
-        r#"<!doctype html><html lang="{}"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><script nonce="{nonce}">
+    let clear_fragment = format!(
+        r#"<script nonce="{nonce}">
 const clearFragment = () => history.replaceState(null, "", location.pathname + location.search);
 clearFragment();
 window.addEventListener("hashchange", clearFragment);
-</script><title>{}</title><link rel="icon" href="data:,"></head>
-<body><main><h1>{}</h1><p>{}</p></main></body></html>"#,
-        locale.tag(),
-        text(locale.messages().invitation_heading),
+</script>"#
+    );
+    let main = format!(
+        "<h1>{}</h1><p>{}</p><noscript>{}</noscript>",
         text(invitation.unavailable_heading),
         text(invitation.retry_from_email),
+        text(presentation.messages().enable_javascript),
     );
+    let html = Page {
+        style_nonce: Some(&nonce),
+        before_assets: &clear_fragment,
+        referrer: Some("no-referrer"),
+        data_icon: true,
+        ..Page::new(presentation, invitation.unavailable_heading, &main)
+    }
+    .render();
     html_response(html, &csp)
 }
 

@@ -93,6 +93,10 @@ async fn browser_cases(mut state: AppState, f: &Fixture, dispatch: &Dispatcher) 
     let mut servers = JoinSet::new();
     assert!(state.hosted.is_none());
     let unconfigured = serve(state.clone(), dispatch, &mut servers).await?;
+    state.presentation = Arc::new(crate::web::PresentationSettings::new(
+        Some("Example & Co"),
+        Some("ja"),
+    )?);
 
     // A bound, non-listening TCP port keeps the dedicated endpoint
     // unreachable throughout the test. The primary and dispatcher remain live.

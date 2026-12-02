@@ -95,18 +95,18 @@ pub(super) async fn outer(
         return next.run(req).await;
     }
     // Store admission can reject the request before the transport middleware runs.
-    let landing_locale = if path == super::hosted::LANDING && req.method() == Method::GET {
+    let landing_presentation = if path == super::hosted::LANDING && req.method() == Method::GET {
         if let Err(response) = super::transport_boundary::admit_transport(&boundary.state, &mut req)
         {
             return response;
         }
-        Some(boundary.state.presentation_for(req.headers(), None).locale)
+        Some(boundary.state.presentation_for(req.headers(), None))
     } else {
         None
     };
     let refusal = || {
-        if let Some(locale) = landing_locale {
-            super::hosted_page::unavailable(locale)
+        if let Some(presentation) = landing_presentation {
+            super::hosted_page::unavailable(presentation)
         } else {
             unavailable(&boundary.state)
         }
