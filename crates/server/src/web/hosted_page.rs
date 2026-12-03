@@ -28,6 +28,10 @@ pub(super) fn landing(
         let shell = locale.messages();
         serde_json::json!({
             "tag": locale.tag(), "heading": shell.invitation_heading, "attribution": shell.attribution,
+            "footer": {
+                "navigation": shell.footer_navigation, "terms": shell.footer_terms,
+                "privacy": shell.footer_privacy, "support": shell.footer_support, "home": shell.footer_home,
+            },
             "messages": locale.invitation_messages(),
         })
     });

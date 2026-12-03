@@ -47,16 +47,16 @@ impl FooterLinks {
 
     pub(super) fn render(&self, messages: &Messages) -> String {
         let mut links = String::new();
-        for (url, label) in [
-            (&self.terms, messages.footer_terms),
-            (&self.privacy, messages.footer_privacy),
-            (&self.support, messages.footer_support),
-            (&self.home, messages.footer_home),
+        for (kind, url, label) in [
+            ("terms", &self.terms, messages.footer_terms),
+            ("privacy", &self.privacy, messages.footer_privacy),
+            ("support", &self.support, messages.footer_support),
+            ("home", &self.home, messages.footer_home),
         ] {
             if let Some(url) = url {
                 write!(
                     links,
-                    r#"<a href="{}" referrerpolicy="no-referrer" rel="noreferrer noopener">{}</a>"#,
+                    r#"<a data-service-link="{kind}" href="{}" referrerpolicy="no-referrer" rel="noreferrer noopener">{}</a>"#,
                     escape(url),
                     text(label)
                 )
