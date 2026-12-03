@@ -38,6 +38,8 @@ pub(in crate::web) struct Page<'a> {
     pub(in crate::web) main: &'a str,
     /// Nonce for routes whose CSP does not permit inline styles.
     pub(in crate::web) style_nonce: Option<&'a str>,
+    /// Trusted markup that must run before the document's icon and stylesheet.
+    pub(in crate::web) before_assets: &'a str,
     /// Trusted markup after the main region, such as a nonce-bound script.
     pub(in crate::web) after_main: &'a str,
     /// Document referrer policy for pages whose own requests must not leak
@@ -55,6 +57,7 @@ impl<'a> Page<'a> {
             title,
             main,
             style_nonce: None,
+            before_assets: "",
             after_main: "",
             referrer: None,
             data_icon: false,
@@ -81,7 +84,7 @@ impl<'a> Page<'a> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 {referrer}<title>{title}</title>
-{icon}<style{nonce}>{STYLE}</style>
+{before_assets}{icon}<style{nonce}>{STYLE}</style>
 </head>
 <body>
 <div class="page">
@@ -94,6 +97,7 @@ impl<'a> Page<'a> {
 </body>
 </html>"#,
             title = escape(self.title),
+            before_assets = self.before_assets,
             mark = mark(),
             main = self.main,
             after_main = self.after_main,

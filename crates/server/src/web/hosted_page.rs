@@ -47,16 +47,26 @@ start();
 pub(super) fn unavailable() -> Response {
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
-        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; img-src data:"
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
     );
-    let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><script nonce="{nonce}">
+    let clear_fragment = format!(
+        r#"<script nonce="{nonce}">
 const clearFragment = () => history.replaceState(null, "", location.pathname + location.search);
 clearFragment();
 window.addEventListener("hashchange", clearFragment);
-</script><title>Organization invitation</title><link rel="icon" href="data:,"></head>
-<body><main><h1>Invitation temporarily unavailable</h1><p>Reopen the link from your email to try again later.</p></main></body></html>"#
+</script>"#
     );
+    let html = Page {
+        style_nonce: Some(&nonce),
+        before_assets: &clear_fragment,
+        referrer: Some("no-referrer"),
+        data_icon: true,
+        ..Page::new(
+            "Organization invitation",
+            "<h1>Invitation temporarily unavailable</h1><p>Reopen the link from your email to try again later.</p>",
+        )
+    }
+    .render();
     html_response(html, &csp)
 }
 
