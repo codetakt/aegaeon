@@ -22,6 +22,7 @@ from check_merge_readiness import (
     check_candidate_checks,
     check_candidate_runs,
     check_main_runs,
+    check_product_suite,
     check_statuses,
     main,
     title_check_id,
@@ -442,6 +443,41 @@ def title_check():
 
 def title_job():
     return title_check() | {"run_id": 12, "run_attempt": 1}
+
+
+class ProductSuiteTests(unittest.TestCase):
+    def test_new_metadata_suite_can_hide_the_earlier_success_from_protection(self):
+        full = candidate_runs()[0] | {"workflow_id": 1, "run_number": 21, "run_attempt": 2}
+        edit = full | {"id": 30, "run_number": 22, "run_attempt": 1}
+        observation = {
+            "candidate_runs": [full],
+            "candidate_inventory": [edit, full],
+            "metadata_edits": [edit["id"]],
+        }
+        for state in ("blocked", "unknown", None):
+            with (
+                self.subTest(state=state),
+                pytest.raises(ValueError, match="run 30 is a metadata edit"),
+            ):
+                check_product_suite(pull_request() | {"mergeable_state": state}, observation)
+        check_product_suite(pull_request() | {"mergeable_state": "clean"}, observation)
+
+    def test_reopen_supplies_a_new_suite_and_other_prs_do_not_supply_a_recovery(self):
+        full = candidate_runs()[0] | {"workflow_id": 1, "run_number": 21}
+        edit = full | {"id": 30, "run_number": 22}
+        reopen = full | {"id": 31, "run_number": 23}
+        foreign = reopen | {"id": 32, "run_number": 24, "pull_requests": [{"number": 10}]}
+        other_workflow = reopen | {"id": 33, "workflow_id": 2}
+        observation = {
+            "candidate_runs": [full],
+            "candidate_inventory": [full, edit, foreign, other_workflow],
+            "metadata_edits": [edit["id"]],
+        }
+        pr = pull_request() | {"mergeable_state": "blocked"}
+        with pytest.raises(ValueError, match="run 30 is a metadata edit"):
+            check_product_suite(pr, observation)
+        observation["candidate_inventory"].append(reopen)
+        check_product_suite(pr, observation)
 
 
 class RequiredTitleTests(unittest.TestCase):
