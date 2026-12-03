@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlsplit
 HOSTED_PAGE = Path("crates/server/src/web/hosted_page")
 PRESENTATION = Path("crates/server/src/web/presentation")
 EMBEDDED_TEXT = {
-    HOSTED_PAGE / "landing.js": "1295312989b6f8eb3c4fd678da5fb026bc80c8b610e4fd5cbe63eb78935b6f4b",
+    HOSTED_PAGE / "landing.js": "03e741198fc001aab9e62887f2a3f1b1f8c54066b29b548ea44b3d055b8db445",
     HOSTED_PAGE / "screens.js": "33c4a5d1aba73b4d8ba243f64ede023d53afed51b259ed25a47e53273f4e81fb",
     PRESENTATION / "page.css": "584439bc92217d0541cfb6f92934f20db612ec0f4581fb59d8d6e14f5748a5b5",
     PRESENTATION

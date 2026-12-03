@@ -411,6 +411,22 @@ async function openIdentityChoice(id, label) {
   assert.equal(pending, undefined);
 }
 
+async function checkServiceLinks(language) {
+  const labels = language === 'ja'
+    ? ['サービス情報', '利用規約', 'プライバシーポリシー', 'お問い合わせ', 'サービスに戻る']
+    : ['Service links', 'Terms of service', 'Privacy policy', 'Contact support', 'Return to service'];
+  const actual = await evaluate(`(() => {
+    const nav = document.querySelector('.service-links nav');
+    return {
+      labels: [nav.getAttribute('aria-label'), ...Array.from(nav.querySelectorAll('a'), a => a.textContent)],
+      hrefs: Array.from(nav.querySelectorAll('a'), a => a.href),
+    };
+  })()`);
+  assert.deepEqual(actual.labels, labels);
+  assert.deepEqual(actual.hrefs, [issuer + '/legal/terms', issuer + '/legal/privacy',
+    'https://mail.example.org/support', 'https://mail.example.org/service']);
+}
+
 async function checkSignInTheme() {
   for (const path of Object.keys(loginPages)) {
     const [, , locale, face] = path.split('/');
@@ -616,9 +632,17 @@ async function walkthrough() {
   // A reopened page first uses its own browser preference. The durable flow
   // chooses the catalog for its data and the surrounding heading on resume.
   const other = locale === 'ja' ? 'en' : 'ja';
+  const otherHeading = other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません';
   await readMail(invitation, 'unconfirmed', { locale: other });
-  await textIncludes(other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません');
+  await textIncludes(otherHeading);
   assert.equal(await evaluate('document.documentElement.lang'), other);
+  await protocol.send('Page.reload', {}, session);
+  await until(() => pending != null, 'resume before the saved language is returned');
+  await checkServiceLinks(locale);
+  await exchange({ action: 'resume', flow }, { step: 'unconfirmed', locale: other }, browserCsrf);
+  await textIncludes(otherHeading);
+  assert.equal(await evaluate('document.documentElement.lang'), other);
+  await checkServiceLinks(other);
   await checkImportFailures();
   await checkMailExpiry();
   const count = observed.filter(([method]) => method === 'POST').length;

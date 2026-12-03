@@ -55,9 +55,18 @@ async fn browser_journey(locale: crate::web::Locale) {
     let environment = Uuid::from_u128(1);
     let name = "W".repeat(64);
     let colors = serde_json::from_value(crate::web::presentation::fixture_palette()).unwrap();
+    let landing_links = serde_json::from_value(serde_json::json!({
+        "terms": "https://issuer.example.test/legal/terms",
+        "privacy": "https://issuer.example.test/legal/privacy",
+        "support": "https://mail.example.org/support",
+        "home": "https://mail.example.org/service",
+    }))
+    .unwrap();
     let settings = crate::web::PresentationSettings::new(Some(&name), None)
         .unwrap()
         .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
+        .unwrap()
+        .with_footer(Some(&landing_links), false)
         .unwrap();
     let response = landing(
         settings.for_request(Some(locale.tag()), None),
