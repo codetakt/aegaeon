@@ -14,8 +14,7 @@ async fn shared_redis_organizations_preview_distinguishes_equal_names_in_one_dom
 async fn compare(f: &mut RecipientFixture) -> TestResult {
     let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
     let (_, token) = f.token(&key).await?;
-    let preview = async |f: &RecipientFixture| {
-        let (challenge, capability) = f.challenge(&key, &token).await?;
+    let preview = async |f: &RecipientFixture, challenge: Uuid, capability: &str| {
         let body = json!({"invitationCapability":f.capability,"challengeId":challenge,"challengeCapability":capability});
         let path = f.path("preview");
         let proof = f.proof(&key, &token, &path)?;
@@ -25,7 +24,9 @@ async fn compare(f: &mut RecipientFixture) -> TestResult {
         assert_eq!(status, StatusCode::OK);
         Ok::<_, Box<dyn std::error::Error>>(body)
     };
-    let original = preview(f).await?;
+    seed_other_domain(f).await?;
+    let (challenge, secret) = f.challenge(&key, &token).await?;
+    let original = preview(f, challenge, &secret).await?;
     let peer = Organization {
         id: Uuid::new_v4(),
         external_id: "other-school".into(),
@@ -69,7 +70,8 @@ async fn compare(f: &mut RecipientFixture) -> TestResult {
     f.organization = peer;
     f.invitation = invitation.id;
     f.capability = mail.capability.into_delivery();
-    let second = preview(f).await?;
+    let (challenge, secret) = f.challenge(&key, &token).await?;
+    let second = preview(f, challenge, &secret).await?;
     assert_eq!(original["organizationId"], original_id.to_string());
     assert_eq!(second["organizationId"], f.organization.id.to_string());
     assert_ne!(original["organizationId"], second["organizationId"]);
@@ -81,5 +83,45 @@ async fn compare(f: &mut RecipientFixture) -> TestResult {
             json!([{"key":"admin","label":"Administrator"}])
         );
     }
+    let renamed = sqlx::query(
+        "UPDATE aegaeon.organization_role_definitions SET display_label='Campus administrator',
+         display_revision=display_revision+1 WHERE environment_id=$1 AND domain_id=$2 AND role_key='admin'",
+    )
+    .bind(scope.environment_id)
+    .bind(scope.domain_id)
+    .execute(&f.base.pool)
+    .await?;
+    assert_eq!(renamed.rows_affected(), 1);
+    let updated = preview(f, challenge, &secret).await?;
+    assert_eq!(updated["organizationId"], f.organization.id.to_string());
+    assert_eq!(
+        updated["roles"],
+        json!([{"key":"admin","label":"Campus administrator"}])
+    );
+    Ok(())
+}
+
+async fn seed_other_domain(f: &RecipientFixture) -> TestResult {
+    let domain = Uuid::new_v4();
+    let environment = f.organization.scope.environment_id;
+    let mut tx = f.base.pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO aegaeon.authorization_domains (id,environment_id,name,enabled)
+         VALUES ($1,$2,'Other campus',true)",
+    )
+    .bind(domain)
+    .bind(environment)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO aegaeon.organization_role_definitions
+        (environment_id,domain_id,role_key,privileges,display_label,display_revision)
+        VALUES ($1,$2,'admin',jsonb_build_array('read'::text),'Other campus administrator',1)",
+    )
+    .bind(environment)
+    .bind(domain)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
