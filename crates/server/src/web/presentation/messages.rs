@@ -62,6 +62,8 @@ catalog! {
     local_invalid_sign_in_request,
     local_restart_for_form,
     local_invalid_sign_in_submission,
+    local_sign_in_again,
+    local_sign_in_too_early,
     local_sign_in_after_reset,
     local_token_redeemed,
     local_token_unavailable,

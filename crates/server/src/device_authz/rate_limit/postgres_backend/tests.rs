@@ -46,11 +46,13 @@ impl Fixture {
     }
 
     async fn finish(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.database).as_str())
-            .await?;
-        self.admin.close().await;
+        crate::test_utils::postgres_cleanup::finish_database(
+            &self.admin,
+            &self.pool,
+            &self.database,
+            Duration::from_secs(5),
+        )
+        .await?;
         Ok(())
     }
 }

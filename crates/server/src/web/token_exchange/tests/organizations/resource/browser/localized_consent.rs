@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    organizations::repository_tests::support_policy, web::auth_session::SessionAuthentication,
+    organizations::repository_tests::support_policy,
+    web::auth_session::{AuthenticationOrigin, SessionAuthentication},
 };
 
 #[tokio::test]
@@ -119,6 +120,9 @@ async fn exercise(f: &Fixture, state: &AppState) -> TestResult {
             evidence.subject.clone(),
             times,
             SessionAuthentication {
+                origin: AuthenticationOrigin::Upstream {
+                    connection_id: evidence.context.connection_id,
+                },
                 original: Some(evidence),
                 ..Default::default()
             },

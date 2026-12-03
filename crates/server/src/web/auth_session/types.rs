@@ -1,4 +1,5 @@
 use crate::upstream::{UpstreamClaimReleasePolicy, UpstreamLogoutRecoveryPolicy};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::web) struct UpstreamLogoutSession {
@@ -14,8 +15,19 @@ pub(in crate::web) struct UpstreamLogoutSession {
     pub(in crate::web) connection_id: Option<uuid::Uuid>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::web) enum AuthenticationOrigin {
+    #[default]
+    Local,
+    Upstream {
+        connection_id: uuid::Uuid,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::web) struct AuthSession {
+    pub(in crate::web) origin: Option<AuthenticationOrigin>,
     pub(in crate::web) user_id: String,
     pub(in crate::web) created_at_epoch_secs: u64,
     pub(in crate::web) auth_time_epoch_secs: u64,
@@ -58,6 +70,7 @@ impl AuthSessionTimes {
 
 #[derive(Default)]
 pub(in crate::web) struct SessionAuthentication {
+    pub origin: AuthenticationOrigin,
     pub acr: Option<String>,
     pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
     pub upstream_logout: Option<UpstreamLogoutSession>,

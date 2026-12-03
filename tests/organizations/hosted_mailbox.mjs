@@ -799,14 +799,21 @@ async function acceptInvitation() {
   }
   await returnManually(controls.allow);
   if (!delegated) {
-    await until(() => evaluate(`document.body?.innerText.includes(${JSON.stringify(verifyAddress)}) || document.querySelector('h2')?.textContent === ${JSON.stringify(savedRecovery)}`), 'fresh sign-in result');
-    if (await evaluate(`document.querySelector('h2')?.textContent === ${JSON.stringify(savedRecovery)}`)) {
+    let step;
+    await until(async () => {
+      step = await evaluate("document.querySelector('#view h2')?.textContent");
+      return step === verifyAddress || step === savedRecovery;
+    }, 'fresh sign-in result');
+    if (step === savedRecovery) {
+      // The issuer accepts a fresh sign-in strictly after the password was saved.
+      const observedSecond = Math.floor(Date.now() / 1000);
+      await until(() => Math.floor(Date.now() / 1000) > observedSecond, 'next issuer clock second');
       await click(controls.resumeSaved);
       await loginAs(identifier, password + '2');
       await click(controls.allow);
     }
   }
-  await waitText(verifyAddress);
+  await until(() => evaluate(`document.querySelector('#view h2')?.textContent === ${JSON.stringify(verifyAddress)}`), 'verification step after sign-in');
   if (!delegated) {
     const authenticated = session;
     session = await tab();

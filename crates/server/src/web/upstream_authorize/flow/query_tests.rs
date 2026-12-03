@@ -113,3 +113,41 @@ fn upstream_authorize_query_rejects_generated_collisions_and_request_objects_wit
     }
     Ok(())
 }
+
+pub(in crate::web) fn provider_authorization_url(
+    issuer: &str,
+    return_to: Option<&str>,
+) -> Result<Url, Box<dyn std::error::Error>> {
+    let (mut input, flow) = fixture();
+    input.max_age = None;
+    input.return_to = return_to.map(str::to_owned);
+    let discovery = crate::web::upstream_tests::base_discovery(issuer)?;
+    let response = build_upstream_authorize_redirect_response(
+        "https://as.example",
+        &discovery,
+        "client",
+        &input,
+        &flow,
+        false,
+    )
+    .map_err(|e| format!("redirect {}", e.status()))?;
+    Ok(Url::parse(response.headers()[header::LOCATION].to_str()?)?)
+}
+
+#[test]
+fn organization_reauthentication_requests_an_upstream_login() -> TestResult {
+    let resume = format!("/authorize?aeg_login_continue={}", "a".repeat(43));
+    let url = provider_authorization_url("https://issuer.example", Some(&resume))?;
+    assert!(url
+        .query_pairs()
+        .any(|(k, v)| k == "prompt" && v == "login"));
+    assert!(!url.query_pairs().any(|(k, _)| k == "max_age"));
+    let claims = url
+        .query_pairs()
+        .find(|(key, _)| key == "claims")
+        .ok_or("missing claims")?
+        .1;
+    let claims: serde_json::Value = serde_json::from_str(&claims)?;
+    assert_eq!(claims["id_token"]["auth_time"]["essential"], true);
+    Ok(())
+}
