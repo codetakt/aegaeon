@@ -28,6 +28,7 @@ use super::upstream_runtime::UpstreamRuntime;
 
 pub(super) struct AppStateParts {
     pub(super) cfg: Arc<ServerConfig>,
+    pub(super) hosted: Option<Arc<crate::web::hosted::Store>>,
     pub(super) base_url: String,
     pub(super) issuer: String,
     pub(super) environment_id: Uuid,
@@ -57,6 +58,7 @@ pub(super) struct AppStateParts {
 pub(super) async fn app_state_from_parts(parts: AppStateParts) -> anyhow::Result<AppState> {
     let AppStateParts {
         cfg,
+        hosted,
         base_url,
         issuer,
         environment_id,
@@ -84,6 +86,7 @@ pub(super) async fn app_state_from_parts(parts: AppStateParts) -> anyhow::Result
     } = parts;
 
     let mut state = AppState {
+        hosted,
         subject_namespace: None,
         application_authority: Some(Arc::new(
             crate::application_authorization::Authority::from_env(db_pool.clone())

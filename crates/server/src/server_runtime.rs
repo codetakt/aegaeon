@@ -408,6 +408,12 @@ async fn build_server_runtime_with_inputs(
 
     let state = app_state_from_parts(AppStateParts {
         cfg,
+        hosted: crate::web::hosted::Store::configured(
+            &issuer,
+            database_runtime_config.environment_id,
+            &runtime_state_namespace,
+        )
+        .await?,
         base_url,
         issuer,
         environment_id: database_runtime_config.environment_id,

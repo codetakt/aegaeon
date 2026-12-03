@@ -77,9 +77,11 @@ ORGANIZATIONS = "20261105000000_organizations.sql"
 MANAGEMENT = "20261106010000_management_authority.sql"
 DISCOVERY = "20261106020000_organization_discovery.sql"
 NOTIFICATIONS = "20261112000000_notification_outbox.sql"
+DISPLAY = "20261120000000_organization_display.sql"
 LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
 CAPACITY = "20261126100000_public_notification_capacity.sql"
-FINAL = "20261126110000_registration_after_withdrawal.sql"
+WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
+FINAL = "20261130100000_hosted_catalog_convergence.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.end_user_registration_generations "
@@ -88,6 +90,8 @@ CORRUPTIONS = [
     "GRANT DELETE ON aegaeon.end_user_registration_generations TO catalog_runtime",
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
+    "ALTER TABLE aegaeon.application_organizations DROP COLUMN display_revision",
+    "ALTER TABLE aegaeon.organization_role_definitions DROP COLUMN display_label",
     "ALTER TABLE aegaeon.authorization_domain_targets DROP COLUMN membership_discovery CASCADE",
     "DROP INDEX aegaeon.organization_memberships_subject_page",
     (
@@ -244,6 +248,22 @@ def preserved(database):
     return {"core": core, "lti": lti}
 
 
+def verify_initial_display_metadata(database):
+    assert sql(
+        database,
+        "SELECT display_name,display_revision,revision,grant_generation "
+        "FROM aegaeon.application_organizations WHERE external_id='legacy'",
+    ) == [(None, 0, 1, 1)]
+    assert sql(
+        database,
+        "SELECT display_label,display_revision,version "
+        "FROM aegaeon.organization_role_definitions WHERE role_key='reader'",
+    ) == [(None, 0, 7)]
+    assert sql(database, "SELECT role_display_revision FROM aegaeon.authorization_domains") == [
+        (0,)
+    ]
+
+
 class Fixture:
     def __init__(self, args, log):
         self.args = args
@@ -330,8 +350,10 @@ class Fixture:
             MANAGEMENT,
             DISCOVERY,
             NOTIFICATIONS,
+            DISPLAY,
             LOGOUT,
             CAPACITY,
+            WITHDRAWAL,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -466,8 +488,10 @@ class Fixture:
             MANAGEMENT,
             DISCOVERY,
             NOTIFICATIONS,
+            DISPLAY,
             LOGOUT,
             CAPACITY,
+            WITHDRAWAL,
             FINAL,
         ]:
             source = (self.args.migrations / name).read_text()
@@ -495,7 +519,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 7
+        assert len(rejected) == 9
         return rejected
 
     def notification_upgrade(self):
@@ -524,6 +548,10 @@ class Fixture:
             VALUES('20000000-0000-0000-0000-000000000002',
               '00000000-0000-0000-0000-000000000003',
               '20000000-0000-0000-0000-000000000001','legacy','provisioning');
+            INSERT INTO aegaeon.organization_role_definitions(
+              environment_id,domain_id,role_key,privileges,version)
+            VALUES('00000000-0000-0000-0000-000000000003',
+              '20000000-0000-0000-0000-000000000001','reader','["read"]',7);
             INSERT INTO aegaeon.organization_invitations(id,environment_id,domain_id,
               organization_id,recipient,authority,issued_at,expires_at,
               delivery_revision,delivered_at,capability_hash,delivery_outcome)
@@ -574,18 +602,21 @@ class Fixture:
         self.public_capacity_upgrade(database, directory)
         self.provision(database)
         assert sql(database, query) == before
+        verify_initial_display_metadata(database)
         upgraded_revisions = sql(database, REVISIONS)
         assert upgraded_revisions[: len(revisions)] == revisions
         assert [version for version, _ in upgraded_revisions[len(revisions) :]] == [
             NOTIFICATIONS.split("_", 1)[0],
+            DISPLAY.split("_", 1)[0],
             LOGOUT.split("_", 1)[0],
             CAPACITY.split("_", 1)[0],
+            WITHDRAWAL.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
 
     def public_capacity_upgrade(self, database, directory):
-        for migration in (NOTIFICATIONS, LOGOUT):
+        for migration in (NOTIFICATIONS, DISPLAY, LOGOUT):
             shutil.copyfile(self.args.migrations / migration, directory / migration)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         self.migrate(database, directory)

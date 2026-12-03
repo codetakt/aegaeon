@@ -179,5 +179,46 @@ async fn pg_subject_namespace_restart_revokes_publication_and_notifies_embedder(
     )
     .await?;
     assert!(state.require_subject_namespace().is_err());
+    let router = crate::web::build_router(state).layer(Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        12345,
+    )))));
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(crate::web::hosted::LANDING)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    assert!(response.headers()["content-security-policy"]
+        .to_str()?
+        .contains("connect-src 'none'"));
+    assert!(!response.headers().contains_key("set-cookie"));
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await?;
+    assert!(std::str::from_utf8(&bytes)?.contains("history.replaceState"));
+    let discovery = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/.well-known/openid-configuration")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(discovery.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let callback = router
+        .oneshot(
+            Request::builder()
+                .uri(crate::web::hosted::CALLBACK)
+                .body(Body::empty())?,
+        )
+        .await?;
+    // A callback with no code or state is rejected by its existing admission layer.
+    assert_eq!(callback.status(), StatusCode::BAD_REQUEST);
+    assert!(!callback.headers().contains_key("set-cookie"));
+    assert!(!callback.headers().contains_key("location"));
     Ok(())
 }
