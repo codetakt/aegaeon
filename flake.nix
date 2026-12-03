@@ -321,6 +321,7 @@
                 "^db/migrations/20261106010000_management_authority\\.sql$"
                 "^db/migrations/20261106020000_organization_discovery\\.sql$"
                 "^db/migrations/20261112000000_notification_outbox\\.sql$"
+                "^db/migrations/20261126110000_registration_after_withdrawal\\.sql$"
                 "^db/organization-witness/catalog-v15\\.json$"
                 "^db/organization-witness/catalog-v16\\.json$"
                 "\\Aci/ci-expected-inventory\\.json\\Z"
@@ -746,6 +747,7 @@
           security-suite = null;
           security-cargo-vet = "cargo-vet";
           security-supply-chain = "supply-chain";
+          security-sbom-stage = "sbom";
         };
 
         mkAppFromSpec =

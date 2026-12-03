@@ -90,6 +90,21 @@ receipt retention. Expired payload ciphertext is removed while bounded minimal
 delivery facts remain available for diagnosis. Restrictive operations do not
 depend on acquiring new delivery capacity.
 
+Each Environment admits up to 10,000 active and 100,000 retained messages.
+Public registration and recovery share an allowance of 2,000 active and
+20,000 retained messages within those totals. The producer sets the purpose
+from the authorized operation. Only authenticated contact verification and its
+change notices use the two reserved Environment purposes, `contact_verification`
+and `contact_changed`. A public operation keeps its public purpose on follow-up
+mail, even when it uses a similar template. Domain messages and authenticated
+contact changes may use any remaining physical capacity. Terminal rows count
+toward the public retained limit until normal collection. The same capacity row
+tracks physical and public occupancy. Enqueue reserves both in one conditional
+update. Terminalization releases the active slot and collection releases the
+retained slot in the transaction that changes the message. The migration checks
+physical occupancy against stored messages and initializes the public counts
+while producers and workers are stopped.
+
 Drain and stop all affected servers and workers for the migration and runtime
 grants. Resume them after the catalog and grant checks succeed. Additive
 migrations preserve populated installations. Existing hash-only
@@ -140,16 +155,26 @@ Environment/Domain/Organization `scope`, `not_before`, `seal_until`, `open_until
 canonical base64url `spki_sha256` and private DER PKCS#8 `pkcs8`. Load it from an
 absolute owner-only regular file with no final symlink or hard links. Key version,
 scope, deployment and fingerprint must match the public configuration.
-Claims are restricted to domains whose current delivery credential matches the
-worker, before consuming an attempt. Run a worker for each distinct credential;
-workers sharing one credential must carry all required keys for its domains.
-Provision and verify every required private key on all workers sharing a credential
-before enabling its public key for issuance or starting those workers. Claims do
-not filter by locally held key versions: a worker with the right credential but a
-missing key consumes attempts, and exhaustion removes the ciphertext. Recovery
-then requires explicit reissue for each still-authorized message. Stop or drain
-workers during key/configuration changes and restart them with the complete ring.
-The send admission still rechecks current purpose and configuration authority.
+Before recording a domain lease or spending an attempt, the worker presents
+the route credential digest and the public metadata of the private keys it
+currently holds. A key must cover the queued version, domain, any narrower
+organization binding, and the message deadline. Its fingerprint must match the
+key recorded in the queued envelope. For the current version it must also match
+the configured route. Other workers leave the message available to a worker
+with the required key.
+Run a worker for each distinct route credential. A worker missing the queued
+key skips that message. If the entire pool lacks the key, the message stays
+pending until an eligible worker claims it or it expires. Check key coverage
+when the queue grows despite healthy idle cycles.
+
+Before rotating the configured public key, provision the new private key on
+the workers and drain pending deliveries under the old configuration. Activating
+the new public key changes the delivery configuration revision. A worker with the
+old private key can still claim an old message, but send admission ends it with
+`authority_changed` before contacting the adapter. If the queue could not drain
+before rotation, [explicitly reissue](#explicit-reissue) each still-eligible
+delivery under the new configuration. Retain older private keys for the declared
+recovery window.
 
 ### Checking keys before activation or rotation
 

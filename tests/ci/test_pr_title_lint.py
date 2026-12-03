@@ -101,35 +101,23 @@ class PullRequestTitleLintTests(unittest.TestCase):
         result = self.lint("chore(deps): $(exit 99) `exit 98`", "dependabot[bot]")
         assert result.returncode == 0, result.stdout + result.stderr
 
-    def test_all_repository_title_gates_use_pr_author_and_shared_helper(self) -> None:
-        for workflow in ("ci", "lint"):
-            with self.subTest(workflow=workflow):
-                document = yaml.safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text())
-                steps = [step for job in document["jobs"].values() for step in job["steps"]]
-                step = next(step for step in steps if step.get("name") == "Lint PR title")
-                assert step["if"] == "github.event_name == 'pull_request'"
-                assert (
-                    step["env"]["PR_AUTHOR_LOGIN"] == "${{ github.event.pull_request.user.login }}"
-                )
-                assert step["env"]["PR_TITLE"] == "${{ github.event.pull_request.title }}"
-                shell = ".#ci-tools" if workflow == "ci" else ".#lint"
-                assert (
-                    step["run"] == f"nix develop {shell} --command bash scripts/ci/lint_pr_title.sh"
-                )
-        parent = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())
-        assert (
-            parent["jobs"]["docs"]["with"]["pr-author"]
-            == "${{ github.event.pull_request.user.login || '' }}"
-        )
-        docs = yaml.safe_load((ROOT / ".github/workflows/documentation.yml").read_text())
-        inputs = docs[True]["workflow_call"]["inputs"]
-        assert inputs["pr-author"] == {"required": False, "type": "string", "default": ""}
-        step = next(step for step in docs["jobs"]["metadata"]["steps"] if "run" in step)
-        assert step["env"]["PR_AUTHOR_LOGIN"] == "${{ inputs.pr-author }}"
-        metadata = (ROOT / "scripts/ci/run_docs_metadata.sh").read_text()
-        assert "if [[ $GITHUB_EVENT_NAME == pull_request ]]; then" in metadata
-        assert "bash scripts/ci/lint_pr_title.sh" in metadata
-        assert "commitlint --edit" not in metadata
+    def test_title_policy_runs_independently_of_product_validation(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        policy = yaml.safe_load((workflows / "pr-title-policy.yml").read_text())
+        assert policy["jobs"]["title"]["name"] == "PR title policy"
+        assert set(policy[True]["pull_request"]["types"]) >= {
+            "opened",
+            "synchronize",
+            "reopened",
+            "edited",
+        }
+        assert "checks_requested" in policy[True]["merge_group"]["types"]
+        for name in ("pr", "ci", "lint", "documentation"):
+            with self.subTest(workflow=name):
+                workflow = (workflows / f"{name}.yml").read_text()
+                assert "lint_pr_title.sh" not in workflow
+                assert "github.event.pull_request.title" not in workflow
+                assert "inputs.pr-title" not in workflow
 
 
 class CurrentPullRequestTitleTests(unittest.TestCase):

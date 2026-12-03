@@ -394,12 +394,14 @@ async function testClientDpopMetadata(): Promise<void> {
     teamId: "team-1", origin: "https://admin.example", csrfToken: "fixture-csrf",
   });
   for (const required of [true, false]) {
-    const response = { ...storedClient, dpopBoundAccessTokens: required };
+    const logoutUris = ["https://client.example/signed-out"];
+    const response = { ...storedClient, postLogoutRedirectUris: logoutUris, dpopBoundAccessTokens: required };
     const queue = createFetchQueue([
       () => mockResponse({ jsonBody: { clients: [response], pageInfo: null } }),
       () => mockResponse({ jsonBody: response }),
       (call) => {
         assert.equal(call.method, "POST");
+        assert.deepEqual((parseJsonBody(call) as Record<string, unknown>).postLogoutRedirectUris, logoutUris);
         assert.equal((parseJsonBody(call) as Record<string, unknown>).dpopBoundAccessTokens, required);
         return mockResponse({ jsonBody: { client: response, environment } });
       },
@@ -422,8 +424,9 @@ async function testClientDpopMetadata(): Promise<void> {
     const created = await client.createClient({
       environmentId: "env-1", baseConfigurationVersionId: "cfg-1", name: "DPoP client",
       clientType: "confidential", redirectUris: ["https://client.example/callback"],
-      dpopBoundAccessTokens: required,
+      dpopBoundAccessTokens: required, postLogoutRedirectUris: logoutUris,
     });
+    assert.deepEqual(created.client.postLogoutRedirectUris, logoutUris);
     assert.equal(created.client.dpopBoundAccessTokens, required);
     const updated = await client.updateClient({
       environmentId: "env-1", clientId: "client-1", baseConfigurationVersionId: "cfg-1",
@@ -518,7 +521,7 @@ async function main() {
 
   assert.equal(MANAGEMENT_OPENAPI_METADATA.title, "Aegaeon Management API");
   assert.equal(MANAGEMENT_OPENAPI_METADATA.version, "v1");
-  assert.equal(MANAGEMENT_OPENAPI_METADATA.pathCount, 106);
+  assert.equal(MANAGEMENT_OPENAPI_METADATA.sourceArtifact, "generated/openapi/aegaeon-management-api.v1.json");
   assert.equal(MANAGEMENT_CLIENT_DEFAULTS.csrfCookieName, "csrf_token");
   assert.equal(MANAGEMENT_CLIENT_DEFAULTS.sessionCookieName, "aegaeon_admin_session");
   pass("exports OpenAPI metadata and default cookie names");
@@ -2369,6 +2372,13 @@ async function main() {
     },
     (call) => {
       assert.equal(call.method, "POST");
+      assert.equal(new URL(call.url).pathname,
+        "/api/v1/teams/team-default/environments/env-1/users/user-1/finalizeWithdrawal");
+      assert.deepEqual(parseJsonBody(call), {});
+      return mockResponse({ status: 204 });
+    },
+    (call) => {
+      assert.equal(call.method, "POST");
       assert.equal(
         new URL(call.url).pathname,
         "/api/v1/teams/team-default/environments/env-1/users/user-1/restore",
@@ -2761,6 +2771,7 @@ async function main() {
     userId: "user-1",
   });
   assert.equal(deletedUser, null);
+  assert.equal(await userLifecycleClient.finalizeWithdrawal({ environmentId: "env-1", userId: "user-1" }), null);
   const restoredUser = await userLifecycleClient.restoreUser({
     environmentId: "env-1",
     userId: "user-1",

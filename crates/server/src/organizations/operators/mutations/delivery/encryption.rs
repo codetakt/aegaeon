@@ -27,6 +27,21 @@ impl Encryption {
     /// Refuses noncanonical input, private-key encodings, bad pins or validity.
     pub fn public_key(&self, scope: Scope) -> Result<PublicDeliveryKey, AuthorityError> {
         scope.validate()?;
+        self.scoped_public_key(KeyScope::Domain {
+            environment_id: scope.environment_id,
+            domain_id: scope.domain_id,
+        })
+    }
+
+    pub(crate) fn environment_public_key(
+        &self,
+        environment_id: Uuid,
+    ) -> Result<PublicDeliveryKey, AuthorityError> {
+        require(!environment_id.is_nil())?;
+        self.scoped_public_key(KeyScope::Environment { environment_id })
+    }
+
+    fn scoped_public_key(&self, scope: KeyScope) -> Result<PublicDeliveryKey, AuthorityError> {
         require(self.public_spki.len() <= 2732 && self.spki_sha256.len() == 43)?;
         let spki = URL_SAFE_NO_PAD
             .decode(&self.public_spki)
@@ -43,10 +58,7 @@ impl Encryption {
             KeyVersion {
                 id: self.version.clone(),
                 deployment_id: self.deployment_id,
-                scope: KeyScope::Domain {
-                    environment_id: scope.environment_id,
-                    domain_id: scope.domain_id,
-                },
+                scope,
                 not_before: self.not_before,
                 seal_until: self.seal_until,
                 open_until: self.open_until,

@@ -17,6 +17,9 @@ pub(crate) struct ConfigurationDocumentV1 {
     pub(crate) federation: Option<FederationDocument>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) attribute_mapping: Option<crate::attribute_mapping::MappingConfiguration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) environment_notification_delivery:
+        Option<crate::organizations::environment_delivery::Route>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
