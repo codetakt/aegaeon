@@ -27,7 +27,7 @@ pub(super) fn form(
             ctx.req.client_id.clone()
         }
     });
-    let invitation = hosted.map_or_else(String::new, |(account, subject, seconds)| {
+    let account = hosted.map_or_else(|| format!("<p>{}</p>", messages.browser_account_notice(messages.deny_access)), |(account, subject, seconds)| {
         let notice = fill(
             messages.invitation_access_notice,
             &[
@@ -83,7 +83,7 @@ pub(super) fn form(
     let main = format!(
         r#"<h1>{heading}</h1>
 <dl><dt>{application}</dt><dd><strong><bdi>{client}</bdi></strong></dd><dt>{resource}</dt><dd><bdi>{target}</bdi></dd><dt>{permissions}</dt><dd><bdi>{scope}</bdi></dd></dl>
-{offline}{organizations}{invitation}
+{offline}{organizations}{account}
 <form method="post" action="/auth/consent">
 <input type="hidden" name="transaction" value="{transaction}">
 <div class="actions"><button type="submit" name="decision" value="approve">{allow}</button>

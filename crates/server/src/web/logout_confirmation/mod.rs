@@ -34,7 +34,7 @@ impl Browser {
 pub(in crate::web) fn confirmation_for_browser_test(
     presentation: crate::web::presentation::Presentation<'_>,
 ) -> Response {
-    rendering::form(presentation, "test-transaction", &Browser(None))
+    rendering::form(presentation, "test-transaction", &Browser(None), None)
 }
 
 fn invalid() -> Response {
@@ -170,7 +170,12 @@ async fn show(
     }
     let secret = input::binding(&headers, token)?;
     let pending = storage::load(state, token, &secret).await?;
-    validate(state, &pending.query)?;
+    let client = validate(state, &pending.query)?;
+    let return_application = pending
+        .query
+        .post_logout_redirect_uri
+        .as_ref()
+        .and(client.as_deref());
     let browser = input::browser(state, &headers).await?;
     if !head {
         storage::present(state, &pending, &browser).await?;
@@ -179,6 +184,7 @@ async fn show(
         state.presentation_for(&headers, pending.query.ui_locales.as_deref()),
         token,
         &browser,
+        return_application,
     ))
 }
 

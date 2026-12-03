@@ -1,29 +1,38 @@
 use super::Browser;
 use crate::web::{
     local_auth_support::local_auth_response,
-    presentation::{escape, fill, text, Page, Presentation},
+    presentation::{escape, text, Page, Presentation},
 };
 use axum::{
     http::{header::REFERRER_POLICY, HeaderValue, StatusCode},
     response::Response,
 };
 
-pub(super) fn form(presentation: Presentation<'_>, token: &str, browser: &Browser) -> Response {
+pub(super) fn form(
+    presentation: Presentation<'_>,
+    token: &str,
+    browser: &Browser,
+    return_application: Option<&str>,
+) -> Response {
     let messages = presentation.messages();
-    let session = browser.subject().map_or_else(
-        || text(messages.no_active_sign_in),
-        |subject| {
-            let account = format!("<strong><bdi>{}</bdi></strong>", escape(subject));
-            fill(messages.signed_in_as, &[("account", &account)])
-        },
-    );
+    let session = if browser.subject().is_some() {
+        messages.browser_account_notice(messages.cancel)
+    } else {
+        text(messages.no_active_sign_in)
+    };
+    let destination = return_application.map_or_else(String::new, |client| {
+        format!(
+            "<dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl>",
+            text(messages.return_application_id),
+            escape(client)
+        )
+    });
     let main = format!(
-        r#"<h1>{heading}</h1><p>{session}</p><p>{requested}</p>
+        r#"<h1>{heading}</h1><p>{session}</p>{destination}
 <form method="post" action="/logout/confirm"><input type="hidden" name="transaction" value="{token}">
 <div class="actions"><button type="submit" name="decision" value="confirm">{confirm}</button>
 <button type="submit" name="decision" value="cancel" class="secondary">{cancel}</button></div></form>"#,
         heading = text(messages.sign_out_heading),
-        requested = text(messages.sign_out_requested),
         token = escape(token),
         confirm = text(messages.confirm_sign_out),
         cancel = text(messages.cancel),
