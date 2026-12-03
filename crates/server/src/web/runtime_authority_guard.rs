@@ -26,15 +26,21 @@ pub(super) async fn runtime_authority_guard_middleware(
     }
 
     let runtime_authority_services = state.runtime_authority_services();
-    if runtime_authority_services.runtime_restart.is_requested() {
-        return runtime_restart_unavailable(&state);
-    }
-    if let Err(response) =
+    let admission = if runtime_authority_services.runtime_restart.is_requested() {
+        Err(runtime_restart_unavailable(&state))
+    } else {
         ensure_runtime_authority_snapshot_is_current(&state, &runtime_authority_services).await
-    {
-        return response;
+    };
+    match admission {
+        Ok(()) => next.run(req).await,
+        Err(_)
+            if req.method() == axum::http::Method::GET
+                && req.uri().path() == super::hosted::LANDING =>
+        {
+            super::hosted_page::unavailable()
+        }
+        Err(response) => response,
     }
-    next.run(req).await
 }
 
 fn should_skip_runtime_authority_guard(path: &str) -> bool {
