@@ -19,6 +19,9 @@ pub(crate) struct ConfigurationDocumentV1 {
     pub(crate) attribute_mapping: Option<crate::attribute_mapping::MappingConfiguration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) presentation: Option<PresentationDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) environment_notification_delivery:
+        Option<crate::organizations::environment_delivery::Route>,
 }
 
 /// Hosted end-user page settings. Absent fields use the built-in identity

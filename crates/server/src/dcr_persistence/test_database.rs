@@ -36,6 +36,20 @@ pub(crate) const REPAIR: &str = include_str!(concat!(
     "/../../scripts/operations/dcr-metadata-repair.sql"
 ));
 
+/// Historical component fixtures use today's client projections without installing
+/// the later Organizations catalog. Take only the additive column DDL from Atlas.
+pub(crate) async fn install_managed_logout_projection(pool: &PgPool) -> anyhow::Result<()> {
+    let migration = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../db/migrations/20261126020000_managed_post_logout_redirects.sql"
+    ));
+    let (add_column, _) = migration
+        .split_once(';')
+        .ok_or_else(|| anyhow::anyhow!("missing managed logout column migration"))?;
+    sqlx::query(add_column).execute(pool).await?;
+    Ok(())
+}
+
 impl Database {
     pub(crate) async fn create(predecessor: bool) -> anyhow::Result<Self> {
         Self::create_with_schema(if predecessor {
@@ -247,6 +261,7 @@ impl Database {
             )))
             .execute(&self.pool)
             .await?;
+            install_managed_logout_projection(&self.pool).await?;
         }
         Ok(())
     }

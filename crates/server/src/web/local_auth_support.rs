@@ -1,6 +1,7 @@
 use super::{append_csrf_cookie, render_local_result_page, LOCAL_AUTH_CSRF_COOKIE_NAME};
 use crate::device_authz::{CsrfTokenStore, CsrfTokenStoreError, VerificationRateLimiter};
 use crate::util;
+use crate::web::presentation::LocalMessage;
 use crate::web::presentation::Presentation;
 use axum::response::{Html, IntoResponse, Response};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -14,8 +15,8 @@ pub(super) fn local_password_acr_error_response(presentation: Presentation<'_>) 
         StatusCode::BAD_REQUEST,
         render_local_result_page(
             presentation,
-            "Unsupported authentication context",
-            "The requested authentication context is not available for local password sign-in.",
+            LocalMessage::UnsupportedContext,
+            LocalMessage::LocalContextUnavailable,
             None,
         ),
     )
@@ -47,8 +48,8 @@ pub(super) fn local_auth_unavailable_response(presentation: Presentation<'_>) ->
         StatusCode::NOT_FOUND,
         render_local_result_page(
             presentation,
-            "Unavailable",
-            "Local credential authentication is not enabled on this server.",
+            LocalMessage::Unavailable,
+            LocalMessage::LocalDisabled,
             None,
         ),
     )
@@ -63,8 +64,8 @@ pub(super) fn local_csrf_store_unavailable_response(
         StatusCode::SERVICE_UNAVAILABLE,
         render_local_result_page(
             presentation,
-            "Temporarily unavailable",
-            "Local credential authentication is temporarily unavailable. Please try again.",
+            LocalMessage::TemporarilyUnavailable,
+            LocalMessage::LocalUnavailable,
             None,
         ),
     )

@@ -1,6 +1,7 @@
 use super::local_auth_support::local_auth_response;
 use super::render_local_result_page;
 use crate::local_credentials;
+use crate::web::presentation::LocalMessage;
 use axum::response::Response;
 use http::StatusCode;
 use serde_json::Value;
@@ -28,8 +29,8 @@ pub(super) fn local_auth_audit_failure_response(
         StatusCode::INTERNAL_SERVER_ERROR,
         render_local_result_page(
             presentation,
-            "Server error",
-            "Failed to record audit event.",
+            LocalMessage::ServerError,
+            LocalMessage::AuditFailed,
             None,
         ),
     )

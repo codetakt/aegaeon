@@ -57,6 +57,7 @@ pub(super) async fn scenario(pool: &PgPool) -> TestResult {
     ))
     .execute(pool)
     .await?;
+    crate::dcr_persistence::test_database::install_managed_logout_projection(pool).await?;
     let env = setup_test_dcr_environment(pool).await?;
     let inactive = setup_test_dcr_environment(pool).await?;
     for (environment, id, token) in [

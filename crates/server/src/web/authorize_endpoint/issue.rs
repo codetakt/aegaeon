@@ -40,19 +40,19 @@ fn apply_set_cookie_header(response: &mut Response, set_cookie: Option<&str>) {
 
 fn authorize_success_response(
     state: &AppState,
-    response_mode: crate::form_post::ResponseMode,
-    client_id_for_error: &str,
-    state_for_echo: Option<&str>,
+    context: AuthorizeErrorContext<'_>,
     code: &str,
     redirect_uri: &str,
-    issuer_base: &str,
 ) -> Response {
+    let response_mode = context.response_mode;
+    let issuer_base = context.issuer_base;
+    let state_for_echo = context.state_for_echo;
     let redirect_uri_valid = if redirect_uri.is_empty() {
         false
     } else {
         match state
             .clients
-            .try_validate_redirect_uri(client_id_for_error, redirect_uri)
+            .try_validate_redirect_uri(&context.req.client_id, redirect_uri)
         {
             Ok(valid) => valid,
             Err(error) => {
@@ -65,9 +65,13 @@ fn authorize_success_response(
         }
     };
     if response_mode == crate::form_post::ResponseMode::FormPost && redirect_uri_valid {
-        if let Ok(response) =
-            crate::form_post::authorization_success(redirect_uri, code, state_for_echo, issuer_base)
-        {
+        if let Ok(response) = crate::form_post::authorization_success_localized(
+            redirect_uri,
+            code,
+            state_for_echo,
+            issuer_base,
+            context.locale,
+        ) {
             return response;
         }
     }
@@ -116,15 +120,12 @@ pub(super) fn authorize_error_context<'a>(
     response_mode: crate::form_post::ResponseMode,
     issuer_base: &'a str,
     state_for_echo: Option<&'a str>,
+    locale: crate::web::Locale,
 ) -> AuthorizeErrorContext<'a> {
-    AuthorizeErrorContext::with_state_for_echo(
-        state.cfg.as_ref(),
-        state.clients.as_ref(),
-        req,
-        response_mode,
-        issuer_base,
+    AuthorizeErrorContext {
         state_for_echo,
-    )
+        ..AuthorizeErrorContext::for_request(state, req, response_mode, issuer_base, locale)
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +188,7 @@ fn atomic_authorize_commit_required_response(
             ctx.response_mode,
             issuer_base,
             ctx.state_for_echo.as_deref(),
+            ctx.presentation(state).locale,
         ),
         "server_error",
         Some(&format!(
@@ -283,15 +285,17 @@ async fn issue_authorize_code_response(
     issuer_base: &str,
 ) -> Response {
     let error_request = authorize_error_request(&ctx);
+    let context = authorize_error_context(
+        state,
+        &error_request,
+        ctx.response_mode,
+        issuer_base,
+        ctx.state_for_echo.as_deref(),
+        ctx.presentation(state).locale,
+    );
     let authority_error = |error| {
         authorize_error_response(
-            authorize_error_context(
-                state,
-                &error_request,
-                ctx.response_mode,
-                issuer_base,
-                ctx.state_for_echo.as_deref(),
-            ),
+            context,
             error,
             Some("application authorization unavailable"),
         )
@@ -352,22 +356,13 @@ async fn issue_authorize_code_response(
             }
         }
     };
-    let response_mode = ctx.response_mode;
-    let client_id_for_error = ctx.client_id_for_error.clone();
-    let state_for_echo = ctx.state_for_echo.clone();
     let pkce_required = ctx.pkce_required;
     let profile_pkce_required = ctx.profile_pkce_required;
     let exchange_scope_ceiling = match state.clients.try_get(&ctx.req.client_id) {
         Ok(Some(client)) => client.allowed_scopes,
         Ok(None) => {
             return authorize_error_response(
-                authorize_error_context(
-                    state,
-                    &error_request,
-                    response_mode,
-                    issuer_base,
-                    state_for_echo.as_deref(),
-                ),
+                context,
                 "unauthorized_client",
                 Some("client registration is unavailable"),
             );
@@ -405,26 +400,12 @@ async fn issue_authorize_code_response(
         .await
     {
         Ok((code, Some(redirect_uri))) => {
-            let mut response = authorize_success_response(
-                state,
-                response_mode,
-                &client_id_for_error,
-                state_for_echo.as_deref(),
-                &code,
-                &redirect_uri,
-                issuer_base,
-            );
+            let mut response = authorize_success_response(state, context, &code, &redirect_uri);
             apply_set_cookie_header(&mut response, session.set_cookie.as_deref());
             response
         }
         Ok((_, None)) => authorize_error_response(
-            authorize_error_context(
-                state,
-                &error_request,
-                response_mode,
-                issuer_base,
-                state_for_echo.as_deref(),
-            ),
+            context,
             "invalid_request",
             Some("redirect_uri is required for authorization response delivery"),
         ),
@@ -508,17 +489,7 @@ async fn issue_authorize_code_response(
             if record_pkce_rejection {
                 record_downstream_profile_rejection("pkce_required", "authorize");
             }
-            authorize_error_response(
-                authorize_error_context(
-                    state,
-                    &error_request,
-                    response_mode,
-                    issuer_base,
-                    state_for_echo.as_deref(),
-                ),
-                error_code,
-                Some(error_description),
-            )
+            authorize_error_response(context, error_code, Some(error_description))
         }
     }
 }

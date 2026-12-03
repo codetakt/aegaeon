@@ -12,9 +12,12 @@ async fn shared_redis_hosted_invitation_closes_family_root_and_child() -> TestRe
             let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
             let concurrent_key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
             let deadline = std::time::SystemTime::now() + std::time::Duration::from_secs(600);
-            let (parent, child) = setup::token_with_deadline(&f, &key, Some(deadline)).await?;
+            let (parent, child) =
+                setup::exchange_token(&f, &key, Some(deadline), Some("2")).await?;
             let (_, concurrent) =
-                setup::token_with_deadline(&f, &concurrent_key, Some(deadline)).await?;
+                setup::exchange_token(&f, &concurrent_key, Some(deadline), None).await?;
+            // The same format request on an ordinary grant never selects hosted behavior.
+            setup::exchange_token(&f, &concurrent_key, None, Some("2")).await?;
             let source = parent["access_token"].as_str().ok_or("source token")?;
             let refresh = parent["refresh_token"].as_str().ok_or("family token")?;
             let parent_ttl = parent["expires_in"].as_u64().ok_or("parent lifetime")?;
@@ -124,7 +127,7 @@ async fn shared_redis_hosted_expired_parent_cannot_exchange_while_family_is_live
         Box::pin(async {
             let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
             let deadline = SystemTime::now() + Duration::from_secs(600);
-            let (parent, _) = setup::token_with_deadline(&f, &key, Some(deadline)).await?;
+            let (parent, _) = setup::exchange_token(&f, &key, Some(deadline), Some("2")).await?;
             let access = parent["access_token"]
                 .as_str()
                 .ok_or("parent access token")?;

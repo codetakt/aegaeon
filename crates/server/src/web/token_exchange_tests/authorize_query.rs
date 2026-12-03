@@ -24,6 +24,7 @@ fn stored_par_request() -> StoredParRequest {
         code_challenge_method: Some("S256".to_string()),
         scope: Some("read".to_string()),
         prompt: None,
+        ui_locales: None,
         nonce: None,
         acr_values: None,
         max_age: None,

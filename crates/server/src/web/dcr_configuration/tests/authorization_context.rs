@@ -177,6 +177,7 @@ async fn par(state: &AppState, env: &TestDcrEnvironment, client: &RegisteredClie
         nonce: None,
         acr_values: None,
         prompt: None,
+        ui_locales: None,
         max_age: None,
         authorization_details: None,
         client_secret: None,

@@ -192,7 +192,7 @@ impl Default for AuthorizationServerMetadata {
             token_endpoint_auth_signing_alg_values_supported: None,
             client_jwt_kid_required: None,
             service_documentation: None,
-            ui_locales_supported: None,
+            ui_locales_supported: Some(crate::web::Locale::supported_tags()),
             op_policy_uri: None,
             op_tos_uri: None,
             revocation_endpoint: None,

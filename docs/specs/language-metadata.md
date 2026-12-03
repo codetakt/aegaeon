@@ -88,11 +88,11 @@ imported language recommendations; it cannot be inferred from generic equality.
 
 ## Producers and residual responsibilities
 
-The secure AS metadata constructor serializes `ui_locales_supported:["en-US"]`;
-that emitted tag is registered and uses canonical casing. The ordinary OP Discovery
-constructor omits both locale arrays. A serialization regression test checks these
-outputs. Public DTO callers remain responsible for registered/canonical tag choices
-and the truth of support they advertise; public mutation is not a certification.
+The issuer's OAuth metadata and OpenID Provider Discovery publish the hosted message
+catalogs in `ui_locales_supported` as `["en", "ja"]`. Discovery omits
+`claims_locales_supported`. A serialization test compares the issuer documents.
+Public DTO callers remain responsible for the registered language tags and support
+they advertise.
 Forwarding admitted received values without inventing tags does not choose a new
 canonical spelling.
 

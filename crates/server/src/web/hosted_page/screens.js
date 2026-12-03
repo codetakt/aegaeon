@@ -6,14 +6,17 @@ function element(tag, text, parent = view) {
 }
 function heading(text) { element("h2", text); }
 function paragraph(text) { element("p", text); }
-function button(text, handler, secondary = false) {
-    const control = element("button", text);
+function button(text, handler, secondary = false, parent = view) {
+    const control = element("button", text, parent);
     control.type = "button";
     if (secondary) control.className = "secondary";
     control.addEventListener("click", handler);
+    return control;
 }
-function post(label, action, input = {}, secondary = false) {
-    button(label, () => { void submit(action, input); }, secondary);
+function post(label, action, input = {}, secondary = false, parent = view) {
+    const control = button(label, () => { void submit(action, input); }, secondary, parent);
+    control.dataset.action = action;
+    if (input.purpose) control.dataset.purpose = input.purpose;
 }
 function requiredText(value) {
     if (typeof value !== "string" || value.trim() === "") throw new Error();
@@ -25,69 +28,104 @@ function detail(list, term, value) {
 }
 function account(state) {
     const list = element("dl");
-    detail(list, "Signed-in account", state.account.identifier);
-    detail(list, "Account subject", state.account.subject);
+    const {identifier, subject} = state.account;
+    // A page may resume a flow on a replica still returning the older account label.
+    detail(list, messages.signed_in_account, identifier === subject ? messages.current_account : identifier);
 }
 function loginNotice() {
-    paragraph("Signing in replaces the active issuer login in this browser profile. Other applications can see the new account on their next single sign-on request. To keep accounts separate, open the original invitation in a separate browser profile.");
+    paragraph(messages.switch_notice);
 }
 function newAccount() {
     loginNotice();
-    post("Switch account", "switch", {}, true);
+    post(messages.switch_account, "switch", {}, true);
 }
 function deadline(seconds) {
     if (!Number.isSafeInteger(seconds) || seconds < 1) throw new Error();
-    return new Date(seconds * 1000).toLocaleString(undefined, {
+    return new Date(seconds * 1000).toLocaleString(document.documentElement.lang, {
         dateStyle: "medium", timeStyle: "long"
     });
 }
 function budget(slots) {
     if (!Number.isInteger(slots) || slots < 0 || slots > 5) throw new Error();
-    paragraph(slots + " of 5 challenge requests remaining across all devices.");
+    paragraph(messages.budget.replace("{remaining}", () => String(slots)));
 }
 function field(form, text, type, name, limits) {
     const label = element("label", text, form);
     const input = element("input", null, label);
     Object.assign(input, {type, name, required: true}, limits);
+    input.addEventListener("input", () => input.setCustomValidity(""));
     return input;
 }
-function form(text, collect) {
-    const block = element("form");
+function form(text, action, collect, parent = view) {
+    const block = element("form", null, parent);
     block.method = "post";
+    block.noValidate = true;
     const values = collect(block);
     const control = element("button", text, block);
     control.type = "submit";
+    if (action === "identityRequest") control.className = "secondary";
+    control.dataset.action = action;
     block.addEventListener("submit", event => {
         event.preventDefault();
-        if (!sending && block.reportValidity()) values();
+        if (!sending) values();
     });
 }
 function identityOptions(state) {
-    if (state.canRegister || state.canRecover) {
-        paragraph("Registration and recovery use a separate email proof. Each request uses one of five identity requests and can expire in up to ten minutes. You will sign in separately afterward.");
+    if (state.canRegister) {
+        const registration = disclosure("registration", messages.create_account, view);
+        element("p", messages.identity_budget, registration);
+        post(messages.send_registration, "identityRequest", {purpose: "registration"}, true, registration);
     }
-    if (state.canRegister) post("Send registration email", "identityRequest", {purpose: "registration"});
-    if (state.canRecover) form("Send recovery email", block => {
-        const login = field(block, "Login identifier", "text", "loginIdentifier",
-            {maxLength: 255, autocomplete: "username"});
-        return () => { void submit("identityRequest", {purpose: "password_recovery", loginIdentifier: login.value}); };
-    });
+    if (!state.canRecover) return;
+    const recovery = disclosure("recovery", messages.recover_password, view);
+    element("p", messages.identity_budget, recovery);
+    element("p", messages.recovery_guidance, recovery);
+    let manual = recovery;
+    if (state.canRecoverToInvitationAddress) {
+        post(messages.send_recovery, "identityRequest", {purpose: "password_recovery"}, true, recovery);
+        manual = disclosure("alternate-login", messages.use_different_id, recovery);
+    }
+    form(messages.send_recovery, "identityRequest", block => {
+        const login = field(block, messages.login_id, "text", "loginIdentifier", {autocomplete: "username"});
+        const hint = element("p", messages.login_id_example, block);
+        hint.id = "login-id-example";
+        login.setAttribute("aria-describedby", hint.id);
+        return () => {
+            const value = login.value;
+            let error = "";
+            if (!value) error = messages.required_login_id;
+            else if (value.length > 255 || utf8.encode(value).length > 255 ||
+                /^\p{White_Space}|\p{White_Space}$|\p{Cc}/u.test(value)) error = messages.invalid_login_id;
+            login.setCustomValidity(error);
+            if (block.reportValidity()) void submit("identityRequest", {purpose: "password_recovery", loginIdentifier: value});
+        };
+    }, manual);
+}
+function disclosure(id, label, parent) {
+    const section = element("details", null, parent);
+    section.id = id;
+    element("summary", label, section);
+    return section;
+}
+const utf8 = new TextEncoder();
+function passwordError(value) {
+    if (!value) return messages.required_password;
+    const size = value.length > passwordMaxBytes ? value.length : utf8.encode(value).length;
+    if (size >= passwordMinBytes && size <= passwordMaxBytes) return "";
+    return messages.password_size.replace("{min}", passwordMinBytes).replace("{max}", passwordMaxBytes);
 }
 function completeIdentity() {
-    heading("Set your password");
-    paragraph("Saving your credentials completes the address check. You will then sign in to continue.");
-    form("Save credentials", block => {
-        const options = {minLength: 12, maxLength: 1024, autocomplete: "new-password"};
-        const password = field(block, "New password", "password", "password", options);
-        const repeat = field(block, "Confirm password", "password", "passwordConfirmation", options);
+    heading(messages.set_password);
+    paragraph(messages.credentials_help);
+    form(messages.save_credentials, "identityComplete", block => {
+        const options = {autocomplete: "new-password"};
+        const password = field(block, messages.new_password, "password", "password", options);
+        const repeat = field(block, messages.confirm_password, "password", "passwordConfirmation", options);
         return () => {
-            if (password.value !== repeat.value) {
-                repeat.setCustomValidity("The two passwords must match.");
-                repeat.reportValidity();
-                repeat.addEventListener("input", () => repeat.setCustomValidity(""), {once: true});
-                password.addEventListener("input", () => repeat.setCustomValidity(""), {once: true});
-                return;
-            }
+            password.setCustomValidity(passwordError(password.value));
+            repeat.setCustomValidity(passwordError(repeat.value) ||
+                (password.value === repeat.value ? "" : messages.password_mismatch));
+            if (!block.reportValidity()) return;
             const input = {password: password.value, passwordConfirmation: repeat.value};
             password.value = ""; repeat.value = "";
             void submit("identityComplete", input);
@@ -98,105 +136,127 @@ function verifyAccount(state) {
     const preview = state.preview;
     if (!preview || preview.issuer !== configuration.issuer || !uuid.test(preview.organizationId) ||
         preview.organizationId === nil || !Array.isArray(preview.roles)) throw new Error();
-    heading("Confirm organization membership");
+    heading(messages.confirm_membership);
     account(state);
     const list = element("dl");
-    detail(list, "Issuer", preview.issuer);
-    detail(list, "Organization", preview.organizationName);
-    detail(list, "Organization ID", preview.organizationId);
-    element("h2", "Offered roles");
-    const roles = element("dl");
-    for (const role of preview.roles) detail(roles, requiredText(role.label), role.key);
-    if (!preview.roles.length) paragraph("No additional roles.");
-    paragraph("Joining creates membership for the account shown above.");
-    post("Accept and join organization", "confirm", {confirmation: requiredText(state.confirmation)});
+    detail(list, messages.organization, preview.organizationName);
+    element("h2", messages.roles);
+    if (preview.roles.length) {
+        const roles = element("ul");
+        for (const role of preview.roles) element("li", requiredText(role.label), roles);
+    } else {
+        paragraph(messages.no_roles);
+    }
+    paragraph(messages.join_notice);
+    const details = element("details");
+    element("summary", messages.technical_details, details);
+    const identifiers = element("dl", null, details);
+    detail(identifiers, messages.subject, state.account.subject);
+    detail(identifiers, messages.issuer, preview.issuer);
+    detail(identifiers, messages.organization_id, preview.organizationId);
+    if (preview.roles.length) {
+        element("h3", messages.role_identifiers, details);
+        const keys = element("dl", null, details);
+        for (const role of preview.roles) detail(keys, role.label, role.key);
+    }
+    post(messages.join, "confirm", {confirmation: requiredText(state.confirmation)});
     newAccount();
 }
 function originalBrowser() {
-    paragraph("Open the email link in the browser profile where you requested it. If you are on a different device, open the original invitation there, sign in and explicitly request a new challenge.");
+    paragraph(messages.original_browser);
 }
 function render(state) {
     view.replaceChildren();
     switch (state.step) {
     case "invitation":
-        heading("Continue your invitation");
+        heading(messages.continue_invitation);
         if (state.signInPending) {
-            paragraph("You have already started signing in. To register or recover your account instead, cancel this flow and reopen the original invitation email.");
-            loginNotice(); post("Continue sign-in", "login"); break;
+            paragraph(messages.login_pending);
+            loginNotice(); post(messages.continue_login, "login"); break;
         }
-        paragraph("Sign in to prove control of the invited address and review the organization and roles before joining.");
-        loginNotice(); post("Sign in", "login"); identityOptions(state); break;
+        paragraph(messages.prove_address);
+        loginNotice(); post(messages.sign_in, "login"); identityOptions(state); break;
+    case "passwordSaved":
+        if (state.completedPurpose === "registration") heading(messages.registration_saved);
+        else if (state.completedPurpose === "password_recovery") heading(messages.recovery_saved);
+        else heading(messages.password_saved);
+        if (state.loginUnavailable) paragraph(messages.login_unavailable_help);
+        paragraph(messages.saved_sign_in_help);
+        loginNotice();
+        post(messages.sign_in_to_invitation, "login");
+        post(messages.leave_procedure, "cancel", {}, true);
+        return;
     case "loginUnavailable":
-        heading("Sign-in is temporarily unavailable");
-        paragraph("The issuer could not complete sign-in. No verification email was sent. Sign in again to continue.");
-        loginNotice(); post("Sign in again", "login"); break;
+        heading(messages.login_unavailable);
+        paragraph(messages.login_unavailable_help);
+        loginNotice(); post(messages.sign_in_again, "login"); break;
     case "signedIn":
-        heading("Verify the invited address");
-        account(state); post("Check available challenge requests", "status"); newAccount(); break;
+        heading(messages.verify_address);
+        account(state); post(messages.check_budget, "status"); newAccount(); break;
     case "identityWaiting":
-        heading("Check your email");
-        paragraph("Open the registration or recovery message in the same browser profile."); break;
+        heading(messages.check_mail);
+        paragraph(messages.open_identity_mail); break;
     case "identityReady":
         completeIdentity(); break;
     case "sendReady":
-        heading("Send a verification email");
+        heading(messages.send_verification_heading);
         account(state); budget(state.remainingChallenges);
         if (state.remainingChallenges > 0) {
-            paragraph("Sending uses one request. The link expires no later than " + deadline(state.expiresAt) + ". A delivery retry can take at least 60 seconds.");
-            post("Send verification email", "send", {confirmation: requiredText(state.confirmation)});
+            paragraph(messages.send_deadline.replace("{deadline}", () => deadline(state.expiresAt)));
+            post(messages.send_verification, "send", {confirmation: requiredText(state.confirmation)});
         } else {
-            paragraph("If you still have a live challenge, open its email here. Otherwise contact the inviter for a new invitation.");
+            paragraph(messages.no_send_slots);
         }
         newAccount(); break;
     case "sendPending":
-        heading("Check the pending send");
-        paragraph("The first request may already have queued the message. Retry that same request to check.");
-        post("Retry the same send", "send", {confirmation: requiredText(state.confirmation)}); break;
+        heading(messages.pending_send);
+        paragraph(messages.pending_send_help);
+        post(messages.retry_send, "send", {confirmation: requiredText(state.confirmation)}); break;
     case "challengeWaiting":
-        heading("Open the verification email");
-        paragraph("Complete the address check before " + deadline(state.expiresAt) + ".");
+        heading(messages.open_verification);
+        paragraph(messages.complete_before.replace("{deadline}", () => deadline(state.expiresAt)));
         budget(state.remainingChallenges); originalBrowser();
-        if (state.remainingChallenges > 0) post("Review a replacement request", "status");
+        if (state.remainingChallenges > 0) post(messages.review_replacement, "status");
         newAccount(); break;
     case "proofReady":
-        heading("Review the invitation");
-        account(state); post("Show invitation details", "preview"); newAccount(); break;
+        heading(messages.review_invitation);
+        account(state); post(messages.show_details, "preview"); newAccount(); break;
     case "confirm":
         verifyAccount(state); break;
     case "acceptPending":
-        heading("Check acceptance");
-        paragraph("A response was lost. Retry the same confirmation while your original proofs are live.");
-        post("Retry the same acceptance", "confirm", {confirmation: requiredText(state.confirmation)}); break;
+        heading(messages.check_acceptance);
+        paragraph(messages.response_lost);
+        post(messages.retry_accept, "confirm", {confirmation: requiredText(state.confirmation)}); break;
     case "metadataUnavailable":
-        heading("Invitation details are unavailable");
-        paragraph("Invitation details are unavailable. Contact the domain operator, then try again before the displayed deadline.");
-        if (state.expiresAt != null) paragraph("Deadline: " + deadline(state.expiresAt));
-        button("Check current step", () => location.reload()); break;
+        heading(messages.details_unavailable);
+        paragraph(messages.contact_operator);
+        if (state.expiresAt != null) paragraph(messages.deadline.replace("{deadline}", () => deadline(state.expiresAt)));
+        button(messages.check_step, () => location.reload()); break;
     case "exhausted":
-        heading("No more challenges available");
-        paragraph("A current challenge can still complete. If its deadline has passed, contact the inviter for a new invitation."); break;
+        heading(messages.exhausted);
+        paragraph(messages.exhausted_help); break;
     case "expired":
-        heading("The challenge has expired");
-        paragraph("Review the remaining requests before deciding whether to send another email.");
-        post("Check remaining requests", "status"); break;
+        heading(messages.expired);
+        paragraph(messages.expired_help);
+        post(messages.remaining, "status"); break;
     case "restart":
-        heading("Restart this invitation");
-        paragraph("Restarting discards the earlier challenge. The invitation retains its original request budget.");
-        post("Restart invitation", "restart"); break;
+        heading(messages.restart_heading);
+        paragraph(messages.restart_help);
+        post(messages.restart, "restart"); break;
     case "complete":
-        heading("Invitation accepted");
-        paragraph("Your membership was recorded. Sign in to the application again to use it.");
-        if (state.canReturn === true) post("Return to application", "return"); return;
+        heading(messages.accepted);
+        paragraph(messages.accepted_help);
+        if (state.canReturn === true) post(messages.return_to_app, "return"); return;
     case "unconfirmed":
-        heading("Outcome unconfirmed");
-        paragraph("Check your membership using an independently authorized application."); return;
+        heading(messages.unconfirmed);
+        paragraph(messages.unconfirmed_help); return;
     case "closed":
-        heading("Invitation flow closed");
-        paragraph("To start again, reopen the original invitation email."); return;
+        heading(messages.closed);
+        paragraph(messages.closed_help); return;
     case "unavailable":
         invalidLink(); return;
     default:
         throw new Error();
     }
-    post("Cancel invitation flow", "cancel", {}, true);
+    post(messages.cancel, "cancel", {}, true);
 }

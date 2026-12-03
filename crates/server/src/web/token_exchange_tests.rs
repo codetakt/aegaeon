@@ -103,6 +103,7 @@ fn par_draft(
         code_challenge_method: code_challenge_method.map(ToString::to_string),
         scope: None,
         prompt: None,
+        ui_locales: None,
         nonce: None,
         acr_values: None,
         max_age: None,

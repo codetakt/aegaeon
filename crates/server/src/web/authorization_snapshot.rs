@@ -12,6 +12,8 @@ pub(super) struct AuthorizationSnapshot {
     pub(super) input: AdmittedAuthorizationInput,
     request: Value,
     prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) locale: Option<super::presentation::Locale>,
     response_mode: String,
     #[serde(deserialize_with = "required_optional_string")]
     pub(super) par_continuation: Option<String>,
@@ -23,10 +25,11 @@ pub(super) struct AuthorizationSnapshot {
 impl AuthorizationSnapshot {
     pub(super) fn encode(ctx: &AuthorizeRequestContext) -> Result<Value, serde_json::Error> {
         serde_json::to_value(Self {
-            version: 3,
+            version: if ctx.locale.is_some() { 4 } else { 3 },
             input: ctx.input.clone(),
             request: serde_json::to_value(&ctx.req)?,
             prompt: ctx.prompt.to_string(),
+            locale: ctx.locale,
             response_mode: format!("{:?}", ctx.response_mode),
             par_continuation: ctx.par_authorize_continuation.clone(),
             reauthenticated: ctx.reauthenticated,
@@ -40,8 +43,10 @@ impl AuthorizationSnapshot {
 
     pub(super) fn decode(value: &Value) -> Result<Self, ()> {
         let snapshot: Self = serde_json::from_value(value.clone()).map_err(|_| ())?;
-        if snapshot.version != 3
-            || snapshot.reauthenticated != snapshot.authentication_session.is_some()
+        if !matches!(
+            (snapshot.version, snapshot.locale),
+            (3, None) | (4, Some(_))
+        ) || snapshot.reauthenticated != snapshot.authentication_session.is_some()
         {
             return Err(());
         }

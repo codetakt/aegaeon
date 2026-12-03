@@ -24,6 +24,7 @@ fn error(state: &AppState, ctx: &AuthorizeRequestContext, code: &str, message: &
             ctx.response_mode,
             &state.issuer,
             ctx.state_for_echo.as_deref(),
+            ctx.presentation(state).locale,
         ),
         code,
         Some(message),

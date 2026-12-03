@@ -94,8 +94,25 @@ pub(super) async fn outer(
     if path == "/health" {
         return next.run(req).await;
     }
+    // Store admission can reject the request before the transport middleware runs.
+    let landing_presentation = if path == super::hosted::LANDING && req.method() == Method::GET {
+        if let Err(response) = super::transport_boundary::admit_transport(&boundary.state, &mut req)
+        {
+            return response;
+        }
+        Some(boundary.state.presentation_for(req.headers(), None))
+    } else {
+        None
+    };
+    let refusal = || {
+        if let Some(presentation) = landing_presentation {
+            super::hosted_page::unavailable(presentation)
+        } else {
+            unavailable(&boundary.state)
+        }
+    };
     if boundary.state.runtime_restart.is_requested() {
-        return unavailable(&boundary.state);
+        return refusal();
     }
     let target = if path.starts_with("/api/v1/") {
         req.extensions_mut().insert(Management);
@@ -114,12 +131,12 @@ pub(super) async fn outer(
             Ok(response) => response,
             Err(error) => {
                 crate::metrics_integration::record_organization_refusal(&error, true);
-                unavailable(&boundary.state)
+                refusal()
             }
         },
         Err(error) => {
             crate::metrics_integration::record_organization_refusal(&error, false);
-            unavailable(&boundary.state)
+            refusal()
         }
     }
 }

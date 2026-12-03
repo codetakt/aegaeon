@@ -41,6 +41,7 @@ pub(super) struct ParsedAuthorizeRequest {
     pub(super) request: AuthzReq,
     // Selected by request source. Wrapped absence never falls back to the query.
     pub(super) prompt: Option<String>,
+    pub(super) ui_locales: Option<String>,
     pub(super) response_mode: Option<String>,
     pub(super) par_authorize_continuation: Option<String>,
 }
@@ -121,6 +122,7 @@ fn parsed_from_request_object(
         request,
         response_mode,
         prompt: None,
+        ui_locales: None,
         par_authorize_continuation: None,
     }
 }
@@ -259,6 +261,7 @@ fn prepare_authorize_input(
         state,
         nonce,
         prompt,
+        ui_locales,
         max_age,
         acr_values,
         code_challenge,
@@ -326,6 +329,7 @@ fn prepare_authorize_input(
         ParsedAuthorizeRequest {
             request,
             prompt,
+            ui_locales,
             response_mode,
             par_authorize_continuation: None,
         },
@@ -409,6 +413,7 @@ pub(super) async fn parse_authorize_request_with_runtime_blocking(
             return Ok(ParsedAuthorizeRequest {
                 request: parsed.request,
                 prompt: parsed.prompt,
+                ui_locales: parsed.ui_locales,
                 response_mode: parsed.response_mode,
                 par_authorize_continuation: Some(parsed.continuation),
             });

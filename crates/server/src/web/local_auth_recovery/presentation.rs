@@ -4,6 +4,7 @@ use super::super::local_auth_support::{
 use super::super::{render_local_password_form, LocalPasswordForm};
 use crate::device_authz::CsrfTokenStore;
 use crate::local_credentials::RecoveryTokenPurpose;
+use crate::web::presentation::LocalMessage;
 use axum::response::Response;
 use http::StatusCode;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ impl<'a> RecoveryContext<'a> {
 }
 
 pub(super) struct LocalRecoveryPresentation {
-    pub(super) title: fn(&crate::web::presentation::Messages) -> &'static str,
+    pub(super) title: LocalMessage,
     pub(super) action: &'static str,
     pub(super) failure_event_type: &'static str,
 }
@@ -39,12 +40,12 @@ pub(super) fn local_recovery_presentation(
 ) -> LocalRecoveryPresentation {
     match purpose {
         RecoveryTokenPurpose::Activation => LocalRecoveryPresentation {
-            title: |messages| messages.activate_account,
+            title: LocalMessage::ActivateAccount,
             action: "/auth/activate",
             failure_event_type: "auth.local.activation.failed.v1",
         },
         RecoveryTokenPurpose::PasswordReset => LocalRecoveryPresentation {
-            title: |messages| messages.reset_password,
+            title: LocalMessage::ResetPassword,
             action: "/auth/password/reset",
             failure_event_type: "auth.local.passwordReset.failed.v1",
         },
@@ -57,10 +58,10 @@ pub(super) async fn local_recovery_form_response(
     purpose: RecoveryTokenPurpose,
     token: Option<&str>,
     return_to: Option<&str>,
-    message: &str,
+    message: LocalMessage,
 ) -> Response {
     let kind = local_recovery_presentation(purpose);
-    let title = (kind.title)(context.presentation.messages());
+    let title = kind.title.text(context.presentation.messages());
     let csrf_token =
         match try_local_csrf_token_async(context.presentation, context.csrf_store.clone()).await {
             Ok(token) => token,
@@ -89,7 +90,7 @@ pub(super) async fn local_recovery_form_response_async(
     purpose: RecoveryTokenPurpose,
     token: Option<&str>,
     return_to: Option<&str>,
-    message: &str,
+    message: LocalMessage,
 ) -> Response {
     local_recovery_form_response(&context, status, purpose, token, return_to, message).await
 }

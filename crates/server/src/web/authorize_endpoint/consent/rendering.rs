@@ -40,10 +40,11 @@ pub(super) fn form(
             ],
         );
         format!(
-            "<section><h2>{}</h2><dl><dt>{}</dt><dd><bdi>{}</bdi></dd><dt>{}</dt><dd><bdi>{}</bdi></dd></dl><p>{notice}</p></section>",
+            "<section><h2>{}</h2><dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl><details><summary>{}</summary><dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl></details><p>{notice}</p></section>",
             text(messages.invitation_access_heading),
             text(messages.signed_in_account_label),
-            escape(account),
+            escape(presentation.locale.invitation_account_label(account, subject)),
+            text(presentation.locale.invitation_messages().technical_details),
             text(messages.account_subject_label),
             escape(subject),
         )

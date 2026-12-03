@@ -104,11 +104,23 @@
       "kind": "functional"
     },
     {
+      "id": "flakehub-preview-validation.yml/publish",
+      "kind": "publication"
+    },
+    {
+      "id": "flakehub-preview-validation.yml/consume",
+      "kind": "functional"
+    },
+    {
       "id": "flakehub-preview.yml/publish",
       "kind": "publication"
     },
     {
       "id": "flakehub-preview.yml/consume",
+      "kind": "functional"
+    },
+    {
+      "id": "infrastructure-validation.yml/edit",
       "kind": "functional"
     },
     {
@@ -149,6 +161,10 @@
     },
     {
       "id": "performance.yml/coverage",
+      "kind": "functional"
+    },
+    {
+      "id": "pr-title-policy.yml/title",
       "kind": "functional"
     },
     {
@@ -205,6 +221,10 @@
     },
     {
       "id": "python-example-validation.yml/minimal-rp",
+      "kind": "functional"
+    },
+    {
+      "id": "release-core.yml/qualify-inputs",
       "kind": "functional"
     },
     {

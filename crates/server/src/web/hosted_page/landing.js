@@ -6,12 +6,26 @@ entry.hash = "";
 history.replaceState(null, "", entry.pathname + entry.search);
 const configuration = document.currentScript.dataset;
 const view = document.getElementById("view");
+const catalogs = new Map(JSON.parse(configuration.catalogs).map(catalog => [catalog.tag, catalog]));
+let messages = catalogs.get(document.documentElement.lang).messages;
+function selectCatalog(tag) {
+    const catalog = catalogs.get(tag);
+    if (!catalog) throw new Error();
+    messages = catalog.messages;
+    document.documentElement.lang = tag;
+    document.title = catalog.heading;
+    document.querySelector("main h1").textContent = catalog.heading;
+    const attribution = document.querySelector(".attribution span");
+    if (attribution) attribution.textContent = catalog.attribution;
+}
 const landingPath = "/organization-invitations/hosted";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const nil = "00000000-0000-0000-0000-000000000000";
 const opaque = /^[a-zA-Z0-9_-]{16,256}$/;
 const fields = new Set(["issuer", "environmentId", "domainId", "invitationId", "objectId",
     "template", "deliveryRevision", "capability", "expiresAt"]);
+const landingTime = Number(configuration.now);
+const landingStarted = performance.now();
 let csrf = configuration.csrf;
 let flow = null;
 let sending = false;
@@ -50,7 +64,7 @@ function readObject(text) {
     return JSON.parse(text);
 }
 
-function validateMail(fragment) {
+function readMailLink(fragment, now) {
     if (!fragment.startsWith("#aegaeon=")) throw new Error();
     const encoded = fragment.slice(9);
     const bytes = base64url(encoded, 8192);
@@ -63,16 +77,15 @@ function validateMail(fragment) {
             "organization_identity_recovery"].includes(link.template) ||
         ((link.invitationId === link.objectId) !== (link.template === "organization_invitation")) ||
         !Number.isInteger(link.deliveryRevision) || link.deliveryRevision < 1 || link.deliveryRevision > 5 ||
-        !Number.isSafeInteger(link.expiresAt) || link.expiresAt <= Number(configuration.now) ||
-        link.expiresAt > Number(configuration.now) + 86400 ||
+        !Number.isSafeInteger(link.expiresAt) || link.expiresAt < 1 || link.expiresAt > now + 86400 ||
         typeof link.capability !== "string" || base64url(link.capability, 32).length !== 32) throw new Error();
-    return encoded;
+    return {encoded, link};
 }
 
 function invalidLink() {
     view.replaceChildren();
-    heading("Unable to open this invitation");
-    paragraph("Open the original invitation from your email. Use the same browser profile for an address or challenge link. If the invitation remains unavailable, contact the inviter.");
+    heading(messages.invalid_heading);
+    paragraph(messages.invalid_help);
 }
 
 function changeLocation(href, action) {
@@ -94,10 +107,19 @@ async function submit(action, input = {}) {
         const response = await fetch(landingPath + "/actions", {
             method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
             cache: "no-store", referrerPolicy: "no-referrer",
-            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf},
+            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, "Accept-Language": document.documentElement.lang},
             body: JSON.stringify(body)
         });
-        if (!response.ok && action === "import") { invalidLink(); return; }
+        if (!response.ok && action === "import") {
+            if (response.status === 503) {
+                view.replaceChildren();
+                heading(messages.unavailable_heading);
+                paragraph(messages.retry_from_email);
+            } else {
+                invalidLink();
+            }
+            return;
+        }
         if (!response.ok) throw new Error();
         const state = await response.json();
         if (state.navigateTo) { changeLocation(state.navigateTo, action); return; }
@@ -110,16 +132,17 @@ async function submit(action, input = {}) {
             if (typeof state.csrfToken !== "string" || !state.csrfToken) throw new Error();
             csrf = state.csrfToken;
         }
+        if (state.locale != null) selectCatalog(state.locale);
         render(state);
     } catch {
         view.replaceChildren();
-        heading("Unable to confirm this step");
-        if (action === "confirm") paragraph("Outcome unconfirmed. Check your membership using an independently authorized application before starting again.");
+        heading(messages.step_error);
+        if (action === "confirm") paragraph(messages.uncertain_acceptance);
         if (flow) {
-            paragraph("You can check the current step without sending a new message.");
-            button("Check current step", () => location.reload());
+            paragraph(messages.check_without_sending);
+            button(messages.check_step, () => location.reload());
         } else {
-            paragraph("Reopen the original invitation email in the browser where you started.");
+            paragraph(messages.reopen_original);
         }
     } finally {
         sending = false;
@@ -127,8 +150,19 @@ async function submit(action, input = {}) {
 }
 
 function importMail(fragment) {
-    try { void submit("import", {fragment: validateMail(fragment)}); }
-    catch { invalidLink(); }
+    try {
+        // A second mail link can reach the same document after its initial GET.
+        const now = landingTime + Math.floor((performance.now() - landingStarted) / 1000);
+        const {encoded, link} = readMailLink(fragment, now);
+        if (link.expiresAt <= now) {
+            view.replaceChildren();
+            heading(messages.mail_link_expired);
+            paragraph(link.template === "organization_invitation" ?
+                messages.expired_invitation_help : messages.expired_step_help);
+            return;
+        }
+        void submit("import", {fragment: encoded});
+    } catch { invalidLink(); }
 }
 
 function start() {

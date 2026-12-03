@@ -45,11 +45,12 @@ async fn public_mail_landing_is_direct_self_contained_and_disables_caching() {
 #[tokio::test]
 #[ignore = "requires Node, OpenSSL and AEGAEON_CHROMIUM"]
 async fn hosted_browser_walkthrough() {
-    use std::{
-        io::Write,
-        path::Path,
-        process::{Command, Stdio},
-    };
+    for locale in crate::web::Locale::SUPPORTED {
+        browser_journey(locale).await;
+    }
+}
+
+async fn browser_journey(locale: crate::web::Locale) {
     let issuer = "https://issuer.example.test";
     let environment = Uuid::from_u128(1);
     let name = "W".repeat(64);
@@ -59,18 +60,14 @@ async fn hosted_browser_walkthrough() {
         .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
         .unwrap();
     let response = landing(
-        settings.for_request(None, None),
+        settings.for_request(Some(locale.tag()), None),
         issuer,
         environment,
         "synthetic-landing-csrf",
         1_800_000_000,
     );
-    let headers: std::collections::BTreeMap<_, _> = response
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
-        .collect();
-    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let mut page = browser_page(response).await;
+    page["locale"] = locale.tag().into();
     let mut login_response = ().into_response();
     crate::util::apply_auth_html_security_headers(&mut login_response);
     let login_headers: std::collections::BTreeMap<_, _> = login_response
@@ -79,26 +76,46 @@ async fn hosted_browser_walkthrough() {
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_owned()))
         .collect();
     let mut login_pages = std::collections::BTreeMap::new();
-    for locale in ["en", "ja"] {
-        for face in ["sans", "serif"] {
-            let doc = serde_json::from_value(serde_json::json!({
-                "serviceName":"学園", "defaultLocale":"en", "headingTypeface":face,
-                "colors":crate::web::presentation::fixture_palette(),
-            }))
-            .unwrap();
-            let settings =
-                crate::runtime_configuration::PresentationDocument::settings(Some(&doc)).unwrap();
-            let login = crate::web::form_helpers::render_local_login_form(
-                settings.for_request(Some(locale), None),
-                None,
-                None,
-                "csrf",
-                Some("Error"),
-            );
-            login_pages.insert(format!("/theme/{locale}/{face}"), login);
-        }
+    for face in ["sans", "serif"] {
+        let doc = serde_json::from_value(serde_json::json!({
+            "serviceName":"学園", "defaultLocale":"en", "headingTypeface":face,
+            "colors":crate::web::presentation::fixture_palette(),
+        }))
+        .unwrap();
+        let settings =
+            crate::runtime_configuration::PresentationDocument::settings(Some(&doc)).unwrap();
+        let login = crate::web::form_helpers::render_local_login_form(
+            settings.for_request(Some(locale.tag()), None),
+            None,
+            None,
+            "csrf",
+            Some(crate::web::presentation::LocalMessage::SignInFailed),
+        );
+        login_pages.insert(format!("/theme/{}/{face}", locale.tag()), login);
     }
-    let page = serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap(), "loginPages":login_pages, "loginHeaders":login_headers});
+    page["loginPages"] = serde_json::json!(login_pages);
+    page["loginHeaders"] = serde_json::json!(login_headers);
+    let callback = "https://mail.example.org/callback";
+    let state = Some("opaque & state");
+    page["formPost"] = serde_json::json!({
+        "success": browser_page(crate::form_post::authorization_success_localized(
+            callback, "example+code", state, issuer, locale
+        ).unwrap()).await,
+        "denial": browser_page(crate::form_post::authorization_error_localized(
+            callback, "access_denied", Some("consent denied"), state, issuer, locale
+        ).unwrap()).await
+    });
+    tokio::task::spawn_blocking(move || run_browser(page))
+        .await
+        .unwrap();
+}
+
+pub(in crate::web) fn run_browser(page: serde_json::Value) {
+    use std::{
+        io::Write,
+        path::Path,
+        process::{Command, Stdio},
+    };
     let script = std::env::var_os("AEGAEON_HOSTED_BROWSER_TEST_SCRIPT").map_or_else(
         || {
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -117,4 +134,14 @@ async fn hosted_browser_walkthrough() {
         .write_all(page.to_string().as_bytes())
         .unwrap();
     assert!(node.wait().unwrap().success());
+}
+
+async fn browser_page(response: axum::response::Response) -> serde_json::Value {
+    let headers: std::collections::BTreeMap<_, _> = response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
+        .collect();
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    serde_json::json!({"headers":headers,"html":std::str::from_utf8(&bytes).unwrap()})
 }

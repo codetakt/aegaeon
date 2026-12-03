@@ -99,7 +99,8 @@ async fn initiate(
         .rate_limit_subject(Some(remote), request.headers())
         .map_err(|kind| super::transport_rejection(state, kind))?;
     super::authorization_transactions::admit_source(state, &source).await?;
-    let query: LogoutQuery = input::parameters(state, uri, request, OidcEndpoint::Logout)
+    let accept_language = super::presentation::accept_language_fields(request.headers());
+    let mut query: LogoutQuery = input::parameters(state, uri, request, OidcEndpoint::Logout)
         .await?
         .deserialize()
         .map_err(|e| e.into_response(&state.issuer))?;
@@ -109,6 +110,12 @@ async fn initiate(
         crate::util::apply_no_cache_headers(&mut response);
         return Ok(response);
     }
+    // Persist the chosen catalog with the validated request, so later browser
+    // headers and replica defaults cannot change an in-progress confirmation.
+    let presentation = state
+        .presentation
+        .for_request(query.ui_locales.as_deref(), accept_language.as_deref());
+    query.ui_locales = Some(presentation.locale.tag().to_owned());
     let (token, secret) = storage::create(state, &query).await?;
     let mut response = StatusCode::SEE_OTHER.into_response();
     response.headers_mut().insert(
@@ -162,7 +169,7 @@ async fn show(
         storage::present(state, &pending, &browser).await?;
     }
     Ok(rendering::form(
-        state.presentation_for(&headers, None),
+        state.presentation_for(&headers, pending.query.ui_locales.as_deref()),
         token,
         &browser,
     ))
@@ -219,10 +226,13 @@ async fn process_decision(
     )
     .await?;
     let mut response = if fields.decision == "cancel" {
-        rendering::result(state.presentation_for(&headers, None), true)
+        rendering::result(
+            state.presentation_for(&headers, pending.query.ui_locales.as_deref()),
+            true,
+        )
     } else {
         match effects::complete(
-            state.presentation_for(&headers, None),
+            state.presentation_for(&headers, pending.query.ui_locales.as_deref()),
             &namespace,
             &browser,
             &pending.query,

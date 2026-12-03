@@ -43,6 +43,17 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
     mismatch_message: &str,
 ) -> Result<(), Response> {
     let document = parse_configuration_document_shape(configuration_document, request_id)?;
+    if let Some(route) = &document.environment_notification_delivery {
+        route.validate().map_err(|_| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "configurationDocument.environmentNotificationDelivery is invalid",
+                None,
+                Some(request_id),
+            )
+        })?;
+    }
     if let Some(mapping) = &document.attribute_mapping {
         mapping.validate().map_err(|_| {
             error_response(
@@ -83,6 +94,28 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
     let _ = parse_configuration_scope_allowlist(configuration_document, request_id)?;
     let _ = parse_configuration_key_store(configuration_document, request_id)?;
     validate_configuration_document_federation(configuration_document, request_id)
+}
+
+/// Bind a proposed explicit route to the database Environment owning this configuration.
+pub(in crate::web::management) fn validate_notification_route_owner(
+    raw: &serde_json::Value,
+    environment_id: uuid::Uuid,
+    request_id: &str,
+) -> Result<(), Response> {
+    if let Some(owner) = raw.pointer("/environmentNotificationDelivery/environmentId") {
+        if owner
+            .as_str()
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            != Some(environment_id)
+        {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST, "invalid_request",
+                "configurationDocument.environmentNotificationDelivery.environmentId must match the Environment",
+                None, Some(request_id),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::web::management) fn validate_configuration_version_document(

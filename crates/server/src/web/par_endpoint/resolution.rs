@@ -29,6 +29,7 @@ pub(in crate::web) struct ParResolvedParameters {
     pub(super) code_challenge_method: String,
     pub(super) scope: Option<String>,
     pub(super) prompt: Option<String>,
+    pub(super) ui_locales: Option<String>,
     pub(super) nonce: Option<String>,
     pub(super) acr_values: Option<String>,
     pub(super) max_age: Option<u64>,
@@ -49,6 +50,7 @@ pub(in crate::web) struct ParResolvedDraft {
     pub(in crate::web) code_challenge_method: Option<String>,
     pub(in crate::web) scope: Option<String>,
     pub(in crate::web) prompt: Option<String>,
+    pub(in crate::web) ui_locales: Option<String>,
     pub(in crate::web) nonce: Option<String>,
     pub(in crate::web) acr_values: Option<String>,
     pub(in crate::web) max_age: Option<u64>,
@@ -136,6 +138,11 @@ pub(in crate::web) fn finalize_par_resolved_parameters(
         code_challenge_method,
         scope: draft.scope,
         prompt: draft.prompt,
+        ui_locales: draft
+            .ui_locales
+            .as_deref()
+            .and_then(super::super::presentation::from_ui_locales)
+            .map(|locale| locale.tag().to_owned()),
         nonce: draft.nonce,
         acr_values: draft.acr_values,
         max_age: draft.max_age,
@@ -205,6 +212,7 @@ pub(super) async fn resolve_par_parameters(
     let mut iss = form.iss.clone();
     let mut scope = form.scope.clone();
     let mut prompt = form.prompt.clone();
+    let mut ui_locales = form.ui_locales.clone();
     let mut state_param = form.state.clone();
     let mut nonce = form.nonce.clone();
     let mut acr_values = form.acr_values.clone();
@@ -239,21 +247,6 @@ pub(super) async fn resolve_par_parameters(
             supported_authorization_details,
         )
         .await?;
-        // Form omission applies to decoded form fields, not to JSON claims.
-        // RFC 9126 forbids request_uri in the effective pushed request.
-        if resolved
-            .request_object_claims
-            .extra
-            .as_ref()
-            .is_some_and(|extra| extra.get("request_uri").is_some())
-        {
-            return Err(no_cache_json_error_with_iss(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                Some("request_uri must not be supplied in a PAR Request Object"),
-                issuer_base,
-            ));
-        }
         dpop_jkt = resolved.dpop_jkt;
         redirect_uri = Some(resolved.redirect_uri);
         response_type = Some(resolved.response_type);
@@ -262,6 +255,8 @@ pub(super) async fn resolve_par_parameters(
         iss = Some(resolved.authorization_server_issuer);
         scope = Some(resolved.scope);
         prompt = request_object_extra_string(&resolved.request_object_claims, "prompt")
+            .map_err(|error| request_object_resolution_error_json_response(&error))?;
+        ui_locales = request_object_extra_string(&resolved.request_object_claims, "ui_locales")
             .map_err(|error| request_object_resolution_error_json_response(&error))?;
         state_param = resolved.state;
         nonce = resolved.nonce;
@@ -288,6 +283,7 @@ pub(super) async fn resolve_par_parameters(
             code_challenge_method,
             scope,
             prompt,
+            ui_locales,
             nonce,
             acr_values,
             max_age,
@@ -345,7 +341,7 @@ async fn resolve_par_request_object(
             .cfg
             .request_object_everparse_runtime_enabled,
     };
-    resolve_authorize_request_object_blocking(
+    let resolved = resolve_authorize_request_object_blocking(
         request_object_deps,
         client_id.to_string(),
         request_jwt.to_string(),
@@ -354,5 +350,21 @@ async fn resolve_par_request_object(
         RequestObjectReplayPolicy::Defer,
     )
     .await
-    .map_err(|error| request_object_resolution_error_json_response(&error))
+    .map_err(|error| request_object_resolution_error_json_response(&error))?;
+    // Form omission applies to decoded form fields, not to JSON claims.
+    // RFC 9126 forbids request_uri in the effective pushed request.
+    if resolved
+        .request_object_claims
+        .extra
+        .as_ref()
+        .is_some_and(|extra| extra.get("request_uri").is_some())
+    {
+        return Err(no_cache_json_error_with_iss(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            Some("request_uri must not be supplied in a PAR Request Object"),
+            issuer_base,
+        ));
+    }
+    Ok(resolved)
 }
