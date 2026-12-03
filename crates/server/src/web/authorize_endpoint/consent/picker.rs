@@ -14,8 +14,10 @@ use axum::{
     http::{header::REFERRER_POLICY, HeaderValue, StatusCode},
     response::Response,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(super) const URI: &str = "/authorize/organization-selection";
 
@@ -27,6 +29,18 @@ pub(super) struct Pending {
     created_at: i64,
     cursor: Option<String>,
     page: discovery::Page,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_digest: Option<String>,
+}
+
+fn name_digest(names: &BTreeMap<String, String>) -> Result<Option<String>, Response> {
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let bytes = serde_json::to_vec(names).map_err(|_| storage::unavailable())?;
+    Ok(Some(
+        URL_SAFE_NO_PAD.encode(aegaeon_crypto::hash::sha256_digest(&bytes)),
+    ))
 }
 
 pub(super) fn now() -> Result<i64, Response> {
@@ -76,6 +90,7 @@ pub(super) async fn page(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     cursor: Option<&str>,
+    names: Option<&mut BTreeMap<String, String>>,
 ) -> Result<discovery::Page, Response> {
     let request = request(ctx).map_err(|_| storage::invalid())?;
     let owner =
@@ -89,7 +104,7 @@ pub(super) async fn page(
         .begin()
         .await
         .map_err(|_| storage::unavailable())?;
-    let mut page = discovery::page(
+    let (scope, mut page) = discovery::scoped_page(
         &mut tx,
         &discovery::Query {
             environment_id: state.environment_id,
@@ -132,6 +147,11 @@ pub(super) async fn page(
     // Keep the repository's cursor after all scanned memberships, including
     // valid choices that cannot fit the explicit grant format.
     page.organizations = representable;
+    if let Some(names) = names {
+        *names = discovery::picker_names(&mut tx, scope, &page)
+            .await
+            .map_err(|_| storage::unavailable())?;
+    }
     tx.commit().await.map_err(|_| storage::unavailable())?;
     connection.release().await;
     Ok(page)
@@ -142,14 +162,16 @@ pub(super) async fn prepare(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
 ) -> Result<Response, Response> {
+    let mut names = BTreeMap::new();
     let pending = Pending {
         version: 1,
         authorization: super::snapshot(ctx).map_err(|_| storage::unavailable())?,
         created_at: now()?,
         cursor: None,
-        page: page(state, ctx, session, None).await?,
+        page: page(state, ctx, session, None, Some(&mut names)).await?,
+        name_digest: name_digest(&names)?,
     };
-    display(state, ctx, session, &pending).await
+    display(state, ctx, session, &pending, &names).await
 }
 
 async fn display(
@@ -157,6 +179,7 @@ async fn display(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     pending: &Pending,
+    names: &BTreeMap<String, String>,
 ) -> Result<Response, Response> {
     let value = serde_json::to_value(pending).map_err(|_| storage::unavailable())?;
     let token = storage::create(state, session, URI, &value).await?;
@@ -164,9 +187,12 @@ async fn display(
     let messages = presentation.messages();
     let mut entries = String::new();
     for (index, entry) in pending.page.organizations.iter().enumerate() {
+        let name = names
+            .get(&entry.identifier)
+            .map_or(messages.organization_name_unavailable, String::as_str);
         entries.push_str(&format!(
-            "<li><button name=\"decision\" value=\"select:{index}\" class=\"secondary\"><bdi>{}</bdi></button></li>",
-            rendering::escape(&entry.identifier)
+            "<li><button name=\"decision\" value=\"select:{index}\"><strong><bdi>{}</bdi></strong><br>{} <bdi>{}</bdi></button></li>",
+            rendering::escape(name), text(messages.organization_id_label), rendering::escape(&entry.identifier)
         ));
     }
     if entries.is_empty() {
@@ -222,11 +248,28 @@ pub(super) async fn select(
     pending: Pending,
     choice: &str,
 ) -> Result<Response, Response> {
-    let current = page(state, ctx, session, pending.cursor.as_deref()).await?;
+    let mut names = BTreeMap::new();
+    let current = page(
+        state,
+        ctx,
+        session,
+        pending.cursor.as_deref(),
+        Some(&mut names),
+    )
+    .await?;
     if current != pending.page {
         return Err(storage::rejected(
             "organization_selection_authority_changed",
         ));
+    }
+    let current_digest = name_digest(&names)?;
+    if current_digest != pending.name_digest {
+        storage::decide(state, session, stored, "deny").await?;
+        let refreshed = Pending {
+            name_digest: current_digest,
+            ..pending
+        };
+        return display(state, ctx, session, &refreshed, &names).await;
     }
     if choice == "next" {
         let cursor = pending
@@ -234,7 +277,8 @@ pub(super) async fn select(
             .next_cursor
             .as_deref()
             .ok_or_else(storage::invalid)?;
-        let next = page(state, ctx, session, Some(cursor)).await?;
+        let mut names = BTreeMap::new();
+        let next = page(state, ctx, session, Some(cursor), Some(&mut names)).await?;
         storage::decide(state, session, stored, "deny").await?;
         return display(
             state,
@@ -246,7 +290,9 @@ pub(super) async fn select(
                 created_at: pending.created_at,
                 cursor: Some(cursor.to_owned()),
                 page: next,
+                name_digest: name_digest(&names)?,
             },
+            &names,
         )
         .await;
     }

@@ -8,6 +8,7 @@ mod concurrency;
 mod eligibility;
 mod initial_errors;
 mod localized_return;
+mod names;
 mod query_bounds;
 mod request_objects;
 mod resolved_budget;

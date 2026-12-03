@@ -70,6 +70,8 @@ pub(super) const MESSAGES: Messages = Messages {
     deny_access: "アクセスを拒否",
     select_organization_heading: "組織を選択",
     select_organization_intro: "組織を選択し、アクセスを許可する前に具体的な権限を確認してください。",
+    organization_name_unavailable: "組織名が設定されていません",
+    organization_id_label: "組織 ID",
     no_eligible_organizations: "このページには選択できる組織がありません。",
     next_page: "次のページ",
     cancel: "キャンセル",

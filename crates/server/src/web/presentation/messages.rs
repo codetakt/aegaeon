@@ -102,6 +102,8 @@ catalog! {
     deny_access,
     select_organization_heading,
     select_organization_intro,
+    organization_name_unavailable,
+    organization_id_label,
     no_eligible_organizations,
     next_page,
     cancel,

@@ -72,6 +72,8 @@ pub(super) const MESSAGES: Messages = Messages {
     deny_access: "Deny access",
     select_organization_heading: "Select organization",
     select_organization_intro: "Select an organization, then review the exact permissions before allowing access.",
+    organization_name_unavailable: "Organization name unavailable",
+    organization_id_label: "Organization ID",
     no_eligible_organizations: "No eligible organizations on this page.",
     next_page: "Next page",
     cancel: "Cancel",
