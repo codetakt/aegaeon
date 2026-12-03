@@ -1,33 +1,62 @@
 use super::*;
 use crate::dcr_persistence::admit_http_update;
+use crate::web::test_support::test_app_state_from_owned_pool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
+async fn set_request_timeout(connection: &mut sqlx::PgConnection, armed: bool) -> sqlx::Result<()> {
+    let setting = if armed {
+        "SET statement_timeout='200ms'"
+    } else {
+        "RESET statement_timeout"
+    };
+    sqlx::query(setting).execute(connection).await?;
+    Ok(())
+}
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL; real authority timeout, retry and outage admission"]
 async fn owner_update_authority_timeout_refuses_without_restart_and_rechecks_retry() -> TestResult {
     let db = Database::create(false).await?;
+    let result = authority_timeout_scenario(&db).await;
+    let cleanup = db.cleanup().await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+async fn authority_timeout_scenario(db: &Database) -> TestResult {
     let env = setup_test_dcr_environment(&db.pool).await?;
-    let mut state = test_app_state(db.pool.clone(), &env).await?;
-    let restart = state.runtime_restart.clone();
+    let armed = Arc::new(AtomicBool::new(false));
+    let new_connection = Arc::clone(&armed);
+    let reused_connection = Arc::clone(&armed);
     let limited = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
-        .after_connect(|connection, _| {
+        .after_connect(move |connection, _| {
+            Box::pin(set_request_timeout(
+                connection,
+                new_connection.load(Ordering::Acquire),
+            ))
+        })
+        .before_acquire(move |connection, _| {
+            let armed = reused_connection.load(Ordering::Acquire);
             Box::pin(async move {
-                sqlx::query("SET statement_timeout='200ms'")
-                    .execute(connection)
-                    .await?;
-                Ok(())
+                set_request_timeout(connection, armed).await?;
+                Ok(true)
             })
         })
         .connect_with((*db.pool.connect_options()).clone())
         .await?;
-    state.db_pool = limited.clone();
-    state.validate_subject_namespace().await?;
+    let state = test_app_state_from_owned_pool(limited.clone(), &env).await?;
+    let restart = state.runtime_restart.clone();
     let app = crate::web::router::build_router(state);
     let mut blocker = db.pool.begin().await?;
     sqlx::query("LOCK TABLE aegaeon.clients IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *blocker)
         .await?;
+    // Only the request contending on this lock gets the short statement budget.
+    armed.store(true, Ordering::Release);
     let timeout_result = async {
         let response = tokio::time::timeout(
             Duration::from_secs(4),
@@ -52,6 +81,7 @@ async fn owner_update_authority_timeout_refuses_without_restart_and_rechecks_ret
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;
+    armed.store(false, Ordering::Release);
     blocker.rollback().await?;
     let result = async {
         timeout_result?;
@@ -83,10 +113,7 @@ async fn owner_update_authority_timeout_refuses_without_restart_and_rechecks_ret
     }
     .await;
     limited.close().await;
-    let cleanup = db.cleanup().await;
-    result?;
-    cleanup?;
-    Ok(())
+    result
 }
 
 async fn scenario(pool: &PgPool, env: &TestDcrEnvironment) -> TestResult {

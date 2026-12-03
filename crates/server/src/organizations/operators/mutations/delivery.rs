@@ -20,6 +20,18 @@ impl Channel {
         if let Some(key) = &self.encryption {
             key.public_key(scope)?;
         }
+        self.validate_endpoint()
+    }
+
+    pub(crate) fn validate_environment(&self, environment: Uuid) -> Result<(), AuthorityError> {
+        self.encryption
+            .as_ref()
+            .ok_or(AuthorityError::Invalid)?
+            .environment_public_key(environment)?;
+        self.validate_endpoint()
+    }
+
+    fn validate_endpoint(&self) -> Result<(), AuthorityError> {
         require(
             serde_json::to_vec(self)
                 .map_err(|_| AuthorityError::Invalid)?

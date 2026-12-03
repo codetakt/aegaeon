@@ -111,7 +111,7 @@ LIMIT 2
         }
         LoginIdentifier::Email(email) => {
             sqlx::query(
-                r"
+                r#"
 SELECT
   u.id AS end_user_id,
   u.subject,
@@ -124,10 +124,10 @@ JOIN aegaeon.end_user_password_credentials pc
  AND pc.status = 'ACTIVE'
 WHERE u.environment_id = $1
   AND u.status = 'ACTIVE'
-  AND lower(u.email) = lower($2)
+  AND lower(u.email COLLATE "C") = $2
 ORDER BY u.created_at ASC, u.id ASC
 LIMIT 2
-                ",
+                "#,
             )
             .bind(environment_id)
             .bind(email)

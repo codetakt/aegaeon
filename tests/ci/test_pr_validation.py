@@ -801,16 +801,27 @@ class WiringTests(unittest.TestCase):
             "plan",
         }
         assert "always()" in jobs["required"]["if"]
-        ordinary = "needs.exception.outputs.admitted != 'true'"
+        product = (
+            "needs.exception.outputs.metadata != 'true' && "
+            "needs.exception.outputs.admitted != 'true'"
+        )
+        metadata = "needs.exception.outputs.metadata == 'true'"
         exceptional = "needs.exception.outputs.admitted == 'true'"
         assert jobs["plan"]["needs"] == "exception"
-        assert jobs["plan"]["if"] == ordinary
+        assert jobs["plan"]["if"] == product
         assert jobs["security_patch"]["needs"] == "exception"
         assert jobs["security_patch"]["if"] == exceptional
-        steps = jobs["required"]["steps"]
+        # The transport contract checks the first step against the pinned recorder.
+        steps = jobs["required"]["steps"][1:]
+        group_condition = "github.event_name == 'merge_group'"
+        assert [step["name"] for step in steps if step["if"] == group_condition] == [
+            "Check out the reviewed merge group validator",
+            "Verify member base changes against their original PR events",
+        ]
+        steps = [step for step in steps if step["if"] != group_condition]
         for condition, names in (
             (
-                ordinary,
+                product,
                 ("Require a validated protected base", "Require success of every selected check"),
             ),
             (
@@ -832,7 +843,7 @@ class WiringTests(unittest.TestCase):
             and step.get("with", {}).get("ref") == "${{ needs.plan.outputs.base }}"
         ]
         assert len(checkout) == 1
-        assert checkout[0]["if"] == ordinary
+        assert checkout[0]["if"] == product
         transition = [
             step
             for step in steps
@@ -841,7 +852,15 @@ class WiringTests(unittest.TestCase):
         assert len(transition) == 1
         assert transition[0]["if"] == "needs.plan.outputs.scope == 'full'"
         assert "not fresh physical qualification" in transition[0]["run"]
-        assert all(step["if"] in (ordinary, exceptional) for step in steps if step != transition[0])
+        assert [s["name"] for s in steps if s["if"] == metadata] == ["Record the metadata edit"]
+        assert all(
+            step["if"] in (product, exceptional, metadata)
+            for step in steps
+            if step != transition[0]
+        )
+
+    def test_product_lanes_reuse_the_full_validation_workflows(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]
         for lane in set(POLICY["scopes"]["full"]) - {"docs", "integrity"}:
             assert jobs[lane]["if"] == "needs.plan.outputs.scope == 'full'"
             child = yaml.safe_load((ROOT / jobs[lane]["uses"]).read_text())
@@ -860,8 +879,6 @@ class WiringTests(unittest.TestCase):
             "base": "${{ needs.plan.outputs.base }}",
             "source-head": "${{ needs.plan.outputs.source_head }}",
             "test-sha": "${{ needs.plan.outputs.test_sha }}",
-            "pr-title": "${{ github.event.pull_request.title || '' }}",
-            "pr-author": "${{ github.event.pull_request.user.login || '' }}",
         }
         docs = yaml.safe_load((ROOT / jobs["docs"]["uses"]).read_text())
         assert set(docs["jobs"]) == {"metadata", "helpers", "complete"}

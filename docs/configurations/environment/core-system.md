@@ -170,9 +170,9 @@ For OIDC ID Token signing, a runtime key can use provider `databaseEncrypted` or
 
 ## Application authority database connection
 
-`AEGAEON_INORII_AUTHORITY_DATABASE_URL` is an optional process-local infrastructure credential
-for the Inorii adapter. It connects to the authoritative Organization Service database with a
-separate SELECT-only database role. Remote connections require `sslmode=verify-full`; plain
+The [membership adapter configuration](../../../crates/server/src/application_authorization.rs)
+reads an optional connection URL from the server process environment. Use a separate SELECT-only
+database role for the authoritative Organization Service. Remote connections require `sslmode=verify-full`; plain
 TCP is allowed only on loopback for isolated local testing. The connection does not enable
 claim release. Releases remain explicitly configured through audited application projections.
 No organization grants can be used if this connection is absent or unavailable. USER-only and

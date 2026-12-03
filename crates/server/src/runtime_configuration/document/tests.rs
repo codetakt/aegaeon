@@ -300,3 +300,51 @@ fn runtime_jit_rejects_enabled_legacy_reuse_but_reads_disabled_policy() -> Resul
     .is_ok());
     Ok(())
 }
+
+#[test]
+fn environment_delivery_requires_a_valid_pinned_route_even_without_public_registration(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let environment = uuid::Uuid::new_v4();
+    let mut document = valid_document()?;
+    let parse = |raw: &Value| {
+        parse_runtime_configuration_document(raw, "auth.example.com", "https://auth.example.com")
+    };
+    assert!(parse(&document)?
+        .environment_notification_delivery
+        .is_none());
+    document["environmentNotificationDelivery"] =
+        crate::organizations::environment_delivery::test_route(environment)?;
+
+    let route = parse(&document)?
+        .environment_notification_delivery
+        .ok_or("missing route")?;
+    assert_eq!(route.environment_id, environment);
+    for (field, value) in [
+        (
+            "/environmentNotificationDelivery/environmentId",
+            json!(uuid::Uuid::nil()),
+        ),
+        (
+            "/environmentNotificationDelivery/channel/credentialSha256",
+            json!("invalid"),
+        ),
+        (
+            "/environmentNotificationDelivery/channel/encryption",
+            Value::Null,
+        ),
+        (
+            "/environmentNotificationDelivery/channel/encryption/spkiSha256",
+            json!(URL_SAFE_NO_PAD.encode([0; 32])),
+        ),
+        (
+            "/environmentNotificationDelivery/channel/endpoint",
+            json!("http://adapter.example/envelopes"),
+        ),
+    ] {
+        let mut invalid = document.clone();
+        *invalid.pointer_mut(field).ok_or("fixture field")? = value;
+        assert!(parse(&invalid).is_err(), "{field}");
+    }
+    Ok(())
+}

@@ -21,6 +21,7 @@ const INTENTIONALLY_UNDOCUMENTED_TEST_HELPERS: &[&str] = &[
     "AEGAEON_MAIN_TEST_SECRET",
     "AEGAEON_TEST_",
     "AEGAEON_TEST_ASSERTION_BACKEND_CHILD",
+    "AEGAEON_TEST_ISOLATED_LOG_CAPTURE",
     "AEGAEON_TEST_LOGOUT_JSON_GUARD_CHILD",
     // Inputs consumed only by main/organization_runtime/tests fixtures.
     "AEGAEON_TEST_ORGANIZATION_CUTOVER_MULTIPLE",
@@ -32,7 +33,6 @@ const INTENTIONALLY_UNDOCUMENTED_TEST_HELPERS: &[&str] = &[
     "AEGAEON_TEST_ORGANIZATION_STORE_RESTART_CASE",
     "AEGAEON_TEST_ORGANIZATION_STORE_RESTART_DIRECTORY",
     "AEGAEON_TEST_ORGANIZATION_STORE_RESTART_EXPECT",
-    "AEGAEON_TEST_TOKEN_STORE_LOGGING_CHILD",
 ];
 
 type TestResult = Result<(), String>;
@@ -59,7 +59,26 @@ fn environment_documentation_covers_server_env_var_literals() -> TestResult {
     }
 
     let doc = environment_docs_text(manifest_dir)?;
-    let documented_vars = extract_env_vars(&doc);
+    let mut documented_vars = extract_env_vars(&doc);
+    // The operator guide documents the membership connection by linking to its
+    // configuration. That link accounts for exactly one runtime setting.
+    let guide_dir = manifest_dir.join("../../docs/configurations/environment");
+    let guide = fs::read_to_string(guide_dir.join("core-system.md"))
+        .test_context("core system configuration guide should be readable")?;
+    let adapter_path = "../../../crates/server/src/application_authorization.rs";
+    assert!(
+        guide.contains(&format!("]({adapter_path})")),
+        "core system configuration guide must link to the membership adapter"
+    );
+    let adapter = fs::read_to_string(guide_dir.join(adapter_path))
+        .test_context("linked membership adapter should be readable")?;
+    let adapter_vars = extract_quoted_env_vars(&adapter);
+    assert_eq!(
+        adapter_vars.len(),
+        1,
+        "the membership adapter link must identify a single environment setting"
+    );
+    documented_vars.extend(adapter_vars);
     let missing = code_vars
         .difference(&documented_vars)
         .cloned()

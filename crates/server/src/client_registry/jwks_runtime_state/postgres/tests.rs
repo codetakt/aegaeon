@@ -44,13 +44,21 @@ impl Fixture {
             .map_err(anyhow::Error::msg)?
             .ok_or_else(|| anyhow::anyhow!("permit unavailable"))
     }
-    async fn finish(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.name).as_str())
-            .await?;
-        self.admin.close().await;
-        Ok(())
+    async fn finish(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        let cleanup = crate::test_utils::postgres_cleanup::finish_database(
+            &self.admin,
+            &self.pool,
+            &self.name,
+            Duration::from_secs(5),
+        )
+        .await;
+        match (result, cleanup) {
+            (Err(error), Err(cleanup)) => Err(error.context(format!(
+                "additional JWKS fixture cleanup failure: {cleanup}"
+            ))),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), cleanup) => Ok(cleanup?),
+        }
     }
 }
 fn keys(value: &str) -> AdmittedKeys {
@@ -121,8 +129,7 @@ async fn pg_jwks_single_owner_binding_and_stale_completion() -> anyhow::Result<(
         Ok(())
     }
     .await;
-    f.finish().await?;
-    result
+    f.finish(result).await
 }
 #[tokio::test]
 #[ignore = "requires PostgreSQL; accumulated failures, expired ownership and exactly one recovery probe"]
@@ -193,8 +200,7 @@ async fn pg_jwks_circuit_failures_and_expired_owner() -> anyhow::Result<()> {
         Ok(())
     }
     .await;
-    f.finish().await?;
-    result
+    f.finish(result).await
 }
 #[tokio::test]
 #[ignore = "requires PostgreSQL; bounded binding growth, namespace identity and cleanup preserve live state"]
@@ -209,11 +215,10 @@ async fn pg_jwks_capacity_identity_and_cleanup() -> anyhow::Result<()> {
         sqlx::query("INSERT INTO aegaeon.runtime_jwks_bindings(namespace,uri_digest,bindings,expires_us,body_digest,admission_expires_us) SELECT $1,decode(lpad(to_hex(n),64,'0'),'hex'),'{}',1,decode(lpad(to_hex(n),64,'0'),'hex'),1 FROM generate_series(1,8193) n").bind(f.state.namespace.as_ref()).execute(&f.pool).await?;
         f.state.cleanup().await.map_err(anyhow::Error::msg)?;
         let counts:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM aegaeon.runtime_jwks_bindings),(SELECT count(*) FROM aegaeon.runtime_jwks_fetches)").fetch_one(&f.pool).await?;anyhow::ensure!(counts==(1,1));
-        f.pool.close().await;anyhow::ensure!(f.state.acquire("https://issuer.example/other",&JwksRuntimePolicy::default()).await.is_err());
+        crate::test_utils::postgres_cleanup::close_pool(&f.pool,Duration::from_secs(5)).await?;anyhow::ensure!(f.state.acquire("https://issuer.example/other",&JwksRuntimePolicy::default()).await.is_err());
         Ok(())
     }.await;
-    f.finish().await?;
-    result
+    f.finish(result).await
 }
 
 #[tokio::test]
@@ -289,6 +294,5 @@ async fn pg_jwks_cached_body_requires_current_authority() -> anyhow::Result<()> 
         Ok(())
     }
     .await;
-    f.finish().await?;
-    result
+    f.finish(result).await
 }
