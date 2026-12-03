@@ -106,9 +106,9 @@ catalog! {
     next_page,
     cancel,
     sign_out_heading,
-    signed_in_as,
+    browser_account_guidance,
     no_active_sign_in,
-    sign_out_requested,
+    return_application_id,
     confirm_sign_out,
     sign_out_cancelled_heading,
     sign_out_cancelled,
@@ -138,6 +138,15 @@ catalog! {
 }
 
 const _: () = assert!(consistent(&en::MESSAGES, &ja::MESSAGES));
+
+impl Messages {
+    pub(crate) fn browser_account_notice(&self, leave_action: &str) -> String {
+        fill(
+            self.browser_account_guidance,
+            &[("action", &text(leave_action))],
+        )
+    }
+}
 
 impl Locale {
     pub(crate) const fn messages(self) -> &'static Messages {
