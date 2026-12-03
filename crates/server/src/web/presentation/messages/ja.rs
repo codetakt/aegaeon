@@ -33,6 +33,8 @@ pub(super) const MESSAGES: Messages = Messages {
     local_invalid_sign_in_request: "サインイン要求が無効です",
     local_restart_for_form: "サインインをやり直して、新しいフォームを開いてください。",
     local_invalid_sign_in_submission: "入力内容を確認して、もう一度サインインしてください。",
+    local_sign_in_again: "もう一度サインイン",
+    local_sign_in_too_early: "このリクエストには、先ほどのサインインより新しい認証が必要です。「続行」を選んで、もう一度サインインしてください。",
     local_sign_in_after_reset: "パスワードを再設定しました。新しいパスワードでサインインしてください。",
     local_token_redeemed: "ワンタイムトークンを受け付けました。",
     local_token_unavailable: "トークンが無効か、有効期限が切れているか、すでに使用されています。",

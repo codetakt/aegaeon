@@ -47,6 +47,8 @@ local_messages! {
     InvalidSignInRequest => local_invalid_sign_in_request,
     RestartForForm => local_restart_for_form,
     InvalidSignInSubmission => local_invalid_sign_in_submission,
+    SignInAgain => local_sign_in_again,
+    SignInTooEarly => local_sign_in_too_early,
     SignInAfterReset => local_sign_in_after_reset,
     TokenRedeemed => local_token_redeemed,
     TokenUnavailable => local_token_unavailable,

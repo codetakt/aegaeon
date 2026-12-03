@@ -35,6 +35,8 @@ pub(super) const MESSAGES: Messages = Messages {
     local_invalid_sign_in_request: "Invalid sign-in request",
     local_restart_for_form: "Restart sign-in to obtain a new form.",
     local_invalid_sign_in_submission: "Invalid sign-in submission. Please check your input and try again.",
+    local_sign_in_again: "Sign in again",
+    local_sign_in_too_early: "Your sign-in was too early for this request. Continue when you are ready to sign in again.",
     local_sign_in_after_reset: "Your password has been reset. Sign in with your new password.",
     local_token_redeemed: "The one-time token has been redeemed successfully.",
     local_token_unavailable: "The token is invalid, expired, or already used.",

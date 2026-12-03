@@ -18,6 +18,8 @@ pub(super) struct RedisAuthSessionKeyspace {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct StoredAuthSession {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) origin: Option<super::AuthenticationOrigin>,
     pub(super) user_id: String,
     pub(super) created_at_epoch_secs: u64,
     pub(super) auth_time_epoch_secs: u64,
@@ -154,6 +156,7 @@ impl StoredAuthSession {
             auth_time_epoch_secs: session.auth_time_epoch_secs,
             expires_at_epoch_secs: session.expires_at_epoch_secs,
             acr: session.acr.clone(),
+            origin: session.origin,
             original_authentication: session.original_authentication.clone(),
             claim_release_policy: session.claim_release_policy.clone(),
             upstream_logout: session
@@ -183,14 +186,20 @@ impl StoredAuthSession {
             auth_time_epoch_secs: self.auth_time_epoch_secs,
             expires_at_epoch_secs: self.expires_at_epoch_secs,
             acr: self.acr.clone(),
+            origin: self.origin,
             original_authentication: self.original_authentication.clone(),
             claim_release_policy: self.claim_release_policy.clone(),
             upstream_logout,
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn session_is_live(session: &StoredAuthSession, now_epoch_secs: u64) -> bool {
-        session.expires_at_epoch_secs > now_epoch_secs
+    pub(super) fn session_is_live(&self, now_epoch_secs: u64) -> bool {
+        // Before origin was recorded, only upstream-specific fields distinguished
+        // federation from password authentication. An ambiguous cookie must sign in again.
+        self.expires_at_epoch_secs > now_epoch_secs
+            && (self.origin.is_some()
+                || self.original_authentication.is_some()
+                || self.claim_release_policy.is_some()
+                || self.upstream_logout.is_some())
     }
 }
