@@ -59,35 +59,7 @@ pub(super) fn form(
         )
     });
     let organizations = organization.map_or_else(String::new, |captured| {
-        let consent = &captured.approval;
-        let mut html = format!(
-            "<section><h2>{}</h2><dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl><ul>",
-            text(messages.organization_access_heading),
-            text(messages.resource_label),
-            escape(&consent.request.locations[0])
-        );
-        for selected in &consent.request.organizations {
-            if selected.administrative_access {
-                html.push_str(&format!(
-                    "<li>{}</li>",
-                    text(messages.administrative_access_notice)
-                ));
-            }
-            html.push_str(&format!(
-                "<li><strong><bdi>{}</bdi></strong>{}</li>",
-                escape(&selected.identifier),
-                permissions::organization(
-                    messages,
-                    &selected.privileges,
-                    captured.issuer_management_target
-                )
-            ));
-        }
-        html.push_str(&format!(
-            "</ul><p>{}</p></section>",
-            text(messages.organization_scope_notice)
-        ));
-        html
+        organization_disclosure(messages, captured)
     });
     let main = format!(
         r#"<h1>{heading}</h1>
@@ -118,4 +90,45 @@ pub(super) fn form(
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     response
+}
+
+fn organization_disclosure(
+    messages: &crate::web::presentation::Messages,
+    captured: &crate::organizations::consent::CapturedConsent,
+) -> String {
+    let consent = &captured.approval;
+    let mut html = format!(
+        "<section><h2>{}</h2><dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl><ul>",
+        text(messages.organization_access_heading),
+        text(messages.resource_label),
+        escape(&consent.request.locations[0])
+    );
+    for selected in &consent.request.organizations {
+        if selected.administrative_access {
+            html.push_str(&format!(
+                "<li>{}</li>",
+                text(messages.administrative_access_notice)
+            ));
+        }
+        let name = captured
+            .organization_names
+            .get(&selected.identifier)
+            .map_or(messages.organization_name_unavailable, String::as_str);
+        html.push_str(&format!(
+            "<li><strong><bdi>{}</bdi></strong><br>{} <bdi>{}</bdi>{}</li>",
+            escape(name),
+            text(messages.organization_id_label),
+            escape(&selected.identifier),
+            permissions::organization(
+                messages,
+                &selected.privileges,
+                captured.issuer_management_target
+            )
+        ));
+    }
+    html.push_str(&format!(
+        "</ul><p>{}</p></section>",
+        text(messages.organization_scope_notice)
+    ));
+    html
 }
