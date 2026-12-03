@@ -224,6 +224,7 @@ mod tests {
         .is_ok());
 
         palette["light"]["primary"] = "#5CA6B6".into();
+        palette["light"]["primaryHover"] = "#f5f5f5".into();
         palette["dark"]["link"] = palette["dark"]["surface"].clone();
         let response = validate(&document(Some(serde_json::json!({"colors": palette}))))
             .expect_err("contrast fails independently in both schemes");
@@ -232,6 +233,16 @@ mod tests {
             .await
             .unwrap();
         let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let actions = &error["details"]["primaryActions"];
+        assert_eq!(
+            actions["light"],
+            serde_json::json!({
+                "configuredForeground": "#ffffff",
+                "normal": {"background": "#5ca6b6", "foreground": "#ffffff"},
+                "hover": {"background": "#f5f5f5", "foreground": "#000000"}
+            })
+        );
+        assert_eq!(actions["dark"]["normal"]["foreground"], "#102428");
         let pairs = error["details"]["pairs"].as_array().unwrap();
         let light = pairs
             .iter()

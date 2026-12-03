@@ -274,6 +274,12 @@ Hosted page presentation (`presentation`, optional; normative):
   `details.field` equal to `presentation.colors`. Each entry in `details.pairs` reports `scheme`, `foreground`,
   `background`, `measuredRatio` and `requiredRatio`. The measurement uses unrounded relative
   luminance. For example, white button text passes on `#356D79` and fails on `#5CA6B6`.
+  `details.primaryActions` previews the primary button label in each scheme. `normal` applies
+  at rest and on keyboard focus. `hover` also applies when the button has both hover and
+  focus. Each state reports the opaque background and foreground alongside the scheme’s
+  `configuredForeground`. At an unrounded ratio below 2.5:1 the template keeps the background
+  and selects the higher-contrast black or white foreground. The reported shortfalls still
+  use the configured colors and the 4.5:1 benchmark. A failed validation prevents activation.
   Validate a new configuration version before activating it. These palette and font settings
   apply to hosted HTML.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate

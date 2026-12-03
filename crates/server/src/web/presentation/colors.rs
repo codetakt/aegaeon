@@ -37,7 +37,47 @@ pub(crate) struct ContrastFailure {
     required_ratio: f64,
 }
 
+#[derive(Serialize)]
+struct PrimaryState {
+    background: Rgb,
+    foreground: Rgb,
+}
+
+impl PrimaryState {
+    fn new(background: Rgb, configured: Rgb) -> Self {
+        let black = Rgb(0x000000);
+        let white = Rgb(0xffffff);
+        let foreground = if configured.contrast(background) >= 2.5 {
+            configured
+        } else if black.contrast(background) >= white.contrast(background) {
+            black
+        } else {
+            white
+        };
+        Self {
+            background,
+            foreground,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrimaryActions {
+    configured_foreground: Rgb,
+    normal: PrimaryState,
+    hover: PrimaryState,
+}
+
 impl Theme {
+    fn primary_actions(&self) -> PrimaryActions {
+        PrimaryActions {
+            configured_foreground: self.on_primary,
+            normal: PrimaryState::new(self.primary, self.on_primary),
+            hover: PrimaryState::new(self.primary_hover, self.on_primary),
+        }
+    }
+
     fn stylesheet(
         &self,
         scheme: &'static str,
@@ -101,11 +141,12 @@ impl Theme {
         if error_surface.contrast(self.surface) < 3.0 {
             check(("errorBorder", error_text), panel, 3.0);
         }
+        let primary = self.primary_actions();
         format!(
-            ":root{{--primary:{};--primary-hover:{};--on-primary:{};--link:{};--focus:{};\
+            ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid var(--error-fg)}}",
-            self.primary, self.primary_hover, self.on_primary, self.link, self.focus,
+            self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
             self.page, self.surface, self.body_text, heading, self.border, self.surface.mix(self.border, 65),
             subtle, muted, control_border, control_border,
         )
@@ -113,6 +154,10 @@ impl Theme {
 }
 
 impl BrandColors {
+    pub(super) fn primary_action_preview(&self) -> serde_json::Value {
+        serde_json::json!({"light": self.light.primary_actions(), "dark": self.dark.primary_actions()})
+    }
+
     pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
         let mut failures = Vec::new();
         let light = self
@@ -134,6 +179,24 @@ impl BrandColors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_labels_keep_the_background_and_use_the_unrounded_cutoff() {
+        let white = Rgb(0xffffff);
+        let black = Rgb(0);
+        for (background, configured, expected) in [
+            (Rgb(0xa6a58f), white, black), // 2.4999745:1
+            (Rgb(0xa4a68a), white, white), // 2.5000043:1
+            (Rgb(0x111111), black, white),
+        ] {
+            let state = PrimaryState::new(background, configured);
+            assert_eq!(state.background, background);
+            assert_eq!(state.foreground, expected);
+            if expected != configured {
+                assert!(expected.contrast(background) >= 4.5);
+            }
+        }
+    }
 
     #[test]
     fn large_heading_contrast_is_checked_without_rounding() {
