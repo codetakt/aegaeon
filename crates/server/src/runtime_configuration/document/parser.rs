@@ -27,5 +27,6 @@ pub fn parse_runtime_configuration_document(
         scope_allowlist,
         key_store,
         presentation,
+        environment_notification_delivery: document.environment_notification_delivery,
     })
 }

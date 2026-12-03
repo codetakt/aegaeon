@@ -30,6 +30,11 @@ impl From<Error> for RedeemError {
         }
     }
 }
+fn issuer_http_client(state: &AppState) -> Result<&reqwest::Client, Error> {
+    let store = state.hosted.as_deref().ok_or(Error::Unavailable)?;
+    Ok(&store.issuer_http_client)
+}
+
 fn text<'a>(json: &'a Value, field: &str) -> Result<&'a str, Error> {
     json.get(field)
         .and_then(Value::as_str)
@@ -75,7 +80,15 @@ pub(super) fn parent_deadline(
 
 pub(super) fn child_deadline(json: &Value, received: i64, upper: i64) -> Result<i64, Error> {
     let ttl = positive_lifetime(json)?;
-    let deadline = json["expires_at"].as_i64().ok_or(Error::Refused)?;
+    // Older issuer replicas ignore the negotiated format and send their original field.
+    let value = match (
+        json.get(super::RECIPIENT_EXPIRES_AT),
+        json.get("expires_at"),
+    ) {
+        (Some(value), None) | (None, Some(value)) => value,
+        _ => return Err(Error::Refused),
+    };
+    let deadline = value.as_i64().ok_or(Error::Refused)?;
     if ttl > 300
         || deadline > upper
         || deadline > received.checked_add(ttl).ok_or(Error::Refused)?
@@ -112,7 +125,7 @@ pub(crate) async fn redeem(
         ("code_verifier", &auth.verifier),
     ];
     let response = transport::send(
-        transport::form(&url, &client, secret, &fields)?,
+        transport::form(issuer_http_client(state)?, &url, &client, secret, &fields)?,
         &url,
         Some((&auth.key, None)),
     )
@@ -191,9 +204,9 @@ pub(in crate::web) async fn account(
     let id = Uuid::parse_str(&profile.user_id).map_err(|_| Error::Refused)?;
     let account = profile
         .email
-        .or(profile.display_name)
-        .filter(|s| !s.trim().is_empty())
-        // The stable subject itself is also an accepted local login identifier.
+        .into_iter()
+        .chain(profile.display_name)
+        .find(|label| !label.trim().is_empty() && label != subject)
         .unwrap_or(profile.subject);
     Ok((id, account))
 }
@@ -253,11 +266,12 @@ pub(super) fn verified_id(
 }
 
 pub(crate) async fn exchange(
-    issuer: &str,
+    state: &AppState,
     secret: &str,
     grant: &Grant,
 ) -> Result<Recipient, Error> {
     let issued = now()?;
+    let issuer = state.issuer.as_str();
     if issuer != grant.cleanup.issuer || issued >= grant.parent_expires_at {
         return Err(Error::Expired);
     }
@@ -275,9 +289,16 @@ pub(crate) async fn exchange(
         ),
         ("audience", &audience),
         ("scope", RECIPIENT_SCOPE),
+        (super::EXPIRY_FORMAT, "2"),
     ];
     let response = transport::send(
-        transport::form(&url, &grant.cleanup.client_id, secret, &fields)?,
+        transport::form(
+            issuer_http_client(state)?,
+            &url,
+            &grant.cleanup.client_id,
+            secret,
+            &fields,
+        )?,
         &url,
         Some((&grant.key, None)),
     )
@@ -308,7 +329,12 @@ pub(crate) async fn exchange(
     })
 }
 
-pub(crate) async fn revoke(issuer: &str, secret: &str, cleanup: &Cleanup) -> Result<(), Error> {
+pub(crate) async fn revoke(
+    http: &reqwest::Client,
+    issuer: &str,
+    secret: &str,
+    cleanup: &Cleanup,
+) -> Result<(), Error> {
     if issuer != cleanup.issuer || super::domain_for_client(&cleanup.client_id).is_none() {
         return Err(Error::Refused);
     }
@@ -318,7 +344,7 @@ pub(crate) async fn revoke(issuer: &str, secret: &str, cleanup: &Cleanup) -> Res
         ("token_type_hint", "refresh_token"),
     ];
     let response = transport::send(
-        transport::form(&url, &cleanup.client_id, secret, &fields)?,
+        transport::form(http, &url, &cleanup.client_id, secret, &fields)?,
         &url,
         None,
     )
@@ -331,7 +357,7 @@ pub(crate) async fn revoke(issuer: &str, secret: &str, cleanup: &Cleanup) -> Res
 }
 
 pub(crate) async fn post(
-    issuer: &str,
+    state: &AppState,
     grant: &Grant,
     recipient: &Recipient,
     domain: Uuid,
@@ -339,6 +365,7 @@ pub(crate) async fn post(
     operation: Operation<'_>,
     body: &Value,
 ) -> Result<Reply, Error> {
+    let issuer = state.issuer.as_str();
     if issuer != grant.cleanup.issuer
         || super::domain_for_client(&grant.cleanup.client_id) != Some(domain)
         || invitation.is_nil()
@@ -358,7 +385,7 @@ pub(crate) async fn post(
         issuer,
         &format!("/organization-invitations/{domain}/{invitation}/{action}"),
     )?;
-    let mut req = transport::json(&url, &recipient.access, body)?;
+    let mut req = transport::json(issuer_http_client(state)?, &url, &recipient.access, body)?;
     match operation {
         Operation::Challenge(key) => {
             req = req.header("Idempotency-Key", key).header(

@@ -1,3 +1,4 @@
+use crate::web::Locale;
 use axum::response::{Html, IntoResponse, Response};
 use http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, PRAGMA, REFERRER_POLICY,
@@ -88,6 +89,7 @@ fn build_csp_header(action_url: &str, nonce: &str) -> Result<HeaderValue, FormPo
 fn render_form_post(
     action_url: &str,
     fields: &[(&str, &str)],
+    locale: Locale,
 ) -> Result<FormPostPage, FormPostError> {
     let nonce = generate_nonce();
     let csp = build_csp_header(action_url, &nonce)?;
@@ -109,20 +111,25 @@ fn render_form_post(
         inputs.push_str("\">");
     }
 
+    let lang = locale.tag();
+    let messages = locale.messages();
+    let title = messages.form_post_title;
+    let instructions = messages.form_post_no_script;
+    let button = messages.continue_link;
     let html = format!(
         "<!DOCTYPE html>\
-<html lang=\"en\">\
+<html lang=\"{lang}\">\
 <head>\
 <meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-<title>Submitting…</title>\
+<title>{title}</title>\
 </head>\
 <body>\
 <form id=\"aegaeon-form-post\" method=\"post\" action=\"{action_escaped}\">\
 {inputs}\
 <noscript>\
-<p>JavaScript is disabled. Click Continue to proceed.</p>\
-<button type=\"submit\">Continue</button>\
+<p>{instructions}</p>\
+<button type=\"submit\">{button}</button>\
 </noscript>\
 </form>\
 <script nonce=\"{nonce}\">(function(){{document.getElementById('aegaeon-form-post').submit();}})();</script>\
@@ -168,11 +175,21 @@ pub fn authorization_success(
     state: Option<&str>,
     issuer: &str,
 ) -> Result<Response, FormPostError> {
+    authorization_success_localized(action_url, code, state, issuer, Locale::En)
+}
+
+pub(crate) fn authorization_success_localized(
+    action_url: &str,
+    code: &str,
+    state: Option<&str>,
+    issuer: &str,
+    locale: Locale,
+) -> Result<Response, FormPostError> {
     let mut fields = vec![("code", code), ("iss", issuer)];
     if let Some(state) = state {
         fields.push(("state", state));
     }
-    let page = render_form_post(action_url, &fields)?;
+    let page = render_form_post(action_url, &fields, locale)?;
     let mut response = Html(page.html).into_response();
     apply_form_post_headers(&mut response, page.csp);
     Ok(response)
@@ -191,7 +208,7 @@ pub fn id_token_success(
     if let Some(state) = state {
         fields.push(("state", state));
     }
-    let page = render_form_post(action_url, &fields)?;
+    let page = render_form_post(action_url, &fields, Locale::En)?;
     let mut response = Html(page.html).into_response();
     apply_form_post_headers(&mut response, page.csp);
     Ok(response)
@@ -210,6 +227,24 @@ pub fn authorization_error(
     state: Option<&str>,
     issuer: &str,
 ) -> Result<Response, FormPostError> {
+    authorization_error_localized(
+        action_url,
+        error,
+        error_description,
+        state,
+        issuer,
+        Locale::En,
+    )
+}
+
+pub(crate) fn authorization_error_localized(
+    action_url: &str,
+    error: &str,
+    error_description: Option<&str>,
+    state: Option<&str>,
+    issuer: &str,
+    locale: Locale,
+) -> Result<Response, FormPostError> {
     let error = crate::oauth_error::code(error);
     let description = crate::oauth_error::description(error_description);
     let mut fields = vec![("error", error), ("iss", issuer)];
@@ -219,7 +254,7 @@ pub fn authorization_error(
     if let Some(state) = state {
         fields.push(("state", state));
     }
-    let page = render_form_post(action_url, &fields)?;
+    let page = render_form_post(action_url, &fields, locale)?;
     let mut response = Html(page.html).into_response();
     apply_form_post_headers(&mut response, page.csp);
     Ok(response)
@@ -295,9 +330,9 @@ mod tests {
         assert!(fixed.contains("script-src 'nonce-fixed-nonce'"));
         assert!(fixed.contains("frame-ancestors 'none'"));
 
-        let first = render_form_post(action_url, &[("code", "first")])
+        let first = render_form_post(action_url, &[("code", "first")], Locale::En)
             .map_err(|err| format!("render first form_post page: {err:?}"))?;
-        let second = render_form_post(action_url, &[("code", "second")])
+        let second = render_form_post(action_url, &[("code", "second")], Locale::En)
             .map_err(|err| format!("render second form_post page: {err:?}"))?;
         assert_ne!(first.csp, second.csp);
         Ok(())

@@ -290,6 +290,7 @@ pub(super) async fn par(
         code_challenge_method: Some(resolved.code_challenge_method),
         scope: resolved.scope,
         prompt: resolved.prompt,
+        ui_locales: resolved.ui_locales,
         nonce: resolved.nonce,
         acr_values: resolved.acr_values,
         max_age: resolved.max_age,

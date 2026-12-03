@@ -74,6 +74,7 @@ class Frontend(http.server.ThreadingHTTPServer):
         self.drop_hosted_responses = set()
         self.hosted_replay_backend = None
         self.hosted_trace = None
+        self.hosted_import_observer = None
         self.observed_oauth_client = None
         self.observed_grant_types = set()
         self.hosted_revocation = None
@@ -213,6 +214,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             response = link.getresponse()
             data = response.read(65537)
             require(len(data) <= 65536, "bounded frontend response")
+            if (
+                self.server.hosted_import_observer
+                and self.command == "POST"
+                and self.path == "/organization-invitations/hosted/actions"
+                and response.status == 200
+                and json.loads(body).get("action") == "import"
+            ):
+                self.server.hosted_import_observer(self.path, body, headers)
             if self.server.hosted_trace is not None:
                 # Only endpoint paths, methods and status. OAuth query strings,
                 # Location, mail objects, login fields and tokens are private.

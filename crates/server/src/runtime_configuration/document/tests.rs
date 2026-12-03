@@ -334,7 +334,20 @@ fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
         .map_err(|err| format!("canonical: {err}"))?;
     assert!(canonical.contains(r#""presentation":{"defaultLocale":"ja","serviceName":"#));
 
+    document["presentation"]["hideProviderAttribution"] = json!(true);
+    let hidden = serialize_canonical_configuration_document_v1(&document)
+        .map_err(|err| format!("canonical hidden attribution: {err}"))?;
+    assert!(hidden.contains(r#""hideProviderAttribution":true"#));
+    document["presentation"]["hideProviderAttribution"] = json!(false);
+    assert_eq!(
+        serialize_canonical_configuration_document_v1(&document)
+            .map_err(|err| format!("canonical restored attribution: {err}"))?,
+        canonical
+    );
+
     for (presentation, shape) in [
+        (json!({"hideProviderAttribution": "true"}), true),
+        (json!({"hideProviderAttribution": null}), true),
         (json!({"links": {"support": "/help"}}), false),
         (
             json!({"links": {"redirectUri": "https://example.test"}}),
@@ -366,6 +379,54 @@ fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
             matches!(result, Err(RuntimeConfigurationError::InvalidDocument(_)))
         };
         assert!(rejected, "{presentation}");
+    }
+    Ok(())
+}
+
+#[test]
+fn environment_delivery_requires_a_valid_pinned_route_even_without_public_registration(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let environment = uuid::Uuid::new_v4();
+    let mut document = valid_document()?;
+    let parse = |raw: &Value| {
+        parse_runtime_configuration_document(raw, "auth.example.com", "https://auth.example.com")
+    };
+    assert!(parse(&document)?
+        .environment_notification_delivery
+        .is_none());
+    document["environmentNotificationDelivery"] =
+        crate::organizations::environment_delivery::test_route(environment)?;
+
+    let route = parse(&document)?
+        .environment_notification_delivery
+        .ok_or("missing route")?;
+    assert_eq!(route.environment_id, environment);
+    for (field, value) in [
+        (
+            "/environmentNotificationDelivery/environmentId",
+            json!(uuid::Uuid::nil()),
+        ),
+        (
+            "/environmentNotificationDelivery/channel/credentialSha256",
+            json!("invalid"),
+        ),
+        (
+            "/environmentNotificationDelivery/channel/encryption",
+            Value::Null,
+        ),
+        (
+            "/environmentNotificationDelivery/channel/encryption/spkiSha256",
+            json!(URL_SAFE_NO_PAD.encode([0; 32])),
+        ),
+        (
+            "/environmentNotificationDelivery/channel/endpoint",
+            json!("http://adapter.example/envelopes"),
+        ),
+    ] {
+        let mut invalid = document.clone();
+        *invalid.pointer_mut(field).ok_or("fixture field")? = value;
+        assert!(parse(&invalid).is_err(), "{field}");
     }
     Ok(())
 }

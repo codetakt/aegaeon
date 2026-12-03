@@ -160,7 +160,10 @@ async fn pg_organizations_invitation_profile_pins_survive_default_changes_and_re
                 scope.environment_id,
                 selection,
                 Uuid::new_v4(),
-                &custom.credential_sha256,
+                queue::ClaimRoute {
+                    credential_digest: &custom.credential_sha256,
+                    ring: &ring,
+                },
                 8,
                 100,
             )
@@ -177,7 +180,10 @@ async fn pg_organizations_invitation_profile_pins_survive_default_changes_and_re
                 scope.environment_id,
                 selection,
                 Uuid::new_v4(),
-                &hosted_channel.credential_sha256,
+                queue::ClaimRoute {
+                    credential_digest: &hosted_channel.credential_sha256,
+                    ring: &ring,
+                },
                 8,
                 100,
             )
@@ -234,7 +240,10 @@ async fn pg_organizations_invitation_profile_pins_survive_default_changes_and_re
                 scope.environment_id,
                 selection,
                 Uuid::new_v4(),
-                &custom.credential_sha256,
+                queue::ClaimRoute {
+                    credential_digest: &custom.credential_sha256,
+                    ring: &ring,
+                },
                 8,
                 103
             )
@@ -245,7 +254,10 @@ async fn pg_organizations_invitation_profile_pins_survive_default_changes_and_re
                 scope.environment_id,
                 selection,
                 Uuid::new_v4(),
-                &hosted_channel.credential_sha256,
+                queue::ClaimRoute {
+                    credential_digest: &hosted_channel.credential_sha256,
+                    ring: &ring,
+                },
                 8,
                 103,
             )
@@ -275,7 +287,10 @@ async fn pg_organizations_invitation_profile_pins_survive_default_changes_and_re
                 scope.environment_id,
                 selection,
                 Uuid::new_v4(),
-                &hosted_channel.credential_sha256,
+                queue::ClaimRoute {
+                    credential_digest: &hosted_channel.credential_sha256,
+                    ring: &ring,
+                },
                 8,
                 190
             )
@@ -332,7 +347,10 @@ async fn rotate_custom(
         scope.environment_id,
         selection,
         Uuid::new_v4(),
-        &replacement,
+        queue::ClaimRoute {
+            credential_digest: &replacement,
+            ring,
+        },
         8,
         163,
     )

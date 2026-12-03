@@ -696,6 +696,9 @@ rfc_7636:
     fstar: fstar/pkce/Pkce.fst#verify_pkce_s256
     rust: crates/server/src/authcode/token.rs#verify_pkce
     test: crates/server/tests/spec_oracle_test.rs
+  notes:
+  - "The hosted invitation client supplies its per-flow S256 verifier at code redemption. The issuer applies the verifier check in this row. The browser path is exercised in tests/organizations/hosted_mailbox.mjs."
+
 - id: 7636-008
   section: '5'
   requirement: SHOULD
@@ -2284,8 +2287,10 @@ rfc_9449:
   status: partial
   runtime_link: crates/server/src/middleware/dpop.rs
   notes:
+  - "The hosted client presents its recipient token and a per-flow DPoP proof to the invitation resource. Its generation of method, URI and token hash is in crates/server/src/web/hosted_oauth.rs. The resource checks follow RFC 9449 section 7."
   - "Protected resource, UserInfo and upstream-refresh authentication reject Bearer presentation of a DPoP-bound token even with a matching proof. The challenge retains the attempted scheme (RFC 9449 section 7.2)."
   - "Request/metadata regression tests use the unit-test DPoP claims verifier; they do not establish production signature-verifier conformance. This row remains partial."
+
 - id: 9449-011
   section: '8'
   requirement: SHOULD
@@ -3691,6 +3696,8 @@ rfc_8693:
   applies_to:
   - as
   - client
+  notes:
+  - "Hosted invitation exchange retains the standard response members. docs/configurations/token-exchange.md describes negotiation of the private absolute-expiry field for opaque recipient tokens. The field has no RFC conformance or formal proof claim. Wire fixtures are in crates/server/src/web/token_exchange/tests/organizations/invitation_recipient/setup.rs."
 
 - id: 8693-108
   section: '2.2.1'

@@ -24,17 +24,26 @@ pub(super) fn landing(
     let csp = format!(
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
     );
-    let Ok(csp) = HeaderValue::from_str(&csp) else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
+    let catalogs = super::Locale::SUPPORTED.map(|locale| {
+        let shell = locale.messages();
+        serde_json::json!({
+            "tag": locale.tag(), "heading": shell.invitation_heading, "attribution": shell.attribution,
+            "messages": locale.invitation_messages(),
+        })
+    });
     let script = format!(
-        r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}">(() => {{ "use strict";
+        r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}" data-catalogs="{}">(() => {{ "use strict";
 {SCRIPT}
+const passwordMinBytes = {minimum};
+const passwordMaxBytes = {maximum};
 {SCREENS}
 start();
 }})();</script>"#,
         attribute(issuer),
         attribute(csrf),
+        attribute(&serde_json::json!(catalogs).to_string()),
+        minimum = crate::local_credentials::MIN_PASSWORD_BYTES,
+        maximum = crate::local_credentials::MAX_PASSWORD_BYTES,
     );
     let messages = presentation.messages();
     let main = format!(
@@ -52,6 +61,45 @@ start();
         ..Page::new(presentation, messages.invitation_heading, &main)
     }
     .render();
+    html_response(html, &csp)
+}
+
+/// A mail link can reach a replica whose authority or stores are unavailable.
+/// Strip the fragment without reading it, issuing a handle or contacting any service.
+pub(super) fn unavailable(presentation: Presentation<'_>) -> Response {
+    let invitation = presentation.locale.invitation_messages();
+    let nonce = aegaeon_crypto::rand::random_base64url(24);
+    let csp = format!(
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
+    );
+    let clear_fragment = format!(
+        r#"<script nonce="{nonce}">
+const clearFragment = () => history.replaceState(null, "", location.pathname + location.search);
+clearFragment();
+window.addEventListener("hashchange", clearFragment);
+</script>"#
+    );
+    let main = format!(
+        "<h1>{}</h1><p>{}</p><noscript>{}</noscript>",
+        text(invitation.unavailable_heading),
+        text(invitation.retry_from_email),
+        text(presentation.messages().enable_javascript),
+    );
+    let html = Page {
+        style_nonce: Some(&nonce),
+        before_assets: &clear_fragment,
+        referrer: Some("no-referrer"),
+        data_icon: true,
+        ..Page::new(presentation, invitation.unavailable_heading, &main)
+    }
+    .render();
+    html_response(html, &csp)
+}
+
+fn html_response(html: String, csp: &str) -> Response {
+    let Ok(csp) = HeaderValue::from_str(csp) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     let mut response = (StatusCode::OK, html).into_response();
     crate::util::apply_auth_html_security_headers(&mut response);
     response
@@ -61,4 +109,4 @@ start();
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

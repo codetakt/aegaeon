@@ -56,7 +56,7 @@
       "critical": false
     },
     "crates/jose/src/jws.rs": {
-      "sha256": "a1fc363dfc7ce3c2564a7e7ad6f4017302aa6423a05b7e24d162c04b2eb05113",
+      "sha256": "ebd2dcdd5ba4679d993b9059715ae7f48b3253f0a55db805de66fcfe5232958c",
       "entries": [
         "7515-001",
         "7518-001"
@@ -206,7 +206,7 @@
       "critical": false
     },
     "crates/server/src/form_post.rs": {
-      "sha256": "4eeaff38a7c7b29f19af4eb1cd838ed73a8f7306d2697ba620e991650c5d33f4",
+      "sha256": "bba73c670bc33f0e91999a5dd6b7f886cbadd6000f1307cd15fa34cb9f566bf4",
       "entries": [
         "OIDC-4-001",
         "OIDC-4-002"
@@ -301,14 +301,14 @@
       "critical": false
     },
     "crates/server/src/web/authorize_context.rs": {
-      "sha256": "5ee290917cc6b03f013365dbb1557aba147c9da2741837fd957e2b74c907d72a",
+      "sha256": "b85431853865ffcbb7086f351705a3714fb85e00f0837fb5fcf76c4364637f35",
       "entries": [
         "v21-030"
       ],
       "critical": false
     },
     "crates/server/src/web/authorize_validation.rs": {
-      "sha256": "0cf95a65a1035f76e9e6a30ade0bba87f943868d6a288a900fca71eaefb39f04",
+      "sha256": "bb25bec0a25b790fbb289fe5a36caea763d5387fb411d28561f1a98c31daed5d",
       "entries": [
         "v21-010"
       ],
@@ -359,7 +359,7 @@
       "critical": false
     },
     "crates/server/src/web/par_endpoint.rs": {
-      "sha256": "fe9347275ff33fa90d48179d4948b6a840c8b965a459127f5056cba2b5d9bee4",
+      "sha256": "dacf2c85a9391ff7aacc64593eecb45966a2c5231c3456cbee82dc944b362377",
       "entries": [
         "9126-003",
         "9126-005",

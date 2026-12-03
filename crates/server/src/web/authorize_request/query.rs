@@ -33,6 +33,7 @@ pub(in crate::web) struct RawAuthzQuery {
     pub(in crate::web) state: Option<String>,
     pub(in crate::web) nonce: Option<String>,
     pub(in crate::web) prompt: Option<String>,
+    pub(in crate::web) ui_locales: Option<String>,
     pub(in crate::web) max_age: Option<u64>,
     pub(in crate::web) acr_values: Option<String>,
     pub(in crate::web) code_challenge: Option<String>,
@@ -58,6 +59,7 @@ impl RawAuthzQuery {
                 | "state"
                 | "nonce"
                 | "prompt"
+                | "ui_locales"
                 | "max_age"
                 | "acr_values"
                 | "code_challenge"
@@ -87,6 +89,7 @@ impl RawAuthzQuery {
                 "state" => raw.state = Some(value.clone()),
                 "nonce" => raw.nonce = Some(value.clone()),
                 "prompt" => raw.prompt = Some(value.clone()),
+                "ui_locales" => raw.ui_locales = Some(value.clone()),
                 "max_age" => {
                     raw.max_age = Some(
                         value

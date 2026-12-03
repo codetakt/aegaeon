@@ -28,7 +28,7 @@ async fn begin(state: &AppState, sid: &str) -> TestResult<Pending> {
         .bind(state.environment_id).bind(digest).fetch_one(&state.db_pool).await?;
     assert_eq!(locator, "/authorize");
     assert!(!snapshot.to_string().contains(token));
-    assert_eq!(snapshot["version"], 3);
+    assert_eq!(snapshot["version"], 4);
     assert_eq!(snapshot["input"]["provenance"], "form");
     let submitted: Vec<(String, String)> =
         serde_urlencoded::from_str(uri.split_once('?').ok_or("query")?.1)?;
@@ -65,7 +65,8 @@ async fn malformed(state: &AppState, pending: &mut Pending) -> TestResult {
     for version in [
         serde_json::json!(1),
         serde_json::json!(2),
-        serde_json::json!(4),
+        serde_json::json!(3),
+        serde_json::json!(5),
         serde_json::json!("2"),
     ] {
         let mut value = pending.snapshot.clone();
@@ -75,6 +76,7 @@ async fn malformed(state: &AppState, pending: &mut Pending) -> TestResult {
     for field in [
         "version",
         "input",
+        "locale",
         "par_continuation",
         "authentication_session",
     ] {
@@ -103,6 +105,12 @@ async fn malformed(state: &AppState, pending: &mut Pending) -> TestResult {
         assert_eq!(page.status, StatusCode::BAD_REQUEST, "{}", page.body);
         unconsumed(state, pending.id, false).await?;
     }
+    let mut legacy = pending.snapshot.clone();
+    legacy["version"] = serde_json::json!(3);
+    legacy.as_object_mut().ok_or("object")?.remove("locale");
+    replace(state, pending, &legacy).await?;
+    let page = pending.browser.request(state, &pending.login, None).await?;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     replace(state, pending, &pending.snapshot).await?;
     // Explicit old-reader fixtures: the original unversioned snapshot cannot
     // equal v3; neither its stored locator nor the opaque browser URI contains

@@ -89,7 +89,7 @@ mod tests {
         }))
         .unwrap();
         let settings = PresentationSettings::default()
-            .with_links(Some(&links))
+            .with_footer(Some(&links), false)
             .unwrap();
         for (locale, terms, home) in [
             (Locale::En, "Terms of service", "Return to service"),
@@ -113,6 +113,19 @@ mod tests {
     }
 
     #[test]
+    fn builtin_header_appears_once_with_either_footer_preference() {
+        for hide in [false, true] {
+            let settings = PresentationSettings::default()
+                .with_footer(None, hide)
+                .unwrap();
+            let page = super::super::Page::new(settings.for_request(None, None), "", "").render();
+            assert!(page.contains(r#"<span class="brand-name">Aegaeon</span>"#));
+            assert_eq!(page.matches(r#"<svg class="brand-mark""#).count(), 1);
+            assert!(!page.contains("<footer"));
+        }
+    }
+
+    #[test]
     fn invalid_destinations_and_unrecognized_roles_are_rejected() {
         for value in [
             "/local",
@@ -129,7 +142,7 @@ mod tests {
             let links: FooterLinks = serde_json::from_value(json!({"home": value})).unwrap();
             assert!(
                 PresentationSettings::default()
-                    .with_links(Some(&links))
+                    .with_footer(Some(&links), false)
                     .is_err(),
                 "{value:?}"
             );

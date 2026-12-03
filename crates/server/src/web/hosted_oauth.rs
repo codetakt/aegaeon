@@ -2,6 +2,7 @@
 //! enter a browser redirect. All requests use fixed issuer endpoints over TLS.
 mod protocol;
 mod transport;
+pub(super) use transport::client as issuer_http_client;
 
 use crate::organizations::operators::mutations::delivery::registration::{
     hosted_client_identifier, HOSTED_CALLBACK as CALLBACK, HOSTED_CLIENT_PREFIX,
@@ -15,6 +16,8 @@ use serde_json::{json, Value};
 use url::Url;
 use uuid::Uuid;
 
+pub(in crate::web) const EXPIRY_FORMAT: &str = "aegaeon_invitation_expiry_format";
+pub(in crate::web) const RECIPIENT_EXPIRES_AT: &str = "aegaeon_invitation_expires_at";
 const SOURCE_SCOPES: &str = "openid read offline_access";
 pub(crate) use crate::organizations::invitations::recipient::PRIVILEGE as RECIPIENT_SCOPE;
 
@@ -144,7 +147,7 @@ impl Authorization {
     fn challenge(&self) -> String {
         URL_SAFE_NO_PAD.encode(sha256_digest(self.verifier.as_bytes()))
     }
-    pub(crate) fn url(&self) -> Result<String, Error> {
+    pub(crate) fn url(&self, locale: crate::web::Locale) -> Result<String, Error> {
         let mut url =
             Url::parse(&endpoint(&self.issuer, "/authorize")?).map_err(|_| Error::Refused)?;
         url.query_pairs_mut().extend_pairs([
@@ -161,6 +164,7 @@ impl Authorization {
             ("code_challenge", &self.challenge()),
             ("dpop_jkt", &self.key.jkt()?),
             ("prompt", "login consent"),
+            ("ui_locales", locale.tag()),
             ("max_age", "0"),
         ]);
         Ok(url.into())

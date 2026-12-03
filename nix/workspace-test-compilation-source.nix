@@ -1,11 +1,15 @@
 # These workflow files are read by the runtime fixture guard, not the compiler.
 # The test runner retains them in workspace-check-source. Keep every other
 # input, including unknown workflow additions, in the compilation source.
-{ lib, source }:
+{
+  lib,
+  source,
+  name ? "aegaeon-workspace-check-source",
+}:
 lib.cleanSourceWith {
   src = source;
   # Preserve the build directory used by compile-time CARGO_MANIFEST_DIR paths.
-  name = "aegaeon-workspace-check-source";
+  inherit name;
   filter =
     path: _type:
     let

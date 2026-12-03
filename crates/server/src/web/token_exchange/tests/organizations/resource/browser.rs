@@ -4,6 +4,7 @@ mod body_budget;
 mod budget;
 mod discovery;
 mod epoch;
+mod localized_consent;
 
 async fn page(
     state: &AppState,
@@ -11,12 +12,25 @@ async fn page(
     uri: &str,
     form: Option<&[(&str, &str)]>,
 ) -> TestResult<(StatusCode, String)> {
+    page_in_language(state, sid, uri, form, None).await
+}
+
+async fn page_in_language(
+    state: &AppState,
+    sid: &str,
+    uri: &str,
+    form: Option<&[(&str, &str)]>,
+    language: Option<&str>,
+) -> TestResult<(StatusCode, String)> {
     let mut request = if form.is_some() {
         Request::post(uri)
     } else {
         Request::get(uri)
     };
     request = request.header(header::COOKIE, format!("aegaeon_auth_session={sid}"));
+    if let Some(language) = language {
+        request = request.header(header::ACCEPT_LANGUAGE, language);
+    }
     let body = if let Some(form) = form {
         request = request
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -66,10 +80,22 @@ fn authorize(
     state: &AppState,
     key: &aegaeon_crypto::signing::Ed25519KeyData,
 ) -> TestResult<String> {
+    authorize_selection(
+        state,
+        key,
+        json!({"identifier": IDENTIFIER, "privileges": [PRIVILEGE]}),
+    )
+}
+
+fn authorize_selection(
+    state: &AppState,
+    key: &aegaeon_crypto::signing::Ed25519KeyData,
+    selection: Value,
+) -> TestResult<String> {
     let signed = crate::web::test_support::native_dpop::proof(state, key, json!({}))?;
     let jkt = crate::util::compute_dpop_jkt_from_proof(&signed).ok_or("thumbprint")?;
     let details = json!([{"type":GRANT_TYPE,"locations":[format!("{}/organizations",state.issuer)],
-        "organizations":[{"identifier":IDENTIFIER,"privileges":[PRIVILEGE]}]}])
+        "organizations":[selection]}])
     .to_string();
     Ok(format!(
         "/authorize?{}",

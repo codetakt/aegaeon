@@ -92,7 +92,7 @@ def condition(expression, *, event, ref, private=False):
             raise AssertionError(ast.dump(node))
         return value
 
-    return evaluate(ast.parse(expression, mode="eval").body)
+    return evaluate(ast.parse(f"({expression})", mode="eval").body)
 
 
 class ContextTests(unittest.TestCase):
@@ -358,9 +358,81 @@ class WorkflowTests(unittest.TestCase):
             guard["if"]
             == checkout["if"]
             == aggregate["if"]
-            == "needs.exception.outputs.admitted != 'true'"
+            == (
+                "needs.exception.outputs.metadata != 'true' && "
+                "needs.exception.outputs.admitted != 'true'"
+            )
         )
         assert required.index(guard) < required.index(checkout) < required.index(aggregate)
+
+    def test_metadata_summary_requires_eligible_edit_and_all_dependencies_skipped(self):
+        jobs = self.load("pr")["jobs"]
+        steps = jobs["required"]["steps"]
+        classifier = next(s for s in jobs["exception"]["steps"] if s.get("id") == "route")
+        step = next(s for s in steps if s.get("name") == "Record the metadata edit")
+        assert step["if"] == "needs.exception.outputs.metadata == 'true'"
+        bash = shutil.which("bash")
+        assert bash is not None
+        with tempfile.TemporaryDirectory() as work:
+            event = Path(work, "event.json")
+            summary = Path(work, "summary")
+            field = {"from": "old value"}
+            for action, merged, changes, result, event_name, ok in (
+                ("edited", True, {}, "skipped", "pull_request", True),
+                ("edited", False, {"title": field}, "skipped", "pull_request", True),
+                ("edited", False, {"body": field}, "skipped", "pull_request", True),
+                ("edited", False, {"body": field, "title": field}, "skipped", "pull_request", True),
+                ("edited", False, {"title": field, "body": field}, "skipped", "pull_request", True),
+                ("edited", False, {"base": field, "body": field}, "skipped", "pull_request", False),
+                ("edited", False, {"future": field}, "skipped", "pull_request", False),
+                ("edited", False, {"TITLE": field}, "skipped", "pull_request", False),
+                ("edited", False, {"body": None}, "skipped", "pull_request", False),
+                ("edited", False, {}, "skipped", "pull_request", False),
+                ("edited", False, None, "skipped", "pull_request", False),
+                ("synchronize", True, {}, "skipped", "pull_request", False),
+                ("edited", True, {}, "success", "pull_request", False),
+                ("edited", True, {}, "failure", "pull_request", False),
+                ("edited", True, {}, "cancelled", "pull_request", False),
+                ("edited", True, {}, "skipped", "merge_group", False),
+            ):
+                event.write_text(
+                    json.dumps(
+                        {
+                            "number": 7,
+                            "action": action,
+                            "changes": changes,
+                            "pull_request": {"merged": merged, "head": {"sha": HEAD}},
+                        }
+                    )
+                )
+                summary.write_text("")
+                output = Path(work, "output")
+                output.write_text("")
+                env = dict(
+                    os.environ,
+                    GITHUB_OUTPUT=str(output),
+                    GITHUB_EVENT_NAME=event_name,
+                    GITHUB_EVENT_PATH=str(event),
+                    GITHUB_STEP_SUMMARY=str(summary),
+                    PR_NEEDS_JSON=json.dumps(
+                        {
+                            "exception": {"result": "success", "outputs": {"metadata": "true"}},
+                            "plan": {"result": result},
+                            "core": {"result": "skipped"},
+                        }
+                    ),
+                )
+                if event_name == "pull_request" and action == "edited":
+                    subprocess.run([bash, "-e", "-c", classifier["run"]], env=env, check=True)  # noqa: S603
+                    expected_metadata = ok if result == "skipped" else merged
+                    assert output.read_text().splitlines() == [
+                        f"metadata={str(expected_metadata).lower()}"
+                    ]
+                outcome = subprocess.run(  # noqa: S603 - exercise the repository workflow with synthetic events.
+                    [bash, "-e", "-c", step["run"]], env=env, check=False
+                )
+                assert (outcome.returncode == 0) == ok
+                assert (HEAD in summary.read_text()) == ok
 
     def test_concurrency_has_distinct_workflow_event_and_group_keys(self):
         groups = []
@@ -379,34 +451,42 @@ class WorkflowTests(unittest.TestCase):
             groups.append(key.split("${{")[0])
         assert len(groups) == len(set(groups))
 
+        compliance = self.load("compliance")["concurrency"]["group"]
+        assert " ".join(compliance.split()) == (
+            "compliance-${{ github.workflow }}-${{ github.event_name }}-${{ "
+            "github.event.pull_request.number || github.event.merge_group.head_ref || "
+            "(github.event_name == 'push' && github.sha) || github.ref }}"
+        )
+
     def test_container_publication_has_positive_event_and_ref_allowlist(self):
-        steps = self.load("docker-build")["jobs"]["build-and-push"]["steps"]
+        job = self.load("docker-build")["jobs"]["build-and-push"]
         names = {
             "Log in to GitHub Container Registry",
             "Tag and push OCI image",
             "Output image info",
         }
-        guards = [s["if"] for s in steps if s.get("name") in names]
-        assert len(guards) == 3
-        for guard in guards:
-            for event in [
-                "pull_request",
-                "merge_group",
-                "workflow_call",
-                "schedule",
-                "unknown",
-                "push",
-                "workflow_dispatch",
+        guarded = [step for step in job["steps"] if step.get("name") in names]
+        assert sorted(step["name"] for step in guarded) == sorted(names)
+        assert all(step["if"] == "env.PUBLISH_MAIN_IMAGE == 'true'" for step in guarded)
+        publish = job["env"]["PUBLISH_MAIN_IMAGE"]
+        for event in [
+            "pull_request",
+            "merge_group",
+            "workflow_call",
+            "schedule",
+            "unknown",
+            "push",
+            "workflow_dispatch",
+        ]:
+            for ref in [
+                "refs/heads/main",
+                "refs/tags/v1.0",
+                "refs/tags/other",
+                "refs/heads/topic",
+                "refs/heads/gh-readonly-queue/main/pr-1",
             ]:
-                for ref in [
-                    "refs/heads/main",
-                    "refs/tags/v1.0",
-                    "refs/tags/other",
-                    "refs/heads/topic",
-                    "refs/heads/gh-readonly-queue/main/pr-1",
-                ]:
-                    expected = event in {"push", "workflow_dispatch"} and ref == "refs/heads/main"
-                    assert condition(guard, event=event, ref=ref) == expected
+                expected = event in {"push", "workflow_dispatch"} and ref == "refs/heads/main"
+                assert condition(publish, event=event, ref=ref) == expected
 
     def test_container_release_hold_is_first_and_cannot_continue_on_failure(self):
         workflow = self.load("docker-build")
@@ -523,4 +603,4 @@ class WorkflowTests(unittest.TestCase):
         assert "python3 -m unittest discover -s tests/ci -p 'test_*.py' -v" in full
         assert "bash scripts/ci/run_docs_metadata.sh" in full
         assert 'scripts/commitlint-range.sh --from "$PR_BASE_SHA" --to "$PR_HEAD_SHA"' in script
-        assert "if [[ $GITHUB_EVENT_NAME == pull_request ]]; then" in script
+        assert "lint_pr_title.sh" not in script

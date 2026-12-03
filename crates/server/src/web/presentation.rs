@@ -22,9 +22,9 @@ mod settings;
 
 pub(crate) use colors::BrandColors;
 pub(crate) use footer::FooterLinks;
-pub(super) use locale::accept_language_fields;
+pub(super) use locale::{accept_language_fields, from_ui_locales};
 pub(crate) use locale::{negotiate, Locale};
-pub(crate) use messages::{fill, text, Messages};
+pub(crate) use messages::{fill, text, LocalMessage, Messages};
 pub(crate) use settings::{HeadingTypeface, PresentationError, PresentationSettings};
 
 /// The language and identity one response is rendered with.
@@ -34,6 +34,7 @@ pub(crate) struct Presentation<'a> {
     /// The operator's service name; plain text rendered literally.
     pub(crate) service_name: Option<&'a str>,
     pub(super) theme_style: &'a str,
+    pub(super) hide_provider_attribution: bool,
     pub(crate) links: Option<&'a FooterLinks>,
 }
 
@@ -45,6 +46,7 @@ impl Presentation<'static> {
         service_name: None,
         theme_style: "",
         links: None,
+        hide_provider_attribution: false,
     };
 }
 
@@ -72,6 +74,7 @@ impl PresentationSettings {
             service_name: self.service_name(),
             theme_style: &self.theme_style,
             links: self.links.as_ref(),
+            hide_provider_attribution: self.hide_provider_attribution,
         }
     }
 }
@@ -102,6 +105,8 @@ pub(in crate::web) struct Page<'a> {
     pub(in crate::web) main: &'a str,
     /// Nonce for routes whose CSP does not permit inline styles.
     pub(in crate::web) style_nonce: Option<&'a str>,
+    /// Trusted markup that must run before the document's icon and stylesheet.
+    pub(in crate::web) before_assets: &'a str,
     /// Trusted markup after the main region, such as a nonce-bound script.
     pub(in crate::web) after_main: &'a str,
     /// Document referrer policy for pages whose own requests must not leak
@@ -124,6 +129,7 @@ impl<'a> Page<'a> {
             title,
             main,
             style_nonce: None,
+            before_assets: "",
             after_main: "",
             referrer: None,
             data_icon: false,
@@ -142,21 +148,20 @@ impl<'a> Page<'a> {
         let nonce = self.style_nonce.map_or_else(String::new, |nonce| {
             format!(r#" nonce="{}""#, escape(nonce))
         });
-        // A configured service name is the primary identity. The Aegaeon
-        // attribution then names the authentication provider, below the card.
-        let (header, attribution) = match self.presentation.service_name {
-            None => (
-                format!(r#"{}<span class="brand-name">{BRAND_NAME}</span>"#, mark()),
-                String::new(),
-            ),
-            Some(name) => (
-                format!(r#"<span class="brand-name">{}</span>"#, escape(name)),
-                format!(
-                    "<footer class=\"attribution\">{}<span>{}</span></footer>\n",
-                    mark(),
-                    text(self.presentation.messages().attribution)
-                ),
-            ),
+        let header = match self.presentation.service_name {
+            Some(name) => format!(r#"<span class="brand-name">{}</span>"#, escape(name)),
+            None => format!(r#"{}<span class="brand-name">{BRAND_NAME}</span>"#, mark()),
+        };
+        let attribution = if self.presentation.service_name.is_some()
+            && !self.presentation.hide_provider_attribution
+        {
+            format!(
+                "<footer class=\"attribution\">{}<span>{}</span></footer>\n",
+                mark(),
+                text(self.presentation.messages().attribution)
+            )
+        } else {
+            String::new()
         };
         let links = self.presentation.links.map_or_else(String::new, |links| {
             links.render(self.presentation.messages())
@@ -169,7 +174,7 @@ impl<'a> Page<'a> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 {referrer}<title>{title}</title>
-{icon}<style{nonce}>{STYLE}{theme}</style>
+{before_assets}{icon}<style{nonce}>{STYLE}{theme}</style>
 </head>
 <body>
 <div class="page">
@@ -184,6 +189,7 @@ impl<'a> Page<'a> {
             lang = self.presentation.locale.tag(),
             theme = self.presentation.theme_style,
             title = escape(self.title),
+            before_assets = self.before_assets,
             main = self.main,
             after_main = self.after_main,
         )
@@ -204,10 +210,10 @@ pub(in crate::web) fn fixture_palette() -> serde_json::Value {
     serde_json::json!({
         "light": {"primary":"#356D79", "primaryHover":"#204B54", "onPrimary":"#ffffff",
             "link":"#245864", "focus":"#145966", "page":"#f2f7f6", "surface":"#ffffff",
-            "bodyText":"#132b30", "headingText":"#174953", "border":"#d4e3e2"},
+            "bodyText":"#132b30", "headingText":"#657b7a", "border":"#d4e3e2"},
         "dark": {"primary":"#94d1dc", "primaryHover":"#b9e0e6", "onPrimary":"#102428",
             "link":"#94d1dc", "focus":"#a4dae2", "page":"#112123", "surface":"#182d30",
-            "bodyText":"#f1faf9", "border":"#486264"}
+            "bodyText":"#f1faf9", "headingText":"#657b7a", "border":"#486264"}
     })
 }
 
@@ -365,8 +371,11 @@ mod tests {
                 ("--fg", "--subtle", 4.5),
                 ("--link", "--panel", 4.5),
                 ("--link", "--bg", 4.5),
+                ("--link", "--subtle", 4.5),
                 ("--on-primary", "--primary", 4.5),
                 ("--on-primary", "--primary-hover", 4.5),
+                ("--primary", "--panel", 3.0),
+                ("--primary-hover", "--panel", 3.0),
                 ("--error-fg", "--error-bg", 4.5),
                 ("--focus", "--panel", 3.0),
                 ("--focus", "--bg", 3.0),

@@ -11,12 +11,13 @@ fn hosted_authorization_binds_nonce_state_pkce_dpop_and_exclusive_time(
     let a = Authorization::begin(issuer, domain, started + 60)?;
     let serialized = serde_json::to_vec(&a)?;
     let reopened: Authorization = serde_json::from_slice(&serialized)?;
-    let url = Url::parse(&reopened.url()?)?;
+    let url = Url::parse(&reopened.url(crate::web::Locale::Ja)?)?;
     let params: std::collections::HashMap<String, String> =
         url.query_pairs().into_owned().collect();
     assert_eq!(params["iss"], issuer);
     assert_eq!(params["scope"], SOURCE_SCOPES);
     assert_eq!(params["prompt"], "login consent");
+    assert_eq!(params["ui_locales"], "ja");
     assert_eq!(params["max_age"], "0");
     assert_eq!(params["resource"], "https://issuer.example/userinfo");
     assert_eq!(
@@ -152,7 +153,17 @@ fn hosted_callback_accepts_only_matching_fresh_signed_identity(
 #[test]
 fn hosted_deadlines_use_the_issuers_second_when_requests_cross_a_clock_tick() {
     // The caller sent at 99, the issuer minted at 101, the response arrived at 103.
-    let child = json!({"expires_in":300, "expires_at":401});
+    let child = json!({"expires_in":300, "aegaeon_invitation_expires_at":401});
+    let old_issuer = json!({"expires_in":300, "expires_at":401});
+    assert_eq!(protocol::child_deadline(&old_issuer, 103, 800), Ok(401));
+    for ambiguous in [json!(401), json!(405), Value::Null] {
+        let mut reply = old_issuer.clone();
+        reply["aegaeon_invitation_expires_at"] = ambiguous;
+        assert_eq!(
+            protocol::child_deadline(&reply, 103, 800),
+            Err(Error::Refused)
+        );
+    }
     assert_eq!(protocol::child_deadline(&child, 103, 800), Ok(401));
     assert_eq!(
         protocol::child_deadline(&child, 401, 800),
@@ -167,7 +178,11 @@ fn hosted_deadlines_use_the_issuers_second_when_requests_cross_a_clock_tick() {
         Err(Error::Refused)
     );
     assert_eq!(
-        protocol::child_deadline(&json!({"expires_in":300,"expires_at":404}), 103, 800),
+        protocol::child_deadline(
+            &json!({"expires_in":300,"aegaeon_invitation_expires_at":404}),
+            103,
+            800
+        ),
         Err(Error::Refused)
     );
     let payload = URL_SAFE_NO_PAD.encode(br#"{"iat":101,"exp":401}"#);

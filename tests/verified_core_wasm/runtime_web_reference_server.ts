@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -445,7 +446,7 @@ const server = createServer(async (request, response) => {
       "content-type": MIME_TYPES.get(extension) ?? "application/octet-stream",
       "cache-control": "no-store",
     });
-    response.end(body);
+    response.end(extension === ".ts" ? stripTypeScriptTypes(body.toString("utf8")) : body);
   } catch (error) {
     const status = error && error.code === "ENOENT" ? 404 : 500;
     response.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
