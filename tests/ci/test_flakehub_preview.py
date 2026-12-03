@@ -141,6 +141,7 @@ class PreviewGateTests(unittest.TestCase):
         publish = WORKFLOW["jobs"]["publish"]
         assert "github.ref == 'refs/heads/main'" in publish["if"]
         assert "github.repository == 'codetakt/aegaeon'" in publish["if"]
+        assert any("preview_inputs.py build --hosted" in s.get("run", "") for s in publish["steps"])
         steps = publish["steps"]
         publisher = next(s for s in steps if s.get("id") == "publish")
         assert publisher["with"]["visibility"] == "private"
@@ -267,29 +268,58 @@ class PreviewReferenceTests(unittest.TestCase):
         assert args[args.index("require-sigs") + 1] == "true"
 
     def test_workflow_checks_inputs_before_each_execution(self):
-        steps = QUALIFICATION["jobs"]["publish"]["steps"]
-        reference = next(
-            i for i, s in enumerate(steps) if "preview_inputs.py build" in s.get("run", "")
-        )
-        cache = next(
-            i for i, s in enumerate(steps) if "flakehub-cache-action@" in s.get("uses", "")
-        )
-        publish = next(i for i, s in enumerate(steps) if s.get("id") == "publish")
-        assert reference < cache < publish
-        runs = "\n".join(s.get("run", "") for s in steps[:publish])
-        assert runs.index('reference.json" server') < runs.index("preview_manifest.py build")
-        assert 'reference.json" fh' in runs
-        fetch = next(
-            s["run"]
-            for s in QUALIFICATION["jobs"]["consume"]["steps"]
-            if "fh_out/bin/fh" in s.get("run", "")
-        )
-        bootstrap = fetch.index('nix copy --from https://cache.nixos.org "$fh_out"')
-        verified = fetch.index('reference.json" fh')
-        assert bootstrap < verified < fetch.index('"$fh_out/bin/fh" fetch')
+        for workflow in (WORKFLOW, QUALIFICATION):
+            with self.subTest(workflow=workflow["name"]):
+                steps = workflow["jobs"]["publish"]["steps"]
+                reference = next(
+                    i for i, s in enumerate(steps) if "preview_inputs.py build" in s.get("run", "")
+                )
+                cache = next(
+                    i for i, s in enumerate(steps) if "flakehub-cache-action@" in s.get("uses", "")
+                )
+                publish = next(i for i, s in enumerate(steps) if s.get("id") == "publish")
+                assert reference < cache < publish
+                runs = "\n".join(s.get("run", "") for s in steps[:publish])
+                assert runs.index('reference.json" server') < runs.index(
+                    "preview_manifest.py build"
+                )
+                assert 'reference.json" fh' in runs
+                fetch = next(
+                    s["run"]
+                    for s in workflow["jobs"]["consume"]["steps"]
+                    if "fh_out/bin/fh" in s.get("run", "")
+                )
+                bootstrap = fetch.index('nix copy --from https://cache.nixos.org "$fh_out"')
+                verified = fetch.index('reference.json" fh')
+                assert bootstrap < verified < fetch.index('"$fh_out/bin/fh" fetch')
 
 
 class HostedReferenceTests(unittest.TestCase):
+    def test_rolling_consumer_verifies_public_cli_before_private_fetch(self):
+        steps = WORKFLOW["jobs"]["consume"]["steps"]
+        assert not any("flakehub-cache-action@" in step.get("uses", "") for step in steps)
+        fetch = next(step["run"] for step in steps if "fh_out/bin/fh" in step.get("run", ""))
+        commands = (
+            "jq -er '.fh.path'",
+            'nix copy --from https://cache.nixos.org "$fh_out"',
+            'preview_inputs.py verify "$PREVIEW_EVIDENCE/reference.json" fh "$fh_out"',
+            'FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch',
+            "preview_manifest.py verify",
+        )
+        positions = [fetch.index(command) for command in commands]
+        assert positions == sorted(positions)
+
+    def test_manual_topic_check_runs_with_read_only_repository_access(self):
+        job = WORKFLOW["jobs"]["qualify-reference"]
+        assert "github.ref != 'refs/heads/main'" in job["if"]
+        assert job.get("permissions", WORKFLOW["permissions"]) == {"contents": "read"}
+        uses = [s["uses"].split("@")[0] for s in job["steps"] if "uses" in s]
+        assert uses == ["actions/checkout", "DeterminateSystems/determinate-nix-action"]
+        run = job["steps"][-1]["run"]
+        assert "preview_inputs.py build --hosted" in run
+        for name in ("server", "fh"):
+            assert f'preview_inputs.py verify "$reference" {name} "${name}"' in run
+
     def test_hosted_reference_uses_immutable_inputs_and_trusted_store(self):
         root = "/var/lib/aegaeon-preview-store.Abcd1234"
         with (

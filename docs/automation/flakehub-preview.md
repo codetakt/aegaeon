@@ -1,6 +1,6 @@
 # Private FlakeHub server preview
 
-Last updated: 2026-09-09
+Last updated: 2026-11-30
 
 Status: current implementation baseline
 
@@ -96,11 +96,16 @@ the consumer's initially absent output, and the matching executable and recursiv
 closure from the fetch. Use both jobs' results to decide whether to adopt the
 preview change.
 
-The first run and attempt consume this trial. On failure, preserve the successful
-and failed steps and any available artifacts. If the publisher may have written
-the version, have the administrator check the private destination and record its
-exact reference before deciding on recovery. Leave the version private. A
-second publication, retrieval attempt or deletion requires a separate decision.
+[The first qualification run](https://github.com/codetakt/aegaeon/actions/runs/46373640479)
+published the private version and retained its build manifest. The consumer
+found the version with authentication and observed HTTP 404 anonymously.
+The cache returned HTTP 401 during the closure copy, before binary verification.
+
+The approved recovery uses a second dispatch on protected main. Its publisher
+is skipped. Its fresh consumer loads the original publication artifact, checks
+the recorded digests and fetches exactly the first run's version. Only attempt 1
+of each dispatch is eligible. Keep the results of both runs and the published
+version. After the second dispatch the workflow has no further eligible trial.
 
 ## Publish a preview
 
@@ -136,9 +141,13 @@ The publisher registers the server output path with `include-output-paths: true`
 Its tool binary is pinned with `source-revision`; `source-branch: ""` explicitly
 disables the action's default `main` branch, which would otherwise take precedence.
 The download log must select `/rev/<pinned-revision>/`, not `/branch/main/`.
-The producer also caches `fh` from the root lockfile's nixpkgs for the consumer.
-Both jobs use that Nix package and its runtime closure, rather than assuming a
-downloaded CLI executable is portable across Linux installations.
+Before enabling the publication cache, the producer builds the locked server and
+`fh` in an empty Nix store using the public NixOS cache and its pinned signing key.
+The producer compares both output paths and every runtime closure NAR hash with
+this reference before publishing. The consumer copies the recorded `fh` store
+path from `https://cache.nixos.org` and compares every NAR hash in its closure
+with the producer's reference. It then runs the verified CLI with
+`FH_CACHE_ADDR=https://edge.cache.flakehub.com` to fetch the private server.
 
 Wait for both **Publish private server preview** and **Fetch the preview on a
 fresh runner** to succeed. Publishing alone does not establish a usable preview.
@@ -152,7 +161,7 @@ the project is tracked. Then run from that project:
 
 ```sh
 AEGAEON_PREVIEW_REF=$(cat aegaeon-preview.ref)
-fh fetch "${AEGAEON_PREVIEW_REF}#packages.x86_64-linux.server" ./aegaeon
+FH_CACHE_ADDR=https://edge.cache.flakehub.com fh fetch "${AEGAEON_PREVIEW_REF}#packages.x86_64-linux.server" ./aegaeon
 ./aegaeon/bin/aegaeon-server --help
 ```
 
