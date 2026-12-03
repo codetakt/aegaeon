@@ -40,7 +40,8 @@ if [[ -n $existing ]]; then
 	echo 'Expected an empty OCI publication store' >&2
 	exit 1
 fi
-archive=$("${nix_command[@]}" "${options[@]}" build --no-update-lock-file --no-link --print-out-paths \
+# A failed substitute transfer can be rebuilt from the locked inputs in this store.
+archive=$("${nix_command[@]}" "${options[@]}" build --fallback --no-update-lock-file --no-link --print-out-paths \
 	--print-build-logs "$installable")
 if [[ ! $archive =~ ^/nix/store/[0-9a-z]{32}-aegaeon\.tar\.gz$ || ! -f $store_root$archive ]]; then
 	echo 'Expected one locally realized OCI archive' >&2

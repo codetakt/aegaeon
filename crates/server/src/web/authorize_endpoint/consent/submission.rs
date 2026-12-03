@@ -138,13 +138,18 @@ async fn process(
     let session = resolve_authorize_session_state(&decision, &state.issuer).await?;
     if let Some(picker) = picker {
         if choice != "deny" {
-            return super::picker::select(state, &ctx, &session, &pending, picker, choice).await;
+            let result =
+                super::picker::select(state, &ctx, &session, &pending, picker, choice).await;
+            return super::freshness::after_submission(result, state, &ctx, &session, &pending)
+                .await;
         }
     }
     if choice == "approve" {
         if let Some(envelope) = &organization {
+            let result =
+                super::organizations::recheck(state, &ctx, &session, envelope, &pending).await;
             if let Some(form) =
-                super::organizations::recheck(state, &ctx, &session, envelope, &pending).await?
+                super::freshness::after_submission(result, state, &ctx, &session, &pending).await?
             {
                 return Ok(form);
             }

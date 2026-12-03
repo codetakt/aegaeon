@@ -185,6 +185,7 @@ fn build_upstream_logout_redirect_target_rechecks_current_allowlist() {
 #[test]
 fn local_logout_redirect_target_prefers_upstream_logout_when_available() {
     let session = AuthSession {
+        origin: None,
         original_authentication: None,
         user_id: "user-1".to_string(),
         created_at_epoch_secs: 1,
@@ -215,6 +216,7 @@ fn local_logout_redirect_target_prefers_upstream_logout_when_available() {
 #[test]
 fn local_logout_redirect_target_falls_back_to_login_without_upstream_context() {
     let session = AuthSession {
+        origin: None,
         original_authentication: None,
         user_id: "user-1".to_string(),
         created_at_epoch_secs: 1,
