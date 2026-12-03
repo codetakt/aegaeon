@@ -25,6 +25,18 @@ and subject, requires the same issuer Origin and is one-use. Denial never issues
 an organization ceiling. Approval rechecks the current primary authority and
 rejects any changed membership, role, client, target, domain or identity snapshot.
 
+The consent page shows the operator-supplied organization name alongside its
+labeled public ID. A missing name has a localized fallback. The version 2
+pending form stores a digest of the displayed names. When a name changes before
+approval, the browser receives the updated disclosure and a new form token.
+The same row retains its original expiry and requires another decision.
+Organization names remain outside the grant carried by the authorization code.
+
+A version 2 reader can display a pending version 1 approval for confirmation.
+Version 1 readers reject version 2 forms. During rollout or rollback, sending
+both display and submission to version 2 readers lets recipients finish their
+pending forms within the original five-minute window.
+
 The resulting authorization code is redeemed through the actual token endpoint.
 Its original grant must preserve the approved ceiling through refresh. Selecting
 an organization through Token Exchange must reach the own resource endpoint with

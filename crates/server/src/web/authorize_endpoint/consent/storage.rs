@@ -53,6 +53,13 @@ pub(super) struct Pending {
     pub(super) id: Uuid,
     pub(super) uri: String,
     pub(super) snapshot: Value,
+    token_digest: String,
+}
+
+fn form_token() -> Result<String, Response> {
+    let mut entropy = [0u8; 32];
+    aegaeon_crypto::rand::fill_random(&mut entropy).map_err(|_| unavailable())?;
+    Ok(URL_SAFE_NO_PAD.encode(entropy))
 }
 
 pub(super) async fn create(
@@ -66,9 +73,7 @@ pub(super) async fn create(
             .await
             .map_err(|_| unavailable())?;
     let sid = session.session_id.as_deref().ok_or_else(invalid)?;
-    let mut entropy = [0u8; 32];
-    aegaeon_crypto::rand::fill_random(&mut entropy).map_err(|_| unavailable())?;
-    let token = URL_SAFE_NO_PAD.encode(entropy);
+    let token = form_token()?;
     let mut tx = crate::web::authorization_transactions::begin_on_connection_with_limits(
         &mut connection,
         state.environment_id,
@@ -101,6 +106,7 @@ pub(super) async fn load(
         crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
             .await
             .map_err(|_| unavailable())?;
+    let token_digest = digest(token);
     let row = sqlx::query(
         "SELECT id,authorize_uri,request_snapshot FROM aegaeon.authorization_consents
         WHERE environment_id=$1 AND issuer=$2 AND subject=$3 AND session_sha256=$4
@@ -110,13 +116,14 @@ pub(super) async fn load(
     .bind(state.issuer.as_str())
     .bind(subject)
     .bind(digest(sid))
-    .bind(digest(token))
+    .bind(&token_digest)
     .fetch_optional(connection.as_mut().map_err(|_| unavailable())?)
     .await
     .map_err(|_| unavailable())?
     .ok_or_else(|| rejected("consent_transaction_binding_or_lifetime"))?;
     connection.release().await;
     Ok(Pending {
+        token_digest,
         id: row.try_get("id").map_err(|_| unavailable())?,
         uri: row.try_get("authorize_uri").map_err(|_| unavailable())?,
         snapshot: row.try_get("request_snapshot").map_err(|_| unavailable())?,
@@ -139,7 +146,7 @@ pub(super) async fn decide(
     let count = sqlx::query(
         "UPDATE aegaeon.authorization_consents SET decision=$1,decided_at=now()
         WHERE id=$2 AND environment_id=$3 AND issuer=$4 AND subject=$5 AND session_sha256=$6
-        AND request_snapshot=$7 AND decision IS NULL AND expires_at > now()",
+        AND request_snapshot=$7 AND token_sha256=$8 AND decision IS NULL AND expires_at > now()",
     )
     .bind(decision)
     .bind(pending.id)
@@ -148,6 +155,7 @@ pub(super) async fn decide(
     .bind(&session.user_id)
     .bind(digest(sid))
     .bind(&pending.snapshot)
+    .bind(&pending.token_digest)
     .execute(connection.as_mut().map_err(|_| unavailable())?)
     .await
     .map_err(|_| unavailable())?
@@ -157,6 +165,46 @@ pub(super) async fn decide(
     }
     connection.release().await;
     Ok(())
+}
+
+/// Replace the pending form in place, retaining its original binding and expiry.
+pub(super) async fn redisplay(
+    state: &AppState,
+    session: &AuthorizeSessionState,
+    pending: &Pending,
+    snapshot: &Value,
+) -> Result<String, Response> {
+    crate::web::authorization_transactions::validate_input(&pending.uri, snapshot)?;
+    let sid = session.session_id.as_deref().ok_or_else(invalid)?;
+    let token = form_token()?;
+    let mut connection =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
+            .await
+            .map_err(|_| unavailable())?;
+    crate::organizations::request_work::async_store::admit_current_commit()
+        .map_err(|_| unavailable())?;
+    let changed = sqlx::query(
+        "UPDATE aegaeon.authorization_consents SET token_sha256=$1, request_snapshot=$2
+         WHERE id=$3 AND environment_id=$4 AND issuer=$5 AND subject=$6 AND session_sha256=$7
+           AND token_sha256=$8 AND request_snapshot=$9 AND decision IS NULL AND expires_at > now()",
+    )
+    .bind(digest(&token))
+    .bind(snapshot)
+    .bind(pending.id)
+    .bind(state.environment_id)
+    .bind(state.issuer.as_str())
+    .bind(&session.user_id)
+    .bind(digest(sid))
+    .bind(&pending.token_digest)
+    .bind(&pending.snapshot)
+    .execute(connection.as_mut().map_err(|_| unavailable())?)
+    .await
+    .map_err(|_| unavailable())?;
+    connection.release().await;
+    if changed.rows_affected() != 1 {
+        return Err(rejected("consent_changed_before_redisplay"));
+    }
+    Ok(token)
 }
 
 #[cfg(test)]

@@ -274,7 +274,7 @@ pub(super) async fn select(
     // Consume this picker before creating a distinct approval. A storage failure
     // can require restart but cannot replay selection or silently approve a grant.
     storage::decide(state, session, stored, "deny").await?;
-    let value = organizations::pack(pending.authorization, &consent.approval)?;
+    let value = organizations::pack(pending.authorization, &consent)?;
     let token = storage::create(state, session, "/authorize", &value).await?;
     Ok(rendering::form(
         ctx.presentation(state),
