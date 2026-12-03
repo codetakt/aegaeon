@@ -92,7 +92,7 @@ pub(super) async fn parent_request(
     let subject = format!("organization-user-{}", f.users[1]);
     let now = i64::try_from(crate::util::now_unix_epoch_secs()?)?;
     let mut tx = f.pool.begin().await?;
-    let approval = capture(
+    let captured = capture(
         &mut tx,
         CaptureContext {
             original_authentication: None,
@@ -112,7 +112,7 @@ pub(super) async fn parent_request(
         json!({"response_type":"code","client_id":OWNER,"redirect_uri":"https://example.test/cb","scope":"read offline_access","resource":format!("{}/userinfo",state.issuer),"state":"original","code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM","code_challenge_method":"S256","dpop_jkt":jkt,"authorization_details":[request]}),
     )?;
     let mut input = crate::authcode::AuthorizationCodeIssueInput::new(req, subject, true, now - 10);
-    input.organization_approval = Some(approval);
+    input.organization_approval = Some(captured.approval);
     input.exchange_scope_ceiling = vec!["read".into(), "offline_access".into(), "documents".into()];
     let (code, _) = state
         .tokens

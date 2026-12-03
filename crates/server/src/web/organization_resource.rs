@@ -23,7 +23,7 @@ pub(super) mod support;
 pub(super) use admission::{admitted_route, capacity, ResourceAdmission};
 
 pub(super) const PATH: &str = "/organizations/context";
-const PRIVILEGE: &str = "organization.context.read";
+pub(super) const READ_CONTEXT: &str = "organization.context.read";
 
 fn error(state: &AppState, status: StatusCode, code: &str) -> Response {
     let mut response =
@@ -97,7 +97,7 @@ fn representation(
         .selected_organization
         .as_ref()
         .ok_or_else(|| error(state, StatusCode::UNAUTHORIZED, "invalid_token"))?;
-    if !selected.decision.privileges.contains(PRIVILEGE) {
+    if !selected.decision.privileges.contains(READ_CONTEXT) {
         return Err(error(state, StatusCode::FORBIDDEN, "insufficient_scope"));
     }
     let version =

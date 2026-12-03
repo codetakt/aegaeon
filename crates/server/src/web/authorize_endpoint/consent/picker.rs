@@ -266,7 +266,7 @@ pub(super) async fn select(
     let explicit = GrantRequest::parse(&resolved).map_err(|_| storage::invalid())?;
     let consent =
         organizations::capture_request(state, ctx, session, pending.created_at, &explicit).await?;
-    if consent.memberships.values().next() != Some(&entry.authority) {
+    if consent.approval.memberships.values().next() != Some(&entry.authority) {
         return Err(storage::rejected(
             "organization_selection_membership_changed",
         ));
@@ -274,7 +274,7 @@ pub(super) async fn select(
     // Consume this picker before creating a distinct approval. A storage failure
     // can require restart but cannot replay selection or silently approve a grant.
     storage::decide(state, session, stored, "deny").await?;
-    let value = organizations::pack(pending.authorization, &consent)?;
+    let value = organizations::pack(pending.authorization, &consent.approval)?;
     let token = storage::create(state, session, "/authorize", &value).await?;
     Ok(rendering::form(
         ctx.presentation(state),

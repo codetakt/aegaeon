@@ -17,12 +17,12 @@ pub(crate) struct CaptureContext<'a> {
         Option<&'a crate::organizations::authentication::OriginalAuthentication>,
 }
 
-/// Caller owns finite transaction/deadline and must persist this before consent display.
+/// The caller owns the transaction deadline and persists the approval before display.
 pub(crate) async fn capture(
     tx: &mut Transaction<'_, Postgres>,
     context: CaptureContext<'_>,
     request: &GrantRequest,
-) -> Result<Consent, RepositoryError> {
+) -> Result<CapturedConsent, RepositoryError> {
     request.validate()?;
     let owner = crate::organizations::request_work::async_store::current_owner()?;
     let epoch = owner.epoch_binding()?.clone();
@@ -37,13 +37,20 @@ pub(crate) async fn capture(
     };
     crate::organizations::selected::lock_primary_scope(tx, scope).await?;
     repo::lock_domain(tx, scope).await?;
-    let domain_revision: i64 = sqlx::query_scalar(
-        "SELECT revision FROM aegaeon.authorization_domains WHERE environment_id=$1 AND id=$2",
+    let (domain_revision, management): (i64, bool) = sqlx::query_as(
+        r#"SELECT d.revision, t.management
+           FROM aegaeon.authorization_domains d
+           JOIN aegaeon.authorization_domain_targets t
+             ON t.environment_id=d.environment_id AND t.domain_id=d.id
+           WHERE d.environment_id=$1 AND d.id=$2 AND NOT t.membership_discovery
+             AND t.audience=$3 COLLATE "C""#,
     )
     .bind(scope.environment_id)
     .bind(scope.domain_id)
-    .fetch_one(&mut **tx)
-    .await?;
+    .bind(audience)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(AuthorityError::Forbidden)?;
     require(domain_revision > 0 && domain_revision < i64::MAX)?;
     let binding = client(tx, scope, context.client_id, audience).await?;
     let user_id: Uuid = sqlx::query_scalar("SELECT id FROM aegaeon.end_users WHERE environment_id=$1 AND subject=$2 COLLATE \"C\" AND status='ACTIVE'")
@@ -98,7 +105,11 @@ pub(crate) async fn capture(
             .checked_add(1)
             .ok_or(AuthorityError::Exhausted)?,
     )?;
-    Ok(consent)
+    Ok(CapturedConsent {
+        approval: consent,
+        issuer_management_target: management
+            && *audience == crate::resource_audience::organizations(context.issuer),
+    })
 }
 
 pub(crate) async fn client(

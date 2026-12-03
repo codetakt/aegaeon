@@ -101,7 +101,7 @@ pub(super) async fn capture(
     )
     .await?;
     tx.commit().await?;
-    Ok(value)
+    Ok(value.approval)
 }
 
 #[tokio::test]
