@@ -1,5 +1,8 @@
 //! Server-held selection continuation; choosing an entry is not grant consent.
-use super::{organizations, rendering, storage};
+use super::{
+    freshness::{self, Failure},
+    organizations, rendering, storage,
+};
 use crate::organizations::{
     consent::GrantRequest,
     discovery,
@@ -91,7 +94,7 @@ pub(super) async fn page(
     session: &AuthorizeSessionState,
     cursor: Option<&str>,
     names: Option<&mut BTreeMap<String, String>>,
-) -> Result<discovery::Page, Response> {
+) -> Result<discovery::Page, Failure> {
     let request = request(ctx).map_err(|_| storage::invalid())?;
     let owner =
         crate::organizations::request_work::async_store::current_epoch_owner(state.environment_id)
@@ -125,14 +128,15 @@ pub(super) async fn page(
         },
     )
     .await
-    .map_err(|e| match e {
-        crate::organizations::repository::RepositoryError::Authority(_) => super::error(
-            state,
-            ctx,
-            "invalid_authorization_details",
-            "organization selection is unavailable",
-        ),
-        _ => storage::unavailable(),
+    .map_err(|error| {
+        Failure::from_repository(&error, || {
+            super::error(
+                state,
+                ctx,
+                "invalid_authorization_details",
+                "organization selection is unavailable",
+            )
+        })
     })?;
     let mut representable = Vec::with_capacity(page.organizations.len());
     for entry in page.organizations {
@@ -159,9 +163,9 @@ pub(super) async fn page(
 
 pub(super) async fn prepare(
     state: &AppState,
-    ctx: &AuthorizeRequestContext,
+    ctx: &mut AuthorizeRequestContext,
     session: &AuthorizeSessionState,
-) -> Result<Response, Response> {
+) -> Result<Response, Failure> {
     let mut names = BTreeMap::new();
     let pending = Pending {
         version: 1,
@@ -171,7 +175,8 @@ pub(super) async fn prepare(
         page: page(state, ctx, session, None, Some(&mut names)).await?,
         name_digest: name_digest(&names)?,
     };
-    display(state, ctx, session, &pending, &names).await
+    freshness::consume_login(state, ctx).await?;
+    Ok(display(state, ctx, session, &pending, &names).await?)
 }
 
 async fn display(
@@ -247,7 +252,7 @@ pub(super) async fn select(
     stored: &storage::Pending,
     pending: Pending,
     choice: &str,
-) -> Result<Response, Response> {
+) -> Result<Response, Failure> {
     let mut names = BTreeMap::new();
     let current = page(
         state,
@@ -258,9 +263,7 @@ pub(super) async fn select(
     )
     .await?;
     if current != pending.page {
-        return Err(storage::rejected(
-            "organization_selection_authority_changed",
-        ));
+        return Err(storage::rejected("organization_selection_authority_changed").into());
     }
     let current_digest = name_digest(&names)?;
     if current_digest != pending.name_digest {
@@ -269,7 +272,7 @@ pub(super) async fn select(
             name_digest: current_digest,
             ..pending
         };
-        return display(state, ctx, session, &refreshed, &names).await;
+        return Ok(display(state, ctx, session, &refreshed, &names).await?);
     }
     if choice == "next" {
         let cursor = pending
@@ -280,7 +283,7 @@ pub(super) async fn select(
         let mut names = BTreeMap::new();
         let next = page(state, ctx, session, Some(cursor), Some(&mut names)).await?;
         storage::decide(state, session, stored, "deny").await?;
-        return display(
+        return Ok(display(
             state,
             ctx,
             session,
@@ -294,7 +297,7 @@ pub(super) async fn select(
             },
             &names,
         )
-        .await;
+        .await?);
     }
     let index: usize = choice
         .strip_prefix("select:")
@@ -313,9 +316,7 @@ pub(super) async fn select(
     let consent =
         organizations::capture_request(state, ctx, session, pending.created_at, &explicit).await?;
     if consent.memberships.values().next() != Some(&entry.authority) {
-        return Err(storage::rejected(
-            "organization_selection_membership_changed",
-        ));
+        return Err(storage::rejected("organization_selection_membership_changed").into());
     }
     // Consume this picker before creating a distinct approval. A storage failure
     // can require restart but cannot replay selection or silently approve a grant.
