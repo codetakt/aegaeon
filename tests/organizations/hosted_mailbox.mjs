@@ -377,6 +377,9 @@ async function checkInvitationConsent(accountLabel) {
       lang: document.documentElement.lang,
       heading: document.querySelector('main h1').innerText,
       fields: Object.fromEntries(visible('main dt').map(dt => [dt.innerText, dt.nextElementSibling.innerText])),
+      permissions: visible('main .permissions li').map(item => [item.querySelector('code').innerText, item.innerText]),
+      permissionsBeforeDecision: Boolean(document.querySelector('main .permissions').compareDocumentPosition(
+        document.querySelector('form button[name=decision]')) & Node.DOCUMENT_POSITION_FOLLOWING),
       notice: document.querySelector('main section p').innerText,
       actions: visible('form button[name=decision]').map(button => [button.value, button.innerText]),
     };
@@ -386,8 +389,14 @@ async function checkInvitationConsent(accountLabel) {
   assert.equal(page.fields[localized('Application (client ID)', 'アプリケーション（クライアント ID）')], hostedClientId);
   assert.equal(page.fields[localized('Signed-in account', 'サインイン中のアカウント')], accountLabel);
   assert.equal(page.fields[localized('Resource', 'リソース')], issuer + '/userinfo');
-  const scopes = page.fields[localized('Requested permissions', '要求された権限')].split(/\s+/).sort();
-  assert.deepEqual(scopes, ['offline_access', 'openid', 'read']);
+  assert.ok(Object.hasOwn(page.fields, localized('Requested permissions', '要求された権限')));
+  assert.ok(page.permissionsBeforeDecision);
+  const permissions = Object.fromEntries(page.permissions);
+  assert.deepEqual(page.permissions.map(([key]) => key).sort(), ['offline_access', 'openid', 'read']);
+  assert.equal(permissions.openid, 'openid ' + localized(
+    'Identify the account you use to sign in to this application.', 'このアプリへのサインインに使うアカウントを識別します。'));
+  assert.equal(permissions.read, 'read');
+  assert.equal(permissions.offline_access, 'offline_access');
   const endpoint = issuer + '/organization-invitations';
   assert.ok(page.notice.includes(localized(
     'Allow this client to verify your invitation at ' + endpoint + ' with permission organization.invitation.accept',
