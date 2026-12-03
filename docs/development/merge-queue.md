@@ -1,6 +1,6 @@
 # Merge queue operations
 
-Last updated: 2026-11-02
+Last updated: 2026-12-03
 
 Status: active plan
 
@@ -55,6 +55,14 @@ all check names remain assessed separately, including on main. Job names and
 conclusions do not prove equal workflow inputs or test coverage inside a job.
 Reviewers must compare inputs and execution scope when accepting a successor;
 `normal-ci-clear` is only the API-status condition, not that review's approval.
+
+An edit to a PR title or description creates a PR Validation check suite. GitHub
+can still list a successful `Required checks` job from an earlier suite on the
+same head. If GitHub reports that the PR is blocked or its status is unknown,
+the guard identifies when the edit created the suite GitHub evaluates. Reopening the
+same PR starts a new full validation. Wait for that run, then recheck the
+candidate and current main before enqueueing. [GitHub's required check troubleshooting guide](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
 GitHub can omit PR associations for fork workflows. An empty association cannot
 prove which PR was tested: any such row blocks normal admission, including when
 other associated runs are green. Normal admission remains blocked until associated
