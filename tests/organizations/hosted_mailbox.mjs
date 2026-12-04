@@ -105,6 +105,13 @@ async function pressEnter() {
   await protocol.send('Input.dispatchKeyEvent', {...key, type: 'keyDown', text: '\r'}, session);
   await protocol.send('Input.dispatchKeyEvent', {...key, type: 'keyUp'}, session);
 }
+async function expectNextTab([selector, label]) {
+  const key = {key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9};
+  await protocol.send('Input.dispatchKeyEvent', {...key, type: 'keyDown'}, session);
+  await protocol.send('Input.dispatchKeyEvent', {...key, type: 'keyUp'}, session);
+  assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(selector)})
+    && document.activeElement.textContent === ${JSON.stringify(label)}`), true, 'Tab reaches ' + label);
+}
 async function returnManually([selector, label]) {
   await until(() => evaluate(`(() => {
     const button = document.querySelector(${JSON.stringify(selector)});
@@ -630,6 +637,9 @@ async function registerAndJoin() {
     await openMail('Organization invitation', 1, 'registration');
     await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
     assert.equal(await evaluate('document.documentElement.lang'), locale);
+    await expectNextTab(controls.login);
+    await expectNextTab(controls.registrationChoice);
+    await expectNextTab(controls.recoveryChoice);
     await click(controls.registrationChoice);
     await click(controls.register);
     await waitText(localized('Check your email', 'メールを確認'));
@@ -994,7 +1004,9 @@ async function acceptInvitation() {
   await openMail('Organization invitation');
   await waitText(accepted);
   if (!delegated) {
-    await click(controls.back);
+    await expectNextTab(controls.back);
+    assert.equal(await evaluate("document.activeElement.classList.contains('secondary')"), false);
+    await pressEnter();
     await waitText('Organization application');
     assert.equal(await evaluate('location.href'), returnUrl);
     // The operator changed the domain configuration after this first use.
