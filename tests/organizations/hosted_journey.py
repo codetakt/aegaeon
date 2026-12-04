@@ -639,7 +639,10 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
     f.registered = f.serve("hosted-client", lambda api: register(f, api))
     f.credentials = f.serve("hosted-client-secret", lambda api: client_secret(api, f.registered))
     f.app = f.serve(
-        "application-client", lambda api: register_application(api, extra_scopes=["documents"])
+        "application-client",
+        lambda api: register_application(
+            api, extra_scopes=["documents"], logout_return_uri=RETURN_URL
+        ),
     )
     f.app_secret = f.serve("application-secret", lambda api: client_secret(api, f.app))
     f.serve("hosted-exchange", lambda api: exchange_policy(f, api), restarts=True)
@@ -693,6 +696,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "memberSignInId": member["subject"] if scenario == "member" else None,
                             "locale": locale,
                             "returnUrl": RETURN_URL,
+                            "returnClientId": f.app["client"]["clientIdentifier"],
                             "previousPassword": member_password
                             if scenario == "second-org"
                             else admin_password + "2",

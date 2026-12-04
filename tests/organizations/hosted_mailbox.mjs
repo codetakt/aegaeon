@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, directRegistration, issuerClock, importStoreBusy, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, directRegistration, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -583,6 +583,27 @@ async function checkSignOutLanguage() {
   const heading = localized('Sign out of this browser?', 'このブラウザからサインアウトしますか？');
   const confirm = ['button[value="confirm"]', localized('Confirm sign-out', 'サインアウトする')];
   const cancel = ['button[value="cancel"]', localized('Cancel', 'キャンセル')];
+  const destination = localized('Application you will return to (client ID)', 'サインアウト後に戻るアプリケーション（クライアント ID）');
+  for (const target of [null, returnUrl, returnUrl + '/unregistered']) {
+    const url = new URL('/logout', issuer);
+    url.searchParams.set('client_id', returnClientId);
+    url.searchParams.set('ui_locales', locale);
+    if (target) url.searchParams.set('post_logout_redirect_uri', target);
+    await protocol.send('Page.navigate', {url: url.href}, session);
+    if (target && target !== returnUrl) {
+      await waitText('invalid_request');
+      assert.equal(await evaluate('location.origin'), new URL(issuer).origin);
+      assert.equal(await evaluate('!!document.querySelector("button[value=confirm]")'), false);
+      continue;
+    }
+    await waitText(heading);
+    await waitText(localized('account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+    const visible = await evaluate('document.body.innerText');
+    assert.equal(visible.includes(destination), target === returnUrl);
+    assert.equal(visible.includes(returnClientId), target === returnUrl);
+    await click(cancel);
+    await waitText(localized('Sign-out cancelled', 'サインアウトをキャンセルしました'));
+  }
   for (const decision of ['cancel', 'confirm']) {
     // First choose the language in the request, then exercise the browser-only fallback.
     const explicit = decision === 'cancel';

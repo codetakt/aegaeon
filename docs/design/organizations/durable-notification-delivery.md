@@ -1,6 +1,6 @@
 # Durable notification delivery
 
-Last updated: 2026-11-19
+Last updated: 2026-12-04
 
 Status: current implementation baseline
 
@@ -201,6 +201,44 @@ unsupported RSA key or DER container, `key_base64url` the private-key encoding,
 and `spki_sha256` the public fingerprint format or pin mismatch. `key_file`
 covers path, access, file type, permissions and size. `key_document`,
 `credential`, `key_scope` and `key_metadata` cover the remaining file checks.
+
+### Rolling out or rolling back Environment delivery
+
+The current domain worker handles domain messages. During an upgrade that
+adds Environment delivery, keep Environment message producers disabled while
+upgrading the workers and outbox maintenance processes that serve the queue.
+Include the versions used on restart and scale-out. Domain delivery can continue
+during this upgrade.
+Enable Environment producers after the compatible workers and maintenance
+processes are in place.
+
+Before rolling back, stop new Environment enqueues and wait for producer
+transactions already in flight. Keep the compatible delivery route, workers
+and keys available to finish queued work. On the primary database, run the
+[queue inspection query](../../../scripts/operations/inspect_environment_notification_queue.sql)
+for each affected Environment.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v environment_id="$ENVIRONMENT_ID" \
+  -f scripts/operations/inspect_environment_notification_queue.sql
+```
+
+The query opens a read-only transaction on the selected primary and refuses a
+standby or a row-security policy that would filter the counts. It counts
+Environment-scoped messages across all generations. A
+positive `pending` or `leased` count requires compatible workers to continue
+delivery or normal retirement. This includes a lease held by a stopped worker.
+Keep its original expiry, retry schedule and attempt history. Once both counts
+reach zero, `terminal` shows the rows still awaiting normal collection. Keep
+compatible maintenance until collection completes if the older version cannot
+account for those rows. Domain messages keep their own delivery path.
+
+The two public counters include only the public partition. Contact verification
+and contact-change notices also appear in the queue counts. An unknown
+Environment produces no result row. An Environment without a capacity record
+has null counters. Check the Environment ID and investigate any missing
+capacity record for a nonempty queue before handing it over. Repeat the query
+after draining and before switching versions, with producers still stopped.
 
 ### Checking keys before activation or rotation
 
