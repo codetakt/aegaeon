@@ -79,7 +79,10 @@ async function route(req, res) {
       // The local TLS frontend owns downstream framing.
       delete responseHeaders['transfer-encoding'];
       delete responseHeaders['connection'];
-      res.writeHead(200, responseHeaders); res.end(await page.text()); return;
+      const body = await page.text();
+      const clear = body.indexOf('clearFragment();');
+      assert(clear >= 0 && clear < body.indexOf('<link') && clear < body.indexOf('<style'));
+      res.writeHead(200, responseHeaders); res.end(body); return;
     }
     res.writeHead(200, headers); res.end(html); return;
   }
@@ -188,11 +191,18 @@ async function checkOutageLandings() {
     const { browserContextId } = await protocol.send('Target.createBrowserContext');
     try {
       await openPage(browserContextId);
+      await protocol.send('Emulation.setDeviceMetricsOverride', {
+        width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+      }, session);
       outageBackend = backend;
       const before = observed.length;
       await openMail(encode(invitation));
       await until(() => evaluate('document.querySelector("h1")?.textContent === "Invitation temporarily unavailable" && location.hash === ""'), condition);
       assert.equal(await evaluate("document.querySelectorAll('button, form, a').length"), 0);
+      assert.equal(await evaluate("document.querySelector('.brand-name')?.textContent"), 'Aegaeon');
+      assert(await evaluate("Boolean(document.querySelector('.brand svg') && document.querySelector('main.card'))"));
+      assert.equal(await evaluate('window.innerWidth'), 390);
+      assert(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'));
       await evaluate("location.hash = 'second-mail-link'");
       await until(() => evaluate('location.hash === ""'), condition + ' second fragment');
       assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', '/'], ['GET', landing]], condition);
