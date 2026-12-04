@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -30,6 +31,8 @@ mode = p.add_mutually_exclusive_group()
 mode.add_argument("--custom-issuer", action="store_true")
 mode.add_argument("--hosted-invitations", action="store_true")
 p.add_argument("--chromium", type=Path)
+p.add_argument("--hosted-locale", choices=["en", "ja"], default="en")
+p.add_argument("--hosted-clock-library", type=Path)
 mode.add_argument(
     "--notification-worker",
     choices=[
@@ -42,6 +45,8 @@ mode.add_argument(
     ],
 )
 a = p.parse_args()
+if a.hosted_clock_library and not a.hosted_invitations:
+    p.error("--hosted-clock-library requires --hosted-invitations")
 if bool(a.chromium) != a.hosted_invitations:
     p.error("--hosted-invitations requires --chromium")
 if (a.notification_worker or a.custom_issuer or a.hosted_invitations) and (
@@ -72,6 +77,33 @@ env["PATH"] = str(pg) + ":" + str(a.atlas_bin.resolve()) + ":" + env["PATH"]
 env["AEGAEON_KEY_ENCRYPTION_KEY"] = (
     base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
 )
+clock_environment = {}
+postgres_program = []
+if a.hosted_clock_library:
+    clock_file = temporary / "issuer-clock"
+    clock_file.write_text("+0\n")
+    clock_environment = {
+        "LD_PRELOAD": str(a.hosted_clock_library.resolve(strict=True)),
+        "TZ": "UTC",
+        "FAKETIME_TIMESTAMP_FILE": str(clock_file),
+        "FAKETIME_NO_CACHE": "1",
+        "FAKETIME_DONT_FAKE_MONOTONIC": "1",
+        "NO_FAKE_STAT": "1",
+    }
+    # The credential trigger uses PostgreSQL's clock_timestamp(). Start the real
+    # postmaster on the same wall clock as the two issuers. pg_ctl, its startup
+    # shell, the worker, the browser and all process deadlines keep their clocks.
+    launcher = temporary / "clocked-postgres"
+    exports = [f"{k}={v}" for k, v in clock_environment.items()]
+    launcher.write_text(
+        f"#!{shutil.which('sh') or '/bin/sh'}\nexport "
+        + shlex.join(exports)
+        + "\nexec "
+        + shlex.quote(str(pg / "postgres"))
+        + ' "$@"\n'
+    )
+    launcher.chmod(0o700)
+    postgres_program = ["-p", launcher]
 clusters = {}
 setup_log = (temporary / "setup.log").open("w")
 report = {
@@ -244,7 +276,16 @@ def cluster(kind):
             f"\nlisten_addresses='127.0.0.1'\nport={number}\nunix_socket_directories='{sock}'\nssl=on\nssl_cert_file='{temporary}/server.crt'\nssl_key_file='{temporary}/server.key'\n"
         )
     setup(
-        [pg / "pg_ctl", "-D", data, "-l", a.output / (kind + "-postgres.log"), "-w", "start"],
+        [
+            pg / "pg_ctl",
+            *postgres_program,
+            "-D",
+            data,
+            "-l",
+            a.output / (kind + "-postgres.log"),
+            "-w",
+            "start",
+        ],
         supplier=data,
     )
 
@@ -500,7 +541,11 @@ try:
         from hosted_journey import exercise as hosted_exercise
 
         report["hosted"] = hosted_exercise(
-            temporary, a.server_package, (primary, admin_db), (root, env, run), a.chromium
+            temporary,
+            a.server_package,
+            (primary, admin_db),
+            (root, env, run),
+            (a.chromium, a.hosted_locale, clock_environment),
         )
         selector = (
             "web::hosted::store::tests::landing::pg_hosted_landing_browser_during_unavailability"
@@ -518,12 +563,19 @@ try:
             },
         )
         cases = ["unconfigured", "unreachable", "restart pending"]
+        languages = {"ja-JP": "ja", "en-US": "en", "fr": "ja"}
+        expected = [
+            f"Verified browser landing: {case} ({preference} → {selected})"
+            for case in cases
+            for preference, selected in languages.items()
+        ]
         if "1 passed; 0 failed" not in browser_log or not all(
-            f"Verified browser landing: {case}" in browser_log for case in cases
+            line in browser_log for line in expected
         ):
             message = "hosted outage browser evidence incomplete"
             raise RuntimeError(message)
         report["hosted"]["outage_landings"] = cases
+        report["hosted"]["outage_languages"] = languages
         report["passed"] = report["hosted"]["passed"]
     elif a.custom_issuer:
         from current_issuer import exercise as issuer_exercise

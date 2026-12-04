@@ -8,6 +8,7 @@ use crate::organizations::{
     discovery,
     selection::{InvalidSelection, SelectionRequest},
 };
+use crate::web::presentation::text;
 use crate::web::{
     authorize_context::AuthorizeRequestContext, authorize_endpoint::session::AuthorizeSessionState,
     AppState,
@@ -16,8 +17,10 @@ use axum::{
     http::{header::REFERRER_POLICY, HeaderValue, StatusCode},
     response::Response,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(super) const URI: &str = "/authorize/organization-selection";
 
@@ -29,6 +32,18 @@ pub(super) struct Pending {
     created_at: i64,
     cursor: Option<String>,
     page: discovery::Page,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_digest: Option<String>,
+}
+
+fn name_digest(names: &BTreeMap<String, String>) -> Result<Option<String>, Response> {
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let bytes = serde_json::to_vec(names).map_err(|_| storage::unavailable())?;
+    Ok(Some(
+        URL_SAFE_NO_PAD.encode(aegaeon_crypto::hash::sha256_digest(&bytes)),
+    ))
 }
 
 pub(super) fn now() -> Result<i64, Response> {
@@ -78,6 +93,7 @@ pub(super) async fn page(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     cursor: Option<&str>,
+    names: Option<&mut BTreeMap<String, String>>,
 ) -> Result<discovery::Page, Failure> {
     let request = request(ctx).map_err(|_| storage::invalid())?;
     let owner =
@@ -91,7 +107,7 @@ pub(super) async fn page(
         .begin()
         .await
         .map_err(|_| storage::unavailable())?;
-    let mut page = discovery::page(
+    let (scope, mut page) = discovery::scoped_page(
         &mut tx,
         &discovery::Query {
             environment_id: state.environment_id,
@@ -135,6 +151,11 @@ pub(super) async fn page(
     // Keep the repository's cursor after all scanned memberships, including
     // valid choices that cannot fit the explicit grant format.
     page.organizations = representable;
+    if let Some(names) = names {
+        *names = discovery::picker_names(&mut tx, scope, &page)
+            .await
+            .map_err(|_| storage::unavailable())?;
+    }
     tx.commit().await.map_err(|_| storage::unavailable())?;
     connection.release().await;
     Ok(page)
@@ -145,15 +166,17 @@ pub(super) async fn prepare(
     ctx: &mut AuthorizeRequestContext,
     session: &AuthorizeSessionState,
 ) -> Result<Response, Failure> {
+    let mut names = BTreeMap::new();
     let pending = Pending {
         version: 1,
         authorization: super::snapshot(ctx).map_err(|_| storage::unavailable())?,
         created_at: now()?,
         cursor: None,
-        page: page(state, ctx, session, None).await?,
+        page: page(state, ctx, session, None, Some(&mut names)).await?,
+        name_digest: name_digest(&names)?,
     };
     freshness::consume_login(state, ctx).await?;
-    Ok(display(state, ctx, session, &pending).await?)
+    Ok(display(state, ctx, session, &pending, &names).await?)
 }
 
 async fn display(
@@ -161,32 +184,53 @@ async fn display(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     pending: &Pending,
+    names: &BTreeMap<String, String>,
 ) -> Result<Response, Response> {
     let value = serde_json::to_value(pending).map_err(|_| storage::unavailable())?;
     let token = storage::create(state, session, URI, &value).await?;
+    let presentation = ctx.presentation(state);
+    let messages = presentation.messages();
     let mut entries = String::new();
     for (index, entry) in pending.page.organizations.iter().enumerate() {
+        let name = names
+            .get(&entry.identifier)
+            .map_or(messages.organization_name_unavailable, String::as_str);
         entries.push_str(&format!(
-            "<li><button name=\"decision\" value=\"select:{index}\" class=\"secondary\"><bdi>{}</bdi></button></li>",
-            rendering::escape(&entry.identifier)
+            "<li><button name=\"decision\" value=\"select:{index}\"><strong><bdi>{}</bdi></strong><br>{} <bdi>{}</bdi></button></li>",
+            rendering::escape(name), text(messages.organization_id_label), rendering::escape(&entry.identifier)
         ));
     }
     if entries.is_empty() {
-        entries.push_str("<li>No eligible organizations on this page.</li>");
+        entries.push_str(&format!(
+            "<li>{}</li>",
+            text(messages.no_eligible_organizations)
+        ));
     }
     let next = if pending.page.next_cursor.is_some() {
-        "<button name=\"decision\" value=\"next\" class=\"secondary\">Next page</button>"
+        format!(
+            "<button name=\"decision\" value=\"next\" class=\"secondary\">{}</button>",
+            text(messages.next_page)
+        )
     } else {
-        ""
+        String::new()
     };
     let main = format!(
-        "<h1>Select organization</h1><dl><dt>Application</dt><dd><strong><bdi>{}</bdi></strong></dd></dl><p>Select an organization, then review the exact permissions before allowing access.</p><form method=\"post\" action=\"/auth/consent\"><input type=\"hidden\" name=\"transaction\" value=\"{}\"><ul class=\"choices\">{entries}</ul><div class=\"actions\">{next}<button name=\"decision\" value=\"deny\" class=\"secondary\">Cancel</button></div></form>",
-        rendering::escape(&ctx.req.client_id),
-        rendering::escape(&token)
+        "<h1>{heading}</h1><dl><dt>{application}</dt><dd><strong><bdi>{client}</bdi></strong></dd></dl><p>{intro}</p><form method=\"post\" action=\"/auth/consent\"><input type=\"hidden\" name=\"transaction\" value=\"{token}\"><ul class=\"choices\">{entries}</ul><div class=\"actions\">{next}<button name=\"decision\" value=\"deny\" class=\"secondary\">{cancel}</button></div></form>",
+        heading = text(messages.select_organization_heading),
+        application = text(messages.application_label),
+        client = rendering::escape(&ctx.req.client_id),
+        intro = text(messages.select_organization_intro),
+        token = rendering::escape(&token),
+        cancel = text(messages.cancel),
     );
     let mut response = crate::web::local_auth_support::local_auth_response(
         StatusCode::OK,
-        crate::web::presentation::Page::new("Select organization", &main).render(),
+        crate::web::presentation::Page::new(
+            presentation,
+            messages.select_organization_heading,
+            &main,
+        )
+        .render(),
     );
     response
         .headers_mut()
@@ -209,9 +253,26 @@ pub(super) async fn select(
     pending: Pending,
     choice: &str,
 ) -> Result<Response, Failure> {
-    let current = page(state, ctx, session, pending.cursor.as_deref()).await?;
+    let mut names = BTreeMap::new();
+    let current = page(
+        state,
+        ctx,
+        session,
+        pending.cursor.as_deref(),
+        Some(&mut names),
+    )
+    .await?;
     if current != pending.page {
         return Err(storage::rejected("organization_selection_authority_changed").into());
+    }
+    let current_digest = name_digest(&names)?;
+    if current_digest != pending.name_digest {
+        storage::decide(state, session, stored, "deny").await?;
+        let refreshed = Pending {
+            name_digest: current_digest,
+            ..pending
+        };
+        return Ok(display(state, ctx, session, &refreshed, &names).await?);
     }
     if choice == "next" {
         let cursor = pending
@@ -219,7 +280,8 @@ pub(super) async fn select(
             .next_cursor
             .as_deref()
             .ok_or_else(storage::invalid)?;
-        let next = page(state, ctx, session, Some(cursor)).await?;
+        let mut names = BTreeMap::new();
+        let next = page(state, ctx, session, Some(cursor), Some(&mut names)).await?;
         storage::decide(state, session, stored, "deny").await?;
         return Ok(display(
             state,
@@ -231,7 +293,9 @@ pub(super) async fn select(
                 created_at: pending.created_at,
                 cursor: Some(cursor.to_owned()),
                 page: next,
+                name_digest: name_digest(&names)?,
             },
+            &names,
         )
         .await?);
     }
@@ -260,6 +324,7 @@ pub(super) async fn select(
     let value = organizations::pack(pending.authorization, &consent)?;
     let token = storage::create(state, session, "/authorize", &value).await?;
     Ok(rendering::form(
+        ctx.presentation(state),
         ctx,
         &token,
         &state.issuer,

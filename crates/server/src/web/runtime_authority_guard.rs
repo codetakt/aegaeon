@@ -37,7 +37,7 @@ pub(super) async fn runtime_authority_guard_middleware(
             if req.method() == axum::http::Method::GET
                 && req.uri().path() == super::hosted::LANDING =>
         {
-            super::hosted_page::unavailable()
+            super::hosted_page::unavailable(state.presentation_for(req.headers(), None))
         }
         Err(response) => response,
     }

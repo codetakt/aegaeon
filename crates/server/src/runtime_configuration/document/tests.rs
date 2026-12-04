@@ -302,6 +302,85 @@ fn runtime_jit_rejects_enabled_legacy_reuse_but_reads_disabled_policy() -> Resul
 }
 
 #[test]
+fn presentation_defaults_to_the_built_in_identity_in_english() -> Result<(), String> {
+    let state = parse_runtime_configuration_document(
+        &valid_document()?,
+        "auth.example.com",
+        "https://auth.example.com",
+    )
+    .map_err(|err| format!("valid runtime config: {err}"))?;
+    assert_eq!(
+        state.presentation,
+        crate::web::PresentationSettings::default()
+    );
+    assert_eq!(state.presentation.service_name(), None);
+    assert_eq!(state.presentation.default_locale(), crate::web::Locale::En);
+    Ok(())
+}
+
+#[test]
+fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
+    let mut document = valid_document()?;
+    document["presentation"] = json!({"serviceName": "サンプル学園 ID", "defaultLocale": "ja"});
+    let state = parse_runtime_configuration_document(
+        &document,
+        "auth.example.com",
+        "https://auth.example.com",
+    )
+    .map_err(|err| format!("valid presentation: {err}"))?;
+    assert_eq!(state.presentation.service_name(), Some("サンプル学園 ID"));
+    assert_eq!(state.presentation.default_locale(), crate::web::Locale::Ja);
+    let canonical = serialize_canonical_configuration_document_v1(&document)
+        .map_err(|err| format!("canonical: {err}"))?;
+    assert!(canonical.contains(r#""presentation":{"defaultLocale":"ja","serviceName":"#));
+
+    for (presentation, shape) in [
+        (json!({"defaultLocale": "fr"}), false),
+        (json!({"defaultLocale": "ja-JP"}), false),
+        (json!({"serviceName": ""}), false),
+        (json!({"serviceName": "Cafe\u{301}"}), false),
+        (json!({"serviceName": "\u{e0061}"}), false),
+        (json!({"serviceName": " Example"}), false),
+        (json!({"serviceName": "Example\u{202E}"}), false),
+        (json!({"serviceName": "x".repeat(65)}), false),
+        (json!({"serviceName": "é".repeat(65)}), false),
+        (json!({"logoUrl": "https://example.com/logo.svg"}), true),
+        (json!({"serviceName": 7}), true),
+    ] {
+        let mut document = valid_document()?;
+        document["presentation"] = presentation.clone();
+        let result = parse_runtime_configuration_document(
+            &document,
+            "auth.example.com",
+            "https://auth.example.com",
+        );
+        let rejected = if shape {
+            matches!(
+                result,
+                Err(RuntimeConfigurationError::InvalidDocumentShape(_))
+            )
+        } else {
+            matches!(result, Err(RuntimeConfigurationError::InvalidDocument(_)))
+        };
+        assert!(rejected, "{presentation}");
+    }
+
+    let maximum_name = "é".repeat(64);
+    document["presentation"] = json!({"serviceName": maximum_name});
+    let state = parse_runtime_configuration_document(
+        &document,
+        "auth.example.com",
+        "https://auth.example.com",
+    )
+    .map_err(|err| format!("valid 64-scalar service name: {err}"))?;
+    assert_eq!(
+        state.presentation.service_name(),
+        Some(maximum_name.as_str())
+    );
+    Ok(())
+}
+
+#[test]
 fn environment_delivery_requires_a_valid_pinned_route_even_without_public_registration(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};

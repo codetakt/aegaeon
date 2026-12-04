@@ -52,13 +52,13 @@ fn authorize_error_context<'a>(
     ctx: &'a AuthorizeRequestContext,
     issuer_base: &'a str,
 ) -> AuthorizeErrorContext<'a> {
-    AuthorizeErrorContext::with_state_for_echo(
-        state.cfg.as_ref(),
-        state.clients.as_ref(),
+    super::issue::authorize_error_context(
+        state,
         &ctx.req,
         ctx.response_mode,
         issuer_base,
         ctx.state_for_echo.as_deref(),
+        ctx.presentation(state).locale,
     )
 }
 

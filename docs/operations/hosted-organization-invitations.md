@@ -175,6 +175,12 @@ authenticated manifest available throughout the upgrade.
 
 ## Operation
 
+The landing page chooses English or Japanese from the browser's language preferences and the
+Environment's configured default. A new invitation flow stores its selected language. Subsequent
+mail links, sign-in, confirmation and completion reuse it, including on another replica. Flows
+created before this setting use English. Update all BFF replicas together before relying on
+language continuity across the entire invitation journey.
+
 Serve the landing URL directly, including for signed-out users. A proxy must
 preserve the 200 response and its CSP, no-store and no-referrer headers. Exclude
 the hosted paths, authorization query strings, cookies, request bodies and

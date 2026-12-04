@@ -64,6 +64,8 @@ pub(super) struct Display {
 pub(super) struct Flow {
     pub id: Uuid,
     pub browser: String,
+    #[serde(default = "legacy_locale")]
+    pub locale: crate::web::Locale,
     pub domain: Uuid,
     pub invitation: Uuid,
     pub generation: Generation,
@@ -83,6 +85,7 @@ pub(super) struct Flow {
     pub identity_version: u32,
     pub identity: Option<Identity>,
     pub expected_subject: Option<(String, i64)>,
+    pub saved_purpose: Option<Purpose>,
     pub authorization: Option<oauth::Authorization>,
     pub grant: Option<oauth::Grant>,
     pub prepared: Option<Preparation>,
@@ -91,18 +94,24 @@ pub(super) struct Flow {
     pub confirmation_until: Option<i64>,
     pub session_until: i64,
 }
+// Before localization the invitation state machine always rendered English.
+fn legacy_locale() -> crate::web::Locale {
+    crate::web::Locale::En
+}
 impl Flow {
     pub fn start(
         browser: &str,
         generation: Generation,
         client: Uuid,
         link: MailLink,
+        locale: crate::web::Locale,
         return_url: Option<String>,
         now: i64,
     ) -> Self {
         Self {
             id: Uuid::new_v4(),
             browser: browser.into(),
+            locale,
             domain: link.domain_id,
             invitation: link.invitation_id,
             generation,
@@ -122,6 +131,7 @@ impl Flow {
             identity_version: 0,
             identity: None,
             expected_subject: None,
+            saved_purpose: None,
             authorization: None,
             grant: None,
             prepared: None,
@@ -244,6 +254,7 @@ impl Flow {
         self.capability = None;
         self.identity = None;
         self.expected_subject = None;
+        self.saved_purpose = None;
         self.authorization = None;
         self.grant = None;
         self.prepared = None;
@@ -261,8 +272,19 @@ impl Flow {
         self.authorization = None;
         Ok(())
     }
+    pub fn awaiting_saved_sign_in(&self) -> bool {
+        self.expected_subject.is_some()
+            && self.session.is_none()
+            && matches!(self.step, Invitation | LoginUnavailable)
+    }
+    pub fn accepts_saved_sign_in(&self, subject: &str, auth_time: i64) -> bool {
+        self.expected_subject
+            .as_ref()
+            .is_none_or(|(expected, cutoff)| subject == expected && auth_time > *cutoff)
+    }
     pub fn allows_identity_request(&self, purpose: Purpose) -> bool {
         self.step == Invitation
+            && self.expected_subject.is_none()
             && self.authorization.is_none()
             && self.session.is_none()
             && match purpose {
@@ -271,18 +293,29 @@ impl Flow {
             }
     }
     pub fn view(&self, store: &Store, clock: i64) -> Value {
-        let mut v = json!({"step":self.step,"flow":self.handle,"csrfToken":self.csrf(store)});
+        let mut v = json!({"step":self.step,"flow":self.handle,"csrfToken":self.csrf(store),"locale":self.locale});
         if self.step == Complete && self.confirmation_until.is_none_or(|u| u <= clock) {
             v["step"] = json!(Closed);
+            return v;
+        }
+        if self.awaiting_saved_sign_in() {
+            v["step"] = json!("passwordSaved");
+            v["completedPurpose"] = json!(self.saved_purpose);
+            v["loginUnavailable"] = json!(self.step == LoginUnavailable);
             return v;
         }
         if matches!(self.step, Invitation) {
             v["signInPending"] = json!(self.authorization.is_some());
             v["canRegister"] = json!(self.allows_identity_request(Purpose::Registration));
-            v["canRecover"] = json!(self.allows_identity_request(Purpose::PasswordRecovery));
+            let can_recover = self.allows_identity_request(Purpose::PasswordRecovery);
+            v["canRecover"] = json!(can_recover);
+            v["canRecoverToInvitationAddress"] = json!(can_recover);
         }
         if let Some(g) = &self.grant {
-            v["account"] = json!({"identifier":g.account,"subject":g.subject})
+            v["account"] = json!({
+                "identifier": self.locale.invitation_account_label(&g.account, &g.subject),
+                "subject": g.subject,
+            })
         }
         if let Some(c) = &self.challenge {
             v["expiresAt"] = json!(c.expires);

@@ -2,6 +2,7 @@ use super::{error, storage, AppState, AuthorizeRequestContext, AuthorizeSessionS
 use crate::organizations::{repository::RepositoryError, AuthorityError};
 use crate::web::{
     authorize_login_redirect::build_local_login_redirect, authorize_reauthentication,
+    presentation::LocalMessage,
 };
 use axum::{
     http::{header, HeaderValue, StatusCode},
@@ -129,9 +130,15 @@ pub(super) async fn retry(
         None => build_local_login_redirect(&resume, acr.as_deref()),
     };
     let mut response = if ctx.pending_organization_login.is_some() {
-        crate::web::local_auth_support::local_auth_response(StatusCode::OK,
-            crate::web::render_local_result_page("Sign in again",
-                "Your sign-in was too early for this request. Continue when you are ready to sign in again.", Some(&login)))
+        crate::web::local_auth_support::local_auth_response(
+            StatusCode::OK,
+            crate::web::render_local_result_page(
+                ctx.presentation(state),
+                LocalMessage::SignInAgain,
+                LocalMessage::SignInTooEarly,
+                Some(&login),
+            ),
+        )
     } else {
         let mut response = StatusCode::FOUND.into_response();
         let Ok(location) = HeaderValue::from_str(&login) else {

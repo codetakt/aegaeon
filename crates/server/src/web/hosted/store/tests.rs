@@ -110,11 +110,17 @@ async fn identity_options_follow_the_anonymous_phase_and_each_purpose_policy() {
         generation(),
         Uuid::new_v4(),
         invitation(environment, clock),
+        crate::web::Locale::Ja,
         None,
         clock,
     );
     flow.can_register = true;
     let view = flow.view(&store, clock);
+    assert_eq!(view["locale"], "ja");
+    let mut old = serde_json::to_value(&flow).unwrap();
+    old.as_object_mut().unwrap().remove("locale");
+    let old: Flow = serde_json::from_value(old).unwrap();
+    assert_eq!(old.view(&store, clock)["locale"], "en");
     assert_eq!(view["canRegister"], true);
     assert_eq!(view["canRecover"], false);
 
@@ -130,9 +136,29 @@ async fn identity_options_follow_the_anonymous_phase_and_each_purpose_policy() {
     flow.can_register = false;
     flow.expected_subject = Some(("registered subject".into(), clock));
     let resumed = flow.view(&store, clock);
-    assert_eq!(resumed["signInPending"], false);
-    assert_eq!(resumed["canRegister"], false);
-    assert_eq!(resumed["canRecover"], true);
+    assert_eq!(resumed["step"], "passwordSaved");
+    assert!(resumed["completedPurpose"].is_null());
+    assert!(!flow.allows_identity_request(Registration));
+    assert!(!flow.allows_identity_request(PasswordRecovery));
+    assert!(!flow.accepts_saved_sign_in("registered subject", clock));
+    assert!(!flow.accepts_saved_sign_in("different subject", clock + 1));
+    assert!(flow.accepts_saved_sign_in("registered subject", clock + 1));
+    for purpose in [Registration, PasswordRecovery] {
+        flow.saved_purpose = Some(purpose);
+        let saved = flow.view(&store, clock);
+        assert_eq!(saved["completedPurpose"], serde_json::json!(purpose));
+        assert!(saved.get("account").is_none());
+        assert!(saved.get("canRecover").is_none());
+        let reloaded: Flow = serde_json::from_value(serde_json::to_value(&flow).unwrap()).unwrap();
+        assert_eq!(reloaded.view(&store, clock), saved);
+    }
+    let mut legacy = serde_json::to_value(&flow).unwrap();
+    legacy.as_object_mut().unwrap().remove("saved_purpose");
+    let legacy: Flow = serde_json::from_value(legacy).unwrap();
+    assert_eq!(legacy.view(&store, clock), resumed);
+    flow.step = Step::LoginUnavailable;
+    assert_eq!(flow.view(&store, clock)["loginUnavailable"], true);
+    flow.step = Step::Invitation;
     flow.session = Some("bound session".into());
     assert!(!flow.allows_identity_request(PasswordRecovery));
     flow.session = None;
@@ -225,6 +251,7 @@ async fn browser_and_flow_envelopes_bind_key_issuer_scope_and_record_identity() 
         generation(),
         Uuid::new_v4(),
         invitation(environment, 1000),
+        crate::web::Locale::En,
         None,
         1000,
     );
@@ -306,6 +333,7 @@ async fn pg_hosted_store_replicas_preserve_pending_authorization_and_expire_aban
             generation(),
             Uuid::new_v4(),
             invitation(env, now),
+            crate::web::Locale::En,
             None,
             now,
         );

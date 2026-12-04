@@ -243,6 +243,51 @@ JSON object with the following top-level keys (all JSON keys use `camelCase`):
   worker. Omit the field to leave the Environment route unconfigured.
   Saving a draft preserves the currently active route. A route change takes
   effect through the usual configuration activation and runtime restart.
+- `presentation` (object, optional; hosted end-user page identity and language, described below)
+
+Hosted page presentation (`presentation`, optional; normative):
+
+- `serviceName` (string, optional): the name shown as the primary header of Aegaeon-hosted sign-in,
+  consent, organization selection, sign-out, browser continuation and invitation pages. It MUST be
+  1 to 64 Unicode scalar values with no leading or trailing whitespace, control characters, or
+  bidirectional or invisible format characters. It is rendered as literal text, never as markup. When
+  it is set, the pages identify Aegaeon as the authentication provider in a secondary attribution.
+  When it is absent, the pages show the built-in Aegaeon mark and name.
+- `defaultLocale` (string, optional): the page language used when no language the request prefers,
+  such as the browser's `Accept-Language`, matches a bundled catalog. It MUST be a supported catalog
+  tag (`en` or `ja`); the default is `en`.
+- Service names must be NFC text and exclude Unicode default-ignorable and bidirectional control characters.
+- At initial negotiation, all `Accept-Language` field lines share the same byte and preference limits.
+  A language range with multiple quality parameters is ignored.
+- Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
+  the object before use, and an invalid object prevents activation.
+- OAuth `form_post` success and error pages use the authorization's selected language for
+  the page title and manual submit control. Both languages use the registered destination,
+  the original protocol field values and the same nonce-protected submission script.
+- RP-initiated logout resolves its validated `ui_locales` at initiation. Without a supported
+  explicit preference it uses the initial browser preference, then the Environment default.
+  The issuer stores the selected catalog in the five-minute confirmation transaction and uses
+  it on the confirmation, completion and cancellation screens. Transactions issued by an older
+  reader use the existing browser/default fallback. Upgrade all logout readers before relying
+  on locale continuity across replicas. The separate local session endpoint,
+  `POST /auth/logout`, redirects the browser without rendering a confirmation page.
+- Replicas hold the active values in memory, so rendering performs no database lookup. Activating a
+  version that changes only `presentation` follows the same revision change and replica restart as
+  any other configuration version; it does not rotate the Organizations runtime generation.
+- Upgrade all configuration readers before activating a document with `presentation`. Before
+  downgrading any reader, activate a version that omits the entire field and verify readiness.
+
+The authorization endpoint resolves `ui_locales` from the direct request, signed Request Object,
+or pushed request that it validates. Signed and pushed requests ignore an outer browser locale.
+If the request has no supported preference, the browser header and then the Environment default
+select the catalog. The issuer saves the selected tag with the login and consent transactions.
+Sign-in, consent and their browser continuations reuse it on later requests.
+
+Locale-aware replicas can resume older version 3 transactions. New version 4 transactions
+carry the chosen catalog and require a locale-aware reader. During rollout, switch interactive
+authorization traffic to a pool of upgraded readers before it creates new transactions. During
+downgrade, drain new authorization, login and consent transactions on those readers through
+completion or their ordinary expiry before returning traffic to the previous release.
 
 Canonicalisation rules (MUST):
 

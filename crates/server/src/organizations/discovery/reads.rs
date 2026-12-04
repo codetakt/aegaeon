@@ -2,6 +2,36 @@
 use super::*;
 use crate::organizations::{Membership, Organization};
 use sqlx::Row;
+use std::collections::BTreeMap;
+
+/// The caller holds the discovery page's domain, organization and membership locks.
+pub(crate) async fn picker_names(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: Scope,
+    page: &Page,
+) -> Result<BTreeMap<String, String>, RepositoryError> {
+    let identifiers: Vec<_> = page
+        .organizations
+        .iter()
+        .map(|entry| entry.identifier.as_str())
+        .collect();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT external_id, display_name FROM aegaeon.application_organizations
+         WHERE environment_id = $1 AND domain_id = $2 AND external_id = ANY($3)
+         AND display_name IS NOT NULL",
+    )
+    .bind(scope.environment_id)
+    .bind(scope.domain_id)
+    .bind(&identifiers)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut names = BTreeMap::new();
+    for (identifier, name) in rows {
+        require(crate::organizations::operators::mutations::display::valid_text(&name))?;
+        names.insert(identifier, name);
+    }
+    Ok(names)
+}
 
 pub(super) async fn lock_domain(
     tx: &mut Transaction<'_, Postgres>,

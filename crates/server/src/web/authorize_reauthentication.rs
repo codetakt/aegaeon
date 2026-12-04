@@ -133,6 +133,7 @@ fn login_handles(token: &str, browser: &str) -> (String, String) {
 async fn rebuild(
     state: &AppState,
     pending: &storage::Pending,
+    headers: &HeaderMap,
     request_id: String,
 ) -> Result<AuthorizeRequestContext, Response> {
     let authorization = federated::authorization(&pending.snapshot)?;
@@ -141,14 +142,18 @@ async fn rebuild(
     if saved.reauthenticated || !saved.matches_client(&pending.client_id) {
         return Err(invalid());
     }
-    let ctx = super::authorize_context::build_authorize_input_context(
+    let mut ctx = super::authorize_context::build_authorize_input_context(
         state,
         saved.input,
         saved.par_continuation,
         &state.issuer,
         request_id,
+        saved
+            .locale
+            .unwrap_or_else(|| state.presentation_for(headers, None).locale),
     )
     .await?;
+    ctx.locale = saved.locale;
     if ctx.req.client_id != pending.client_id || &snapshot(&ctx)? != authorization {
         return Err(invalid());
     }
@@ -160,9 +165,9 @@ pub(super) async fn bind_form(
     headers: &HeaderMap,
     return_to: Option<&str>,
     csrf: &str,
-) -> Result<(), Response> {
+) -> Result<Option<super::presentation::Locale>, Response> {
     let Some(token) = return_to.map(continuation).transpose()?.flatten() else {
-        return Ok(());
+        return Ok(None);
     };
     let browser = browser_cookie(headers)?;
     let pending = storage::load(state, &token, &browser, None).await?;
@@ -171,7 +176,8 @@ pub(super) async fn bind_form(
     if saved.reauthenticated || !saved.matches_client(&pending.client_id) {
         return Err(invalid());
     }
-    storage::bind_form(state, &pending, &token, &browser, csrf).await
+    storage::bind_form(state, &pending, &token, &browser, csrf).await?;
+    Ok(saved.locale)
 }
 
 /// Return only the revalidated, bound request for the local step-up adapter.
@@ -190,7 +196,7 @@ pub(super) async fn complete(
     if pending.snapshot.get("upstream_reauthentication").is_some() {
         return Err(invalid());
     }
-    let ctx = rebuild(state, &pending, pending.id.to_string()).await?;
+    let ctx = rebuild(state, &pending, headers, pending.id.to_string()).await?;
     let session = state
         .browser_auth
         .auth_sessions
@@ -233,7 +239,7 @@ pub(super) async fn resume_context(
         .ok_or_else(invalid)?;
     let session = session_snapshot(&sid, &session);
     let pending = storage::load(state, &token, &browser, Some(&session)).await?;
-    let mut ctx = rebuild(state, &pending, request_id).await?;
+    let mut ctx = rebuild(state, &pending, headers, request_id).await?;
     // An interactive Organization request must either consume this receipt or
     // transfer it to a fresh login before exposing the next browser response.
     if ctx.req.authorization_details.is_some()

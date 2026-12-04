@@ -150,6 +150,7 @@ async fn pg_organizations_federated_retry_requires_new_signed_authentication_tim
         None,
         &f.state.issuer,
         "federated-retry".into(),
+        f.state.presentation.default_locale(),
     )
     .await
     .map_err(|r| r.status().to_string())?;

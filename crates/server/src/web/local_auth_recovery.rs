@@ -17,6 +17,7 @@ use super::{
     AuthSessionTimes, LocalPasswordForm, QueryCredentialPolicy,
 };
 use crate::local_credentials::{self, RecoveryTokenPurpose};
+use crate::web::presentation::LocalMessage;
 use axum::extract::{OriginalUri, Query, State};
 use axum::response::Response;
 use http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -24,6 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 
+pub(super) use presentation::RecoveryContext;
 use presentation::{local_recovery_form_response_async, local_recovery_presentation};
 #[cfg(test)]
 pub(super) use submission::parse_local_recovery_submission;
@@ -38,6 +40,7 @@ pub(super) struct LocalRecoveryQuery {
 
 pub(super) async fn local_activate_get(
     State(state): State<AppState>,
+    headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
     Query(query): Query<LocalRecoveryQuery>,
 ) -> Response {
@@ -51,27 +54,36 @@ pub(super) async fn local_activate_get(
     ) {
         return resp;
     }
+    let presentation = state.presentation_for(&headers, None);
     let return_to = match validate_return_to(query.return_to) {
         Ok(value) => value,
-        Err(message) => {
+        Err(_) => {
             return local_auth_response(
                 StatusCode::BAD_REQUEST,
-                render_local_result_page("Invalid request", &message, None),
+                render_local_result_page(
+                    presentation,
+                    LocalMessage::InvalidRequest,
+                    LocalMessage::InvalidReturn,
+                    None,
+                ),
             );
         }
     };
     let csrf_token =
-        match try_local_csrf_token_async(state.device.local_auth_csrf_store.clone()).await {
+        match try_local_csrf_token_async(presentation, state.device.local_auth_csrf_store.clone())
+            .await
+        {
             Ok(token) => token,
             Err(response) => return response,
         };
     local_auth_response_with_csrf_cookie(
         StatusCode::OK,
         render_local_password_form(LocalPasswordForm {
-            title: "Activate account",
-            heading: "Activate account",
+            presentation,
+            title: presentation.messages().activate_account,
+            heading: presentation.messages().activate_account,
             action: "/auth/activate",
-            submit_label: "Activate account",
+            submit_label: presentation.messages().activate_account,
             token: query.token.as_deref(),
             return_to: return_to.as_deref(),
             csrf_token: &csrf_token,
@@ -97,6 +109,7 @@ pub(super) async fn local_activate_post(
 
 pub(super) async fn local_password_reset_get(
     State(state): State<AppState>,
+    headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
     Query(query): Query<LocalRecoveryQuery>,
 ) -> Response {
@@ -110,27 +123,36 @@ pub(super) async fn local_password_reset_get(
     ) {
         return resp;
     }
+    let presentation = state.presentation_for(&headers, None);
     let return_to = match validate_return_to(query.return_to) {
         Ok(value) => value,
-        Err(message) => {
+        Err(_) => {
             return local_auth_response(
                 StatusCode::BAD_REQUEST,
-                render_local_result_page("Invalid request", &message, None),
+                render_local_result_page(
+                    presentation,
+                    LocalMessage::InvalidRequest,
+                    LocalMessage::InvalidReturn,
+                    None,
+                ),
             );
         }
     };
     let csrf_token =
-        match try_local_csrf_token_async(state.device.local_auth_csrf_store.clone()).await {
+        match try_local_csrf_token_async(presentation, state.device.local_auth_csrf_store.clone())
+            .await
+        {
             Ok(token) => token,
             Err(response) => return response,
         };
     local_auth_response_with_csrf_cookie(
         StatusCode::OK,
         render_local_password_form(LocalPasswordForm {
-            title: "Reset password",
-            heading: "Reset password",
+            presentation,
+            title: presentation.messages().reset_password,
+            heading: presentation.messages().reset_password,
             action: "/auth/password/reset",
-            submit_label: "Reset password",
+            submit_label: presentation.messages().reset_password,
             token: query.token.as_deref(),
             return_to: return_to.as_deref(),
             csrf_token: &csrf_token,
@@ -156,22 +178,26 @@ pub(super) async fn local_password_reset_post(
 
 async fn local_recovery_success_response(
     state: &AppState,
+    headers: &HeaderMap,
     purpose: RecoveryTokenPurpose,
     submission: &LocalRecoverySubmission,
     redeemed: local_credentials::RedeemedRecoveryToken,
 ) -> Response {
-    let presentation = local_recovery_presentation(purpose);
+    let presentation = state.presentation_for(headers, None);
+    let kind = local_recovery_presentation(purpose);
     if purpose == RecoveryTokenPurpose::PasswordReset {
         if let Some(return_to) = submission.return_to.as_deref() {
             let login =
                 super::authorize_login_redirect::build_local_login_redirect(return_to, None);
-            return browser_continuation::local_response(&login).unwrap_or_else(|error| error);
+            return browser_continuation::local_response(presentation, &login)
+                .unwrap_or_else(|error| error);
         }
         return local_auth_response(
             StatusCode::OK,
             render_local_result_page(
-                presentation.title,
-                "Your password has been reset. Sign in with your new password.",
+                presentation,
+                kind.title,
+                LocalMessage::SignInAfterReset,
                 Some("/auth/login"),
             ),
         );
@@ -195,7 +221,7 @@ async fn local_recovery_success_response(
     };
     let cookie = build_session_set_cookie(&sid, state.browser_auth.auth_sessions.cookie_ttl_secs());
     if let Some(return_to) = submission.return_to.as_deref() {
-        let mut response = match browser_continuation::local_response(return_to) {
+        let mut response = match browser_continuation::local_response(presentation, return_to) {
             Ok(response) => response,
             Err(response) => return response,
         };
@@ -206,11 +232,7 @@ async fn local_recovery_success_response(
     } else {
         let mut response = local_auth_response(
             StatusCode::OK,
-            render_local_result_page(
-                presentation.title,
-                "The one-time token has been redeemed successfully.",
-                None,
-            ),
+            render_local_result_page(presentation, kind.title, LocalMessage::TokenRedeemed, None),
         );
         if let Ok(value) = HeaderValue::from_str(&cookie) {
             response.headers_mut().insert(header::SET_COOKIE, value);
@@ -221,16 +243,19 @@ async fn local_recovery_success_response(
 
 async fn local_recovery_failure_response(
     state: &AppState,
+    headers: &HeaderMap,
     pool: &PgPool,
     purpose: RecoveryTokenPurpose,
     submission: &LocalRecoverySubmission,
     request_id: &str,
 ) -> Response {
-    let environment = match load_local_auth_audit_environment(pool, state.issuer.as_str()).await {
-        Ok(Some(environment)) => environment,
-        Ok(None) => return local_auth_unavailable_response(),
-        Err(response) => return response,
-    };
+    let presentation = state.presentation_for(headers, None);
+    let environment =
+        match load_local_auth_audit_environment(presentation, pool, state.issuer.as_str()).await {
+            Ok(Some(environment)) => environment,
+            Ok(None) => return local_auth_unavailable_response(presentation),
+            Err(response) => return response,
+        };
     if write_local_auth_audit(
         pool,
         LocalAuthAuditEvent {
@@ -252,16 +277,16 @@ async fn local_recovery_failure_response(
     .await
     .is_err()
     {
-        return local_auth_audit_failure_response();
+        return local_auth_audit_failure_response(presentation);
     }
 
     local_recovery_form_response_async(
-        state.device.local_auth_csrf_store.clone(),
+        RecoveryContext::new(state.device.local_auth_csrf_store.clone(), presentation),
         StatusCode::BAD_REQUEST,
         purpose,
         Some(&submission.token),
         submission.return_to.as_deref(),
-        "The token is invalid, expired, or already used.",
+        LocalMessage::TokenUnavailable,
     )
     .await
 }
@@ -277,11 +302,12 @@ async fn handle_local_recovery_post(
 ) -> Response {
     let pool = &state.db_pool;
     let request_id = request_id_from_headers(headers);
+    let presentation = state.presentation_for(headers, None);
     let submission = match parse_local_recovery_submission_async(
         headers,
         form,
         purpose,
-        state.device.local_auth_csrf_store.clone(),
+        RecoveryContext::new(state.device.local_auth_csrf_store.clone(), presentation),
     )
     .await
     {
@@ -300,16 +326,25 @@ async fn handle_local_recovery_post(
     .await
     {
         Ok(Some(redeemed)) => {
-            local_recovery_success_response(&state, purpose, &submission, redeemed).await
+            local_recovery_success_response(&state, headers, purpose, &submission, redeemed).await
         }
         Ok(None) => {
-            local_recovery_failure_response(&state, pool, purpose, &submission, &request_id).await
+            local_recovery_failure_response(
+                &state,
+                headers,
+                pool,
+                purpose,
+                &submission,
+                &request_id,
+            )
+            .await
         }
         Err(_) => local_auth_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             render_local_result_page(
-                "Server error",
-                "The server could not process the token redemption request.",
+                presentation,
+                LocalMessage::ServerError,
+                LocalMessage::RedemptionFailed,
                 None,
             ),
         ),

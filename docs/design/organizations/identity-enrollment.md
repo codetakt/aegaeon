@@ -63,11 +63,14 @@ All other bytes remain significant. The legacy lowercase email is a login alias.
 Retain the exact verified delivery address separately. Set the standard email
 verified flag only if the stored email exactly equals that address; uppercase
 local parts are never silently attested as another mailbox. The actual password
-login still authenticates the selected account. Recovery requires an explicitly
-supplied login identifier, a unique active local-password identity, and exact
-agreement with its verified address (or a legacy exactly matching email whose
-verification flag is true). Ambiguous, suspended, deleted or unverified identities
-cannot be recovered through this path. No email-based account linking occurs.
+login still authenticates the selected account. After validating the invitation,
+the hosted flow can use its bound recipient as the recovery login identifier.
+It also offers manual entry for another sign-in identifier. The independent
+identity endpoint requires a supplied identifier.
+Both paths require a unique active local-password identity and exact agreement
+between the invitation recipient and its verified address (or a legacy email
+that matches exactly and has its verification flag set). Ambiguous, suspended,
+deleted or unverified identities cannot be recovered through this path. No email-based account linking occurs.
 
 A deleted or suspended identity still reserves its login and verified addresses. An operator can
 release those addresses through the management withdrawal finalization after soft deletion. Under the

@@ -18,11 +18,15 @@ def login(api):
     )
 
 
-def policy(api, *, extra_scopes=(), access_token_ttl=300):
+def policy(api, *, extra_scopes=(), access_token_ttl=300, presentation=None, enable_logout=False):
     environment, _ = api.call("GET", api.base)
     current = environment["activeConfigurationVersionId"]
     version, _ = api.call("GET", api.base + "/configurationVersions/" + current)
     document = version["configurationDocument"]
+    if presentation is not None:
+        document["presentation"] = presentation
+    if enable_logout:
+        document["policy"]["oidcEnableLogout"] = True
     document["scopeAllowlist"] = ["openid", "read", "offline_access", *extra_scopes]
     document["policy"].update(
         oidcEnabled=True,
@@ -73,7 +77,7 @@ def profile(api):
     )
 
 
-def register(api, *, extra_scopes=()):
+def register(api, *, extra_scopes=(), logout_return_uri=None):
     environment, _ = api.call("GET", api.base)
     registered, _ = api.call(
         "POST",
@@ -83,6 +87,7 @@ def register(api, *, extra_scopes=()):
             "name": "custom issuer client",
             "clientType": "CONFIDENTIAL",
             "redirectUris": ["https://client.example.test/cb"],
+            **({"postLogoutRedirectUris": [logout_return_uri]} if logout_return_uri else {}),
             "allowedGrantTypes": GRANTS,
             "allowedScopes": ["openid", "read", "offline_access", *extra_scopes],
             "tokenEndpointAuthenticationMethod": "client_secret_basic",

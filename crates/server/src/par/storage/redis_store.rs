@@ -224,6 +224,7 @@ mod tests {
                 code_challenge_method: Some("S256".to_string()),
                 scope: None,
                 prompt: Some("consent".to_string()),
+                ui_locales: None,
                 nonce: None,
                 acr_values: None,
                 max_age: None,

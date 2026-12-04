@@ -6,6 +6,7 @@ fn new_flow(store: &Store, link: &MailLink, now: i64) -> Flow {
         generation(),
         Uuid::new_v4(),
         link.clone(),
+        crate::web::Locale::En,
         None,
         now,
     )
