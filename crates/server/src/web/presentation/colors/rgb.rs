@@ -51,6 +51,19 @@ impl Rgb {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    pub(super) fn legible_on(self, background: Self, minimum: f64) -> Self {
+        if self.contrast(background) >= minimum {
+            return self;
+        }
+        let black = Self(0x000000);
+        let white = Self(0xffffff);
+        if black.contrast(background) >= white.contrast(background) {
+            black
+        } else {
+            white
+        }
+    }
+
     /// Blend the actual 8-bit sRGB channels used by the stylesheet.
     pub(super) fn mix(self, other: Self, percent: u32) -> Self {
         let a = self.0.to_be_bytes();

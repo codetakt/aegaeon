@@ -280,6 +280,10 @@ Hosted page presentation (`presentation`, optional; normative):
   `configuredForeground`. At an unrounded ratio below 2.5:1 the template keeps the background
   and selects the higher-contrast black or white foreground. The reported shortfalls still
   use the configured colors and the 4.5:1 benchmark. A failed validation prevents activation.
+  `details.pickerOptions` shows the organization choices in each scheme. Each normal and hover
+  state reports its background, foreground and border. Names and identifiers need 4.5:1 on
+  the option background. The boundary and the separate keyboard focus ring need 3:1 against
+  the card. The preview reports the focus ring in `focus`.
   Validate a new configuration version before activating it. These palette and font settings
   apply to hosted HTML.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
