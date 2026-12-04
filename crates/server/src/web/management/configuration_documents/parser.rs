@@ -66,12 +66,12 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
         })?;
     }
     crate::runtime_configuration::PresentationDocument::settings(document.presentation.as_ref())
-        .map_err(|message| {
+        .map_err(|error| {
             error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
-                message,
-                None,
+                error.message(),
+                error.details(),
                 Some(request_id),
             )
         })?;
@@ -207,6 +207,7 @@ mod tests {
         )))
         .is_ok());
         for invalid in [
+            serde_json::json!({"headingTypeface": "url(https://fonts.example.invalid)"}),
             serde_json::json!({"defaultLocale": "fr"}),
             serde_json::json!({"serviceName": "é".repeat(65)}),
             serde_json::json!({"serviceName": "Cafe\u{301}"}),
@@ -218,5 +219,51 @@ mod tests {
                 .expect_err("invalid presentation must be refused");
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{invalid}");
         }
+    }
+
+    #[tokio::test]
+    async fn contrast_errors_name_the_scheme_roles_and_unrounded_ratios() {
+        let mut palette = crate::web::presentation::fixture_palette();
+        assert!(validate(&document(Some(serde_json::json!({
+            "colors": palette, "headingTypeface": "serif"
+        }))))
+        .is_ok());
+
+        palette["light"]["primary"] = "#5CA6B6".into();
+        palette["dark"]["link"] = palette["dark"]["surface"].clone();
+        let response = validate(&document(Some(serde_json::json!({"colors": palette}))))
+            .expect_err("contrast fails independently in both schemes");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let pairs = error["details"]["pairs"].as_array().unwrap();
+        let light = pairs
+            .iter()
+            .find(|p| {
+                p["scheme"] == "light"
+                    && p["foreground"] == "onPrimary"
+                    && p["background"] == "primary"
+            })
+            .unwrap();
+        assert!((2.76..2.78).contains(&light["measuredRatio"].as_f64().unwrap()));
+        assert_eq!(light["requiredRatio"], 4.5);
+        assert!(pairs.iter().any(|p| p["scheme"] == "dark"
+            && p["foreground"] == "link"
+            && p["background"] == "surface"
+            && p["measuredRatio"] == 1.0));
+    }
+
+    #[test]
+    fn theme_values_and_both_schemes_are_strict() {
+        for value in ["#123", "#12345678", "transparent", "var(--fg)", "#abcdef;"] {
+            let mut colors = crate::web::presentation::fixture_palette();
+            colors["light"]["border"] = value.into();
+            assert!(validate(&document(Some(serde_json::json!({"colors":colors})))).is_err());
+        }
+        let mut colors = crate::web::presentation::fixture_palette();
+        colors.as_object_mut().unwrap().remove("dark");
+        assert!(validate(&document(Some(serde_json::json!({"colors":colors})))).is_err());
     }
 }

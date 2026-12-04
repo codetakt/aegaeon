@@ -223,10 +223,10 @@ def compile_from_docker_inputs(
             'edition="2021"',
             "[dependencies]",
         ]
-        for name in ("axum", "icu_properties", "serde", "unicode-normalization"):
+        for name in ("axum", "icu_properties", "unicode-normalization", "serde", "serde_json"):
             (version,) = [pkg["version"] for pkg in packages if pkg["name"] == name]
             if name == "serde":
-                manifest.append(f'serde = {{ version = "={version}", features = ["derive"] }}')
+                manifest.append(f'serde={{version="={version}",features=["derive"]}}')
             else:
                 manifest.append(f'{name}="={version}"')
         (context / "Cargo.toml").write_text("\n".join(manifest) + "\n")

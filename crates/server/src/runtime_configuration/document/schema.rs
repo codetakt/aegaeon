@@ -33,19 +33,28 @@ pub(crate) struct PresentationDocument {
     pub(crate) service_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) default_locale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) colors: Option<crate::web::BrandColors>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) heading_typeface: Option<crate::web::HeadingTypeface>,
 }
 
 impl PresentationDocument {
     /// Validate into the settings each replica holds in memory.
     pub(crate) fn settings(
         document: Option<&Self>,
-    ) -> Result<crate::web::PresentationSettings, &'static str> {
+    ) -> Result<crate::web::PresentationSettings, crate::web::PresentationError> {
         let Some(document) = document else {
             return Ok(crate::web::PresentationSettings::default());
         };
         crate::web::PresentationSettings::new(
             document.service_name.as_deref(),
             document.default_locale.as_deref(),
+        )
+        .map_err(crate::web::PresentationError::Field)?
+        .with_theme(
+            document.colors.as_ref(),
+            document.heading_typeface.unwrap_or_default(),
         )
     }
 }
