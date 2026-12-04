@@ -8,6 +8,19 @@ use axum::http::{header, Method, StatusCode};
 pub(super) async fn bindings(f: &Fixture) -> TestResult {
     let a = f.session("user", None).await?;
     let b = f.session("user", None).await?;
+    let signed_in_entry = f.start(Method::GET, &[], Some(&a.id)).await?;
+    for session in [None, Some(b.id.as_str())] {
+        assert_eq!(
+            signed_in_entry.show(&f.state, session).await?.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        signed_in_entry.show(&f.state, Some(&a.id)).await?.status,
+        StatusCode::OK
+    );
+    f.intact(&a).await?;
+    f.intact(&b).await?;
     let tx = f.start(Method::GET, &[], None).await?;
     for cookie in [None, Some("__Host-aegaeon-logout-invalid=copy")] {
         assert_eq!(
