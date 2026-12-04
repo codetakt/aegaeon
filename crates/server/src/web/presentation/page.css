@@ -47,7 +47,7 @@ label { display: block; margin-top: 1rem; font-weight: 500; }
 input, select { display: block; width: 100%; margin-top: .375rem; padding: .625rem .75rem; border: 1px solid var(--input-border); border-radius: .5rem; background: var(--panel); color: var(--fg); font: inherit; }
 input:hover, select:hover { border-color: var(--muted); }
 button { min-height: 2.75rem; margin: .375rem .5rem .375rem 0; padding: .625rem 1rem; border: 1px solid var(--primary); border-radius: .5rem; background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 500; cursor: pointer; }
-button:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+button:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary-hover, var(--on-primary)); }
 button.secondary { background: transparent; border-color: var(--secondary-border, var(--input-border)); color: var(--fg); }
 button.secondary:hover { background: var(--subtle); border-color: var(--muted); }
 button:disabled { cursor: wait; opacity: .6; }
