@@ -61,16 +61,16 @@ struct PrimaryActions {
 }
 
 #[derive(Serialize)]
-struct PickerState {
+struct ControlState {
     background: Rgb,
     foreground: Rgb,
     border: Rgb,
 }
 
 #[derive(Serialize)]
-struct PickerOptions {
-    normal: PickerState,
-    hover: PickerState,
+struct ControlStates {
+    normal: ControlState,
+    hover: ControlState,
     focus: Rgb,
 }
 
@@ -83,8 +83,8 @@ impl Theme {
         }
     }
 
-    fn picker_options(&self) -> PickerOptions {
-        let state = |background: Rgb| PickerState {
+    fn picker_options(&self) -> ControlStates {
+        let state = |background: Rgb| ControlState {
             background,
             foreground: self.on_primary.legible_on(background, 4.5),
             border: if background.contrast(self.surface) >= 3.0 {
@@ -93,9 +93,38 @@ impl Theme {
                 self.border.legible_on(self.surface, 3.0)
             },
         };
-        PickerOptions {
+        ControlStates {
             normal: state(self.primary),
             hover: state(self.primary_hover),
+            focus: self.focus.legible_on(self.surface, 3.0),
+        }
+    }
+
+    fn subtle_surface(&self) -> Rgb {
+        self.surface.mix(self.border, 20)
+    }
+
+    fn muted_text(&self) -> Rgb {
+        self.body_text.mix(self.surface, 15)
+    }
+
+    fn control_border(&self) -> Rgb {
+        if self.border.contrast(self.surface) >= 3.0 {
+            self.border
+        } else {
+            self.body_text
+        }
+    }
+
+    fn secondary_actions(&self) -> ControlStates {
+        let state = |background: Rgb, border: Rgb| ControlState {
+            background,
+            foreground: self.body_text.legible_on(background, 4.5),
+            border: border.legible_on(self.surface, 3.0),
+        };
+        ControlStates {
+            normal: state(self.surface, self.control_border()),
+            hover: state(self.subtle_surface(), self.muted_text()),
             focus: self.focus.legible_on(self.surface, 3.0),
         }
     }
@@ -108,13 +137,9 @@ impl Theme {
         failures: &mut Vec<ContrastFailure>,
     ) -> String {
         let heading = self.heading_text.unwrap_or(self.body_text);
-        let subtle = self.surface.mix(self.border, 20);
-        let muted = self.body_text.mix(self.surface, 15);
-        let control_border = if self.border.contrast(self.surface) >= 3.0 {
-            self.border
-        } else {
-            self.body_text
-        };
+        let subtle = self.subtle_surface();
+        let muted = self.muted_text();
+        let control_border = self.control_border();
         let mut check = |(foreground, fg): (&'static str, Rgb),
                          (background, bg): (&'static str, Rgb),
                          required_ratio| {
@@ -165,6 +190,7 @@ impl Theme {
         }
         let primary = self.primary_actions();
         let picker = self.picker_options();
+        let secondary = self.secondary_actions();
         let login_text = self.body_text.legible_on(self.surface, 4.5);
         let login_focus = self.focus.legible_on(self.surface, 3.0);
         let login_border = control_border.legible_on(self.surface, 3.0);
@@ -172,14 +198,16 @@ impl Theme {
         format!(
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
              --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
+             --secondary-fg:{};--secondary-hover-fg:{};--secondary-hover-border:{};--secondary-focus:{};\
              --login-text:{login_text};--login-focus:{login_focus};--login-border:{login_border};--login-hover-border:{login_hover_border};\
              --login-autofill:inset 0 0 0 100vmax var(--panel);\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid var(--error-fg)}}",
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
             picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
+            secondary.normal.foreground, secondary.hover.foreground, secondary.hover.border, secondary.focus,
             self.page, self.surface, self.body_text, heading, self.border, self.surface.mix(self.border, 65),
-            subtle, muted, control_border, control_border,
+            subtle, muted, control_border, secondary.normal.border,
         )
     }
 }
@@ -191,6 +219,10 @@ impl BrandColors {
 
     pub(super) fn picker_preview(&self) -> serde_json::Value {
         serde_json::json!({"light": self.light.picker_options(), "dark": self.dark.picker_options()})
+    }
+
+    pub(super) fn secondary_action_preview(&self) -> serde_json::Value {
+        serde_json::json!({"light": self.light.secondary_actions(), "dark": self.dark.secondary_actions()})
     }
 
     pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
@@ -243,6 +275,32 @@ mod tests {
                 .any(|failure| failure.foreground == "bodyText"
                     && failure.background == "surface"
                     && failure.measured_ratio == 1.0));
+        }
+    }
+
+    #[test]
+    fn secondary_labels_follow_their_own_background_when_hovered() {
+        let mut value = crate::web::presentation::fixture_palette();
+        for (scheme, gray, border) in [
+            ("light", "#777777", "#000000"),
+            ("dark", "#747474", "#ffffff"),
+        ] {
+            for role in ["surface", "bodyText", "focus"] {
+                value[scheme][role] = gray.into();
+            }
+            value[scheme]["border"] = border.into();
+        }
+        let colors: BrandColors = serde_json::from_value(value).unwrap();
+        for theme in [&colors.light, &colors.dark] {
+            let controls = theme.secondary_actions();
+            assert_ne!(controls.normal.foreground, controls.hover.foreground);
+            assert_eq!(controls.normal.background, theme.surface);
+            assert_eq!(controls.hover.background, theme.subtle_surface());
+            assert!(controls.focus.contrast(theme.surface) >= 3.0);
+            for state in [controls.normal, controls.hover] {
+                assert!(state.foreground.contrast(state.background) >= 4.5);
+                assert!(state.border.contrast(theme.surface) >= 3.0);
+            }
         }
     }
 

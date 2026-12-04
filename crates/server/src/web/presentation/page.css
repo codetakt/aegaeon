@@ -62,6 +62,11 @@ button { min-height: 2.75rem; margin: .375rem .5rem .375rem 0; padding: .625rem 
 button:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary-hover, var(--on-primary)); }
 button.secondary { background: transparent; border-color: var(--secondary-border, var(--input-border)); color: var(--fg); }
 button.secondary:hover { background: var(--subtle); border-color: var(--muted); }
+@media (forced-colors: none) {
+  button.secondary { color: var(--secondary-fg, var(--fg)); }
+  button.secondary:hover { color: var(--secondary-hover-fg, var(--fg)); border-color: var(--secondary-hover-border, var(--muted)); }
+  button.secondary:focus-visible { outline-color: var(--secondary-focus, var(--focus)); }
+}
 button:disabled { cursor: wait; opacity: .6; }
 form > button[type="submit"]:only-of-type { width: 100%; margin-inline-end: 0; }
 form > :is(input:not([type="hidden"]), label) + button[type="submit"] { margin-block-start: 1rem; }
