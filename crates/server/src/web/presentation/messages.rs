@@ -91,6 +91,7 @@ catalog! {
     consent_heading,
     application_label,
     resource_label,
+    resource_same_client_id,
     permissions_label,
     permission_openid,
     permission_profile,
