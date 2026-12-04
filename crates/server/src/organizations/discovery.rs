@@ -115,6 +115,13 @@ pub(crate) async fn page(
     tx: &mut Transaction<'_, Postgres>,
     query: &Query<'_>,
 ) -> Result<Page, RepositoryError> {
+    scoped_page(tx, query).await.map(|(_, page)| page)
+}
+
+pub(crate) async fn scoped_page(
+    tx: &mut Transaction<'_, Postgres>,
+    query: &Query<'_>,
+) -> Result<(Scope, Page), RepositoryError> {
     require(!query.subject.is_empty() && !query.dpop_jkt.is_empty() && !query.issuer.is_empty())?;
     crate::util::validate_resource_indicator(query.audience)
         .map_err(|_| AuthorityError::Invalid)?;
@@ -179,8 +186,11 @@ pub(crate) async fn page(
         roles,
         eligible,
     };
-    materialize_page(tx, &authority, after, tag, query.privileges.is_some()).await
+    let page = materialize_page(tx, &authority, after, tag, query.privileges.is_some()).await?;
+    Ok((scope, page))
 }
+
+pub(crate) use reads::picker_names;
 
 struct PageAuthority {
     scope: Scope,

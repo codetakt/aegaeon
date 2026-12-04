@@ -35,6 +35,7 @@ pub(super) struct AuthorizeSessionState {
     pub(super) user_id: String,
     pub(super) session_acr: Option<String>,
     pub(super) claim_release_policy: Option<UpstreamClaimReleasePolicy>,
+    pub(super) local_login_allowed: bool,
     pub(super) original_authentication:
         Option<crate::organizations::authentication::OriginalAuthentication>,
 }
@@ -219,7 +220,20 @@ pub(super) async fn resolve_authorize_session_state(
         user_id: session.user_id.clone(),
         session_acr: decision.session_acr.clone(),
         claim_release_policy: session.claim_release_policy.clone(),
-        original_authentication: session.original_authentication.clone(),
+        local_login_allowed: session.origin
+            == Some(crate::web::auth_session::AuthenticationOrigin::Local)
+            && session.original_authentication.is_none()
+            && session.upstream_logout.is_none()
+            && session.claim_release_policy.is_none(),
+        original_authentication: session.original_authentication.clone().filter(|facts| {
+            match session.origin {
+                Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+                    connection_id,
+                }) => facts.context.connection_id == connection_id,
+                None => true, // A legacy row can still carry authenticated, provider-specific evidence.
+                Some(crate::web::auth_session::AuthenticationOrigin::Local) => false,
+            }
+        }),
     })
 }
 

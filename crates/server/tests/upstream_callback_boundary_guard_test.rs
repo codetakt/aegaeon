@@ -19,14 +19,12 @@ fn upstream_callback_database_mutations_use_one_transaction() -> TestResult {
     )
     .test_context("bound callback completion helper should exist")?;
     assert!(
-        completion_body.contains("persist_bound_upstream_callback("),
+        completion_body.contains("persist_callback_for_browser("),
         "bound callback completion must invoke the persistence helper"
     );
-    let persistence_body = function_body(
-        &callback_source,
-        "async fn persist_bound_upstream_callback(",
-    )
-    .test_context("bound callback persistence helper should exist")?;
+    let persistence_body =
+        function_body(&callback_source, "async fn persist_callback_for_browser(")
+            .test_context("bound callback persistence helper should exist")?;
 
     assert_ordered_markers(
         callback_body,
@@ -42,7 +40,7 @@ fn upstream_callback_database_mutations_use_one_transaction() -> TestResult {
             "validate_upstream_callback_issuer(",
             "validate_and_hydrate_upstream_callback_connection(",
             "perform_upstream_callback_exchange(",
-            "persist_bound_upstream_callback(",
+            "persist_callback_for_browser(",
         ],
         "upstream callback must validate the issuer, active connection and exchange before persistence",
     )?;
