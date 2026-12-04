@@ -122,6 +122,11 @@ catalog! {
     application_label,
     resource_label,
     permissions_label,
+    permission_openid,
+    permission_profile,
+    permission_email,
+    permission_address,
+    permission_phone,
     offline_notice,
     organization_access_heading,
     administrative_access_notice,
@@ -134,13 +139,15 @@ catalog! {
     deny_access,
     select_organization_heading,
     select_organization_intro,
+    organization_name_unavailable,
+    organization_id_label,
     no_eligible_organizations,
     next_page,
     cancel,
     sign_out_heading,
-    signed_in_as,
+    browser_account_guidance,
     no_active_sign_in,
-    sign_out_requested,
+    return_application_id,
     confirm_sign_out,
     sign_out_cancelled_heading,
     sign_out_cancelled,
@@ -170,6 +177,15 @@ catalog! {
 }
 
 const _: () = assert!(consistent(&en::MESSAGES, &ja::MESSAGES));
+
+impl Messages {
+    pub(crate) fn browser_account_notice(&self, leave_action: &str) -> String {
+        fill(
+            self.browser_account_guidance,
+            &[("action", &text(leave_action))],
+        )
+    }
+}
 
 impl Locale {
     pub(crate) const fn messages(self) -> &'static Messages {
@@ -269,7 +285,7 @@ pub(crate) fn fill(template: &str, values: &[(&str, &str)]) -> String {
             .iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| *value);
-        debug_assert!(value.is_some(), "missing placeholder {name}");
+        debug_assert!(value.is_some(), "missing localized message placeholder");
         html.push_str(value.unwrap_or_default());
         rest = after.get(close + 1..).unwrap_or_default();
     }

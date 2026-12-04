@@ -10,6 +10,8 @@ use axum::{
 
 pub(super) use crate::web::presentation::escape;
 
+mod permissions;
+
 pub(super) fn form(
     presentation: Presentation<'_>,
     ctx: &AuthorizeRequestContext,
@@ -20,14 +22,21 @@ pub(super) fn form(
 ) -> Response {
     let messages = presentation.messages();
     let scope = ctx.req.scope.as_deref().unwrap_or("");
-    let target = ctx.req.resource.clone().unwrap_or_else(|| {
-        if scope.split(' ').any(|s| s == "openid") {
-            format!("{}/userinfo", issuer.trim_end_matches('/'))
-        } else {
-            ctx.req.client_id.clone()
-        }
-    });
-    let invitation = hosted.map_or_else(String::new, |(account, subject, seconds)| {
+    let userinfo = crate::resource_audience::userinfo(issuer);
+    let oidc = scope.split(' ').any(|key| key == "openid");
+    let default_target = if oidc {
+        userinfo.as_str()
+    } else {
+        &ctx.req.client_id
+    };
+    let target = ctx.req.resource.as_deref().unwrap_or(default_target);
+    let scope_list = permissions::list(
+        messages,
+        scope,
+        oidc && target == userinfo,
+        hosted.is_some(),
+    );
+    let account = hosted.map_or_else(|| format!("<p>{}</p>", messages.browser_account_notice(messages.deny_access)), |(account, subject, seconds)| {
         let notice = fill(
             messages.invitation_access_notice,
             &[
@@ -49,11 +58,6 @@ pub(super) fn form(
             escape(subject),
         )
     });
-    let offline = if hosted.is_none() && scope.split(' ').any(|s| s == "offline_access") {
-        format!("<p>{}</p>", text(messages.offline_notice))
-    } else {
-        String::new()
-    };
     let organizations = organization.map_or_else(String::new, |consent| {
         let mut html = format!(
             "<section><h2>{}</h2><dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl><ul>",
@@ -82,8 +86,8 @@ pub(super) fn form(
     });
     let main = format!(
         r#"<h1>{heading}</h1>
-<dl><dt>{application}</dt><dd><strong><bdi>{client}</bdi></strong></dd><dt>{resource}</dt><dd><bdi>{target}</bdi></dd><dt>{permissions}</dt><dd><bdi>{scope}</bdi></dd></dl>
-{offline}{organizations}{invitation}
+<dl><dt>{application}</dt><dd><strong><bdi>{client}</bdi></strong></dd><dt>{resource}</dt><dd><bdi>{target}</bdi></dd><dt>{permissions}</dt><dd>{scope_list}</dd></dl>
+{organizations}{account}
 <form method="post" action="/auth/consent">
 <input type="hidden" name="transaction" value="{transaction}">
 <div class="actions"><button type="submit" name="decision" value="approve">{allow}</button>
@@ -96,8 +100,7 @@ pub(super) fn form(
         allow = text(messages.allow_access),
         deny = text(messages.deny_access),
         client = escape(&ctx.req.client_id),
-        target = escape(&target),
-        scope = escape(scope),
+        target = escape(target),
         transaction = escape(transaction)
     );
     let mut response = local_auth_response(

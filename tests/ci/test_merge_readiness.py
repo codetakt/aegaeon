@@ -841,6 +841,23 @@ class CollectionTests(unittest.TestCase):
         ):
             reader.pages("checks", "check_runs")
 
+    def test_reads_the_entire_retained_repository_event_window(self):
+        reader = Reader(self.record())
+        for size in (101, 299, 300):
+            events = [{"id": str(i)} for i in range(size)]
+            batches = [events[i : i + 100] for i in range(0, size, 100)]
+            with patch.object(reader, "get", side_effect=batches) as get:
+                assert reader.pages("events", None) == events
+                assert [call.args[0] for call in get.call_args_list] == [
+                    f"events?per_page=100&page={page}" for page in range(1, len(batches) + 1)
+                ]
+        batches[-1][-1] = batches[0][0]
+        with (
+            patch.object(reader, "get", side_effect=batches),
+            pytest.raises(ValueError, match="Duplicate GitHub rows"),
+        ):
+            reader.pages("events", None)
+
     def test_api_timeout_rejects_and_cli_preserves_failure(self):
         for error in [subprocess.TimeoutExpired("gh", 30), ValueError("Malformed API response")]:
             with tempfile.TemporaryDirectory() as directory:

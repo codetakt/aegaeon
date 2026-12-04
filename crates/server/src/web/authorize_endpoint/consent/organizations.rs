@@ -180,7 +180,7 @@ pub(super) async fn recheck(
             return Err(storage::rejected("organization_selection_resolution_mismatch").into());
         }
         // Discovery permission is independently revocable after selection.
-        super::picker::page(state, ctx, session, None).await?;
+        super::picker::page(state, ctx, session, None, None).await?;
         capture_request(state, ctx, session, saved.captured_at, &saved.request).await?
     } else {
         capture(state, ctx, session, saved.captured_at).await?

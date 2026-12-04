@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, importStoreBusy, returnUrl, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -377,6 +377,9 @@ async function checkInvitationConsent(accountLabel) {
       lang: document.documentElement.lang,
       heading: document.querySelector('main h1').innerText,
       fields: Object.fromEntries(visible('main dt').map(dt => [dt.innerText, dt.nextElementSibling.innerText])),
+      permissions: visible('main .permissions li').map(item => [item.querySelector('code').innerText, item.innerText]),
+      permissionsBeforeDecision: Boolean(document.querySelector('main .permissions').compareDocumentPosition(
+        document.querySelector('form button[name=decision]')) & Node.DOCUMENT_POSITION_FOLLOWING),
       notice: document.querySelector('main section p').innerText,
       actions: visible('form button[name=decision]').map(button => [button.value, button.innerText]),
     };
@@ -386,8 +389,14 @@ async function checkInvitationConsent(accountLabel) {
   assert.equal(page.fields[localized('Application (client ID)', 'アプリケーション（クライアント ID）')], hostedClientId);
   assert.equal(page.fields[localized('Signed-in account', 'サインイン中のアカウント')], accountLabel);
   assert.equal(page.fields[localized('Resource', 'リソース')], issuer + '/userinfo');
-  const scopes = page.fields[localized('Requested permissions', '要求された権限')].split(/\s+/).sort();
-  assert.deepEqual(scopes, ['offline_access', 'openid', 'read']);
+  assert.ok(Object.hasOwn(page.fields, localized('Requested permissions', '要求された権限')));
+  assert.ok(page.permissionsBeforeDecision);
+  const permissions = Object.fromEntries(page.permissions);
+  assert.deepEqual(page.permissions.map(([key]) => key).sort(), ['offline_access', 'openid', 'read']);
+  assert.equal(permissions.openid, 'openid ' + localized(
+    'Identify the account you use to sign in to this application.', 'このアプリへのサインインに使うアカウントを識別します。'));
+  assert.equal(permissions.read, 'read');
+  assert.equal(permissions.offline_access, 'offline_access');
   const endpoint = issuer + '/organization-invitations';
   assert.ok(page.notice.includes(localized(
     'Allow this client to verify your invitation at ' + endpoint + ' with permission organization.invitation.accept',
@@ -583,6 +592,27 @@ async function checkSignOutLanguage() {
   const heading = localized('Sign out of this browser?', 'このブラウザからサインアウトしますか？');
   const confirm = ['button[value="confirm"]', localized('Confirm sign-out', 'サインアウトする')];
   const cancel = ['button[value="cancel"]', localized('Cancel', 'キャンセル')];
+  const destination = localized('Application you will return to (client ID)', 'サインアウト後に戻るアプリケーション（クライアント ID）');
+  for (const target of [null, returnUrl, returnUrl + '/unregistered']) {
+    const url = new URL('/logout', issuer);
+    url.searchParams.set('client_id', returnClientId);
+    url.searchParams.set('ui_locales', locale);
+    if (target) url.searchParams.set('post_logout_redirect_uri', target);
+    await protocol.send('Page.navigate', {url: url.href}, session);
+    if (target && target !== returnUrl) {
+      await waitText('invalid_request');
+      assert.equal(await evaluate('location.origin'), new URL(issuer).origin);
+      assert.equal(await evaluate('!!document.querySelector("button[value=confirm]")'), false);
+      continue;
+    }
+    await waitText(heading);
+    await waitText(localized('account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+    const visible = await evaluate('document.body.innerText');
+    assert.equal(visible.includes(destination), target === returnUrl);
+    assert.equal(visible.includes(returnClientId), target === returnUrl);
+    await click(cancel);
+    await waitText(localized('Sign-out cancelled', 'サインアウトをキャンセルしました'));
+  }
   for (const decision of ['cancel', 'confirm']) {
     // First choose the language in the request, then exercise the browser-only fallback.
     const explicit = decision === 'cancel';

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -185,13 +188,14 @@ class PreviewGateTests(unittest.TestCase):
             "github.run_attempt == 1",
             "github.run_number == 1 && needs.publish.result == 'success'",
             "github.run_number == 2 && needs.publish.result == 'skipped'",
+            "github.run_number == 3 && needs.publish.result == 'skipped'",
         ):
             assert guard in consumer["if"]
         steps = consumer["steps"]
         artifact = next(step for step in steps if "download-artifact@" in step.get("uses", ""))
         assert (
             artifact["with"]["run-id"]
-            == "${{ github.run_number == 2 && '46373640479' || github.run_id }}"
+            == "${{ github.run_number >= 2 && '46373640479' || github.run_id }}"
         )
         assert artifact["with"]["name"] == "server-preview-publication"
         pinned = next(
@@ -200,7 +204,12 @@ class PreviewGateTests(unittest.TestCase):
         fetch = next(
             i for i, step in enumerate(steps) if '"$fh_out/bin/fh" fetch' in step.get("run", "")
         )
-        assert steps[pinned]["if"] == "github.run_number == 2"
+        assert steps[pinned]["if"] == "github.run_number >= 2"
+        assert steps[pinned]["id"] == "retained"
+        assert steps[pinned]["run"].index("sha256sum --check") < steps[pinned]["run"].index(
+            "jq -er '.flakeref_exact' manifest.json"
+        )
+        assert set(workflow["jobs"]) == {"publish", "consume"}
         assert steps.index(artifact) < pinned < fetch
         assert (
             'FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch'
@@ -214,6 +223,79 @@ class PreviewGateTests(unittest.TestCase):
                 f"preview_manifest.py {operation} --qualification " in s.get("run", "")
                 for s in job["steps"]
             )
+
+    def test_fetch_diagnostic_prints_only_observed_hosts_and_codes(self):
+        steps = QUALIFICATION["jobs"]["consume"]["steps"]
+        fetch = next(s["run"] for s in steps if '"$fh_out/bin/fh" fetch' in s.get("run", ""))
+        start = fetch.index("sed -nE")
+        report = fetch[start : fetch.index('| tee "$PREVIEW_EVIDENCE/fetch.log"', start)]
+        sample = (
+            "Resolved example to /nix/store/" + "a" * 32 + "-server\n"
+            "warning: unable to download 'https://edge.cache.flakehub.com/secret': HTTP error 404\n"
+            "warning: unable to download 'https://cache.flakehub.com/path?token=secret': "
+            "HTTP error 401\n"
+            "unrelated authorization diagnostics including a secret\n"
+        )
+        program, *args = shlex.split(report.replace("\\\n", " "))
+        sed = shutil.which("sed")
+        assert program == "sed"
+        assert sed is not None
+        result = subprocess.run(  # noqa: S603 - the workflow's sed filter on synthetic input
+            [sed, *args], input=sample, capture_output=True, text=True, check=True
+        )
+        assert result.stdout.splitlines() == [
+            "version resolved",
+            "edge.cache.flakehub.com HTTP 404",
+            "cache.flakehub.com HTTP 401",
+        ]
+
+    def test_repository_reader_observes_only_attested_metadata_after_failure(self):
+        consumer = QUALIFICATION["jobs"]["consume"]
+        step = next(
+            s for s in consumer["steps"] if "repository-cache-read.jsonl" in s.get("run", "")
+        )
+        assert step["if"] == (
+            "failure() && github.run_number == 3 && steps.retained.outcome == 'success' "
+            "&& steps.fetch.outcome == 'failure'"
+        )
+        fetch = next(s for s in consumer["steps"] if s.get("id") == "fetch")
+        assert not fetch.get("continue-on-error")
+        assert consumer["steps"].index(fetch) < consumer["steps"].index(step)
+        keys = ["/nix/store/" + str(i) * 32 + "-fixture" for i in range(7)]
+        fixture = """
+        nix() {
+          [[ "$1 $2 $3" == 'path-info --store https://cache.flakehub.com' ]] || return 1
+          case "${!#}" in
+            *00000000-fixture) echo 'private diagnostic' >&2; return 1 ;;
+            *11111111-fixture) hash=changed ;;
+            *) hash=expected ;;
+          esac
+          jq -cn --arg path "${!#}" --arg h "$hash" '{($path):{narHash:$h}}'
+        }
+        """
+        bash = shutil.which("bash")
+        assert bash is not None
+        with tempfile.TemporaryDirectory() as temp:
+            evidence = Path(temp)
+            (evidence / "manifest.json").write_text(
+                json.dumps({"closure": dict.fromkeys(keys, "expected")})
+            )
+            result = subprocess.run(  # noqa: S603 - execute the repository workflow against the fixture
+                [bash, "-c", fixture + step["run"]],
+                env=os.environ | {"RUNNER_TEMP": temp, "PREVIEW_EVIDENCE": temp},
+                capture_output=True,
+                check=True,
+                text=True,
+            )
+            assert not result.stdout
+            assert not result.stderr
+            lines = (evidence / "repository-cache-read.jsonl").read_text().splitlines()
+            assert [json.loads(line) for line in lines] == [
+                {"path": path, "status": status}
+                for path, status in zip(
+                    keys, ["unavailable", "mismatch", *(["matched"] * 5)], strict=True
+                )
+            ]
 
 
 class PreviewReferenceTests(unittest.TestCase):

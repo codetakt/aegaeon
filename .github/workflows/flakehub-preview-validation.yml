@@ -45,13 +45,13 @@ jobs:
             --output "$PREVIEW_EVIDENCE/ci-before-build.json"
 
       - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
+        uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a # v3.24.3
 
       - name: Build server and CLI reference closures without the publication cache
         run: python3 scripts/ci/preview_inputs.py build --hosted "$PREVIEW_EVIDENCE/reference.json"
 
       - name: Cache build outputs on FlakeHub
-        uses: DeterminateSystems/flakehub-cache-action@f00fba8dc0949d63cbbb7d33da7912417d588d75 # v3.24.2
+        uses: DeterminateSystems/flakehub-cache-action@599f4b231216aed692532bc717021b9b0aafb35d # v3.24.3
         with:
           use-gha-cache: disabled
 
@@ -120,7 +120,8 @@ jobs:
       !cancelled() && github.repository == 'codetakt/aegaeon' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' &&
       github.run_attempt == 1 && ((github.run_number == 1 && needs.publish.result == 'success') ||
-      (github.run_number == 2 && needs.publish.result == 'skipped'))
+      (github.run_number == 2 && needs.publish.result == 'skipped') ||
+      (github.run_number == 3 && needs.publish.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -128,10 +129,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      PREVIEW_REFERENCE: >-
-        ${{ github.run_number == 2 &&
-        'codetakt-inc/aegaeon-ci-preview-validation/=0.1.1731+rev-30a8a37785f31cf8382ff669221632b2153b8b61'
-        || needs.publish.outputs.reference }}
+      PREVIEW_REFERENCE: ${{ needs.publish.outputs.reference }}
       NIX_CONFIG: |
         experimental-features = nix-command flakes
         max-jobs = 0
@@ -139,50 +137,53 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.run_number == 2 && '30a8a37785f31cf8382ff669221632b2153b8b61' || github.sha }}
+          ref: ${{ github.run_number >= 2 && '30a8a37785f31cf8382ff669221632b2153b8b61' || github.sha }}
           persist-credentials: false
 
       - name: Set evidence directory
         run: echo "PREVIEW_EVIDENCE=$RUNNER_TEMP/server-preview" >> "$GITHUB_ENV"
 
       - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
+        uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a # v3.24.3
 
       - name: Download the build manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_number == 2 && '46373640479' || github.run_id }}
+          run-id: ${{ github.run_number >= 2 && '46373640479' || github.run_id }}
           name: server-preview-publication
           path: ${{ env.PREVIEW_EVIDENCE }}
 
       - name: Check the retained publication inputs
-        if: github.run_number == 2
+        id: retained
+        if: github.run_number >= 2
         working-directory: ${{ env.PREVIEW_EVIDENCE }}
         run: |
           sha256sum --check <<'SHA256'
           5c25b1ec6e37b84673b7650108f36a40883d253d938d29f9f2ba941ef2f25724  manifest.json
           2f7622a0a5f3a8fd0d1aed594d538cdadb62818f8820b9a55b415817ce83ef46  reference.json
           SHA256
-          jq -e --arg ref "$PREVIEW_REFERENCE" '.flakeref_exact == $ref' manifest.json >/dev/null
+          reference=$(jq -er '.flakeref_exact' manifest.json)
+          printf 'PREVIEW_REFERENCE=%s\n' "$reference" >> "$GITHUB_ENV"
 
       - name: Enable authenticated CLI substitution
         if: github.run_number == 1
-        uses: DeterminateSystems/flakehub-cache-action@f00fba8dc0949d63cbbb7d33da7912417d588d75 # v3.24.2
+        uses: DeterminateSystems/flakehub-cache-action@599f4b231216aed692532bc717021b9b0aafb35d # v3.24.3
         with:
           use-gha-cache: disabled
 
       - name: Fetch and verify the exact cached closure
+        id: fetch
         run: |
           set -euo pipefail
           expected=$(jq -r '.store_path' "$PREVIEW_EVIDENCE/manifest.json")
+          fh_out=$(jq -er '.fh.path' "$PREVIEW_EVIDENCE/reference.json")
+          nix copy --from https://cache.nixos.org "$fh_out"
+          python3 scripts/ci/preview_inputs.py verify "$PREVIEW_EVIDENCE/reference.json" fh "$fh_out"
           if nix-store --check-validity "$expected" 2>/dev/null; then
             echo 'The consumer must start without the server output in its store.' >&2
             exit 1
           fi
-          fh_out=$(jq -er '.fh.path' "$PREVIEW_EVIDENCE/reference.json")
-          nix copy --from https://cache.nixos.org "$fh_out"
-          python3 scripts/ci/preview_inputs.py verify "$PREVIEW_EVIDENCE/reference.json" fh "$fh_out"
           project=${PREVIEW_REFERENCE%/*}
           constraint=${PREVIEW_REFERENCE##*/}
           "$fh_out/bin/fh" list versions "$project" "$constraint" --json > "$PREVIEW_EVIDENCE/versions.json"
@@ -193,9 +194,20 @@ jobs:
             --write-out '%{http_code}' "https://api.flakehub.com/version/resolve/$project/$query")
           printf '%s\n' "$status" > "$PREVIEW_EVIDENCE/anonymous-version-status.txt"
           test "$status" = 404
+          # fh supplies a version-scoped netrc to nix copy. Limit this copy to
+          # the selected cache even if the installed Nix has other substituters.
+          export NIX_CONFIG="$NIX_CONFIG
+          substituters =
+          extra-substituters =
+          require-sigs = true"
+          printf '%s\n' 'edge.cache.flakehub.com' > "$PREVIEW_EVIDENCE/selected-cache.txt"
           FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch \
             "$PREVIEW_REFERENCE#packages.x86_64-linux.server" "$RUNNER_TEMP/aegaeon" \
-            2>&1 | tee "$PREVIEW_EVIDENCE/fetch.log"
+            2>&1 | sed -nE \
+            -e 's@.*Resolved .* to /nix/store/[[:alnum:]]{32}-[^[:space:]]+.*@version resolved@p' \
+            -e "s@.*https://((edge\\.)?cache\\.flakehub\\.com|api\\.flakehub\\.com)/[^']*': HTTP error ([1-5][0-9]{2}).*@\\1 HTTP \\3@p" \
+            | tee "$PREVIEW_EVIDENCE/fetch.log"
+          nix store verify --recursive --sigs-needed 1 "$expected"
           python3 scripts/ci/preview_manifest.py verify --qualification \
             --manifest "$PREVIEW_EVIDENCE/manifest.json" --link "$RUNNER_TEMP/aegaeon" \
             | tee "$PREVIEW_EVIDENCE/verification.log"
@@ -204,6 +216,28 @@ jobs:
             printf '\nFH_CACHE_ADDR=https://edge.cache.flakehub.com fh fetch "%s#packages.x86_64-linux.server" ./aegaeon\n' \
               "$PREVIEW_REFERENCE"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare repository cache access after a failed consumer check
+        if: failure() && github.run_number == 3 && steps.retained.outcome == 'success' && steps.fetch.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          export XDG_CACHE_HOME="$RUNNER_TEMP/preview-cache-observation"
+          manifest="$PREVIEW_EVIDENCE/manifest.json"
+          report="$PREVIEW_EVIDENCE/repository-cache-read.jsonl"
+          mapfile -t paths < <(jq -er '.closure | keys[]' "$manifest")
+          test "${#paths[@]}" -eq 7
+          : > "$report"
+          for path in "${paths[@]}"; do
+            expected=$(jq -er --arg path "$path" '.closure[$path]' "$manifest")
+            if metadata=$(nix path-info --store https://cache.flakehub.com --json --size \
+                --option narinfo-cache-negative-ttl 0 "$path" 2>/dev/null) &&
+                actual=$(jq -er --arg path "$path" '.[$path].narHash' <<<"$metadata"); then
+              if [[ "$actual" == "$expected" ]]; then status=matched; else status=mismatch; fi
+            else
+              status=unavailable
+            fi
+            jq -cn --arg path "$path" --arg status "$status" '{path: $path, status: $status}' >> "$report"
+          done
 
       - name: Preserve consumer evidence
         if: always()
