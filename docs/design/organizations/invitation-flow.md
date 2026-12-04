@@ -1,6 +1,6 @@
 # Organizations invitation flow
 
-Last updated: 2026-11-20
+Last updated: 2026-12-04
 
 Status: active plan
 
@@ -56,6 +56,9 @@ An operator cannot accept a recipient invitation through these paths. They do
 not imply that recipient HTTP or configured transport integration is complete.
 
 ## Recipient and acceptance
+
+The identity and Organizations maintainers own the proposed one-email journey
+and the authority for calls before the recipient chooses Join. [Invitation enrollment decision](invitation-enrollment-decision.md)
 
 The initial transport profile accepts an ASCII dot-atom mailbox and DNS domain,
 at most 254 bytes. Preserve the local part byte-for-byte; lowercase only the DNS
