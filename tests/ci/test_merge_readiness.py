@@ -26,6 +26,7 @@ from check_merge_readiness import (
     check_statuses,
     main,
     title_check_id,
+    unstarted_cancellations,
 )
 
 HEAD, BASE = "a" * 40, "b" * 40
@@ -372,6 +373,113 @@ class CandidateTests(unittest.TestCase):
                 check_candidate_checks(
                     [check_run(), check_run(number=3) | {"conclusion": conclusion}], HEAD
                 )
+
+    def test_cancelled_unassigned_job_requires_success_after_its_whole_workflow(self):
+        run = candidate_runs()[0] | {"workflow_id": 7, "conclusion": "cancelled"}
+        cancelled = check_run("proof", 2) | {
+            "status": "completed",
+            "conclusion": "cancelled",
+            "check_suite": {"id": run["check_suite_id"]},
+            "started_at": "2026-11-01T00:00:06Z",
+            "completed_at": "2026-11-01T00:00:05Z",
+        }
+        job = cancelled | {
+            "run_id": run["id"],
+            "run_attempt": run["run_attempt"],
+            "runner_id": None,
+            "steps": [],
+        }
+        later = run | {
+            "id": 21,
+            "check_suite_id": 210,
+            "conclusion": "success",
+            "run_started_at": "2026-11-01T00:00:31Z",
+            "updated_at": "2026-11-01T00:00:55Z",
+        }
+        success = check_run("proof", 19) | {"check_suite": {"id": 210}}
+        successful_job = success | {"run_id": 21, "run_attempt": 1}
+        reader = Reader({"observations": []})
+
+        def observe(
+            old_job=job, owner=run, successor=later, new_check=success, new_job=successful_job
+        ):
+            responses = {"actions/jobs/2": old_job, "check-runs/19": new_check}
+            with (
+                patch.object(reader, "get", side_effect=responses.__getitem__),
+                patch.object(reader, "pages", return_value=[new_job]),
+            ):
+                return unstarted_cancellations(
+                    reader, [cancelled, new_check], [owner, successor], [successor], pull_request()
+                )
+
+        windows = observe()
+        bounded = cancelled | windows[2]
+        assert bounded["completed_at"] == run["updated_at"]
+        assert check_candidate_checks([check_run(), bounded, success], HEAD)[-1] == success
+        for unusable in [
+            success | {"started_at": run["updated_at"]},
+            success | {"conclusion": "skipped"},
+            success | {"status": "in_progress", "conclusion": None},
+            success | {"app": {"id": 42}},
+        ]:
+            with pytest.raises(ValueError, match="not clear"):
+                check_candidate_checks([check_run(), bounded, unusable], HEAD)
+        for change in [
+            {"id": 20},
+            {"name": "other"},
+            {"head_sha": BASE},
+            {"started_at": run["updated_at"]},
+            {"status": "in_progress"},
+            {"conclusion": "success"},
+            {"steps": [{"status": "completed"}]},
+            {"runner_id": 18},
+            {"run_id": 9},
+            {"run_attempt": 2},
+        ]:
+            with pytest.raises(ValueError, match="unassigned job"):
+                observe(old_job=job | change)
+        for change in [
+            {"check_suite_id": 10},
+            {"head_sha": BASE},
+            {"event": "push"},
+            {"path": "other"},
+            {"pull_requests": [{"number": 15}]},
+            {"status": "in_progress"},
+            {"conclusion": "success"},
+            {"updated_at": cancelled["completed_at"]},
+            {"run_started_at": cancelled["started_at"]},
+        ]:
+            with pytest.raises(
+                ValueError, match=r"matching cancelled|outside the workflow interval"
+            ):
+                observe(owner=run | change)
+        for change in [
+            {"workflow_id": 8},
+            {"head_sha": BASE},
+            {"run_started_at": run["updated_at"]},
+            {"pull_requests": [{"number": 15}]},
+            {"status": "in_progress"},
+            {"conclusion": "failure"},
+        ]:
+            with pytest.raises(ValueError, match=r"independent later|workflow identity"):
+                observe(successor=later | change)
+        for change in [
+            {"started_at": run["updated_at"]},
+            {"completed_at": cancelled["completed_at"]},
+            {"app": {"id": 42}},
+            {"check_suite": {"id": 50}},
+            {"head_sha": BASE},
+            {"conclusion": "skipped"},
+        ]:
+            with pytest.raises(ValueError, match=r"matching successful|within the later workflow"):
+                observe(new_check=success | change)
+        with pytest.raises(ValueError, match="execute successfully on this attempt"):
+            observe(new_job=successful_job | {"run_attempt": 2})
+        with patch.object(reader, "get") as get:
+            assert not unstarted_cancellations(
+                reader, [success, cancelled | {"app": {"id": 42}}], [], [], pull_request()
+            )
+            get.assert_not_called()
 
     def test_unexecuted_conditional_timestamps_are_not_execution_intervals(self):
         # Actual GitHub skip timestamps from PR305 run 41406641846 attempts 1/2.

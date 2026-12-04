@@ -12,8 +12,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from check_preview_ci import REPOSITORY, WORKFLOWS, latest_attempt, latest_run, require_success
-from pr_run_event import PRODUCT, check_return, classify_workflows, recovered_classifier_checks
+from check_preview_ci import (
+    REPOSITORY,
+    WORKFLOWS,
+    attempt_interval,
+    latest_attempt,
+    latest_run,
+    require_success,
+)
+from pr_run_event import (
+    PRODUCT,
+    attempt_jobs,
+    check_return,
+    classify_workflows,
+    executed_job,
+    recovered_classifier_checks,
+)
 
 MAIN_WORKFLOWS = (*WORKFLOWS, "verify-fstar-ci.yml")
 TITLE_WORKFLOW = ".github/workflows/pr-title-policy.yml"
@@ -147,6 +161,96 @@ def successful_check_attempt(
         # their timestamps and ID order confer no execution evidence.
         chosen = max(attempts, key=lambda row: int(row["id"]))
     return chosen
+
+
+def unstarted_cancellations(
+    reader: Reader,
+    checks: list[dict[str, Any]],
+    runs: list[dict[str, Any]],
+    selected: list[dict[str, Any]],
+    pr: dict[str, Any],
+) -> dict[int, dict[str, Any]]:
+    """Bound a cancelled, unassigned Actions job by its completed PR workflow."""
+    windows = {}
+    for check in checks:
+        if (check["app"]["id"], check["status"], check["conclusion"]) != (
+            15368,
+            "completed",
+            "cancelled",
+        ):
+            continue
+        started = datetime.fromisoformat(check["started_at"])
+        completed = datetime.fromisoformat(check["completed_at"])
+        if started <= completed:
+            continue
+        owners = [
+            run
+            for run in runs
+            if run["check_suite_id"] == check["check_suite"]["id"]
+            and run["event"] == "pull_request"
+            and run["path"] == PRODUCT
+            and run["head_sha"] == check["head_sha"]
+            and [item["number"] for item in run["pull_requests"]] == [pr["number"]]
+            and (run["status"], run["conclusion"]) == ("completed", "cancelled")
+        ]
+        if len(owners) != 1:
+            raise ValueError("Cancelled check has no matching cancelled PR workflow")
+        run = owners[0]
+        candidate_run_identity(run, pr)
+        job = reader.get(f"actions/jobs/{check['id']}")
+        if (
+            any(
+                job[key] != check[key]
+                for key in (
+                    "id",
+                    "head_sha",
+                    "name",
+                    "started_at",
+                    "completed_at",
+                    "status",
+                    "conclusion",
+                )
+            )
+            or (job["run_id"], job["run_attempt"]) != (run["id"], run["run_attempt"])
+            or job["runner_id"] is not None
+            or job["steps"] != []
+        ):
+            raise ValueError("Cancelled check does not match an unassigned job on this attempt")
+        beginning, end = attempt_interval(run)
+        if not beginning <= completed < started <= end:
+            raise ValueError("Cancelled job timestamps are outside the workflow interval")
+        (later,) = [r for r in selected if r["path"] == PRODUCT and r["event"] == "pull_request"]
+        candidate_run_identity(later, pr)
+        later_start, later_end = attempt_interval(later)
+        if (
+            later["workflow_id"] != run["workflow_id"]
+            or [item["number"] for item in later["pull_requests"]] != [pr["number"]]
+            or (later["status"], later["conclusion"]) != ("completed", "success")
+            or later_start <= end
+        ):
+            raise ValueError("Cancelled job has no independent later PR validation")
+        replacement = executed_job(reader, later, attempt_jobs(reader, later), check["name"])
+        (match,) = [row for row in checks if row["id"] == replacement]
+        if (
+            (match["app"]["id"], match["check_suite"]["id"]) != (15368, later["check_suite_id"])
+            or (match["head_sha"], match["name"], match["status"], match["conclusion"])
+            != (check["head_sha"], check["name"], "completed", "success")
+            or not later_start
+            <= datetime.fromisoformat(match["started_at"])
+            <= datetime.fromisoformat(match["completed_at"])
+            <= later_end
+        ):
+            raise ValueError("Replacement check did not execute within the later workflow")
+        # This is still a cancellation. Only a real success starting after the
+        # enclosing workflow ended can supersede it during normal check selection.
+        windows[check["id"]] = {
+            "run_id": run["id"],
+            "run_attempt": run["run_attempt"],
+            "started_at": run["run_started_at"],
+            "completed_at": run["updated_at"],
+            "replacement_job": replacement,
+        }
+    return windows
 
 
 def check_candidate_checks(
@@ -318,6 +422,8 @@ def inspect(reader: Reader, number: int, head: str, revision: str) -> dict[str, 
     retained, metadata = classify_workflows(reader, workflows, checks, pr)
     runs = check_candidate_runs(retained, pr)
     recovered = recovered_classifier_checks(reader, retained, runs, checks, pr)
+    remaining = [c for c in checks if c["id"] not in recovered]
+    windows = unstarted_cancellations(reader, remaining, retained, runs, pr)
     return {
         "pr": pr["number"],
         "head": head,
@@ -332,8 +438,9 @@ def inspect(reader: Reader, number: int, head: str, revision: str) -> dict[str, 
         "check_inventory": checks,
         "status_inventory": statuses,
         "candidate_checks": check_candidate_checks(
-            [c for c in checks if c["id"] not in recovered], head
+            [c | windows.get(c["id"], {}) for c in remaining], head
         ),
+        "unstarted_cancellations": windows,
         "recovered_classifier_checks": recovered,
         "candidate_statuses": check_statuses(statuses),
         "candidate_runs": runs,
@@ -365,6 +472,7 @@ def fingerprint(observation: dict[str, Any]) -> dict[str, Any]:
         "main_checks": ("id", "status", "conclusion"),
         "main_statuses": ("id", "state"),
     }
+    result["unstarted_cancellations"] = observation.get("unstarted_cancellations", {})
     for key, names in fields.items():
         result[key] = [{name: row[name] for name in names} for row in observation[key]]
     for key in ("main_inventory", "candidate_inventory"):
