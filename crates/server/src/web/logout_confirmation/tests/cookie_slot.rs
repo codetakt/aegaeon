@@ -28,9 +28,8 @@ pub(super) async fn replacement(f: &Fixture) -> TestResult {
         assert_eq!(jar.get(AUTH_SESSION_COOKIE_NAME), Some(&session.id));
         let page = tx.show(&f.state, Some(&session.id)).await?;
         assert_eq!(page.status, StatusCode::OK);
-        assert!(page
-            .body
-            .contains("Sign-out was requested for this browser."));
+        assert!(page.body.contains("account signed in to this browser"));
+        assert!(!page.body.contains("cookie-slot-user"));
         assert!(
             !page.body.contains(CLIENT),
             "public client_id is not requester provenance"

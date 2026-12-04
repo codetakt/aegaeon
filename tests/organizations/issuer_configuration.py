@@ -77,7 +77,7 @@ def profile(api):
     )
 
 
-def register(api, *, extra_scopes=()):
+def register(api, *, extra_scopes=(), logout_return_uri=None):
     environment, _ = api.call("GET", api.base)
     registered, _ = api.call(
         "POST",
@@ -87,6 +87,7 @@ def register(api, *, extra_scopes=()):
             "name": "custom issuer client",
             "clientType": "CONFIDENTIAL",
             "redirectUris": ["https://client.example.test/cb"],
+            **({"postLogoutRedirectUris": [logout_return_uri]} if logout_return_uri else {}),
             "allowedGrantTypes": GRANTS,
             "allowedScopes": ["openid", "read", "offline_access", *extra_scopes],
             "tokenEndpointAuthenticationMethod": "client_secret_basic",
