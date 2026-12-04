@@ -33,8 +33,9 @@ async fn exercise(pool: &PgPool) -> TestResult {
             .await?
             .is_none()
     );
+    let other_password = Zeroizing::new(Uuid::new_v4().simple().to_string());
     assert!(
-        FreshLocalAuthentication::verify(pool, &authority, "incorrect")
+        FreshLocalAuthentication::verify(pool, &authority, &other_password)
             .await?
             .is_none()
     );
