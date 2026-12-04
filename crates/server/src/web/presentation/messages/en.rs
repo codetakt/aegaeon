@@ -91,6 +91,7 @@ pub(super) const MESSAGES: Messages = Messages {
     consent_heading: "Allow application access",
     application_label: "Application (client ID)",
     resource_label: "Resource",
+    resource_same_client_id: "Same identifier as the application above",
     permissions_label: "Requested permissions",
     permission_openid: "Identify the account you use to sign in to this application.",
     permission_profile: "Read the profile information this service shares, such as your name and picture.",
