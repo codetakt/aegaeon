@@ -22,6 +22,9 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
             "user-A",
             AuthSessionTimes::from_upstream(1000, 990).unwrap(),
             SessionAuthentication {
+                origin: crate::web::auth_session::AuthenticationOrigin::Upstream {
+                    connection_id: facts.context.connection_id,
+                },
                 original: Some(facts.clone()),
                 ..Default::default()
             },
@@ -38,6 +41,9 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
         acr: None,
         claim_release_policy: None,
         upstream_logout: None,
+        origin: Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+            connection_id: facts.context.connection_id,
+        }),
         original_authentication: Some(facts.clone()),
     };
     assert_eq!(
@@ -63,7 +69,18 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
         .as_object_mut()
         .unwrap()
         .remove("original_authentication");
+    value.as_object_mut().unwrap().remove("origin");
     let legacy: StoredAuthSession = serde_json::from_value(value).unwrap();
+    assert_eq!(legacy.origin, None);
+    assert!(!legacy.session_is_live(1000));
+    let mut upstream = legacy.clone();
+    upstream.original_authentication = Some(evidence(1000));
+    assert!(upstream.session_is_live(1000));
+    assert!(upstream
+        .to_session()
+        .unwrap()
+        .original_authentication
+        .is_some());
     assert!(legacy
         .to_session()
         .unwrap()
@@ -96,12 +113,21 @@ fn redis_organizations_original_authentication_shared_store_preserves_signed_evi
             "user-A",
             AuthSessionTimes::from_upstream(now, facts.auth_time).ok_or("time")?,
             SessionAuthentication {
+                origin: crate::web::auth_session::AuthenticationOrigin::Upstream {
+                    connection_id: facts.context.connection_id,
+                },
                 original: Some(facts.clone()),
                 ..Default::default()
             },
         )?
         .ok_or("session")?;
     let restored = b.try_get(&sid)?.ok_or("shared session")?;
+    assert_eq!(
+        restored.origin,
+        Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+            connection_id: facts.context.connection_id
+        })
+    );
     assert_eq!(restored.original_authentication, Some(facts));
     assert!(b.try_delete(&sid)?);
     assert!(a.try_get(&sid)?.is_none());

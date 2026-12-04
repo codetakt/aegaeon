@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from check_preview_ci import REPOSITORY, WORKFLOWS, latest_attempt, latest_run, require_success
-from pr_run_event import check_return, classify_workflows, recovered_classifier_checks
+from pr_run_event import PRODUCT, check_return, classify_workflows, recovered_classifier_checks
 
 MAIN_WORKFLOWS = (*WORKFLOWS, "verify-fstar-ci.yml")
 TITLE_WORKFLOW = ".github/workflows/pr-title-policy.yml"
@@ -411,6 +411,34 @@ def fingerprint(observation: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def check_product_suite(pr: dict[str, Any], observation: dict[str, Any]) -> None:
+    metadata = observation["metadata_edits"]
+    state = pr.get("mergeable_state")
+    if not metadata or state not in {None, "unknown", "blocked"}:
+        return
+    (selected,) = [
+        run
+        for run in observation["candidate_runs"]
+        if run["path"] == PRODUCT and run["event"] == "pull_request"
+    ]
+    product = [
+        run
+        for run in observation["candidate_inventory"]
+        if run["workflow_id"] == selected["workflow_id"]
+        and run["event"] == "pull_request"
+        and any(item["number"] == pr["number"] for item in run["pull_requests"])
+    ]
+    # A retry updates the original suite. A later edit creates a new suite
+    # even when the original product run finishes after the edit.
+    latest = max(product, key=lambda run: run["run_number"])
+    if latest["id"] in metadata:
+        raise ValueError(
+            f"PR Validation run {latest['id']} is a metadata edit without Required checks; "
+            f"GitHub reports mergeable_state={state}. "
+            "A reopened PR runs full validation on the same head."
+        )
+
+
 def check(reader: Reader, number: int, head: str, record: dict[str, Any]) -> None:
     require_sha(head)
     revision = main_revision(reader)
@@ -421,7 +449,7 @@ def check(reader: Reader, number: int, head: str, record: dict[str, Any]) -> Non
         raise ValueError("Check inventory changed during admission; collect fresh evidence")
     if main_revision(reader) != revision:
         raise ValueError("Main advanced during admission; collect fresh evidence")
-    candidate(reader, number, head)
+    check_product_suite(candidate(reader, number, head), second)
     record["selected"] = second
     record["status"] = "normal-ci-clear"
 

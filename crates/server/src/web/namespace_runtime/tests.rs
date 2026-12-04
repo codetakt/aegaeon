@@ -198,7 +198,7 @@ async fn pg_subject_namespace_restart_revokes_publication_and_notifies_embedder(
         .to_str()?
         .contains("connect-src 'none'"));
     assert!(!response.headers().contains_key("set-cookie"));
-    let bytes = axum::body::to_bytes(response.into_body(), 4096).await?;
+    let bytes = axum::body::to_bytes(response.into_body(), 65_536).await?;
     assert!(std::str::from_utf8(&bytes)?.contains("history.replaceState"));
     let discovery = router
         .clone()

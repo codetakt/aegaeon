@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 # ruff: noqa: PT009 - assertions survive Python -O.
+import fcntl
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -132,6 +134,46 @@ class DatabaseReceiptStateTests(unittest.TestCase):
         ):
             lanes.main()
         executor.assert_not_called()
+
+    def test_start_waits_for_a_busy_writer_and_still_refuses_a_stalled_writer(self):
+        self.initialize()
+        owner = os.open(self.results, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, owner)
+        now = 0.0
+        release_at = None
+
+        def wait(interval):
+            nonlocal now
+            now += interval
+            self.assertLess(now, 30)
+            if release_at is not None and now >= release_at:
+                fcntl.flock(owner, fcntl.LOCK_UN)
+
+        with (
+            mock.patch.object(execution.time, "monotonic", side_effect=lambda: now),
+            mock.patch.object(execution.time, "sleep", side_effect=wait),
+        ):
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            row = self.record()
+            with (
+                pytest.raises(TimeoutError, match="receipt state lock unavailable"),
+                execution.claim_receipt(self.plan_path, self.plan, self.results, row),
+            ):
+                self.fail("a blocked claim started")
+            self.assertEqual(execution.read_cleanup_receipt(owner, row["name"]), row)
+
+            with (
+                mock.patch.object(execution, "check_cancellation", side_effect=SystemExit(143)),
+                pytest.raises(SystemExit, match="143"),
+                execution.claim_receipt(self.plan_path, self.plan, self.results, row),
+            ):
+                self.fail("a cancelled claim started")
+            self.assertEqual(execution.read_cleanup_receipt(owner, row["name"]), row)
+
+            release_at = now + 2
+            with execution.claim_receipt(self.plan_path, self.plan, self.results, row):
+                self.assertTrue(execution.started_receipt(row))
+                self.assertEqual(execution.read_cleanup_receipt(owner, row["name"]), row)
 
     def test_concurrent_duplicate_start_has_one_owner(self):
         self.initialize()

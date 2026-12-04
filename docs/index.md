@@ -81,7 +81,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/durable-grant-migration.md` | design | Atomic authorization and grant migration | current implementation baseline | 2026-11-05 | Engineering | implementers and reviewers |
 | `docs/design/organizations/durable-jwks-state.md` | design | Durable JWKS admission and disposable response cache | current implementation baseline | 2026-11-05 | Engineering | implementers and reviewers |
 | `docs/design/organizations/durable-management-sessions.md` | design | Durable management sessions | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers, operators |
-| `docs/design/organizations/durable-notification-delivery.md` | design | Durable notification delivery | current implementation baseline | 2026-11-19 | Engineering | implementers and operators |
+| `docs/design/organizations/durable-notification-delivery.md` | design | Durable notification delivery | current implementation baseline | 2026-12-04 | Engineering | implementers and operators |
 | `docs/design/organizations/durable-replay-decisions.md` | design | Durable replay decisions | active plan | 2026-11-05 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/durable-security-budgets.md` | design | Durable authentication security budgets | active plan | 2026-11-05 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/durable-stepup.md` | design | Durable step-up challenges | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers, operators |
@@ -512,9 +512,9 @@ Audience: contributors, maintainers
 | `docs/development/claude-agent-guide.md` | development | CLAUDE Agent Guide (≤40 k) | current implementation baseline | 2026-07-08 | Engineering | contributors, maintainers |
 | `docs/development/current-delivery-context.md` | development | Current Delivery Context | current implementation baseline | 2026-07-08 | Engineering | contributors, maintainers |
 | `docs/development/database.md` | development | Database (PostgreSQL + Atlas + SQLx) | current implementation baseline | 2026-09-16 | Engineering | contributors, maintainers |
-| `docs/development/dependency-updates.md` | development | Reviewing Dependency Updates | current implementation baseline | 2026-10-10 | Engineering | contributors, maintainers |
+| `docs/development/dependency-updates.md` | development | Reviewing Dependency Updates | current implementation baseline | 2026-11-20 | Engineering | contributors, maintainers |
 | `docs/development/main-validation-recovery.md` | development | Main validation recovery | active plan | 2026-11-02 | Engineering | maintainers, verification reviewers |
-| `docs/development/merge-queue.md` | development | Merge queue operations | active plan | 2026-11-02 | Engineering | maintainers |
+| `docs/development/merge-queue.md` | development | Merge queue operations | active plan | 2026-12-03 | Engineering | maintainers |
 | `docs/development/qualification-responsibilities.md` | development | Qualification responsibility audit | active plan | 2026-11-01 | Engineering | maintainers, verification reviewers |
 | `docs/development/upstream-query-integration-handoff.md` | development | Upstream endpoint query integration: Task 3 handoff | historical record | 2026-10-27 | Engineering | maintainers and product-assurance reviewers |
 | `docs/development/validation-tools.md` | development | Validation Tools Documentation | current implementation baseline | 2026-07-07 | Engineering | contributors, maintainers |
