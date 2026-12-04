@@ -54,13 +54,12 @@ impl FooterLinks {
             ("home", &self.home, messages.footer_home),
         ] {
             if let Some(url) = url {
-                write!(
+                let _ = write!(
                     links,
                     r#"<a data-service-link="{kind}" href="{}" referrerpolicy="no-referrer" rel="noreferrer noopener">{}</a>"#,
                     escape(url),
                     text(label)
-                )
-                .expect("writing to String");
+                );
             }
         }
         if links.is_empty() {
