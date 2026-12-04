@@ -1,6 +1,6 @@
 # Token exchange targets
 
-Last updated: 2026-09-12
+Last updated: 2026-12-03
 
 Status: current implementation baseline
 
@@ -39,6 +39,31 @@ token type; other output uses `Bearer`. Authorization-code and refresh responses
 use the confirmation of the issued token as well (RFC 9449 section 5). The subject
 is not consumed by exchange. Code responses report the issued lifetime even when
 an earlier authorization horizon caps a subsequently increased configured TTL.
+
+### Hosted invitation recipient token expiry
+
+A hosted invitation client requests `aegaeon_invitation_expiry_format=2`
+during recipient token exchange. On an authorized hosted invitation grant,
+the issuer includes `aegaeon_invitation_expires_at` in the successful JSON
+response alongside `expires_in`. The extension is an integer Unix timestamp
+in seconds, taken from the issued child token. The token can be opaque.
+Using its lifetime at response arrival could extend the apparent validity by
+the time spent in transit. The client uses the issuer's exclusive deadline
+and checks it against the parent deadline and the 300-second child limit.
+
+During a rolling update, an older client omits the format parameter and
+receives the original `expires_at` field. An older issuer ignores the format
+parameter and returns that same field. The new client accepts either field
+on its authenticated same-issuer exchange and requires exactly one. Missing,
+ambiguous or invalid deadlines stop the flow. A hosted grant with an unknown
+format gets `invalid_request`. Ordinary grants receive the standard response
+with neither absolute field, even if they request the extension. Selecting
+the format grants no additional scope, audience or time.
+
+The additional names follow the vendor prefix convention for private endpoint
+parameters. The standard successful response is specified separately.
+[RFC 6749 §8.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-8.2) ·
+[RFC 8693 §2.2.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.2.1)
 
 ## Management policy
 

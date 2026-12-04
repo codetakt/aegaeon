@@ -1,6 +1,6 @@
 # Private FlakeHub server preview
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 Status: current implementation baseline
 
@@ -71,53 +71,22 @@ Authentication and private-flake access must work for the consuming account. See
 
 ## One-time qualification on protected main
 
-The `Private preview publication qualification` workflow exercises the publisher
-and consumer with the private flake `codetakt-inc/aegaeon-ci-preview-validation`.
-Before dispatch, check the reviewed workflow's publisher identity
-(`codetakt/aegaeon` on protected main), destination, and `visibility: private`
-against the approved trial. Check that the FlakeHub GitHub App includes
-`codetakt/aegaeon` in its repository access, and record the run initiator and
-date. The publisher also checks that GitHub reports the main ref as protected.
-A new destination
-can be absent from the FlakeHub inventory until its first publication. A prior
-successful publication to the production name covers that name only.
-The first publication tests whether FlakeHub grants the publisher's OIDC
-identity access to create the dedicated private flake. Only a successful fetch
-of that exact version by the second runner qualifies it for use by a consumer.
-[FlakeHub private publishing and access](https://docs.determinate.systems/flakehub/private-flakes/)
+The first dispatch of the private preview qualification workflow published one
+private version from the protected main branch of `codetakt/aegaeon`. Its
+publication artifact records the exact FlakeHub version, executable digest and
+runtime closure. The trial used the publisher's OIDC identity, checked the
+protected ref, and required the administrator to confirm the approved
+destination and private visibility. The first dispatch and attempt have been
+consumed. Creating another version or deleting the retained version requires
+a separate operator decision. [FlakeHub private publishing and access](https://docs.determinate.systems/flakehub/private-flakes/)
 
-After the workflow lands and current main CI passes, dispatch it once on main.
-Keep main at that revision through publication. The consumer runs on a separate
-runner after the publisher finalizes its cache upload. Retain the run URL, main
-SHA and both job IDs with the `server-preview-publication` and
-`server-preview-consumption` artifacts. Confirm the exact private reference,
-the authenticated version lookup, the anonymous HTTP 404 for the same lookup,
-the consumer's initially absent output, and the matching executable and recursive
-closure from the fetch. Use both jobs' results to decide whether to adopt the
-preview change.
+### Read the existing private version
 
-The first run and attempt consume this trial. On failure, preserve the successful
-and failed steps and any available artifacts. If the publisher may have written
-the version, have the administrator check the private destination and record its
-exact reference before deciding on recovery. Leave the version private. A
-second publication, retrieval attempt or deletion requires a separate decision.
+The first publication and the two previous consumers are recorded in [run one](https://github.com/codetakt/aegaeon/actions/runs/46373640479) and [run two](https://github.com/codetakt/aegaeon/actions/runs/46406284442). Both consumers resolved the version and received HTTP 401 while retrieving the closure. A subsequent local reader copied all seven recorded paths from the cache into an empty store, verified their signatures and NAR hashes, and ran the matching server executable.
 
-The first publisher created the dedicated private version. Two fresh runners
-resolved that version, but the cache returned HTTP 401 during retrieval.
-The first publisher selected the repository's default cache project. The
-repair targets the existing version and the seven paths recorded in its
-publication manifest. [First run](https://github.com/codetakt/aegaeon/actions/runs/46373640479)
-and [second run](https://github.com/codetakt/aegaeon/actions/runs/46406284442).
+The third manual dispatch on protected main, attempt one, permits a fresh consumer to read that existing version. The original manifest and independent build reference are pinned by SHA-256. The consumer reads the exact flake reference from that manifest. The publisher and the cache upload action are limited to the first run. The consumer verifies the CLI before use, checks that its store lacks the server, fetches with the version-scoped credential, verifies recursive signatures and compares the paths, hashes and executable with the original record.
 
-For an approved repair, use the third dispatch, attempt one, on protected
-main. The repair verifies the original manifest and reference digests,
-reconstructs the server closure, checks the dedicated project's identity,
-and submits those seven paths to its cache. The consumer runs on a fresh
-runner after the repair job finishes. Check the exact version, the cache
-response diagnostics, the recursive signatures and hashes, and the
-executable check. Retain the repair and consumption artifacts with both
-job results. Acknowledgement from the cache daemon records submission.
-Successful retrieval establishes availability for the scoped credential.
+When the cold consumer step fails, the same runner separately queries cache metadata for the seven attested paths using its configured Nix reader. The consumption artifact records a match, a mismatch or unavailable metadata for each path. The scoped fetch determines the job result. Record the workflow run and attempt when the operator authorizes this read.
 
 ## Publish a preview
 

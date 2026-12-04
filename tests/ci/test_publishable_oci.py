@@ -183,6 +183,7 @@ class PublishableOciTests(unittest.TestCase):
             for call in calls[2:]:
                 assert call[:4] == ["-n", "-H", "--", "/nix/var/nix/profiles/default/bin/nix"]
                 assert "local?root=/var/lib/aegaeon-oci-store.01234567" in call
+            assert "--fallback" in calls[-1]
             assert calls[-1][-1] == f"github:codetakt/aegaeon/{head}#docker-image"
 
     def check_build(self, case: str) -> None:
@@ -223,7 +224,7 @@ class PublishableOciTests(unittest.TestCase):
             )
         assert len(calls) == (1 if case == "occupied" else 2)
         if len(calls) == 2:
-            assert "--no-update-lock-file" in calls[1]
+            assert {"--fallback", "--no-update-lock-file"}.issubset(calls[1])
             assert calls[1][-1] == ".#docker-image"
         result = tmp_path / "result"
         if case == "success":

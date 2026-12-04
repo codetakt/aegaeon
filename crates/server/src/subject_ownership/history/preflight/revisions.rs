@@ -26,6 +26,24 @@ fn published_prefixes() -> Result<HashMap<String, String>, HistoryInputError> {
             "20261102103000_lti_admission_inventory.sql",
             super::LTI_MIGRATION,
         ),
+        (
+            "20261126020000_managed_post_logout_redirects.sql",
+            include_str!(
+                "../../../../../../db/migrations/20261126020000_managed_post_logout_redirects.sql"
+            ),
+        ),
+        (
+            "20261126100000_public_notification_capacity.sql",
+            include_str!(
+                "../../../../../../db/migrations/20261126100000_public_notification_capacity.sql"
+            ),
+        ),
+        (
+            "20261126110000_registration_after_withdrawal.sql",
+            include_str!(
+                "../../../../../../db/migrations/20261126110000_registration_after_withdrawal.sql"
+            ),
+        ),
     ];
     let registry: Value = serde_json::from_str(include_str!(
         "../../../../../../spec/subject-ownership/atlas-prefix-hashes.v1.json"
@@ -126,6 +144,40 @@ pub(super) fn verify_revisions(rows: &[&Value], inventory: &str) -> Result<(), H
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_ledger_accepts_the_published_withdrawal_prefix_only_for_its_revision() {
+        const VERSION: &str = "20261126110000";
+        // Atlas recorded this prefix on main before the display migration was inserted.
+        const RETAINED: &str = "csz1B656UX4eKyJl0QumK8RTj9GTbxSfcXvt/W4nbVY=";
+        let inventory = super::super::ATLAS_SUM;
+        let mut rows = Vec::new();
+        for line in inventory.lines().skip(1) {
+            let (name, hash) = line.split_once(' ').unwrap();
+            let (version, description) =
+                name.strip_suffix(".sql").unwrap().split_once('_').unwrap();
+            rows.push(serde_json::json!({
+                "version": version, "description": description, "hash": hash.strip_prefix("h1:").unwrap(),
+                "applied": 1, "total": 1, "error": null
+            }));
+        }
+        let validate =
+            |rows: &[Value]| verify_revisions(&rows.iter().collect::<Vec<_>>(), inventory);
+        validate(&rows).unwrap();
+        let withdrawal = rows
+            .iter_mut()
+            .find(|row| row["version"] == VERSION)
+            .unwrap();
+        assert_ne!(withdrawal["hash"], RETAINED);
+        withdrawal["hash"] = RETAINED.into();
+        validate(&rows).unwrap();
+        let capacity = rows
+            .iter_mut()
+            .find(|row| row["version"] == "20261126100000")
+            .unwrap();
+        capacity["hash"] = RETAINED.into();
+        assert!(validate(&rows).is_err());
+    }
 
     #[test]
     fn published_prefix_requires_the_exact_revision_and_complete_current_inventory() {

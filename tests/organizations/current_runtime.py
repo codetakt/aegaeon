@@ -28,6 +28,8 @@ p.add_argument("--disabled", action="store_true")
 p.add_argument("--management", action="store_true")
 mode = p.add_mutually_exclusive_group()
 mode.add_argument("--custom-issuer", action="store_true")
+mode.add_argument("--hosted-invitations", action="store_true")
+p.add_argument("--chromium", type=Path)
 mode.add_argument(
     "--notification-worker",
     choices=[
@@ -40,7 +42,11 @@ mode.add_argument(
     ],
 )
 a = p.parse_args()
-if (a.notification_worker or a.custom_issuer) and (a.disabled or a.management):
+if bool(a.chromium) != a.hosted_invitations:
+    p.error("--hosted-invitations requires --chromium")
+if (a.notification_worker or a.custom_issuer or a.hosted_invitations) and (
+    a.disabled or a.management
+):
     p.error("notification worker and custom issuer cases require the enabled runtime fixture")
 if not a.notification_worker and a.server_package is None:
     p.error("packaged server cases require --server-package")
@@ -490,7 +496,36 @@ try:
         env["AEGAEON_TEST_ORGANIZATION_SERVER"] = str(
             a.server_package / "bin/aegaeon-organizations-server"
         )
-    if a.custom_issuer:
+    if a.hosted_invitations:
+        from hosted_journey import exercise as hosted_exercise
+
+        report["hosted"] = hosted_exercise(
+            temporary, a.server_package, (primary, admin_db), (root, env, run), a.chromium
+        )
+        selector = (
+            "web::hosted::store::tests::landing::pg_hosted_landing_browser_during_unavailability"
+        )
+        browser_log = setup(
+            [a.package / "libexec/aegaeon_server", selector, "--exact", "--ignored", "--nocapture"],
+            environment=env
+            | {
+                "AEGAEON_DATABASE_URL": supplier["urls"]["runtime"],
+                "AEGAEON_TEST_DATABASE_FIXTURE_DIRECTORY": str(directory),
+                "AEGAEON_CHROMIUM": str(a.chromium),
+                "AEGAEON_HOSTED_BROWSER_TEST_SCRIPT": str(
+                    root / "tests/organizations/hosted_invitation_browser.mjs"
+                ),
+            },
+        )
+        cases = ["unconfigured", "unreachable", "restart pending"]
+        if "1 passed; 0 failed" not in browser_log or not all(
+            f"Verified browser landing: {case}" in browser_log for case in cases
+        ):
+            message = "hosted outage browser evidence incomplete"
+            raise RuntimeError(message)
+        report["hosted"]["outage_landings"] = cases
+        report["passed"] = report["hosted"]["passed"]
+    elif a.custom_issuer:
         from current_issuer import exercise as issuer_exercise
 
         report["issuer"] = issuer_exercise(

@@ -40,6 +40,42 @@ The physical catalog, compiled function definitions and migration hashes cover
 these enforcement objects. Installer and privileged restore premises remain
 separate from normal runtime checks.
 
+For an active identity with a usable revision, an interactive stale picker or
+Organization grant returns the browser to sign-in with the validated request,
+including its original PAR reservation, callback, PKCE challenge and DPoP key.
+A stale selection or consent is retired when the login takes over. The user
+chooses again after fresh authentication. At equality, a local login offers a
+user-initiated retry within the existing deadline. A verified federated identity
+returns to its active upstream connection with `prompt=login` and requests the
+essential ID Token claim `auth_time`. The signed time must follow the previous
+sign-in and be at or after the start of this upstream request. Completion also
+checks the expected connection and linked subject. New browser sessions record
+the authentication origin even when the provider omits optional claims.
+
+At upgrade, drain old session readers and writers before routing traffic to
+the new replicas. A stored session with no origin, original authentication
+evidence, upstream logout context or upstream claim policy is signed out on
+its next use, even before a password-change cutoff. Interactive authorization
+starts the normal sign-in flow with the validated request. Silent authorization
+returns `login_required`. An old session with upstream context retains its
+existing limits on freshness. The PostgreSQL row can remain until its normal
+expiry and cleanup. Before rollback, keep old readers fenced until all
+unexpired ambiguous rows in the serving namespace have expired or been
+revoked. Run the [session origin inventory](../../../scripts/operations/inventory-browser-session-origins.sql)
+with `psql -X -f` against the selected primary. It reports the count and last
+expiry for each namespace with unexpired ambiguous sessions. Keep old readers
+out of traffic for each affected serving namespace until a successful recheck
+returns no row for it. Keep old writers stopped throughout the check and
+cutover. After restoring a database, repeat the inventory on the restored
+primary before routing traffic and follow the [runtime generation activation
+procedure](runtime-generation.md).
+
+If the cutoff advances after successful reauthentication, a later selection or
+approval can initiate a new sign-in with the original provider.
+Retiring a connection, failing to establish fresh authentication or prohibiting
+interaction ends that attempt. A terminal identity revision remains an authority
+denial.
+
 The SQL trigger functions execute with the caller's permissions and fixed
 `pg_catalog, pg_temp` search path. They have no public executable entry or new
 security-definer authority. Trigger installation needs table TRIGGER and function

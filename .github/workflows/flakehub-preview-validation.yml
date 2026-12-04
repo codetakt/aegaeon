@@ -45,16 +45,15 @@ jobs:
             --output "$PREVIEW_EVIDENCE/ci-before-build.json"
 
       - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
+        uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a # v3.24.3
 
       - name: Build server and CLI reference closures without the publication cache
         run: python3 scripts/ci/preview_inputs.py build --hosted "$PREVIEW_EVIDENCE/reference.json"
 
       - name: Cache build outputs on FlakeHub
-        uses: DeterminateSystems/flakehub-cache-action@f00fba8dc0949d63cbbb7d33da7912417d588d75 # v3.24.2
+        uses: DeterminateSystems/flakehub-cache-action@599f4b231216aed692532bc717021b9b0aafb35d # v3.24.3
         with:
           use-gha-cache: disabled
-          flakehub-flake-name: codetakt-inc/aegaeon-ci-preview-validation
 
       - name: Build and identify the server preview
         run: |
@@ -114,75 +113,15 @@ jobs:
           path: ${{ env.PREVIEW_EVIDENCE }}/
           if-no-files-found: error
 
-  repair:
-    name: Restore the published server to its private project cache
-    if: >-
-      github.repository == 'codetakt/aegaeon' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch' && github.run_number == 3 && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Download the original server manifest
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          github-token: ${{ github.token }}
-          run-id: '46373640479'
-          name: server-preview-publication
-          path: ${{ runner.temp }}/server-preview
-
-      - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
-
-      - name: Rebuild and verify the originally published server closure
-        run: python3 scripts/ci/preview_cache_repair.py prepare "$RUNNER_TEMP/server-preview"
-
-      - name: Recheck protected main before restoring the cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/check_preview_ci.py --revision "$GITHUB_SHA" \
-            --output "$RUNNER_TEMP/server-preview/ci-before-repair.json"
-
-      - name: Select the dedicated FlakeHub project
-        uses: DeterminateSystems/flakehub-cache-action@f00fba8dc0949d63cbbb7d33da7912417d588d75 # v3.24.2
-        with:
-          use-gha-cache: disabled
-          flakehub-flake-name: codetakt-inc/aegaeon-ci-preview-validation
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-          diff-store: 'false'
-          listen: '127.0.0.1:37515'
-
-      - name: Queue only the verified server paths
-        run: python3 scripts/ci/preview_cache_repair.py enqueue "$RUNNER_TEMP/server-preview"
-
-      - name: Preserve cache repair evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: server-preview-cache-repair
-          path: |
-            ${{ runner.temp }}/server-preview/cache-enqueued.json
-            ${{ runner.temp }}/server-preview/ci-before-repair.json
-          if-no-files-found: error
-
   consume:
     name: Fetch the preview on a fresh runner
-    needs: [publish, repair]
+    needs: publish
     if: >-
       !cancelled() && github.repository == 'codetakt/aegaeon' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' &&
       github.run_attempt == 1 && ((github.run_number == 1 && needs.publish.result == 'success') ||
       (github.run_number == 2 && needs.publish.result == 'skipped') ||
-      (github.run_number == 3 && needs.publish.result == 'skipped' && needs.repair.result == 'success'))
+      (github.run_number == 3 && needs.publish.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -190,10 +129,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      PREVIEW_REFERENCE: >-
-        ${{ github.run_number >= 2 &&
-        'codetakt-inc/aegaeon-ci-preview-validation/=0.1.1731+rev-30a8a37785f31cf8382ff669221632b2153b8b61'
-        || needs.publish.outputs.reference }}
+      PREVIEW_REFERENCE: ${{ needs.publish.outputs.reference }}
       NIX_CONFIG: |
         experimental-features = nix-command flakes
         max-jobs = 0
@@ -208,7 +144,7 @@ jobs:
         run: echo "PREVIEW_EVIDENCE=$RUNNER_TEMP/server-preview" >> "$GITHUB_ENV"
 
       - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
+        uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a # v3.24.3
 
       - name: Download the build manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -219,6 +155,7 @@ jobs:
           path: ${{ env.PREVIEW_EVIDENCE }}
 
       - name: Check the retained publication inputs
+        id: retained
         if: github.run_number >= 2
         working-directory: ${{ env.PREVIEW_EVIDENCE }}
         run: |
@@ -226,16 +163,17 @@ jobs:
           5c25b1ec6e37b84673b7650108f36a40883d253d938d29f9f2ba941ef2f25724  manifest.json
           2f7622a0a5f3a8fd0d1aed594d538cdadb62818f8820b9a55b415817ce83ef46  reference.json
           SHA256
-          jq -e --arg ref "$PREVIEW_REFERENCE" '.flakeref_exact == $ref' manifest.json >/dev/null
+          reference=$(jq -er '.flakeref_exact' manifest.json)
+          printf 'PREVIEW_REFERENCE=%s\n' "$reference" >> "$GITHUB_ENV"
 
       - name: Enable authenticated CLI substitution
         if: github.run_number == 1
-        uses: DeterminateSystems/flakehub-cache-action@f00fba8dc0949d63cbbb7d33da7912417d588d75 # v3.24.2
+        uses: DeterminateSystems/flakehub-cache-action@599f4b231216aed692532bc717021b9b0aafb35d # v3.24.3
         with:
           use-gha-cache: disabled
-          flakehub-flake-name: codetakt-inc/aegaeon-ci-preview-validation
 
       - name: Fetch and verify the exact cached closure
+        id: fetch
         run: |
           set -euo pipefail
           expected=$(jq -r '.store_path' "$PREVIEW_EVIDENCE/manifest.json")
@@ -278,6 +216,28 @@ jobs:
             printf '\nFH_CACHE_ADDR=https://edge.cache.flakehub.com fh fetch "%s#packages.x86_64-linux.server" ./aegaeon\n' \
               "$PREVIEW_REFERENCE"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare repository cache access after a failed consumer check
+        if: failure() && github.run_number == 3 && steps.retained.outcome == 'success' && steps.fetch.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          export XDG_CACHE_HOME="$RUNNER_TEMP/preview-cache-observation"
+          manifest="$PREVIEW_EVIDENCE/manifest.json"
+          report="$PREVIEW_EVIDENCE/repository-cache-read.jsonl"
+          mapfile -t paths < <(jq -er '.closure | keys[]' "$manifest")
+          test "${#paths[@]}" -eq 7
+          : > "$report"
+          for path in "${paths[@]}"; do
+            expected=$(jq -er --arg path "$path" '.closure[$path]' "$manifest")
+            if metadata=$(nix path-info --store https://cache.flakehub.com --json --size \
+                --option narinfo-cache-negative-ttl 0 "$path" 2>/dev/null) &&
+                actual=$(jq -er --arg path "$path" '.[$path].narHash' <<<"$metadata"); then
+              if [[ "$actual" == "$expected" ]]; then status=matched; else status=mismatch; fi
+            else
+              status=unavailable
+            fi
+            jq -cn --arg path "$path" --arg status "$status" '{path: $path, status: $status}' >> "$report"
+          done
 
       - name: Preserve consumer evidence
         if: always()

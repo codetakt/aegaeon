@@ -208,6 +208,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
                 Some("subject physical schema or trigger definition mismatch"),
             ),
             (
+                crate::organization_schema::component!("display_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
                 include_str!("../../../../../../../db/migrations/20261126020000_managed_post_logout_redirects.sql"),
                 Some("subject physical schema or trigger definition mismatch"),
             ),
@@ -217,6 +221,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("withdrawal_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                crate::organization_schema::component!("hosted_convergence_catalog"),
                 None,
             ),
         ] {
