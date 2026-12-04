@@ -19,23 +19,29 @@ pub(crate) enum HeadingTypeface {
 #[derive(Debug)]
 pub(crate) enum PresentationError {
     Field(&'static str),
-    Contrast(Vec<ContrastFailure>),
+    Contrast {
+        pairs: Vec<ContrastFailure>,
+        primary_actions: serde_json::Value,
+    },
 }
 
 impl PresentationError {
     pub(crate) fn message(&self) -> &'static str {
         match self {
             Self::Field(message) => message,
-            Self::Contrast(_) => "presentation.colors does not meet the required contrast",
+            Self::Contrast { .. } => "presentation.colors does not meet the required contrast",
         }
     }
 
     pub(crate) fn details(&self) -> Option<serde_json::Value> {
         match self {
             Self::Field(_) => None,
-            Self::Contrast(pairs) => {
-                Some(serde_json::json!({"field":"presentation.colors","pairs":pairs}))
-            }
+            Self::Contrast {
+                pairs,
+                primary_actions,
+            } => Some(
+                serde_json::json!({"field":"presentation.colors","pairs":pairs,"primaryActions":primary_actions}),
+            ),
         }
     }
 }
@@ -99,7 +105,13 @@ impl PresentationSettings {
         typeface: HeadingTypeface,
     ) -> Result<Self, PresentationError> {
         if let Some(palette) = colors {
-            self.theme_style = palette.stylesheet().map_err(PresentationError::Contrast)?;
+            self.theme_style =
+                palette
+                    .stylesheet()
+                    .map_err(|pairs| PresentationError::Contrast {
+                        pairs,
+                        primary_actions: palette.primary_action_preview(),
+                    })?;
         }
         if matches!(typeface, HeadingTypeface::Serif) {
             self.theme_style.push_str(
