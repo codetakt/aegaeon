@@ -78,7 +78,9 @@ class Reader:
             if not isinstance(batch, list):
                 raise TypeError("Malformed paginated GitHub response")
             rows.extend(batch)
-            if len(batch) < 100:
+            # GitHub's repository activity timeline exposes at most 300 events.
+            # Three full pages are the complete retained inventory for this endpoint.
+            if len(batch) < 100 or (endpoint == "events" and len(rows) == 300):
                 if key and len(rows) != value["total_count"]:
                     raise ValueError("Incomplete or changing GitHub inventory")
                 if len({row["id"] for row in rows}) != len(rows):

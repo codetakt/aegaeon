@@ -1,0 +1,248 @@
+//! Validate the same opaque colors that the hosted page renders.
+mod rgb;
+
+use rgb::Rgb;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Theme {
+    primary: Rgb,
+    primary_hover: Rgb,
+    on_primary: Rgb,
+    link: Rgb,
+    focus: Rgb,
+    page: Rgb,
+    surface: Rgb,
+    body_text: Rgb,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heading_text: Option<Rgb>,
+    border: Rgb,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BrandColors {
+    light: Theme,
+    dark: Theme,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ContrastFailure {
+    scheme: &'static str,
+    foreground: &'static str,
+    background: &'static str,
+    measured_ratio: f64,
+    required_ratio: f64,
+}
+
+#[derive(Serialize)]
+struct PrimaryState {
+    background: Rgb,
+    foreground: Rgb,
+}
+
+impl PrimaryState {
+    fn new(background: Rgb, configured: Rgb) -> Self {
+        let black = Rgb(0x000000);
+        let white = Rgb(0xffffff);
+        let foreground = if configured.contrast(background) >= 2.5 {
+            configured
+        } else if black.contrast(background) >= white.contrast(background) {
+            black
+        } else {
+            white
+        };
+        Self {
+            background,
+            foreground,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrimaryActions {
+    configured_foreground: Rgb,
+    normal: PrimaryState,
+    hover: PrimaryState,
+}
+
+impl Theme {
+    fn primary_actions(&self) -> PrimaryActions {
+        PrimaryActions {
+            configured_foreground: self.on_primary,
+            normal: PrimaryState::new(self.primary, self.on_primary),
+            hover: PrimaryState::new(self.primary_hover, self.on_primary),
+        }
+    }
+
+    fn stylesheet(
+        &self,
+        scheme: &'static str,
+        error_text: Rgb,
+        error_surface: Rgb,
+        failures: &mut Vec<ContrastFailure>,
+    ) -> String {
+        let heading = self.heading_text.unwrap_or(self.body_text);
+        let subtle = self.surface.mix(self.border, 20);
+        let muted = self.body_text.mix(self.surface, 15);
+        let control_border = if self.border.contrast(self.surface) >= 3.0 {
+            self.border
+        } else {
+            self.body_text
+        };
+        let mut check = |(foreground, fg): (&'static str, Rgb),
+                         (background, bg): (&'static str, Rgb),
+                         required_ratio| {
+            let measured_ratio = fg.contrast(bg);
+            if measured_ratio < required_ratio {
+                failures.push(ContrastFailure {
+                    scheme,
+                    foreground,
+                    background,
+                    measured_ratio,
+                    required_ratio,
+                });
+            }
+        };
+        let panel = ("surface", self.surface);
+        let subtle_surface = ("subtleSurface", subtle);
+        for surface in [("page", self.page), panel, subtle_surface] {
+            for text in [
+                ("bodyText", self.body_text),
+                ("mutedText", muted),
+                ("link", self.link),
+            ] {
+                check(text, surface, 4.5);
+            }
+        }
+        // Both the service name and h1 stay at least 24px on narrow screens.
+        // Smaller h2 headings inherit ordinary body text.
+        for surface in [("page", self.page), panel] {
+            check(("headingText", heading), surface, 3.0);
+            check(("focus", self.focus), surface, 3.0);
+        }
+        check(("controlBorder", control_border), panel, 3.0);
+        for button in [
+            ("primary", self.primary),
+            ("primaryHover", self.primary_hover),
+        ] {
+            check(("onPrimary", self.on_primary), button, 4.5);
+            check(button, panel, 3.0);
+        }
+        check(
+            ("errorText", error_text),
+            ("errorSurface", error_surface),
+            4.5,
+        );
+        // Either the filled alert or its fixed outline must distinguish it from the card.
+        if error_surface.contrast(self.surface) < 3.0 {
+            check(("errorBorder", error_text), panel, 3.0);
+        }
+        let primary = self.primary_actions();
+        format!(
+            ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
+             --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
+             --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid var(--error-fg)}}",
+            self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
+            self.page, self.surface, self.body_text, heading, self.border, self.surface.mix(self.border, 65),
+            subtle, muted, control_border, control_border,
+        )
+    }
+}
+
+impl BrandColors {
+    pub(super) fn primary_action_preview(&self) -> serde_json::Value {
+        serde_json::json!({"light": self.light.primary_actions(), "dark": self.dark.primary_actions()})
+    }
+
+    pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
+        let mut failures = Vec::new();
+        let light = self
+            .light
+            .stylesheet("light", Rgb(0xce2c31), Rgb(0xfeebec), &mut failures);
+        let dark = self
+            .dark
+            .stylesheet("dark", Rgb(0xff9592), Rgb(0x3b1219), &mut failures);
+        if failures.is_empty() {
+            Ok(format!(
+                "{light}@media (prefers-color-scheme: dark){{{dark}}}"
+            ))
+        } else {
+            Err(failures)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_labels_keep_the_background_and_use_the_unrounded_cutoff() {
+        let white = Rgb(0xffffff);
+        let black = Rgb(0);
+        for (background, configured, expected) in [
+            (Rgb(0xa6a58f), white, black), // 2.4999745:1
+            (Rgb(0xa4a68a), white, white), // 2.5000043:1
+            (Rgb(0x111111), black, white),
+        ] {
+            let state = PrimaryState::new(background, configured);
+            assert_eq!(state.background, background);
+            assert_eq!(state.foreground, expected);
+            if expected != configured {
+                assert!(expected.contrast(background) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn large_heading_contrast_is_checked_without_rounding() {
+        let mut value = crate::web::presentation::fixture_palette();
+        value["light"]["headingText"] = "#549d78".into();
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        let failures = palette.stylesheet().unwrap_err();
+        assert_eq!(failures.len(), 1);
+        let failure = &failures[0];
+        assert_eq!(
+            (failure.scheme, failure.foreground, failure.background),
+            ("light", "headingText", "page")
+        );
+        assert!((2.999..3.0).contains(&failure.measured_ratio));
+        assert_eq!(failure.required_ratio, 3.0);
+    }
+
+    #[test]
+    fn muted_text_and_links_need_text_contrast_on_the_derived_surface() {
+        let mut value = crate::web::presentation::fixture_palette();
+        let light = &mut value["light"];
+        light["page"] = "#ffffff".into();
+        light["bodyText"] = "#505050".into();
+        light["border"] = "#1e1e1e".into();
+        light["link"] = "#6a6a6a".into();
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        let failures = palette.stylesheet().unwrap_err();
+        assert_eq!(failures.len(), 2);
+        for role in ["mutedText", "link"] {
+            assert!(failures.iter().any(|f| f.scheme == "light"
+                && f.foreground == role
+                && f.background == "subtleSurface"
+                && (3.0..4.5).contains(&f.measured_ratio)
+                && f.required_ratio == 4.5));
+        }
+    }
+
+    #[test]
+    fn an_extreme_card_still_needs_a_distinguishable_alert() {
+        let mut value = crate::web::presentation::fixture_palette();
+        value["light"]["surface"] = "#969696".into();
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        let failures = palette.stylesheet().unwrap_err();
+        assert!(failures.iter().any(|f| f.scheme == "light"
+            && f.foreground == "errorBorder"
+            && f.background == "surface"
+            && f.required_ratio == 3.0));
+    }
+}

@@ -4,7 +4,47 @@
 //! validated before use. An Environment without them shows the built-in
 //! Aegaeon identity in English.
 
+use super::colors::{BrandColors, ContrastFailure};
 use super::locale::Locale;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum HeadingTypeface {
+    #[default]
+    Sans,
+    Serif,
+}
+
+#[derive(Debug)]
+pub(crate) enum PresentationError {
+    Field(&'static str),
+    Contrast {
+        pairs: Vec<ContrastFailure>,
+        primary_actions: serde_json::Value,
+    },
+}
+
+impl PresentationError {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::Field(message) => message,
+            Self::Contrast { .. } => "presentation.colors does not meet the required contrast",
+        }
+    }
+
+    pub(crate) fn details(&self) -> Option<serde_json::Value> {
+        match self {
+            Self::Field(_) => None,
+            Self::Contrast {
+                pairs,
+                primary_actions,
+            } => Some(
+                serde_json::json!({"field":"presentation.colors","pairs":pairs,"primaryActions":primary_actions}),
+            ),
+        }
+    }
+}
 
 /// Longest accepted service name, in Unicode scalar values.
 pub(crate) const MAX_SERVICE_NAME_CHARS: usize = 64;
@@ -14,6 +54,7 @@ pub(crate) const MAX_SERVICE_NAME_CHARS: usize = 64;
 pub(crate) struct PresentationSettings {
     service_name: Option<String>,
     default_locale: Locale,
+    pub(super) theme_style: String,
 }
 
 impl Default for PresentationSettings {
@@ -21,6 +62,7 @@ impl Default for PresentationSettings {
         Self {
             service_name: None,
             default_locale: Locale::En,
+            theme_style: String::new(),
         }
     }
 }
@@ -53,7 +95,30 @@ impl PresentationSettings {
         Ok(Self {
             service_name: service_name.map(str::to_owned),
             default_locale,
+            theme_style: String::new(),
         })
+    }
+
+    pub(crate) fn with_theme(
+        mut self,
+        colors: Option<&BrandColors>,
+        typeface: HeadingTypeface,
+    ) -> Result<Self, PresentationError> {
+        if let Some(palette) = colors {
+            self.theme_style =
+                palette
+                    .stylesheet()
+                    .map_err(|pairs| PresentationError::Contrast {
+                        pairs,
+                        primary_actions: palette.primary_action_preview(),
+                    })?;
+        }
+        if matches!(typeface, HeadingTypeface::Serif) {
+            self.theme_style.push_str(
+                r#":root{--heading-font:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}"#,
+            );
+        }
+        Ok(self)
     }
 
     /// The operator's service name, if configured. It is plain text.

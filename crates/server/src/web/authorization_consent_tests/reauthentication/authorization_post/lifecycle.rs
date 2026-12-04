@@ -22,6 +22,10 @@ async fn no_session(state: &AppState) -> TestResult {
     );
     let (return_to, saved) = login(state, &mut browser, &uri).await?;
     let page = browser.request(state, &return_to, None).await?;
+    assert!(page.body.contains("https://api.example.com/orders"));
+    for key in ["profile", "email"] {
+        assert!(page.body.contains(&format!(">{key}</code></bdi></li>")));
+    }
     let transaction = transaction(&page.body)?.to_string();
     claims::consent_snapshot(state, &transaction, &saved).await?;
     let page = browser

@@ -323,7 +323,7 @@
       "critical": false
     },
     "crates/server/src/web/mod.rs": {
-      "sha256": "fe25aee7fa7cf02b035ed791d2f77411469c6df1e1ac347596cccdd4774f0f85",
+      "sha256": "300e3963a99a5f217adc9d3bbd70fc05df7e237c614267d4a588931cd1c4c617",
       "entries": [
         "6749-014",
         "7523-101",
