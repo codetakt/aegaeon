@@ -615,24 +615,18 @@ async function registerAndJoin() {
     await openMail('Complete account registration', 1, 'registration');
     await inputValue('password', password);
     await inputValue('passwordConfirmation', password);
-    const cutoff = Math.floor(Date.now() / 1000);
-    if (issuerClock) await setIssuerClock(cutoff);
     await click(controls.save);
     await waitText(savedRegistration);
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)"),
       [controls.resumeSaved[1], controls.leaveSaved[1]]);
     const {cookies} = await protocol.send('Network.getCookies', {urls: [issuer + '/auth/authorize']}, session);
     assert.equal(cookies.some(cookie => cookie.name === 'aegaeon_auth_session'), false);
-    if (issuerClock) await setIssuerClock(cutoff + 1);
-    else {
-      const savedBy = Math.floor(Date.now() / 1000);
-      await until(() => Math.floor(Date.now() / 1000) > savedBy, 'sign-in after registration');
-    }
+    const savedBy = Math.floor(Date.now() / 1000);
+    await until(() => Math.floor(Date.now() / 1000) > savedBy, 'sign-in after registration');
     await click(controls.resumeSaved);
     await loginAs(identifier, password);
     await click(controls.allow);
     await waitText(verifyAddress);
-    if (issuerClock) await setIssuerClock(null);
     await click(controls.budget);
     await waitText(budget(5));
     await click(controls.send);
