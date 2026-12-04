@@ -96,7 +96,7 @@ impl PostgresAuthSessions {
             &row.session_envelope,
         )?;
         let now = super::super::now_epoch_secs()?;
-        if session.created_at_epoch_secs > now || session.expires_at_epoch_secs <= now {
+        if session.created_at_epoch_secs > now || !stored.session_is_live(now) {
             return Ok(None);
         }
         Ok(Some((sid, session)))
