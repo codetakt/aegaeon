@@ -81,6 +81,13 @@ fn language_signed_fresh_and_cache_operations_check_originals_names_and_policy_r
                                 metadata[field] = good.clone();
                             }
                             "value" | "default" | "add" => {
+                                if case == "default" {
+                                    // A default applies only when the provider omitted the field.
+                                    metadata
+                                        .as_object_mut()
+                                        .expect("provider metadata")
+                                        .remove(field);
+                                }
                                 policies[1] =
                                     Some(json!({"openid_provider":{(field):{(case):bad}}}));
                             }

@@ -54,7 +54,11 @@ async fn browser_journey(locale: crate::web::Locale) {
     let issuer = "https://issuer.example.test";
     let environment = Uuid::from_u128(1);
     let name = "W".repeat(64);
-    let settings = crate::web::PresentationSettings::new(Some(&name), None).unwrap();
+    let colors = serde_json::from_value(crate::web::presentation::fixture_palette()).unwrap();
+    let settings = crate::web::PresentationSettings::new(Some(&name), None)
+        .unwrap()
+        .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
+        .unwrap();
     let response = landing(
         settings.for_request(Some(locale.tag()), None),
         issuer,
@@ -64,6 +68,33 @@ async fn browser_journey(locale: crate::web::Locale) {
     );
     let mut page = browser_page(response).await;
     page["locale"] = locale.tag().into();
+    let mut login_response = ().into_response();
+    crate::util::apply_auth_html_security_headers(&mut login_response);
+    let login_headers: std::collections::BTreeMap<_, _> = login_response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_owned()))
+        .collect();
+    let mut login_pages = std::collections::BTreeMap::new();
+    for face in ["sans", "serif"] {
+        let doc = serde_json::from_value(serde_json::json!({
+            "serviceName":"学園", "defaultLocale":"en", "headingTypeface":face,
+            "colors":crate::web::presentation::fixture_palette(),
+        }))
+        .unwrap();
+        let settings =
+            crate::runtime_configuration::PresentationDocument::settings(Some(&doc)).unwrap();
+        let login = crate::web::form_helpers::render_local_login_form(
+            settings.for_request(Some(locale.tag()), None),
+            None,
+            None,
+            "csrf",
+            Some(crate::web::presentation::LocalMessage::SignInFailed),
+        );
+        login_pages.insert(format!("/theme/{}/{face}", locale.tag()), login);
+    }
+    page["loginPages"] = serde_json::json!(login_pages);
+    page["loginHeaders"] = serde_json::json!(login_headers);
     let callback = "https://mail.example.org/callback";
     let state = Some("opaque & state");
     page["formPost"] = serde_json::json!({

@@ -112,6 +112,8 @@ catalog! {
     deny_access,
     select_organization_heading,
     select_organization_intro,
+    organization_name_unavailable,
+    organization_id_label,
     no_eligible_organizations,
     next_page,
     cancel,
@@ -256,7 +258,7 @@ pub(crate) fn fill(template: &str, values: &[(&str, &str)]) -> String {
             .iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| *value);
-        debug_assert!(value.is_some(), "missing placeholder {name}");
+        debug_assert!(value.is_some(), "missing localized message placeholder");
         html.push_str(value.unwrap_or_default());
         rest = after.get(close + 1..).unwrap_or_default();
     }

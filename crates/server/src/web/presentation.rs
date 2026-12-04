@@ -14,14 +14,16 @@ const STYLE: &str = include_str!("presentation/page.css");
 const MARK: &str = include_str!("presentation/aegaeon-mark.svg");
 const BRAND_NAME: &str = "Aegaeon";
 
+mod colors;
 mod locale;
 mod messages;
 mod settings;
 
+pub(crate) use colors::BrandColors;
 pub(super) use locale::{accept_language_fields, from_ui_locales};
 pub(crate) use locale::{negotiate, Locale};
 pub(crate) use messages::{fill, text, LocalMessage, Messages};
-pub(crate) use settings::PresentationSettings;
+pub(crate) use settings::{HeadingTypeface, PresentationError, PresentationSettings};
 
 /// The language and identity one response is rendered with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +31,7 @@ pub(crate) struct Presentation<'a> {
     pub(crate) locale: Locale,
     /// The operator's service name; plain text rendered literally.
     pub(crate) service_name: Option<&'a str>,
+    pub(super) theme_style: &'a str,
 }
 
 #[cfg(test)]
@@ -37,6 +40,7 @@ impl Presentation<'static> {
     pub(crate) const DEFAULT: Self = Self {
         locale: Locale::En,
         service_name: None,
+        theme_style: "",
     };
 }
 
@@ -62,6 +66,7 @@ impl PresentationSettings {
         Presentation {
             locale: negotiate(ui_locales, accept_language, self.default_locale()),
             service_name: self.service_name(),
+            theme_style: &self.theme_style,
         }
     }
 }
@@ -159,7 +164,7 @@ impl<'a> Page<'a> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 {referrer}<title>{title}</title>
-{before_assets}{icon}<style{nonce}>{STYLE}</style>
+{before_assets}{icon}<style{nonce}>{STYLE}{theme}</style>
 </head>
 <body>
 <div class="page">
@@ -172,6 +177,7 @@ impl<'a> Page<'a> {
 </body>
 </html>"#,
             lang = self.presentation.locale.tag(),
+            theme = self.presentation.theme_style,
             title = escape(self.title),
             before_assets = self.before_assets,
             main = self.main,
@@ -187,6 +193,18 @@ fn mark() -> String {
         r#"<svg class="brand-mark" aria-hidden="true" focusable="false" "#,
         1,
     )
+}
+
+#[cfg(test)]
+pub(in crate::web) fn fixture_palette() -> serde_json::Value {
+    serde_json::json!({
+        "light": {"primary":"#356D79", "primaryHover":"#204B54", "onPrimary":"#ffffff",
+            "link":"#245864", "focus":"#145966", "page":"#f2f7f6", "surface":"#ffffff",
+            "bodyText":"#132b30", "headingText":"#657b7a", "border":"#d4e3e2"},
+        "dark": {"primary":"#94d1dc", "primaryHover":"#b9e0e6", "onPrimary":"#102428",
+            "link":"#94d1dc", "focus":"#a4dae2", "page":"#112123", "surface":"#182d30",
+            "bodyText":"#f1faf9", "headingText":"#657b7a", "border":"#486264"}
+    })
 }
 
 #[cfg(test)]
@@ -238,6 +256,7 @@ mod tests {
         let presentation = Presentation {
             locale: Locale::Ja,
             service_name: Some("<サンプル> & ID"),
+            ..Presentation::DEFAULT
         };
         let html = Page::new(presentation, "サインイン", "<h1>サインイン</h1>").render();
         assert!(html.contains(r#"<html lang="ja">"#));
@@ -341,8 +360,11 @@ mod tests {
                 ("--fg", "--bg", 4.5),
                 ("--fg", "--subtle", 4.5),
                 ("--link", "--panel", 4.5),
+                ("--link", "--subtle", 4.5),
                 ("--on-primary", "--primary", 4.5),
                 ("--on-primary", "--primary-hover", 4.5),
+                ("--primary", "--panel", 3.0),
+                ("--primary-hover", "--panel", 3.0),
                 ("--error-fg", "--error-bg", 4.5),
                 ("--focus", "--panel", 3.0),
                 // WCAG 1.4.11: an unfocused field is identified by its border.

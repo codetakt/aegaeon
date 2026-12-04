@@ -60,3 +60,7 @@ crates/server/src/organizations/invitations/enrollment/durable.rs:        hash: 
 # debug assertions catch that programming error. The end of a template has an empty suffix.
 crates/server/src/web/presentation/messages.rs:        html.push_str(value.unwrap_or_default());
 crates/server/src/web/presentation/messages.rs:        rest = after.get(close + 1..).unwrap_or_default();
+
+# An omitted headingTypeface selects the documented sans-serif presentation.
+# Deserialization still rejects unsupported typeface values.
+crates/server/src/runtime_configuration/document/schema.rs:            document.heading_typeface.unwrap_or_default(),

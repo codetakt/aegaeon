@@ -81,7 +81,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/durable-grant-migration.md` | design | Atomic authorization and grant migration | current implementation baseline | 2026-11-05 | Engineering | implementers and reviewers |
 | `docs/design/organizations/durable-jwks-state.md` | design | Durable JWKS admission and disposable response cache | current implementation baseline | 2026-11-05 | Engineering | implementers and reviewers |
 | `docs/design/organizations/durable-management-sessions.md` | design | Durable management sessions | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers, operators |
-| `docs/design/organizations/durable-notification-delivery.md` | design | Durable notification delivery | current implementation baseline | 2026-11-19 | Engineering | implementers and operators |
+| `docs/design/organizations/durable-notification-delivery.md` | design | Durable notification delivery | current implementation baseline | 2026-12-04 | Engineering | implementers and operators |
 | `docs/design/organizations/durable-replay-decisions.md` | design | Durable replay decisions | active plan | 2026-11-05 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/durable-security-budgets.md` | design | Durable authentication security budgets | active plan | 2026-11-05 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/durable-stepup.md` | design | Durable step-up challenges | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers, operators |
@@ -191,7 +191,7 @@ Audience: contributors, maintainers
 | `docs/automation/ci-diagnostics.md` | automation | CI Diagnostics and Evidence | current implementation baseline | 2026-11-25 | CI / Automation | contributors, security reviewers, CI maintainers |
 | `docs/automation/ci-optimization.md` | automation | CI execution efficiency | current implementation baseline | 2026-10-27 | CI / Automation | contributors, reviewers, repository administrators |
 | `docs/automation/ffi-contract-check.md` | automation | FFI source drift check inputs | current implementation baseline | 2026-10-24 | CI / Automation | contributors, reviewers, repository administrators |
-| `docs/automation/flakehub-preview.md` | automation | Private FlakeHub server preview | current implementation baseline | 2026-09-09 | CI / Automation | maintainer using Aegaeon in internal development projects |
+| `docs/automation/flakehub-preview.md` | automation | Private FlakeHub server preview | current implementation baseline | 2026-12-04 | CI / Automation | maintainer using Aegaeon in internal development projects |
 | `docs/automation/pr-validation.md` | automation | Pull Request Validation | current implementation baseline | 2026-10-25 | CI / Automation | contributors, reviewers, repository administrators |
 | `docs/automation/security-analysis.md` | automation | Security Analysis Execution | current implementation baseline | 2026-09-08 | CI / Automation | contributors, security reviewers |
 | `docs/automation/workflow-time-analysis.md` | automation | Workflow time analysis | current implementation baseline | 2026-10-24 | CI / Automation | contributors, reviewers, repository administrators |
