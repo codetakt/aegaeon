@@ -106,8 +106,8 @@ async fn request(
 fn session_cookie(sid: &str) -> String {
     format!("{}={sid}", crate::web::AUTH_SESSION_COOKIE_NAME)
 }
-fn form_cookie(sid: &str, token: &str) -> String {
-    format!("{}; {}={token}", session_cookie(sid), csrf::COOKIE)
+fn form_cookie(sid: &str, action: Action, token: &str) -> String {
+    format!("{}; {}={token}", session_cookie(sid), action.csrf_cookie())
 }
 fn origin(state: &AppState) -> Result<String, url::ParseError> {
     Ok(url::Url::parse(&state.issuer)?
@@ -127,18 +127,19 @@ async fn form(
     let response = request(state, "GET", &path, &session_cookie(sid), None, &[]).await?;
     assert_eq!(response.status(), StatusCode::OK, "form status");
     let cookie = response.headers()[header::SET_COOKIE].to_str()?;
-    let token = cookie
+    let (name, token) = cookie
         .split(';')
         .next()
         .and_then(|pair| pair.split_once('='))
-        .ok_or("cookie")?
-        .1
-        .to_owned();
+        .ok_or("cookie")?;
+    assert_eq!(name, action.csrf_cookie());
+    let token = token.to_owned();
     let html = String::from_utf8(
         axum::body::to_bytes(response.into_body(), 64 * 1024)
             .await?
             .to_vec(),
     )?;
+    assert!(html.contains(&format!(r#"name="csrf_token" value="{token}""#)));
     let operation = html
         .split("name=\"operation\" value=\"")
         .nth(1)
@@ -153,6 +154,19 @@ async fn post(
     csrf: &str,
     id: Uuid,
     value: &str,
+) -> TestResult<Response> {
+    let cookies = form_cookie(&account.sid, action, csrf);
+    post_with_cookies(state, account, action, csrf, id, value, &cookies).await
+}
+
+async fn post_with_cookies(
+    state: &AppState,
+    account: &Account,
+    action: Action,
+    csrf: &str,
+    id: Uuid,
+    value: &str,
+    cookies: &str,
 ) -> TestResult<Response> {
     let id = id.to_string();
     let mut fields = vec![
@@ -170,7 +184,7 @@ async fn post(
         state,
         "POST",
         action.path(),
-        &form_cookie(&account.sid, csrf),
+        cookies,
         Some(&origin(state)?),
         &fields,
     )
@@ -291,8 +305,24 @@ async fn cases(
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     assert!(response.headers().get(header::SET_COOKIE).is_none());
     let proof = delivery::receive_proof(state, ring, id, received).await?;
-    let (csrf, _) = form(state, &account.sid, Action::Verify, Some(id)).await?;
-    let response = post(state, &account, Action::Verify, &csrf, id, &proof).await?;
+    let (verify_token, _) = form(state, &account.sid, Action::Verify, Some(id)).await?;
+    let (status_token, _) = form(state, &account.sid, Action::Status, Some(id)).await?;
+    // The second tab adds its cookie to the same browser before either form is submitted.
+    let cookies = format!(
+        "{}; {}={status_token}",
+        form_cookie(&account.sid, Action::Verify, &verify_token),
+        Action::Status.csrf_cookie()
+    );
+    let response = post_with_cookies(
+        state,
+        &account,
+        Action::Verify,
+        &verify_token,
+        id,
+        &proof,
+        &cookies,
+    )
+    .await?;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.headers().get(header::SET_COOKIE).is_none());
     delivery::receive_notice(state, ring, received).await?;
@@ -303,8 +333,16 @@ async fn cases(
     .fetch_one(pool)
     .await?;
     assert_eq!(address, "Owner+Case@example.test");
-    let (csrf, _) = form(state, &account.sid, Action::Status, Some(id)).await?;
-    let response = post(state, &account, Action::Status, &csrf, id, "").await?;
+    let response = post_with_cookies(
+        state,
+        &account,
+        Action::Status,
+        &status_token,
+        id,
+        "",
+        &cookies,
+    )
+    .await?;
     assert_eq!(response.status(), StatusCode::OK);
     let body = String::from_utf8(
         axum::body::to_bytes(response.into_body(), 64 * 1024)
@@ -314,7 +352,7 @@ async fn cases(
     assert!(body.contains("recorded as completed"));
     // CSRF consumption and proof consumption are independently one-shot.
     assert_eq!(
-        post(state, &account, Action::Status, &csrf, id, "")
+        post(state, &account, Action::Status, &status_token, id, "")
             .await?
             .status(),
         StatusCode::BAD_REQUEST

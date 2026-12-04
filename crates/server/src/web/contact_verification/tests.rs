@@ -37,7 +37,7 @@ async fn contact_form_has_private_security_headers_and_no_script() -> TestResult
     assert_eq!(response.headers()[header::REFERRER_POLICY], "same-origin");
     let cookie = response.headers()[header::SET_COOKIE].to_str()?;
     for attribute in [
-        "__Host-aegaeon-contact=",
+        "__Host-aegaeon-contact-begin=",
         "Secure",
         "HttpOnly",
         "SameSite=Lax",

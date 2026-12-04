@@ -6,7 +6,6 @@ use aegaeon_crypto::hash::sha256_digest;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::time::Duration;
 
-pub(super) const COOKIE: &str = "__Host-aegaeon-contact";
 const CAPACITY: i64 = 1024;
 
 fn prefix(state: &AppState) -> String {
@@ -57,7 +56,8 @@ pub(super) async fn consume(
     headers: &HeaderMap,
     token: &str,
 ) -> Result<(), ContactError> {
-    if token.len() != 43 || input::cookie(headers, COOKIE)?.as_deref() != Some(token) {
+    if token.len() != 43 || input::cookie(headers, action.csrf_cookie())?.as_deref() != Some(token)
+    {
         return Err(invalid());
     }
     let digest = sha256_digest(token.as_bytes());

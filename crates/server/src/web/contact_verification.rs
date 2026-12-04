@@ -44,6 +44,13 @@ impl Action {
             Self::Status => "status",
         }
     }
+    fn csrf_cookie(self) -> &'static str {
+        match self {
+            Self::Begin => "__Host-aegaeon-contact-begin",
+            Self::Verify => "__Host-aegaeon-contact-verify",
+            Self::Status => "__Host-aegaeon-contact-status",
+        }
+    }
     fn from_path(path: &str) -> Result<Self, ContactError> {
         match path {
             "/auth/contact" => Ok(Self::Begin),

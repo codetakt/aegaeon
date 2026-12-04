@@ -16,7 +16,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
                 state,
                 "POST",
                 Action::Begin.path(),
-                &form_cookie(&account.sid, &token),
+                &form_cookie(&account.sid, Action::Begin, &token),
                 foreign,
                 &fields
             )
@@ -32,7 +32,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
             state,
             "POST",
             Action::Begin.path(),
-            &form_cookie(&account.sid, &token),
+            &form_cookie(&account.sid, Action::Begin, &token),
             Some(&origin(state)?),
             &duplicate
         )
@@ -45,7 +45,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
             state,
             "POST",
             "/auth/contact?proof=secret",
-            &form_cookie(&account.sid, &token),
+            &form_cookie(&account.sid, Action::Begin, &token),
             Some(&origin(state)?),
             &fields
         )
@@ -60,7 +60,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
             state,
             "POST",
             Action::Begin.path(),
-            &form_cookie(&account.sid, &token),
+            &form_cookie(&account.sid, Action::Begin, &token),
             Some(&origin(state)?),
             &wrong
         )
@@ -96,7 +96,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
     let mut headers = HeaderMap::new();
     headers.insert(
         header::COOKIE,
-        HeaderValue::from_str(&form_cookie(&account.sid, &token))?,
+        HeaderValue::from_str(&form_cookie(&account.sid, Action::Begin, &token))?,
     );
     assert!(
         csrf::consume(state, &binding, Action::Verify, &headers, &token)
@@ -125,7 +125,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
     );
     headers.insert(
         header::COOKIE,
-        HeaderValue::from_str(&form_cookie(&account.sid, &replacement))?,
+        HeaderValue::from_str(&form_cookie(&account.sid, Action::Begin, &replacement))?,
     );
     csrf::consume(state, &binding, Action::Begin, &headers, &replacement)
         .await
@@ -144,7 +144,7 @@ pub(super) async fn cases(state: &AppState, admin: &PgPool) -> TestResult {
     sqlx::query("UPDATE aegaeon.runtime_csrf_tokens SET expires_at=clock_timestamp()-interval '1 second' WHERE namespace=$1").bind(binding.form_namespace(&prefix,Action::Status.label())).execute(admin).await?;
     headers.insert(
         header::COOKIE,
-        HeaderValue::from_str(&form_cookie(&account.sid, &token))?,
+        HeaderValue::from_str(&form_cookie(&account.sid, Action::Status, &token))?,
     );
     assert!(
         csrf::consume(state, &binding, Action::Status, &headers, &token)

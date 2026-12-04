@@ -91,7 +91,7 @@ pub(super) fn form(
         header::SET_COOKIE,
         HeaderValue::from_str(&format!(
             "{}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300",
-            csrf::COOKIE
+            action.csrf_cookie()
         ))
         .map_err(|_| unavailable())?,
     );
