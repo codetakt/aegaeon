@@ -517,7 +517,7 @@ def corroborated_reopen(
     # historical base SHA, which the activity's embedded PR can later change.
     actions = [
         item
-        for item in reader.get("events?per_page=100")
+        for item in reader.pages("events", None)
         if item["type"] == "PullRequestEvent"
         and item["payload"].get("action") == "reopened"
         and item["payload"].get("number") == pr["number"]

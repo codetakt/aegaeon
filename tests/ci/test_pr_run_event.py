@@ -181,8 +181,6 @@ class Reader:
         return self.listings.get(endpoint, [])
 
     def get(self, endpoint):
-        if endpoint == "events?per_page=100":
-            return self.listings.get("events", [])
         if endpoint.startswith("check-runs/"):
             return self.checks[endpoint]
         assert endpoint == f"git/commits/{MERGE}"
@@ -793,7 +791,8 @@ def test_delayed_reopen_needs_one_corroborating_delivery_and_both_workflows(subt
         "actor": {"login": "owner"},
         "payload": payload,
     }
-    reader.listings["events"] = [activity]
+    unrelated = [{"id": str(i), "type": "PushEvent"} for i in range(100)]
+    reader.listings["events"] = [*unrelated, activity]
     result = check_return(reader, [a, b], pr)
     assert (result["transition"], result["recovery"], result["reopen_activity"]) == (
         "return",
