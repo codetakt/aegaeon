@@ -1,3 +1,4 @@
+mod rotation;
 mod withdrawal;
 
 use super::*;
@@ -81,12 +82,21 @@ pub(crate) async fn configure(
     env: &TestEnvironment,
     selection: Selection,
 ) -> TestResult<PrivateKeyRing> {
+    configure_key(admin, env, selection, "contact_key_1").await
+}
+
+async fn configure_key(
+    admin: &PgPool,
+    env: &TestEnvironment,
+    selection: Selection,
+    version: &str,
+) -> TestResult<PrivateKeyRing> {
     let now = i64::try_from(crate::util::now_unix_epoch_secs()?)?;
     let key = PrivateDecryptingKey::generate(KeySize::Rsa2048)?;
     let public = key.public_key().as_der()?.as_ref().to_vec();
     let pin = sha256_digest(&public);
     let meta = KeyVersion {
-        id: "contact_key_1".into(),
+        id: version.into(),
         deployment_id: selection.deployment_id(),
         scope: Scope::Environment {
             environment_id: env.environment_id,
@@ -361,5 +371,5 @@ async fn cases(
     begin_change(pool, &unrelated, "Independent@example.test", other_proof).await?;
     withdrawal::release_with_pending_proof(pool, env.environment_id, user, fifth, other_proof)
         .await?;
-    Ok(())
+    rotation::retire_pending_proof(pool, admin, env, selection, ring, other_proof).await
 }

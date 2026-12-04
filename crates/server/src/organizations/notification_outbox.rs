@@ -285,8 +285,9 @@ WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
             AND env.route->>'environmentId'=e.id::text
             AND env.route->'channel'->>'credentialSha256'=$7
             AND env.route->'channel'->'encryption'->>'deploymentId'=m.deployment_id::text
-            AND env.route->'channel'->'encryption'->>'version'=m.key_version
-            AND env.route->'channel'->'encryption'->>'spkiSha256'=k.key->>'pin'
+            AND jsonb_typeof(env.route->'channel'->'encryption'->'version')='string'
+            AND ((env.route->'channel'->'encryption'->>'version')<>m.key_version
+                 OR env.route->'channel'->'encryption'->>'spkiSha256'=k.key->>'pin')
       )))
   ))
 ORDER BY m.available_at,m.id LIMIT $6 FOR UPDATE OF m SKIP LOCKED";
