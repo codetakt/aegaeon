@@ -7,7 +7,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
@@ -483,6 +483,82 @@ def later_push(event: dict[str, Any], history: list[dict[str, Any]]) -> bool:
     )
 
 
+def corroborated_reopen(
+    reader: Reader,
+    run: dict[str, Any],
+    pr: dict[str, Any],
+    event: dict[str, Any],
+    history: list[dict[str, Any]],
+) -> tuple[str, str] | None:
+    """Confirm a PR update recorded one second after its timeline reopen."""
+    if event["action"] != "reopened" or event["previous_base"] is not None or event["change_keys"]:
+        return None
+    updated = datetime.fromisoformat(event["updated_at"])
+    earlier = updated - timedelta(seconds=1)
+    nearby = [
+        row for row in history if earlier <= datetime.fromisoformat(row["createdAt"]) <= updated
+    ]
+    if len(nearby) != 1:
+        return None
+    row = nearby[0]
+    if (
+        row["__typename"] != "ReopenedEvent"
+        or datetime.fromisoformat(row["createdAt"]) != earlier
+        or not row["actor"]
+        or row["actor"]["login"] != event["sender"]
+        or any(
+            change["__typename"] in BASE_CHANGE_TYPES
+            for change in history[history.index(row) + 1 :]
+        )
+    ):
+        return None
+    # The repository activity supplies an independent action, actor and PR
+    # identity at the exact native timestamp. The immutable plan binds the
+    # historical base SHA, which the activity's embedded PR can later change.
+    actions = [
+        item
+        for item in reader.get("events?per_page=100")
+        if item["type"] == "PullRequestEvent"
+        and item["payload"].get("action") == "reopened"
+        and item["payload"].get("number") == pr["number"]
+        and earlier <= datetime.fromisoformat(item["created_at"]) <= updated
+    ]
+    if len(actions) != 1:
+        return None
+    item = actions[0]
+    active = item["payload"]["pull_request"]
+    if (
+        item["created_at"] != event["updated_at"]
+        or item["actor"]["login"] != event["sender"]
+        or item["repo"]["id"] != run["repository"]["id"]
+        or item["repo"]["name"] != REPOSITORY
+        or active["id"] != pr["id"]
+        or active["number"] != pr["number"]
+        or active["head"]["ref"] != pr["head"]["ref"]
+        or active["head"]["sha"] != event["head"]
+        or active["head"]["repo"]["id"] != run["head_repository"]["id"]
+        or active["base"]["repo"]["id"] != run["repository"]["id"]
+        or active["base"]["ref"] != event["base"]
+        or not isinstance(item["id"], str)
+        or not item["id"].isdecimal()
+    ):
+        return None
+    return row["id"], item["id"]
+
+
+def return_identity(
+    reader: Reader,
+    run: dict[str, Any],
+    pr: dict[str, Any],
+    event: dict[str, Any],
+    history: list[dict[str, Any]],
+) -> tuple[str, str | None] | None:
+    transition = match_return(event, history)
+    if transition is not None or later_push(event, history):
+        return transition or "synchronize", None
+    return corroborated_reopen(reader, run, pr, event, history)
+
+
 def add_return_proof(
     reader: Reader,
     run: dict[str, Any],
@@ -494,13 +570,14 @@ def add_return_proof(
     event = recorded_event(reader, run, pr, role)
     if event is None or event["base"] != "main":
         return
-    transition = match_return(event, history)
-    if transition is None:
-        if not later_push(event, history):
-            return
-        transition = "synchronize"
+    identity = return_identity(reader, run, pr, event, history)
+    if identity is None:
+        return
+    transition, activity = identity
     key = (transition, event["event_sha256"], event["test_sha"])
     proof = proofs.setdefault(key, {})
+    if activity is not None and proof.setdefault("reopen_activity", activity) != activity:
+        raise ValueError("The workflows identified different repository reopens")
     name = "Required checks" if role == "required" else "OpenTofu modules and template contracts"
     job = executed_job(reader, run, attempt_jobs(reader, run), name)
     details = {}
