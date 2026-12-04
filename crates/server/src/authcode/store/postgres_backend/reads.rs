@@ -1,9 +1,16 @@
 use super::records::Capability;
 use super::*;
+use crate::local_credentials::LocalCredentialAuthority;
+
+enum CredentialDependency {
+    Missing,
+    Nonlocal,
+    Local(LocalCredentialAuthority, String),
+}
 
 pub(super) struct Observed {
     pub row: Capability,
-    credential_active: bool,
+    pub(super) credential_active: bool,
     pub now_us: i64,
     pub family_active: bool,
     pub subject_active: bool,
@@ -31,21 +38,17 @@ fn read_query() -> String {
 }
 
 impl Observed {
-    // Raw SQL observation alone never establishes current credential authority.
-    pub(super) async fn check_credential_on(
-        &mut self,
-        connection: &mut PgConnection,
+    fn credential_dependency(
+        &self,
         requested: Option<&str>,
-    ) -> Result<bool, String> {
+    ) -> Result<CredentialDependency, String> {
         let payload = match self.row.kind {
             1 => self.row.metadata.as_deref().ok_or_else(unavailable)?,
             2 => &self.row.payload,
             _ => return Err(unavailable()),
         };
-        if !crate::local_credentials::LocalCredentialAuthority::dependency_present(payload)
-            .map_err(|_| unavailable())?
-        {
-            return Ok(false);
+        if !LocalCredentialAuthority::dependency_present(payload).map_err(|_| unavailable())? {
+            return Ok(CredentialDependency::Missing);
         }
         let (authority, subject) = match self.row.kind {
             1 => {
@@ -62,14 +65,54 @@ impl Observed {
             }
             _ => return Err(unavailable()),
         };
-        self.credential_active = match authority {
-            Some(authority) => authority
+        Ok(match authority {
+            Some(authority) => CredentialDependency::Local(authority, subject),
+            None => CredentialDependency::Nonlocal,
+        })
+    }
+
+    // Raw SQL observation alone never establishes current credential authority.
+    pub(super) async fn check_credential_on(
+        &mut self,
+        connection: &mut PgConnection,
+        requested: Option<&str>,
+    ) -> Result<bool, String> {
+        self.credential_active = match self.credential_dependency(requested)? {
+            CredentialDependency::Missing => return Ok(false),
+            CredentialDependency::Nonlocal => true,
+            CredentialDependency::Local(authority, subject) => authority
                 .current_on(connection, &subject, false)
                 .await
                 .map_err(|_| unavailable())?,
-            None => true,
         };
         Ok(true)
+    }
+
+    pub(super) async fn check_inventory_page(
+        rows: &mut [Self],
+        connection: &mut PgConnection,
+        subject: &str,
+    ) -> Result<(), String> {
+        let mut local = Vec::new();
+        for (index, row) in rows.iter_mut().enumerate() {
+            match row.credential_dependency(None)? {
+                CredentialDependency::Missing => {}
+                CredentialDependency::Nonlocal => row.credential_active = true,
+                CredentialDependency::Local(authority, token_subject) => {
+                    if token_subject != subject {
+                        return Err(unavailable());
+                    }
+                    local.push((index, authority));
+                }
+            }
+        }
+        let current = LocalCredentialAuthority::current_inventory_rows(connection, subject, &local)
+            .await
+            .map_err(|_| unavailable())?;
+        for index in current {
+            rows[index].credential_active = true;
+        }
+        Ok(())
     }
 
     fn authority(

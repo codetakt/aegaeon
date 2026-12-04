@@ -427,3 +427,25 @@ fn environment_delivery_requires_a_valid_pinned_route_even_without_public_regist
     }
     Ok(())
 }
+
+#[test]
+fn optional_identity_policies_belong_to_the_configuration_environment() -> Result<(), &'static str>
+{
+    let environment = uuid::Uuid::new_v4();
+    let other = uuid::Uuid::new_v4();
+    let mut raw = json!({});
+    validate_identity_policy_owners(&raw, environment)?;
+    for section in ["contactVerification", "passwordRecovery"] {
+        raw[section] = json!({"environmentId": environment});
+    }
+    validate_identity_policy_owners(&raw, environment)?;
+    for section in ["contactVerification", "passwordRecovery"] {
+        let mut wrong = raw.clone();
+        wrong[section]["environmentId"] = json!(other);
+        assert!(
+            validate_identity_policy_owners(&wrong, environment).is_err(),
+            "{section}"
+        );
+    }
+    Ok(())
+}

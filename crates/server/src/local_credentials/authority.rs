@@ -7,8 +7,23 @@
 //! interchangeable with this captured dependency.
 
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Row};
+use std::collections::HashSet;
 use uuid::Uuid;
+
+const ACTIVE_CREDENTIALS: &str = "FROM aegaeon.end_user_password_credentials pc
+    JOIN aegaeon.end_users u ON u.id=pc.end_user_id
+    JOIN aegaeon.active_runtime_environments e ON e.environment_id=u.environment_id
+    WHERE pc.status='ACTIVE' AND u.status='ACTIVE'";
+
+#[derive(Eq, Hash, PartialEq)]
+struct InventoryCredential {
+    id: Uuid,
+    user: Uuid,
+    environment: Uuid,
+    revision: i64,
+    issuer_host: String,
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,18 +109,12 @@ impl LocalCredentialAuthority {
         let Some(host) = super::identity::issuer_host_from_url(&self.issuer) else {
             return Ok(false);
         };
-        let query = "SELECT pc.id FROM aegaeon.end_user_password_credentials pc
-            JOIN aegaeon.end_users u ON u.id=pc.end_user_id
-            JOIN aegaeon.active_runtime_environments e ON e.environment_id=u.environment_id
-            WHERE pc.id=$1 AND pc.status='ACTIVE' AND u.id=$2
-              AND u.environment_id=$3 AND u.subject=$4 COLLATE \"C\"
-              AND u.organization_identity_revision=$5 AND u.status='ACTIVE'
-              AND e.issuer_host=$6";
-        let query = if lock {
-            format!("{query} FOR SHARE OF u,pc")
-        } else {
-            query.to_owned()
-        };
+        let locking = if lock { " FOR SHARE OF u,pc" } else { "" };
+        let query = format!(
+            "SELECT pc.id {ACTIVE_CREDENTIALS}
+            AND pc.id=$1 AND u.id=$2 AND u.environment_id=$3 AND u.subject=$4 COLLATE \"C\"
+            AND u.organization_identity_revision=$5 AND e.issuer_host=$6{locking}"
+        );
         Ok(sqlx::query_scalar::<_, Uuid>(&query)
             .bind(self.credential_id)
             .bind(self.end_user_id)
@@ -116,5 +125,63 @@ impl LocalCredentialAuthority {
             .fetch_optional(connection)
             .await?
             .is_some())
+    }
+
+    /// Resolve all local credential dependencies of one inventory page in a single observation.
+    pub(crate) async fn current_inventory_rows(
+        connection: &mut PgConnection,
+        subject: &str,
+        dependencies: &[(usize, Self)],
+    ) -> Result<Vec<usize>, sqlx::Error> {
+        let mut expected = Vec::new();
+        let mut ids = Vec::new();
+        for (index, authority) in dependencies {
+            if !authority.matches_subject(subject) {
+                continue;
+            }
+            crate::organizations::request_work::async_store::ensure_environment_if_scoped(
+                authority.environment_id,
+            )?;
+            if let Some(issuer_host) = super::identity::issuer_host_from_url(&authority.issuer) {
+                ids.push(authority.credential_id);
+                expected.push((
+                    *index,
+                    InventoryCredential {
+                        id: authority.credential_id,
+                        user: authority.end_user_id,
+                        environment: authority.environment_id,
+                        revision: authority.identity_revision,
+                        issuer_host,
+                    },
+                ));
+            }
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = format!(
+            "SELECT pc.id, u.id AS user_id, u.environment_id,
+            u.organization_identity_revision, e.issuer_host {ACTIVE_CREDENTIALS}
+            AND pc.id=ANY($1) AND u.subject=$2 COLLATE \"C\""
+        );
+        let rows = sqlx::query(&query)
+            .bind(&ids)
+            .bind(subject)
+            .fetch_all(connection)
+            .await?;
+        let mut active = HashSet::with_capacity(rows.len());
+        for row in rows {
+            active.insert(InventoryCredential {
+                id: row.try_get("id")?,
+                user: row.try_get("user_id")?,
+                environment: row.try_get("environment_id")?,
+                revision: row.try_get("organization_identity_revision")?,
+                issuer_host: row.try_get("issuer_host")?,
+            });
+        }
+        Ok(expected
+            .into_iter()
+            .filter_map(|(index, credential)| active.contains(&credential).then_some(index))
+            .collect())
     }
 }

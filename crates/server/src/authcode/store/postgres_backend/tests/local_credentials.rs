@@ -1,5 +1,5 @@
 use super::*;
-use crate::local_credentials::{authenticate_local_user, hash_password};
+use crate::local_credentials::{authenticate_local_user, hash_password, LocalCredentialAuthority};
 use crate::web::test_support::{setup_test_environment, TestResult};
 use zeroize::Zeroizing;
 
@@ -27,6 +27,11 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
             &crate::config::RuntimeStateNamespace::from_environment_id(env.environment_id));
         let store = TokenStore::from_postgres(database.clone());
         let codes = AuthCodeStore::from_postgres(database, Duration::from_secs(60))?;
+        let page_dependencies: Vec<_> = (0..200).map(|index| (index, authority.clone())).collect();
+        let current = LocalCredentialAuthority::current_inventory_rows(
+            &mut *pool.acquire().await?, "subject", &page_dependencies,
+        ).await?;
+        assert_eq!(current, (0..200).collect::<Vec<_>>());
         let mut input = AuthorizationCodeInput::new("client".into(), "subject".into(), None);
         input.local_authentication = Some(authority.clone());
         let code = AuthorizationCode::new(input);
@@ -44,6 +49,10 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
         meta.exchange_grant = refresh.exchange_grant.clone();
         meta.local_authentication = Some(authority.clone());
         let (access_id, refresh_id) = store.store_issued_grant_async(access, Some(refresh), meta).await?;
+        for kind in [crate::authcode::store::TokenInventoryKind::Grants, crate::authcode::store::TokenInventoryKind::Refresh] {
+            assert_eq!(store.inventory_page("subject", kind, None, 200).await?.records.len(), 1);
+        }
+
         let refresh_id = refresh_id.ok_or("refresh absent")?;
         let parent = store.try_get_bearer_meta_async(access_id.clone()).await?.ok_or("metadata absent")?;
         let (child, child_meta) = exchange_tests::output(&parent)?;
@@ -76,6 +85,9 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
         reset.commit().await?;
         assert!(tokio::time::timeout(Duration::from_secs(5), racing.join_next()).await?
             .ok_or("publication task missing")??.is_err());
+        assert!(LocalCredentialAuthority::current_inventory_rows(
+            &mut *pool.acquire().await?, "subject", &page_dependencies,
+        ).await?.is_empty());
         for token in [access_id, child_id] {
             assert!(store.try_verify_access_token_async(token.clone()).await?.is_none());
             assert!(store.try_get_bearer_meta_async(token).await?.is_none());
