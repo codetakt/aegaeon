@@ -19,7 +19,7 @@ pub(super) async fn create(
     action: Action,
 ) -> Result<String, ContactError> {
     let mut bytes = [0_u8; 32];
-    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| unavailable())?;
+    aegaeon_crypto::rand::fill_random(&mut bytes).map_err(|_| unavailable())?;
     let token = URL_SAFE_NO_PAD.encode(bytes);
     let digest = sha256_digest(token.as_bytes());
     let prefix = prefix(state);

@@ -1,6 +1,5 @@
 use super::SLOTS;
-use aegaeon_crypto::hash::sha256_digest;
-use aws_lc_rs::hmac;
+use aegaeon_crypto::{hash::sha256_digest, mac::HmacSha256Key};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -38,20 +37,23 @@ impl BudgetKey {
         sha256_digest(self.0.as_ref())
     }
 
-    fn tag(&self, environment: Uuid, purpose: &[u8], value: &[u8]) -> hmac::Tag {
-        let key = hmac::Key::new(hmac::HMAC_SHA256, self.0.as_ref());
-        let mut context = hmac::Context::with_key(&key);
-        context.update(b"aegaeon-password-recovery-budget-v1\0");
-        context.update(environment.as_bytes());
-        context.update(purpose);
-        context.update(b"\0");
-        context.update(value);
-        context.sign()
+    fn tag(&self, environment: Uuid, purpose: &[u8], value: &[u8]) -> Vec<u8> {
+        let message = Zeroizing::new(
+            [
+                b"aegaeon-password-recovery-budget-v1\0".as_slice(),
+                environment.as_bytes(),
+                purpose,
+                b"\0",
+                value,
+            ]
+            .concat(),
+        );
+        HmacSha256Key::new(self.0.as_ref()).sign(&message)
     }
 
     pub(super) fn slot(&self, environment: Uuid, purpose: &[u8], value: &[u8]) -> [u8; 32] {
         let tag = self.tag(environment, purpose, value);
-        let slot = u16::from_be_bytes([tag.as_ref()[0], tag.as_ref()[1]]) % SLOTS;
+        let slot = u16::from_be_bytes([tag[0], tag[1]]) % SLOTS;
         // Store only a fixed slot identity, not the address/IP or its full HMAC.
         sha256_digest(&slot.to_be_bytes())
     }
@@ -65,6 +67,19 @@ impl BudgetKey {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn recovery_budget_tag_preserves_the_persisted_v1_encoding() {
+        let key = BudgetKey::new(Zeroizing::new([9; 32]));
+        let expected = [
+            114, 232, 69, 161, 230, 177, 226, 112, 74, 204, 71, 211, 63, 113, 189, 84, 242, 233,
+            63, 135, 186, 242, 68, 167, 69, 233, 244, 218, 89, 98, 31, 147,
+        ];
+        assert_eq!(
+            key.tag(Uuid::from_u128(1), b"address", b"address@example.test"),
+            expected
+        );
+    }
 
     #[test]
     fn attacker_inputs_cannot_create_more_than_the_fixed_slot_inventory() {

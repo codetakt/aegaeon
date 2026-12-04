@@ -11,10 +11,6 @@ use crate::organizations::{
 use crate::web::test_support::{
     setup_test_environment, test_admin_pool, test_pg_pool, TestEnvironment, TestResult,
 };
-use aws_lc_rs::{
-    encoding::AsDer,
-    rsa::{KeySize, PrivateDecryptingKey},
-};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
@@ -92,9 +88,8 @@ async fn configure_key(
     version: &str,
 ) -> TestResult<PrivateKeyRing> {
     let now = i64::try_from(crate::util::now_unix_epoch_secs()?)?;
-    let key = PrivateDecryptingKey::generate(KeySize::Rsa2048)?;
-    let public = key.public_key().as_der()?.as_ref().to_vec();
-    let pin = sha256_digest(&public);
+    let (private, public, pin) =
+        crate::organizations::notification_envelope::generate_test_key_material();
     let meta = KeyVersion {
         id: version.into(),
         deployment_id: selection.deployment_id(),
@@ -113,9 +108,7 @@ async fn configure_key(
     sqlx::query("UPDATE aegaeon.configuration_versions SET configuration_document=configuration_document || jsonb_build_object('contactVerification',$1::jsonb,'environmentNotificationDelivery',$2::jsonb) WHERE environment_id=$3 AND status='ACTIVE'")
         .bind(config).bind(route).bind(env.environment_id).execute(admin).await?;
     Ok(PrivateKeyRing::new(vec![PrivateDeliveryKey::new(
-        meta,
-        Zeroizing::new(key.as_der()?.as_ref().to_vec()),
-        pin,
+        meta, private, pin,
     )?])?)
 }
 

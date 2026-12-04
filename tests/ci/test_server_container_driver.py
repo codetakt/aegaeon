@@ -366,9 +366,10 @@ finally:
         runner = (ROOT / "tests/organizations/production_runtime.py").read_text()
         runner += (ROOT / "tests/organizations/store_restart.py").read_text()
         runner += (ROOT / "tests/organizations/current_runtime.py").read_text()
+        runner += (ROOT / "tests/organizations/current_environment_delivery.py").read_text()
         selectors = set(
             re.findall(
-                r'"((?:organization_(?:production|packaged)|notification_current_worker)_[a-z_]+)"',
+                r'"((?:organization_(?:production|packaged)|notification_(?:current_worker|prepare|confirm|begin))_[a-z_]+)"',
                 runner,
             )
         )
@@ -379,7 +380,7 @@ finally:
             for name in declaration.findall(source.read_text())
         ]
         self.assertEqual(
-            len(cases), 15, "all fifteen isolated runtime fixtures must remain registered"
+            len(cases), 19, "all nineteen isolated runtime fixtures must remain registered"
         )
         self.assertCountEqual([case.rsplit("::", 1)[-1] for case in cases], selectors)
         return cases
