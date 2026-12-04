@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 const CLEANUP_BATCH: i64 = 512;
 const MAX_URI_BYTES: usize = 32_768;
-const MAX_SNAPSHOT_BYTES: usize = 65_536;
+pub(super) const MAX_SNAPSHOT_BYTES: usize = 65_536;
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {

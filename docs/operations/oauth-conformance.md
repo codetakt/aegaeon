@@ -1,6 +1,6 @@
 # OAuth authentication errors, sender binding and authorization details
 
-Last updated: 2026-10-27
+Last updated: 2026-12-04
 
 Status: current implementation baseline
 
@@ -639,8 +639,9 @@ This bounds confirmation-cookie storage to one slot. The page uses neutral
 requester wording: a public `client_id`, or possession of an ID Token hint,
 does not authenticate the party that initiated the browser request.
 
-The confirmation page binds its first display to the current browser session
-and subject, or explicitly to no active session. A changed session requires a
+The server pins a session visible at entry. The confirmation page also binds its
+first display to the current browser session and subject, or explicitly to no
+active session. A changed session requires a
 fresh logout request. Confirm and Cancel require the same browser binding and
 an exact same-origin POST, and only one decision can consume the transaction.
 The form uses `Referrer-Policy: same-origin` so browser POSTs retain their
@@ -652,8 +653,15 @@ and RP set. A hint for another subject cannot select that subject's sessions.
 No current session means an idempotent no-op; it never triggers user-wide logout.
 HEAD does not end a session or create a new confirmation transaction.
 
-The server revalidates current policy, registration, redirect and any supplied
-hint before consuming the decision. After confirmation, return-target and
+The server checks a supplied hint, including expiry and leeway, at entry.
+The verified form remains usable until its own deadline. Before a decision
+the server checks current policy, the browser session, the immutable client
+registration and the exact registered return URI. The row holds a versioned
+encrypted continuation bound to the Environment, issuer and transaction.
+The browser cookie supplies the secret for decryption. The continuation
+contains the hint verification result and time, applicable registration and
+return data, selected language and a reference to an entry session when present.
+It excludes the original ID Token and its mapped claims. After confirmation, return-target and
 upstream-relay preparation precede OIDC session termination and browser-session
 deletion. Existing backchannel dispatch remains best-effort before the success
 redirect. These stores and remote recipients do not share a transaction: a
@@ -662,11 +670,40 @@ completed. Start a fresh logout request after recovery; the consumed decision
 cannot be replayed. This flow does not promise atomic remote logout or delivery
 retries. Only the relevant browser and confirmation cookies are cleared.
 
-Apply `20261012000000_logout_confirmations.sql` before running the updated
-server. Existing direct logout callers will now encounter confirmation. Replace
-all serving instances that can handle logout together: old instances retain
-the previous behavior, so the migration alone does not make a mixed deployment
-safe. No client or session identifiers are renamed.
+### Upgrade, restore and rollback
+
+1. Stop admission to `/logout` and `/logout/confirm` on every replica that
+   shares the primary. Drain in-flight handlers and remove the old version
+   from the restart and autoscaling configuration.
+2. Apply the release migrations through
+   `20261204020000_minimal_logout_confirmations.sql`. The migration takes an
+   exclusive table lock and rewrites all prior confirmations as unusable
+   records. Their original expiry and admission charges are preserved.
+3. On each primary, verify that `aegaeon.logout_confirmations` has the
+   `verified_continuation` bytea column, that `request_snapshot` is absent
+   and that the validated `logout_confirmations_continuation_format`
+   constraint is present. Before reopening a migrated primary, verify that
+   the following count is zero.
+
+   ```sql
+   SELECT count(*) FROM aegaeon.logout_confirmations
+   WHERE verified_continuation <> decode('00','hex');
+   ```
+
+4. Start the compatible version, run its normal database preflight, and
+   reopen admission. Users with pre-upgrade forms start a fresh logout.
+
+Keep admission stopped during restoration. For a pre-upgrade backup, apply
+the same migration and verify the scrub on the restored primary. A post-upgrade
+backup can contain valid encrypted confirmations. Verify the column and
+constraint contract and use existing database and session recovery procedures
+before serving. Pre-upgrade backups and retained WAL follow their existing
+access and retention policies.
+
+To roll back, keep old readers and writers off the migrated primary. Their
+SQL uses the removed column. Resume with a compatible version and a fresh
+confirmation. Restoring older application binaries against this schema cannot
+recover a pre-upgrade form.
 
 The new PostgreSQL table uses the existing per-environment, per-table
 `AEGAEON_AUTHORIZATION_TRANSACTION_CAPACITY` and

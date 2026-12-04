@@ -1,4 +1,5 @@
 //! RP logout can only end the browser session explicitly presented and approved.
+mod continuation;
 mod effects;
 mod input;
 mod rendering;
@@ -28,6 +29,11 @@ impl Browser {
     fn subject(&self) -> Option<&str> {
         self.0.as_ref().map(|(_, s)| s.user_id.as_str())
     }
+    fn subject_reference(&self) -> Option<String> {
+        self.0
+            .as_ref()
+            .map(|(sid, session)| storage::digest(&format!("{sid}:{}", session.user_id)))
+    }
 }
 
 fn invalid() -> Response {
@@ -56,15 +62,19 @@ fn unavailable(step: &'static str) -> Response {
     )
 }
 
-fn validate(state: &AppState, query: &LogoutQuery) -> Result<Option<String>, Response> {
-    let cfg = state
+fn logout_config(state: &AppState) -> Result<&crate::oidc::OidcConfig, Response> {
+    state
         .oidc
         .config
-        .as_ref()
+        .as_deref()
         .filter(|cfg| cfg.logout_enabled)
         .ok_or_else(|| {
             no_cache_json_error_with_iss(StatusCode::NOT_FOUND, "not_found", None, &state.issuer)
-        })?;
+        })
+}
+
+fn validate(state: &AppState, query: &LogoutQuery) -> Result<Option<String>, Response> {
+    let cfg = logout_config(state)?;
     let context = resolve_logout_context(state, cfg, query, &state.issuer)?;
     if let Some(context) = &context {
         validate_post_logout_redirect_uri(state, &context.client_id, query, &state.issuer)?;
@@ -99,24 +109,26 @@ async fn initiate(
         .rate_limit_subject(Some(remote), request.headers())
         .map_err(|kind| super::transport_rejection(state, kind))?;
     super::authorization_transactions::admit_source(state, &source).await?;
-    let accept_language = super::presentation::accept_language_fields(request.headers());
+    let headers = request.headers().clone();
+    let accept_language = super::presentation::accept_language_fields(&headers);
     let mut query: LogoutQuery = input::parameters(state, uri, request, OidcEndpoint::Logout)
         .await?
         .deserialize()
         .map_err(|e| e.into_response(&state.issuer))?;
-    validate(state, &query)?;
+    let client = validate(state, &query)?;
     if head {
         let mut response = StatusCode::OK.into_response();
         crate::util::apply_no_cache_headers(&mut response);
         return Ok(response);
     }
-    // Persist the chosen catalog with the validated request, so later browser
-    // headers and replica defaults cannot change an in-progress confirmation.
+    let checked_at = crate::util::now_unix_epoch_secs_i64().map_err(|_| unavailable("clock"))?;
+    let browser = input::browser(state, &headers).await?;
     let presentation = state
         .presentation
         .for_request(query.ui_locales.as_deref(), accept_language.as_deref());
     query.ui_locales = Some(presentation.locale.tag().to_owned());
-    let (token, secret) = storage::create(state, &query).await?;
+    let (token, secret) =
+        storage::create(state, &query, client.as_deref(), checked_at, &browser).await?;
     let mut response = StatusCode::SEE_OTHER.into_response();
     response.headers_mut().insert(
         header::LOCATION,
@@ -162,14 +174,15 @@ async fn show(
         return Err(invalid());
     }
     let secret = input::binding(&headers, token)?;
+    logout_config(state)?;
     let pending = storage::load(state, token, &secret).await?;
-    let client = validate(state, &pending.query)?;
     let return_application = pending
         .query
         .post_logout_redirect_uri
         .as_ref()
-        .and(client.as_deref());
+        .and(pending.query.client_id());
     let browser = input::browser(state, &headers).await?;
+    pending.query.check_browser(&browser)?;
     if !head {
         storage::present(state, &pending, &browser).await?;
     }
@@ -219,9 +232,9 @@ async fn process_decision(
         return Err(invalid());
     }
     let secret = input::binding(&headers, &fields.transaction)?;
+    logout_config(state)?;
     let pending = storage::load(state, &fields.transaction, &secret).await?;
     let browser = input::browser(state, &headers).await?;
-    let client = validate(state, &pending.query)?;
     storage::consume(
         state,
         &pending,
@@ -242,7 +255,6 @@ async fn process_decision(
             &namespace,
             &browser,
             &pending.query,
-            client.as_deref(),
             &super::request_id_from_headers(&headers),
         )
         .await
