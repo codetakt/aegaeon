@@ -1,7 +1,6 @@
-use super::{rendering, unavailable, Browser};
+use super::{continuation::Continuation, rendering, unavailable, Browser};
 use crate::web::{
     form_helpers::apply_auth_session_clear_cookie,
-    logout_context::LogoutQuery,
     logout_dispatch::dispatch_backchannel_logout_if_enabled,
     namespace_runtime::NamespaceCapability,
     upstream_logout_sessions::{
@@ -17,8 +16,7 @@ use axum::{
 async fn target(
     state: &AppState,
     browser: &Browser,
-    query: &LogoutQuery,
-    client: Option<&str>,
+    query: &Continuation,
     request_id: &str,
 ) -> Result<Option<String>, Response> {
     let upstream = browser
@@ -30,7 +28,7 @@ async fn target(
         if let Some(relay) = build_upstream_logout_redirect_target_with_relay(
             state,
             upstream,
-            client,
+            query.client_id(),
             redirect,
             query.state.as_deref(),
             browser.subject(),
@@ -56,14 +54,13 @@ pub(super) async fn complete(
     presentation: crate::web::presentation::Presentation<'_>,
     namespace: &NamespaceCapability<'_>,
     browser: &Browser,
-    query: &LogoutQuery,
-    client: Option<&str>,
+    query: &Continuation,
     request_id: &str,
 ) -> Result<Response, Response> {
     let state = namespace.state();
     // Prepare every return target (including relay persistence) before deleting
     // either session. This is reached only after the one-use approval wins.
-    let mut response = match target(state, browser, query, client, request_id).await? {
+    let mut response = match target(state, browser, query, request_id).await? {
         Some(location) => {
             let value = HeaderValue::from_str(&location)
                 .map_err(|_| unavailable("redirect_preparation"))?;

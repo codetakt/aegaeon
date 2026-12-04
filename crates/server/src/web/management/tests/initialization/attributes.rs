@@ -225,6 +225,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("hosted_convergence_catalog"),
+                Some("unexpected or duplicate Atlas revision"),
+            ),
+            (
+                crate::organization_schema::component!("minimal_logout_catalog"),
                 None,
             ),
         ] {

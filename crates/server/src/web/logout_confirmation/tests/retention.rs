@@ -6,8 +6,8 @@ use crate::web::{
 use axum::http::{Method, StatusCode};
 
 async fn seed(f: &Fixture, count: i64, old: bool, expired: bool, decided: bool) -> TestResult {
-    sqlx::query("INSERT INTO aegaeon.logout_confirmations(environment_id,issuer,token_sha256,browser_sha256,request_snapshot,created_at,expires_at,presented_at,decision,decided_at)
-        SELECT $1,$2,gen_random_uuid()::text,'synthetic-binding','{}'::jsonb,
+    sqlx::query("INSERT INTO aegaeon.logout_confirmations(environment_id,issuer,token_sha256,browser_sha256,verified_continuation,created_at,expires_at,presented_at,decision,decided_at)
+        SELECT $1,$2,gen_random_uuid()::text,'synthetic-binding',decode('00','hex'),
         now()-CASE WHEN $4 THEN interval '2 minutes' ELSE interval '0 seconds' END,
         now()+CASE WHEN $5 THEN interval '-1 second' ELSE interval '3 minutes' END,
         CASE WHEN $6 THEN now() END,CASE WHEN $6 THEN 'cancel' END,CASE WHEN $6 THEN now() END
@@ -37,27 +37,23 @@ pub(super) async fn limits(f: &Fixture) -> TestResult {
         .authorization_admission = crate::config::AuthorizationAdmissionLimits::new(7, 3, 1)?;
     state.validate_subject_namespace().await?;
     let query = crate::web::logout_context::LogoutQuery::default();
+    let checked_at = crate::util::now_unix_epoch_secs_i64()?;
+    let browser = Browser(None);
+    let create = || storage::create(&state, &query, None, checked_at, &browser);
     seed(f, 7, true, false, false).await?;
-    assert_eq!(
-        error(storage::create(&state, &query).await)?,
-        StatusCode::TOO_MANY_REQUESTS
-    );
+    assert_eq!(error(create().await)?, StatusCode::TOO_MANY_REQUESTS);
     clear(f).await?;
     seed(f, 3, false, false, true).await?;
     assert_eq!(
-        error(storage::create(&state, &query).await)?,
+        error(create().await)?,
         StatusCode::TOO_MANY_REQUESTS,
         "consumed rows still use the admission budget"
     );
     sqlx::query("UPDATE aegaeon.logout_confirmations SET expires_at=now()-interval '1 second' WHERE environment_id=$1").bind(state.environment_id).execute(&state.db_pool).await?;
-    let (token, secret) = storage::create(&state, &query)
+    let (token, secret) = create()
         .await
         .map_err(|r| format!("create after prune {}", r.status()))?;
-    let (a, b, c) = tokio::join!(
-        storage::create(&state, &query),
-        storage::create(&state, &query),
-        storage::create(&state, &query)
-    );
+    let (a, b, c) = tokio::join!(create(), create(), create());
     assert_eq!(
         [a.is_ok(), b.is_ok(), c.is_ok()]
             .iter()
@@ -74,13 +70,10 @@ pub(super) async fn limits(f: &Fixture) -> TestResult {
     storage::consume(&state, &pending, &Browser(None), &token, &secret, "cancel")
         .await
         .map_err(|r| format!("consume {}", r.status()))?;
-    assert_eq!(
-        error(storage::create(&state, &query).await)?,
-        StatusCode::TOO_MANY_REQUESTS
-    );
+    assert_eq!(error(create().await)?, StatusCode::TOO_MANY_REQUESTS);
     clear(f).await?;
     seed(f, 513, true, true, false).await?;
-    storage::create(&state, &query)
+    create()
         .await
         .map_err(|r| format!("bounded prune {}", r.status()))?;
     let count: i64 = sqlx::query_scalar(

@@ -46,7 +46,8 @@ DISPLAY = "20261120000000_organization_display.sql"
 LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
 CAPACITY = "20261126100000_public_notification_capacity.sql"
 WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
-FINAL = "20261130100000_hosted_catalog_convergence.sql"
+HOSTED = "20261130100000_hosted_catalog_convergence.sql"
+FINAL = "20261204020000_minimal_logout_confirmations.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -207,6 +208,7 @@ class Fixture:
             LOGOUT,
             CAPACITY,
             WITHDRAWAL,
+            HOSTED,
             FINAL,
         ]:
             source = (self.args.migrations / name).read_text()
@@ -234,7 +236,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 9
+        assert len(rejected) == 10
         return rejected
 
     def schema(self):
