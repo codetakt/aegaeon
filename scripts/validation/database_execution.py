@@ -346,13 +346,17 @@ def check_directory_identity(directory: Path, descriptor: int) -> None:
 
 
 @contextlib.contextmanager
-def locked_results(directory: Path, descriptor: int) -> Iterator[None]:
-    deadline = time.monotonic() + 1
+def locked_results(directory: Path, descriptor: int, *, starting: bool = False) -> Iterator[None]:
+    # Concurrent lane starts can wait for another lane's durable receipt write.
+    # Cleanup callers retain their shorter deadline even during cancellation.
+    deadline = time.monotonic() + (10 if starting else 1)
     while True:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
         except BlockingIOError:
+            if starting:
+                check_cancellation()
             if time.monotonic() >= deadline:
                 raise TimeoutError("database receipt state lock unavailable") from None
             time.sleep(0.01)
@@ -435,7 +439,7 @@ def claim_receipt(
 ) -> Iterator[int]:
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with locked_results(directory, descriptor):
+        with locked_results(directory, descriptor, starting=True):
             prior = read_cleanup_receipt(descriptor, record["name"])
             if not is_not_started_receipt(prior, plan_path, plan, record["name"]):
                 raise FileExistsError("database obligation is already started or invalid")
