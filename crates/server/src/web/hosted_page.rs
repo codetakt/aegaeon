@@ -60,7 +60,7 @@ start();
         data_icon: true,
         ..Page::new(presentation, messages.invitation_heading, &main)
     }
-    .render();
+    .render_decision();
     html_response(html, &csp)
 }
 

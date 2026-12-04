@@ -290,6 +290,11 @@ Hosted page presentation (`presentation`, optional; normative):
   and the keyboard focus ring for secondary actions such as Deny and Cancel. Labels use the
   body text color when it reaches 4.5:1 on the rendered surface. The border and focus ring
   use 3:1 against the surrounding card.
+- The contrast preview's `decisionInformation` reports each scheme's text, label, link and focus
+  colors for consent, organization selection, invitation and sign-out confirmation. Decision
+  text uses at least 4.5:1 on the card, and focus outlines use at least 3:1. The
+  `providerAttribution` color uses 4.5:1 against the page behind the footer. The original
+  palette warnings remain available to the operator.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
 - OAuth `form_post` success and error pages use the authorization's selected language for

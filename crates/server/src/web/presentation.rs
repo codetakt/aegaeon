@@ -129,6 +129,14 @@ impl<'a> Page<'a> {
     }
 
     pub(in crate::web) fn render(&self) -> String {
+        self.render_card("card")
+    }
+
+    pub(in crate::web) fn render_decision(&self) -> String {
+        self.render_card("card decision-information")
+    }
+
+    fn render_card(&self, card_class: &str) -> String {
         let referrer = self.referrer.map_or_else(String::new, |policy| {
             format!("<meta name=\"referrer\" content=\"{}\">\n", escape(policy))
         });
@@ -169,7 +177,7 @@ impl<'a> Page<'a> {
 <body>
 <div class="page">
 <header class="brand">{header}</header>
-<main class="card">
+<main class="{card_class}">
 {main}
 </main>
 {attribution}</div>

@@ -252,6 +252,9 @@ mod tests {
         assert_eq!(secondary["light"]["normal"]["background"], "#ffffff");
         assert_eq!(secondary["light"]["normal"]["foreground"], "#132b30");
         assert_eq!(secondary["dark"]["hover"]["foreground"], "#f1faf9");
+        let disclosure = &error["details"]["decisionInformation"];
+        assert_eq!(disclosure["light"]["text"], "#132b30");
+        assert_eq!(disclosure["dark"]["link"], "#ffffff");
         let pairs = error["details"]["pairs"].as_array().unwrap();
         let light = pairs
             .iter()

@@ -4,7 +4,7 @@
 //! validated before use. An Environment without them shows the built-in
 //! Aegaeon identity in English.
 
-use super::colors::{BrandColors, ContrastFailure};
+use super::colors::BrandColors;
 use super::locale::Locale;
 use serde::{Deserialize, Serialize};
 
@@ -19,37 +19,21 @@ pub(crate) enum HeadingTypeface {
 #[derive(Debug)]
 pub(crate) enum PresentationError {
     Field(&'static str),
-    Contrast {
-        pairs: Vec<ContrastFailure>,
-        primary_actions: serde_json::Value,
-        picker_options: serde_json::Value,
-        secondary_actions: serde_json::Value,
-    },
+    Contrast(serde_json::Value),
 }
 
 impl PresentationError {
     pub(crate) fn message(&self) -> &'static str {
         match self {
             Self::Field(message) => message,
-            Self::Contrast { .. } => "presentation.colors does not meet the required contrast",
+            Self::Contrast(_) => "presentation.colors does not meet the required contrast",
         }
     }
 
     pub(crate) fn details(&self) -> Option<serde_json::Value> {
         match self {
             Self::Field(_) => None,
-            Self::Contrast {
-                pairs,
-                primary_actions,
-                picker_options,
-                secondary_actions,
-            } => Some(serde_json::json!({
-                "field": "presentation.colors",
-                "pairs": pairs,
-                "primaryActions": primary_actions,
-                "pickerOptions": picker_options,
-                "secondaryActions": secondary_actions,
-            })),
+            Self::Contrast(details) => Some(details.clone()),
         }
     }
 }
@@ -113,15 +97,16 @@ impl PresentationSettings {
         typeface: HeadingTypeface,
     ) -> Result<Self, PresentationError> {
         if let Some(palette) = colors {
-            self.theme_style =
-                palette
-                    .stylesheet()
-                    .map_err(|pairs| PresentationError::Contrast {
-                        pairs,
-                        primary_actions: palette.primary_action_preview(),
-                        picker_options: palette.picker_preview(),
-                        secondary_actions: palette.secondary_action_preview(),
-                    })?;
+            self.theme_style = palette.stylesheet().map_err(|pairs| {
+                PresentationError::Contrast(serde_json::json!({
+                    "field": "presentation.colors",
+                    "pairs": pairs,
+                    "primaryActions": palette.primary_action_preview(),
+                    "pickerOptions": palette.picker_preview(),
+                    "secondaryActions": palette.secondary_action_preview(),
+                    "decisionInformation": palette.decision_information_preview(),
+                }))
+            })?;
         }
         if matches!(typeface, HeadingTypeface::Serif) {
             self.theme_style.push_str(

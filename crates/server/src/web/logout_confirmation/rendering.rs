@@ -30,7 +30,7 @@ pub(super) fn form(presentation: Presentation<'_>, token: &str, browser: &Browse
     );
     let mut response = local_auth_response(
         StatusCode::OK,
-        Page::new(presentation, messages.sign_out_heading, &main).render(),
+        Page::new(presentation, messages.sign_out_heading, &main).render_decision(),
     );
     // Keep the real browser's same-origin form Origin while suppressing
     // cross-origin referrers. `no-referrer` produces Origin: null in Chromium.
