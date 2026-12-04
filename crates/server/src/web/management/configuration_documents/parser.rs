@@ -202,10 +202,16 @@ mod tests {
             serde_json::json!({"serviceName": "Example School", "defaultLocale": "ja", "hideProviderAttribution": true})
         )))
         .is_ok());
+        assert!(validate(&document(Some(
+            serde_json::json!({"serviceName": "é".repeat(64)})
+        )))
+        .is_ok());
         for invalid in [
             serde_json::json!({"hideProviderAttribution": "false"}),
             serde_json::json!({"headingTypeface": "url(https://fonts.example.invalid)"}),
             serde_json::json!({"defaultLocale": "fr"}),
+            serde_json::json!({"serviceName": "é".repeat(65)}),
+            serde_json::json!({"serviceName": "Cafe\u{301}"}),
             serde_json::json!({"serviceName": "\u{e0061}"}),
             serde_json::json!({"serviceName": "Example\n"}),
             serde_json::json!({"serviceName": "Example", "logoUrl": "https://x.test/l.svg"}),

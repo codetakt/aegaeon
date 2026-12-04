@@ -356,10 +356,12 @@ fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
         (json!({"defaultLocale": "fr"}), false),
         (json!({"defaultLocale": "ja-JP"}), false),
         (json!({"serviceName": ""}), false),
+        (json!({"serviceName": "Cafe\u{301}"}), false),
         (json!({"serviceName": "\u{e0061}"}), false),
         (json!({"serviceName": " Example"}), false),
         (json!({"serviceName": "Example\u{202E}"}), false),
         (json!({"serviceName": "x".repeat(65)}), false),
+        (json!({"serviceName": "é".repeat(65)}), false),
         (json!({"logoUrl": "https://example.com/logo.svg"}), true),
         (json!({"serviceName": 7}), true),
     ] {
@@ -380,6 +382,19 @@ fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
         };
         assert!(rejected, "{presentation}");
     }
+
+    let maximum_name = "é".repeat(64);
+    document["presentation"] = json!({"serviceName": maximum_name});
+    let state = parse_runtime_configuration_document(
+        &document,
+        "auth.example.com",
+        "https://auth.example.com",
+    )
+    .map_err(|err| format!("valid 64-scalar service name: {err}"))?;
+    assert_eq!(
+        state.presentation.service_name(),
+        Some(maximum_name.as_str())
+    );
     Ok(())
 }
 

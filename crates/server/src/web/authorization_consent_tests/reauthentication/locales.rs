@@ -109,6 +109,13 @@ async fn journey(
         .await?;
     assert_eq!(consent.status, StatusCode::OK, "{}", consent.body);
     assert!(consent.body.contains(&lang), "consent language");
+    let messages = if expected == "ja" {
+        crate::web::Locale::Ja.messages()
+    } else {
+        crate::web::Locale::En.messages()
+    };
+    assert!(consent.body.contains(messages.permission_openid));
+    assert!(consent.body.contains(messages.permission_email));
     let done = browser
         .request(
             replica,
