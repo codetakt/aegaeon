@@ -755,3 +755,74 @@ def test_reopen_recovers_after_github_runs_the_return_against_the_old_base(chang
     wrong["parents"][1] = {"sha": BASE}
     with pytest.raises(ValueError, match="merge parents"):
         check_return(reader, [reopened, new_infra, original, infra], PR)
+
+
+def test_delayed_reopen_needs_one_corroborating_delivery_and_both_workflows(subtests):
+    reader = Reader()
+    pr = PR | {"id": 78}
+    a, b = run(PRODUCT, 1), run(INFRASTRUCTURE, 2)
+    updated = "2026-11-27T03:49:01Z"
+    timeline = {
+        "__typename": "ReopenedEvent",
+        "id": "reopen",
+        "createdAt": "2026-11-27T03:49:00Z",
+        "actor": {"login": "owner"},
+    }
+    reader.history.append(timeline)
+    native = {"action": "reopened", "previous_base": None, "change_keys": [], "updated_at": updated}
+    reader.native(a, "required", **native)
+    reader.native(b, "infrastructure", **native)
+    reader.store(a, "pr-ci-plan", "ci-transport-admission.json", plan(a))
+    original = run(INFRASTRUCTURE, 3) | {"conclusion": "failure"}
+    reader.native(original, "infrastructure", event_sha256="1" * 64)
+    reader.listings[RETURN_RUNS] = [original]
+    candidate = {
+        "id": pr["id"],
+        "number": pr["number"],
+        "head": {"ref": "topic", "sha": HEAD, "repo": {"id": 1}},
+        "base": {"ref": "main", "repo": {"id": 1}},
+    }
+    payload = {"action": "reopened", "number": pr["number"], "pull_request": candidate}
+    activity = {
+        "id": "789",
+        "type": "PullRequestEvent",
+        "created_at": updated,
+        "repo": {"id": 1, "name": REPOSITORY},
+        "actor": {"login": "owner"},
+        "payload": payload,
+    }
+    unrelated = [{"id": str(i), "type": "PushEvent"} for i in range(100)]
+    reader.listings["events"] = [*unrelated, activity]
+    result = check_return(reader, [a, b], pr)
+    assert (result["transition"], result["recovery"], result["reopen_activity"]) == (
+        "return",
+        "reopen",
+        "789",
+    )
+    for rows in (
+        [],
+        [activity, activity],
+        [activity | {"created_at": timeline["createdAt"]}],
+        [activity | {"actor": {"login": "other"}}],
+        [activity | {"repo": {"id": 2, "name": REPOSITORY}}],
+        [activity | {"payload": payload | {"action": "closed"}}],
+        [activity | {"payload": payload | {"pull_request": candidate | {"id": 42}}}],
+        [
+            activity
+            | {
+                "payload": payload
+                | {"pull_request": candidate | {"head": candidate["head"] | {"sha": BASE}}}
+            }
+        ],
+    ):
+        with subtests.test(rows=rows):
+            reader.listings["events"] = rows
+            with pytest.raises(ValueError, match="Missing successful"):
+                check_return(reader, [a, b], pr)
+    reader.listings["events"] = [activity]
+    for runs in ([a], [b]):
+        with subtests.test(runs=runs), pytest.raises(ValueError, match="Missing successful"):
+            check_return(reader, runs, pr)
+    reader.history.append(timeline | {"id": "another"})
+    with pytest.raises(ValueError, match="Missing successful"):
+        check_return(reader, [a, b], pr)
