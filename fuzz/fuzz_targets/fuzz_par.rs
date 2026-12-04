@@ -141,6 +141,7 @@ fuzz_target!(|data: &[u8]| {
         code_challenge_method: Some("plain".to_string()),
         scope: Some("openid profile".to_string()),
         prompt: None,
+        ui_locales: None,
         nonce: Some("nonce-123".to_string()),
         acr_values: None,
         max_age: None,

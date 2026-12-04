@@ -65,10 +65,13 @@ async fn signed_selection(
     ))
 }
 
-async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
+async fn same_second(f: &Fixture, state: &AppState, language: &'static str) -> TestResult {
     let subject = format!("organization-user-{}", f.users[1]);
     let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
-    let mut browser = Browser::default();
+    let mut browser = Browser {
+        language: Some(language),
+        ..Browser::default()
+    };
     browser.cookies.insert(
         "aegaeon_auth_session".into(),
         session(state, subject.clone()).await?,
@@ -80,6 +83,7 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
     let initial = signed_selection(state, &key).await?;
     let page = browser.request(state, &initial, None).await?;
     assert_eq!(page.status, StatusCode::FOUND, "{}", page.body);
+    browser.language = Some(if language == "ja" { "en" } else { "ja" });
     let first = sign_in(
         &mut browser,
         state,
@@ -127,6 +131,22 @@ async fn same_second(f: &Fixture, state: &AppState) -> TestResult {
             && !page.body.contains("http-equiv")
             && !page.body.contains("Select organization")
     );
+    let (title, detail) = if language == "ja" {
+        (
+            "もう一度サインイン",
+            "このリクエストには、先ほどのサインインより新しい認証が必要です。",
+        )
+    } else {
+        (
+            "Sign in again",
+            "Your sign-in was too early for this request.",
+        )
+    };
+    assert!(page.body.contains(&format!(r#"<html lang="{language}">"#)));
+    assert!(page.body.contains(&format!("<h1>{title}</h1>")));
+    assert!(page.body.contains(&format!(
+        r#"data-message-id="local_sign_in_too_early">{detail}"#
+    )));
     let manual = page
         .body
         .split("href=\"/auth/login?")
@@ -197,11 +217,21 @@ async fn finish_selection(
 #[tokio::test]
 #[ignore = "requires isolated restricted PostgreSQL and Redis"]
 async fn shared_redis_organizations_stale_session_preserves_single_use_signed_par() -> TestResult {
+    check_same_second("en").await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated restricted PostgreSQL and Redis"]
+async fn shared_redis_organizations_japanese_manual_sign_in_after_cutoff() -> TestResult {
+    check_same_second("ja").await
+}
+
+async fn check_same_second(language: &'static str) -> TestResult {
     let f = Fixture::with_identifier(IDENTIFIER).await?;
     let mut state = configured_discovery(&f).await?;
     request_objects::shared_request_stores(&mut state).await?;
     request_objects::register_request_key(&f).await?;
-    let result = fixture::in_epoch(&state, Box::pin(same_second(&f, &state))).await;
+    let result = fixture::in_epoch(&state, Box::pin(same_second(&f, &state, language))).await;
     fixture::finish(&state).await?;
     f.cleanup(result).await
 }

@@ -13,6 +13,7 @@ use super::authorize_validation::{
     AuthorizeValidationContext,
 };
 use super::oauth_errors::registry_state_error_response;
+use super::presentation::{from_ui_locales, Locale};
 use super::profile_policy::{record_downstream_profile_rejection, record_downstream_profile_usage};
 use super::prompt::Prompt;
 use super::AppState;
@@ -35,6 +36,31 @@ pub(super) struct AuthorizeRequestContext {
     pub(super) redirect_uri_for_error: Option<String>,
     pub(super) pkce_required: bool,
     pub(super) profile_pkce_required: bool,
+    /// Bundled catalog selected for this interaction.
+    pub(super) locale: Option<Locale>,
+}
+
+impl AuthorizeRequestContext {
+    /// Select once, after the effective request or continuation has been admitted.
+    pub(super) fn with_browser_locale(
+        mut self,
+        state: &AppState,
+        headers: &axum::http::HeaderMap,
+    ) -> Self {
+        self.locale
+            .get_or_insert_with(|| state.presentation_for(headers, None).locale);
+        self
+    }
+
+    /// The presentation for pages rendered within this authorization.
+    pub(super) fn presentation<'a>(
+        &self,
+        state: &'a AppState,
+    ) -> super::presentation::Presentation<'a> {
+        state
+            .presentation
+            .for_request(self.locale.map(Locale::tag), None)
+    }
 }
 
 struct AuthorizePolicyDecision {
@@ -86,44 +112,19 @@ fn owned_authorize_request_object_deps(state: &AppState) -> OwnedRequestObjectAu
 }
 
 fn authorize_prompt_from_request(
-    state: &AppState,
-    req: &AuthzReq,
+    context: AuthorizeErrorContext<'_>,
     outer_prompt: Option<String>,
-    response_mode: crate::form_post::ResponseMode,
-    issuer_base: &str,
 ) -> Result<Prompt, Response> {
+    let req = context.req;
     let raw = match req.request_object_claims.as_ref() {
         Some(claims) => request_object_extra_string(claims, "prompt").map_err(|err| {
-            authorize_error_response(
-                authorize_error_context(state, req, response_mode, issuer_base),
-                err.error,
-                Some(&err.error_description),
-            )
+            authorize_error_response(context, err.error, Some(&err.error_description))
         })?,
         None => outer_prompt,
     };
     Prompt::parse(raw.unwrap_or_default()).map_err(|description| {
-        authorize_error_response(
-            authorize_error_context(state, req, response_mode, issuer_base),
-            "invalid_request",
-            Some(description),
-        )
+        authorize_error_response(context, "invalid_request", Some(description))
     })
-}
-
-fn authorize_error_context<'a>(
-    state: &'a AppState,
-    req: &'a AuthzReq,
-    response_mode: crate::form_post::ResponseMode,
-    issuer_base: &'a str,
-) -> AuthorizeErrorContext<'a> {
-    AuthorizeErrorContext::for_request(
-        state.cfg.as_ref(),
-        state.clients.as_ref(),
-        req,
-        response_mode,
-        issuer_base,
-    )
 }
 
 async fn authorize_parse_request_context(
@@ -131,11 +132,13 @@ async fn authorize_parse_request_context(
     input: &AdmittedAuthorizationInput,
     par_continuation: Option<&str>,
     issuer_base: &str,
+    fallback_locale: Locale,
 ) -> Result<
     (
         crate::runtime_configuration::AuthorizationObservation,
         AuthzReq,
         Prompt,
+        Locale,
         crate::form_post::ResponseMode,
         Option<String>,
     ),
@@ -161,38 +164,58 @@ async fn authorize_parse_request_context(
     let response_mode = crate::form_post::parse_response_mode(parsed.response_mode.as_deref())
         .map_err(|_| {
             authorize_error_response(
-                authorize_error_context(
+                AuthorizeErrorContext::for_request(
                     state,
                     &req,
                     crate::form_post::ResponseMode::Query,
                     issuer_base,
+                    fallback_locale,
                 ),
                 "unsupported_response_mode",
                 Some("response_mode is not supported"),
             )
         })?;
+    let context = AuthorizeErrorContext::for_request(
+        state,
+        &req,
+        response_mode,
+        issuer_base,
+        fallback_locale,
+    );
+    let ui_locales = match req.request_object_claims.as_ref() {
+        Some(claims) => request_object_extra_string(claims, "ui_locales"),
+        None => Ok(parsed.ui_locales),
+    };
+    let locale = ui_locales
+        .as_ref()
+        .ok()
+        .and_then(|raw| raw.as_deref())
+        .and_then(from_ui_locales)
+        .unwrap_or(fallback_locale);
+    // Prompt errors precede malformed locale claims as on the query response path.
     let prompt =
-        authorize_prompt_from_request(state, &req, parsed.prompt, response_mode, issuer_base)?;
+        authorize_prompt_from_request(AuthorizeErrorContext { locale, ..context }, parsed.prompt)?;
+    ui_locales.map_err(|err| {
+        authorize_error_response(context, err.error, Some(&err.error_description))
+    })?;
     Ok((
         observation,
         req,
         prompt,
+        locale,
         response_mode,
         parsed.par_authorize_continuation,
     ))
 }
 
 fn authorize_resolve_profile(
-    state: &AppState,
-    req: &AuthzReq,
-    response_mode: crate::form_post::ResponseMode,
-    issuer_base: &str,
+    context: AuthorizeErrorContext<'_>,
     observation: &crate::runtime_configuration::AuthorizationObservation,
 ) -> Result<oauth_profile::ResolvedProfile, Response> {
     let profile = observation.profile.clone().ok_or_else(|| {
         record_downstream_profile_rejection("profile_missing", "authorize");
         authorize_error_response(
-            authorize_error_context(state, req, response_mode, issuer_base),
+            context,
             "invalid_request",
             Some("oauth profile is required"),
         )
@@ -202,12 +225,11 @@ fn authorize_resolve_profile(
 }
 
 fn authorize_enforce_profile_issuer(
-    state: &AppState,
-    req: &AuthzReq,
-    response_mode: crate::form_post::ResponseMode,
+    context: AuthorizeErrorContext<'_>,
     profile: &oauth_profile::ResolvedProfile,
-    issuer_base: &str,
 ) -> Result<(), Response> {
+    let req = context.req;
+    let issuer_base = context.issuer_base;
     if !profile.require_iss_parameter {
         return Ok(());
     }
@@ -221,7 +243,7 @@ fn authorize_enforce_profile_issuer(
         Some(_) => {
             record_downstream_profile_rejection("iss_mismatch", "authorize");
             Err(authorize_error_response(
-                authorize_error_context(state, req, response_mode, issuer_base),
+                context,
                 "invalid_request",
                 Some("iss must match issuer"),
             ))
@@ -229,7 +251,7 @@ fn authorize_enforce_profile_issuer(
         None => {
             record_downstream_profile_rejection("iss_required", "authorize");
             Err(authorize_error_response(
-                authorize_error_context(state, req, response_mode, issuer_base),
+                context,
                 "invalid_request",
                 Some("iss is required"),
             ))
@@ -239,14 +261,14 @@ fn authorize_enforce_profile_issuer(
 
 fn authorize_validate_policy(
     state: &AppState,
-    req: &AuthzReq,
-    response_mode: crate::form_post::ResponseMode,
+    context: AuthorizeErrorContext<'_>,
     profile: &oauth_profile::ResolvedProfile,
-    issuer_base: &str,
 ) -> Result<AuthorizePolicyDecision, Response> {
+    let req = context.req;
+    let issuer_base = context.issuer_base;
     let require_state = state.cfg.require_state || profile.require_state_parameter;
     validate_authorize_request(AuthorizeValidationContext {
-        error: authorize_error_context(state, req, response_mode, issuer_base),
+        error: context,
         oidc: state.oidc.config.as_deref(),
         require_state,
     })?;
@@ -254,7 +276,7 @@ fn authorize_validate_policy(
     if response_type != "code" {
         record_downstream_profile_rejection("response_type_not_allowed", "authorize");
         return Err(authorize_error_response(
-            authorize_error_context(state, req, response_mode, issuer_base),
+            context,
             "unauthorized_client",
             Some("response_type is not allowed"),
         ));
@@ -266,7 +288,7 @@ fn authorize_validate_policy(
     {
         record_downstream_profile_rejection("grant_type_not_allowed", "authorize");
         return Err(authorize_error_response(
-            authorize_error_context(state, req, response_mode, issuer_base),
+            context,
             "unauthorized_client",
             Some("authorization_code grant is not allowed"),
         ));
@@ -297,15 +319,24 @@ pub(super) async fn build_authorize_input_context(
     par_continuation: Option<String>,
     issuer_base: &str,
     request_id: String,
+    fallback_locale: Locale,
 ) -> Result<AuthorizeRequestContext, Response> {
-    let (observation, req, prompt, response_mode, par_authorize_continuation) =
-        authorize_parse_request_context(state, &input, par_continuation.as_deref(), issuer_base)
-            .await?;
+    let (observation, req, prompt, locale, response_mode, par_authorize_continuation) =
+        authorize_parse_request_context(
+            state,
+            &input,
+            par_continuation.as_deref(),
+            issuer_base,
+            fallback_locale,
+        )
+        .await?;
     let selected_state = state_for_authorization_observation(state, &observation);
     let state = &selected_state;
-    let profile = authorize_resolve_profile(state, &req, response_mode, issuer_base, &observation)?;
-    authorize_enforce_profile_issuer(state, &req, response_mode, &profile, issuer_base)?;
-    let policy = authorize_validate_policy(state, &req, response_mode, &profile, issuer_base)?;
+    let context =
+        AuthorizeErrorContext::for_request(state, &req, response_mode, issuer_base, locale);
+    let profile = authorize_resolve_profile(context, &observation)?;
+    authorize_enforce_profile_issuer(context, &profile)?;
+    let policy = authorize_validate_policy(state, context, &profile)?;
     #[cfg(test)]
     if let Some(barriers) = state
         .runtime_authority
@@ -332,6 +363,7 @@ pub(super) async fn build_authorize_input_context(
         reauthentication_session: None,
         pkce_required: policy.pkce_required,
         profile_pkce_required: policy.profile_pkce_required,
+        locale: Some(locale),
     })
 }
 
@@ -387,5 +419,13 @@ pub(super) async fn build_authorize_request_context(
     request_id: String,
 ) -> Result<AuthorizeRequestContext, Response> {
     let input = AdmittedAuthorizationInput::query(uri).map_err(|e| e.into_response(issuer_base))?;
-    build_authorize_input_context(state, input, None, issuer_base, request_id).await
+    build_authorize_input_context(
+        state,
+        input,
+        None,
+        issuer_base,
+        request_id,
+        state.presentation.default_locale(),
+    )
+    .await
 }

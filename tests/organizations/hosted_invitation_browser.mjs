@@ -12,7 +12,9 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { headers, html, outages } = JSON.parse(Buffer.concat(chunks).toString());
+const { locale, headers, html, outages, formPost } = JSON.parse(Buffer.concat(chunks).toString());
+if (!outages) assert.ok(['en', 'ja'].includes(locale));
+const localized = (en, ja) => locale === 'ja' ? ja : en;
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
 const issuer = 'https://issuer.example.test';
 const mailbox = 'https://mail.example.org';
@@ -23,7 +25,8 @@ const flowCsrf = 'synthetic-flow-csrf';
 const account = { identifier: 'Registrar <test@example.test>', subject: 'subject-1' };
 const details = {
   issuer, organizationId: '00000000-0000-0000-0000-000000000008',
-  organizationName: '<untrusted display text>', roles: [{ key: 'admin', label: 'Admin & owner' }],
+  organizationName: '<untrusted display text>',
+  roles: [{ key: 'registrar', label: 'Registrar & owner' }, { key: 'school-registrar', label: 'Registrar & owner' }],
 };
 const encode = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
 const invitation = {
@@ -41,6 +44,7 @@ let session;
 let server;
 const observed = [];
 let outageBackend;
+const callbackForms = [];
 
 async function until(test, description, timeout = 10000) {
   const deadline = performance.now() + timeout;
@@ -59,6 +63,22 @@ async function route(req, res) {
   assert(!req.url.includes(invitation.capability) && !req.url.includes('#'));
   const path = new URL(req.url, issuer).pathname;
   observed.push([req.method, path]);
+  if (path === '/form-post/success' || path === '/form-post/denial') {
+    assert.equal(req.headers.host, 'issuer.example.test');
+    assert.equal(req.method, 'GET');
+    const page = formPost[path.split('/').pop()];
+    res.writeHead(200, page.headers); res.end(page.html); return;
+  }
+  if (path === '/callback') {
+    assert.equal(req.headers.host, 'mail.example.org');
+    assert.equal(req.method, 'POST');
+    assert.equal(req.headers['content-type'], 'application/x-www-form-urlencoded');
+    assert.equal(req.headers.referer, undefined);
+    const raw = [];
+    for await (const chunk of req) raw.push(chunk);
+    callbackForms.push(Array.from(new URLSearchParams(Buffer.concat(raw).toString())));
+    res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Callback received'); return;
+  }
   if (req.headers.host === 'mail.example.org' && req.method === 'GET' && path === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end('<a id="mail" href="' + issuer + landing + '#aegaeon=' + mail + '">Open message</a>'); return;
@@ -67,7 +87,10 @@ async function route(req, res) {
   assert.equal(req.headers.host, 'issuer.example.test');
   if (path === landing && req.method === 'GET') {
     if (outageBackend) {
-      const page = await fetch(new URL(landing, outageBackend), { redirect: 'error' });
+      const page = await fetch(new URL(landing, outageBackend), {
+        redirect: 'error',
+        headers: { 'accept-language': req.headers['accept-language'] },
+      });
       assert.equal(page.status, 200);
       assert.match(page.headers.get('content-type'), /^text\/html/);
       assert.equal(page.headers.get('cache-control'), 'no-store');
@@ -96,6 +119,38 @@ async function route(req, res) {
   assert(!pending);
   pending = { body: JSON.parse(Buffer.concat(raw).toString()), csrf: req.headers['x-csrf-token'], res };
 }
+async function checkFormPost() {
+  for (const scripted of [true, false]) {
+    await protocol.send('Emulation.setScriptExecutionDisabled', { value: !scripted }, session);
+    for (const result of ['success', 'denial']) {
+      const expected = result === 'success'
+        ? [['code', 'example+code'], ['iss', issuer], ['state', 'opaque & state']]
+        : [['error', 'access_denied'], ['iss', issuer], ['error_description', 'consent denied'], ['state', 'opaque & state']];
+      const before = callbackForms.length;
+      await protocol.send('Page.navigate', { url: issuer + '/form-post/' + result }, session);
+      if (!scripted) {
+        let nodeId;
+        await until(async () => {
+          const { root } = await protocol.send('DOM.getDocument', { depth: 0 }, session);
+          ({ nodeId } = await protocol.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'noscript button' }, session));
+          return nodeId;
+        }, 'manual form button');
+        const { outerHTML } = await protocol.send('DOM.getOuterHTML', { nodeId }, session);
+        assert.equal(outerHTML, '<button type="submit">' + localized('Continue', '続行') + '</button>');
+        const { model } = await protocol.send('DOM.getBoxModel', { nodeId }, session);
+        assert(model.width > 0 && model.height > 0);
+        assert.equal(callbackForms.length, before);
+        const x = (model.content[0] + model.content[4]) / 2;
+        const y = (model.content[1] + model.content[5]) / 2;
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await protocol.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, session);
+        }
+      }
+      await until(() => callbackForms.length === before + 1, 'RP callback ' + locale + '/' + result + (scripted ? ' (automatic)' : ' (manual)'));
+      assert.deepEqual(callbackForms[before], expected);
+    }
+  }
+}
 async function evaluate(expression) {
   const result = await protocol.send('Runtime.evaluate', { expression, returnByValue: true }, session);
   if (result.exceptionDetails) throw new Error('Browser evaluation failed');
@@ -104,8 +159,23 @@ async function evaluate(expression) {
 async function textIncludes(value) {
   await until(() => evaluate('document.getElementById("view")?.innerText.includes(' + JSON.stringify(value) + ')'), value);
 }
-async function click(label) {
-  assert(await evaluate("Array.from(document.querySelectorAll('button')).some(b => { if(b.textContent !== " + JSON.stringify(label) + " || b.disabled) return false; b.click(); return true; })"), 'button: ' + label);
+async function click(action, en, ja, purpose) {
+  const selector = 'button[data-action="' + action + '"]' + (purpose ? '[data-purpose="' + purpose + '"]' : '');
+  const target = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  assert.equal(await evaluate(target + '?.textContent'), localized(en, ja));
+  assert.equal(await evaluate(target + '.disabled'), false);
+  await evaluate(target + '.click()');
+}
+async function savedActions(action) {
+  const tree = await protocol.send('Accessibility.getFullAXTree', {}, session);
+  const buttons = tree.nodes.filter(node => !node.ignored && node.role?.value === 'button');
+  const names = buttons.map(node => node.name.value);
+  const signIn = localized('Sign in to this invitation', 'この招待にサインイン');
+  const leave = localized('Leave this invitation for now', '招待の手続きを中断');
+  assert.deepEqual(names, [signIn, leave]);
+  const selected = buttons.find(node => node.name.value === (action === 'login' ? signIn : leave));
+  const {object} = await protocol.send('DOM.resolveNode', {backendNodeId: selected.backendDOMNodeId}, session);
+  await protocol.send('Runtime.callFunctionOn', {objectId: object.objectId, functionDeclaration: 'function () { this.click(); }'}, session);
 }
 async function openMail(encoded) {
   mail = encoded;
@@ -113,7 +183,51 @@ async function openMail(encoded) {
   await until(() => evaluate('location.origin === ' + JSON.stringify(mailbox) + ' && Boolean(document.querySelector("#mail"))'), 'test mailbox');
   await evaluate('document.querySelector("#mail").click()');
 }
-async function exchange(expected, response, token = flowCsrf) {
+async function checkImportFailures() {
+  const fragment = encode(invitation);
+  for (const status of [400, 403, 503]) {
+    await openMail(fragment);
+    await exchange({action: 'import', fragment}, {step: 'unavailable'}, browserCsrf, status);
+    const temporary = status === 503;
+    await textIncludes(temporary
+      ? localized('Invitation temporarily unavailable', '現在、招待を開けません')
+      : localized('Unable to open this invitation', '招待を開けませんでした'));
+    if (temporary) await textIncludes(localized('Reopen the link from your email to try again later.',
+      '時間をおいて、招待メールのリンクをもう一度開いてください。'));
+    assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
+  }
+}
+
+async function checkMailExpiry() {
+  const now = 1800000000; // The server timestamp in this landing fixture.
+  const heading = localized('This email link has expired', 'このメールのリンクは有効期限が切れています');
+  for (const link of [invitation, proof('organization_identity_registration'),
+    proof('organization_identity_recovery'), proof('organization_recipient_challenge')]) {
+    await readMail({...link, expiresAt: now + 1}, 'invitation');
+    await textIncludes(localized('Continue your invitation', '招待の手続きを続ける'));
+    const before = observed.length;
+    for (const expiresAt of [now, now - 1]) {
+      await openMail(encode({...link, expiresAt}));
+      await textIncludes(heading);
+      await textIncludes(link === invitation
+        ? localized('Ask the inviter for a new invitation.', '招待した方に新しい招待を依頼してください。')
+        : localized('Reopen the original invitation email in the browser where you started.', '手続きを始めたブラウザーで、元の招待メールを開き直してください。'));
+      assert.equal(await evaluate('document.documentElement.lang'), locale);
+      assert.equal(await evaluate('location.hash'), '');
+      assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
+    }
+    assert.ok(!observed.slice(before).some(([method]) => method === 'POST'));
+  }
+  // A second mail navigation can deliver a fragment to the already-open page.
+  const before = observed.length;
+  await delay(1100);
+  const url = issuer + landing + '#aegaeon=' + encode({...invitation, expiresAt: now + 1});
+  await protocol.send('Page.navigate', {url}, session);
+  await textIncludes(localized('Ask the inviter for a new invitation.', '招待した方に新しい招待を依頼してください。'));
+  assert.equal(await evaluate('location.hash'), '');
+  assert.ok(!observed.slice(before).some(([method]) => method === 'POST'));
+}
+async function exchange(expected, response, token = flowCsrf, status = 200) {
   await until(() => pending != null, expected.action);
   const packet = pending;
   // Observe the already-clean browser URL while the first request is still
@@ -122,7 +236,7 @@ async function exchange(expected, response, token = flowCsrf) {
   assert.deepEqual(packet.body, expected);
   assert.equal(packet.csrf, token);
   pending = undefined;
-  packet.res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  packet.res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   packet.res.end(JSON.stringify({ flow, csrfToken: flowCsrf, ...response }));
 }
 async function readMail(template, step, extra = {}) {
@@ -166,6 +280,7 @@ try {
   await protocol.ready();
   if (outages) await checkOutageLandings();
   else {
+    await checkWithoutJavaScript(locale, locale);
     await openPage();
     await walkthrough();
   }
@@ -186,78 +301,254 @@ async function openPage(browserContextId) {
   await protocol.send('Page.enable', {}, session);
 }
 
+async function checkWithoutJavaScript(preference, expected) {
+  const { browserContextId } = await protocol.send('Target.createBrowserContext');
+  try {
+    await openPage(browserContextId);
+    await protocol.send('Network.enable', {}, session);
+    await protocol.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': preference } }, session);
+    await protocol.send('Emulation.setScriptExecutionDisabled', { value: true }, session);
+    const before = observed.length;
+    await protocol.send('Page.navigate', { url: issuer + landing + '#aegaeon=' + encode(invitation) }, session);
+    const help = expected === 'ja' ? 'JavaScript を有効にして、メールのリンクを開き直してください。'
+      : 'Enable JavaScript and reopen the link from your email.';
+    await until(async () => {
+      const { nodes } = await protocol.send('Accessibility.getFullAXTree', {}, session);
+      return nodes.some(node => node.role?.value === 'StaticText' && node.name?.value === help);
+    }, 'visible instructions when JavaScript is disabled');
+    assert.deepEqual(observed.slice(before), [['GET', landing]]);
+    console.log('Verified ' + expected + ' invitation instructions with JavaScript disabled.');
+  } finally {
+    await protocol.send('Target.disposeBrowserContext', { browserContextId });
+  }
+}
+
 async function checkOutageLandings() {
   for (const [condition, backend] of outages) {
-    const { browserContextId } = await protocol.send('Target.createBrowserContext');
-    try {
-      await openPage(browserContextId);
-      await protocol.send('Emulation.setDeviceMetricsOverride', {
-        width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
-      }, session);
-      outageBackend = backend;
-      const before = observed.length;
-      await openMail(encode(invitation));
-      await until(() => evaluate('document.querySelector("h1")?.textContent === "Invitation temporarily unavailable" && location.hash === ""'), condition);
-      assert.equal(await evaluate("document.querySelectorAll('button, form, a').length"), 0);
-      assert.equal(await evaluate("document.querySelector('.brand-name')?.textContent"), 'Aegaeon');
-      assert(await evaluate("Boolean(document.querySelector('.brand svg') && document.querySelector('main.card'))"));
-      assert.equal(await evaluate('window.innerWidth'), 390);
-      assert(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'));
-      await evaluate("location.hash = 'second-mail-link'");
-      await until(() => evaluate('location.hash === ""'), condition + ' second fragment');
-      assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', '/'], ['GET', landing]], condition);
-      console.log('Verified browser landing: ' + condition);
-    } finally {
-      await protocol.send('Target.disposeBrowserContext', { browserContextId });
+    outageBackend = backend;
+    for (const [preference, expected] of [['ja-JP', 'ja'], ['en-US', 'en'], ['fr', 'ja']]) {
+      await checkOutageLanguage(condition, preference, expected);
+      await checkWithoutJavaScript(preference, expected);
     }
   }
   if (fatal) throw fatal;
 }
 
+async function checkOutageLanguage(condition, preference, expected) {
+  const { browserContextId } = await protocol.send('Target.createBrowserContext');
+  try {
+    await openPage(browserContextId);
+    await protocol.send('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+    }, session);
+    await protocol.send('Network.enable', {}, session);
+    await protocol.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': preference } }, session);
+    const before = observed.length;
+    await openMail(encode(invitation));
+    await until(() => evaluate('document.querySelector("main h1") && location.hash === ""'), condition);
+    assert.equal(await evaluate('document.documentElement.lang'), expected);
+    const japanese = expected === 'ja';
+    const named = condition !== 'unconfigured';
+    assert.equal(await evaluate('document.querySelector("header .brand-name").textContent'),
+      named ? 'Example & Co' : 'Aegaeon');
+    assert.equal(await evaluate('document.querySelector("footer.attribution span")?.textContent ?? null'),
+      named ? (japanese ? '認証基盤: Aegaeon' : 'Sign-in powered by Aegaeon') : null);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("header.brand")).display'), 'flex');
+    assert(await evaluate("Boolean(document.querySelector('header.brand svg, footer.attribution svg') && document.querySelector('main.card'))"));
+    assert.equal(await evaluate('window.innerWidth'), 390);
+    assert(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'));
+    assert.equal(await evaluate('document.querySelector("h1").textContent'),
+      japanese ? '現在、招待を開けません' : 'Invitation temporarily unavailable');
+    assert.equal(await evaluate('document.querySelector("main p").textContent'),
+      japanese ? '時間をおいて、招待メールのリンクをもう一度開いてください。' : 'Reopen the link from your email to try again later.');
+    assert.equal(await evaluate("document.querySelectorAll('button, form, a').length"), 0);
+    await evaluate("location.hash = 'second-mail-link'");
+    await until(() => evaluate('location.hash === ""'), condition + ' second fragment');
+    assert.deepEqual(observed.slice(before).filter(([, path]) => path !== '/favicon.ico'), [['GET', '/'], ['GET', landing]], condition);
+    console.log('Verified browser landing: ' + condition + ' (' + preference + ' → ' + expected + ')');
+  } finally {
+    await protocol.send('Target.disposeBrowserContext', { browserContextId });
+  }
+}
+
+async function typeField(name, value) {
+  await evaluate(`(() => {
+    const field = document.querySelector('[name=' + ${JSON.stringify(name)} + ']');
+    field.focus();
+    field.select();
+  })()`);
+  await protocol.send('Input.insertText', {text: value}, session);
+}
+
+async function rejectedField(name, expected) {
+  const state = await evaluate(`(() => {
+    const field = document.querySelector('[name=' + ${JSON.stringify(name)} + ']');
+    field.form.requestSubmit();
+    return {focused: document.activeElement === field, message: field.validationMessage};
+  })()`);
+  assert.deepEqual(state, {focused: true, message: expected});
+  assert.equal(pending, undefined);
+}
+
+async function openIdentityChoice(id, label) {
+  const section = 'document.getElementById(' + JSON.stringify(id) + ')';
+  assert.equal(await evaluate(section + '.open'), false);
+  assert.equal(await evaluate(section + '.firstElementChild.textContent'), label);
+  await evaluate(section + '.firstElementChild.focus()');
+  const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyDown', text: '\r'}, session);
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyUp'}, session);
+  await until(() => evaluate(section + '.open'), 'open ' + id);
+  assert.equal(pending, undefined);
+}
+
 async function walkthrough() {
-  await readMail(invitation, 'invitation', { canRegister: true, canRecover: true });
-  await textIncludes('separate browser profile');
+  await readMail(invitation, 'invitation', { canRegister: true, canRecover: true, canRecoverToInvitationAddress: true });
+  await textIncludes(localized('separate browser profile', '別のブラウザープロファイル'));
+  for (const width of [320, 375]) {
+    await protocol.send('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: true }, session);
+    const layout = await evaluate(`(() => {
+      const name = document.querySelector('.brand-name');
+      const rect = name.getBoundingClientRect();
+      return { name: name.textContent, left: rect.left, right: rect.right, height: rect.height,
+        lineHeight: parseFloat(getComputedStyle(name).lineHeight), pageWidth: document.documentElement.scrollWidth };
+    })()`);
+    assert.equal(layout.name, 'W'.repeat(64));
+    assert.ok(layout.left >= 0 && layout.right <= width && layout.pageWidth <= width);
+    assert.ok(layout.height > layout.lineHeight);
+  }
+  await protocol.send('Emulation.clearDeviceMetricsOverride', {}, session);
+  const closed = await protocol.send('Accessibility.getFullAXTree', {}, session);
+  assert.deepEqual(closed.nodes.filter(n => !n.ignored && n.role?.value === 'button').map(n => n.name.value), [
+    localized('Sign in', 'サインイン'), localized('Cancel invitation flow', '招待の手続きをキャンセル')
+  ]);
+  await openIdentityChoice('registration', localized('Create an account', 'アカウントを作成する'));
+  await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
+  const alternate = localized('Use a different sign-in identifier', '別のサインイン識別子を使う');
+  await openIdentityChoice('alternate-login', alternate);
+  await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'サインイン識別子を入力してください。'));
+  await typeField('loginIdentifier', 'あ'.repeat(86));
+  await rejectedField('loginIdentifier', localized('Use at most 255 bytes, without leading or trailing whitespace or control characters.', '識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。'));
   assert.deepEqual(observed.filter(([method]) => method === 'POST').length, 1);
-  await click('Send registration email');
+  await click('identityRequest', 'Send registration email', '登録メールを送信', 'registration');
   await exchange({ action: 'identityRequest', purpose: 'registration', flow }, { step: 'identityWaiting' });
-  await textIncludes('Check your email');
+  await textIncludes(localized('Check your email', 'メールを確認'));
+  // An older replica offers the existing manual form. The hosted default is only
+  // available when the serving replica explicitly advertises it.
+  for (const bound of [false, true]) {
+    await readMail(invitation, 'invitation', bound ? {canRecover: true, canRecoverToInvitationAddress: true} : {canRecover: true});
+    await textIncludes(localized('Recover your password', 'パスワードを再設定する'));
+    await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
+    const request = {action: 'identityRequest', purpose: 'password_recovery', flow};
+    if (bound) {
+      await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信', 'password_recovery');
+    } else {
+      assert.equal(await evaluate('document.getElementById("alternate-login")'), null);
+      request.loginIdentifier = 'local-user';
+      await typeField('loginIdentifier', request.loginIdentifier);
+      await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信');
+    }
+    await exchange(request, {step: 'identityWaiting'});
+    await textIncludes(localized('Check your email', 'メールを確認'));
+  }
   for (const template of ['organization_identity_registration', 'organization_identity_recovery']) {
     await readMail(proof(template), 'identityReady');
-    await textIncludes('Set your password');
-    await evaluate("document.querySelector('[name=password]').value='synthetic-password'; document.querySelector('[name=passwordConfirmation]').value='synthetic-password'");
-    await click('Save credentials');
-    await exchange({ action: 'identityComplete', password: 'synthetic-password', passwordConfirmation: 'synthetic-password', flow }, { step: 'invitation' });
-    await textIncludes('Continue your invitation');
+    await textIncludes(localized('Set your password', 'パスワードを設定'));
+    const size = localized('Use a password between 12 and 1024 bytes.', 'パスワードは12〜1024バイトで入力してください。');
+    await typeField('password', 'あああab'); // 11 UTF-8 bytes
+    await rejectedField('password', size);
+    await typeField('password', 'あ'.repeat(341) + 'ab'); // 1025 bytes
+    await rejectedField('password', size);
+    const registration = template === 'organization_identity_registration';
+    const value = registration ? 'あいうえ' : 'あ'.repeat(341) + 'a'; // inclusive byte boundaries
+    await typeField('password', value);
+    await typeField('passwordConfirmation', 'different-password');
+    await rejectedField('passwordConfirmation', localized('The two passwords must match.', '2つのパスワードが一致していません。'));
+    await typeField('passwordConfirmation', value);
+    await click('identityComplete', 'Save credentials', '認証情報を保存');
+    const saved = { step: 'passwordSaved', completedPurpose: registration ? 'registration' : 'password_recovery' };
+    await exchange({ action: 'identityComplete', password: value, passwordConfirmation: value, flow }, saved);
+    const heading = registration ? localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました')
+      : localized('Password reset complete', 'パスワードを再設定しました');
+    await textIncludes(heading);
+    await protocol.send('Page.reload', {}, session);
+    await exchange({ action: 'resume', flow }, saved, browserCsrf);
+    await textIncludes(heading);
+    const action = registration ? 'cancel' : 'login';
+    await savedActions(action);
+    await exchange({action, flow}, { step: registration ? 'closed' : 'passwordSaved', completedPurpose: saved.completedPurpose });
+    if (registration) await textIncludes(localized('Invitation flow closed', '招待の手続きは終了しました'));
+    else await textIncludes(heading);
   }
-  await readMail(invitation, 'signedIn', { account });
-  await textIncludes('Verify the invited address');
-  await click('Check available challenge requests');
+  // A resumed grant from an older replica can use its subject as the account identifier.
+  await readMail(invitation, 'signedIn', { account: {identifier: account.subject, subject: account.subject} });
+  await textIncludes(localized('The account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+  assert.equal(await evaluate('document.getElementById("view").textContent.includes(' + JSON.stringify(account.subject) + ')'), false);
+  await textIncludes(localized('Verify the invited address', '招待先のアドレスを確認'));
+  await click('status', 'Check available challenge requests', '確認メールの要求可能回数を確認');
   await exchange({ action: 'status', flow }, { step: 'sendReady', remainingChallenges: 1, expiresAt: invitation.expiresAt, account, confirmation: 'send-1' });
-  await textIncludes('1 of 5');
-  await click('Send verification email');
+  await textIncludes(localized('1 of 5', '5回のうち残り1回'));
+  await click('send', 'Send verification email', '確認メールを送信');
   await exchange({ action: 'send', flow, confirmation: 'send-1' }, { step: 'challengeWaiting', remainingChallenges: 0, expiresAt: invitation.expiresAt });
-  await textIncludes('profile where you requested it');
+  await textIncludes(localized('profile where you requested it', 'メールを要求したブラウザープロファイル'));
   await readMail(proof('organization_recipient_challenge'), 'proofReady', { account });
-  await textIncludes('Review the invitation');
-  await click('Show invitation details');
+  await textIncludes(localized('Review the invitation', '招待を確認'));
+  await click('preview', 'Show invitation details', '招待の詳細を表示');
   await exchange({ action: 'preview', flow }, { step: 'confirm', account, preview: details, confirmation: 'preview-1' });
-  for (const value of [details.organizationName, details.organizationId, details.roles[0].label, account.identifier, account.subject]) await textIncludes(value);
+  for (const value of [details.organizationName, details.roles[0].label, account.identifier]) await textIncludes(value);
+  const summary = localized('Technical details', '技術情報');
+  assert.equal(await evaluate('document.querySelector("#view details > summary").textContent'), summary);
+  assert.equal(await evaluate('document.querySelector("#view details").open'), false);
+  const technicalValues = [details.organizationId, ...details.roles.map(role => role.key), account.subject, issuer];
+  const visibleNames = async () => (await protocol.send('Accessibility.getFullAXTree', {}, session)).nodes
+    .filter(node => !node.ignored && node.role?.value === 'StaticText').map(node => node.name?.value);
+  const closedNames = await visibleNames();
+  assert.ok(technicalValues.every(value => !closedNames.includes(value)), 'secondary identifiers start collapsed');
+  await evaluate('document.querySelector("#view details > summary").focus()');
+  const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyDown', text: '\r'}, session);
+  await protocol.send('Input.dispatchKeyEvent', {...enter, type: 'keyUp'}, session);
+  await until(() => evaluate('document.querySelector("#view details").open'), 'open technical details using the keyboard');
+  const openNames = await visibleNames();
+  assert.ok(technicalValues.every(value => openNames.includes(value)), 'authorized identifiers are accessible on demand');
+  const listedRoles = await evaluate('Array.from(document.querySelectorAll("#view details h3 + dl dt"), dt => ({label: dt.textContent, key: dt.nextElementSibling.textContent}))');
+  assert.deepEqual(listedRoles, details.roles, 'equal role labels remain distinguishable by key');
+  const expanded = await evaluate('document.querySelector("#view details").textContent');
+  for (const value of [invitation.capability, flow, flowCsrf, 'preview-1']) assert.ok(!expanded.includes(value));
   assert.equal(await evaluate("Boolean(document.querySelector('untrusted'))"), false);
-  await click('Accept and join organization');
+  await click('confirm', 'Accept and join organization', '招待を承諾して組織に参加');
   await exchange({ action: 'confirm', flow, confirmation: 'preview-1' }, { step: 'complete' });
-  await textIncludes('Invitation accepted');
+  await textIncludes(localized('Invitation accepted', '招待を承諾しました'));
   assert.equal(await evaluate('document.querySelectorAll("button").length'), 0);
+  for (const [step, en, ja] of [
+    ['expired', 'The challenge has expired', '確認メールの有効期限が切れました'],
+    ['restart', 'Restart this invitation', '招待を最初からやり直す'],
+    ['unconfirmed', 'Outcome unconfirmed', '結果を確認できません'],
+  ]) {
+    await readMail(invitation, step, { locale });
+    await textIncludes(localized(en, ja));
+    assert.equal(await evaluate('document.documentElement.lang'), locale);
+  }
+  // A reopened page first uses its own browser preference. The durable flow
+  // chooses the catalog for its data and the surrounding heading on resume.
+  const other = locale === 'ja' ? 'en' : 'ja';
+  await readMail(invitation, 'unconfirmed', { locale: other });
+  await textIncludes(other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません');
+  assert.equal(await evaluate('document.documentElement.lang'), other);
+  await checkImportFailures();
+  await checkMailExpiry();
   const count = observed.filter(([method]) => method === 'POST').length;
-  for (const bad of ['_', encode({ ...invitation, expiresAt: 1800000000 }), encode({ ...invitation, template: 'organization_identity_recovery' }),
+  for (const bad of ['_', encode({ ...invitation, expiresAt: 1800000000, capability: '' }), encode({ ...invitation, template: 'organization_identity_recovery' }),
     encode('{"domain\\u0049d": "bad",' + JSON.stringify(invitation).slice(1)), encode({ ...invitation, extra: 1 }),
     encode(JSON.stringify(invitation).replace('"deliveryRevision":1', '"deliveryRevision":1e0')),
     encode({ ...invitation, issuer: 'https://other.example.test' }), 'A'.repeat(10924)]) {
     await openMail(bad);
-    await textIncludes('Unable to open this invitation');
+    await textIncludes(localized('Unable to open this invitation', '招待を開けませんでした'));
     assert.equal(await evaluate('location.hash'), '');
   }
   assert.equal(observed.filter(([method]) => method === 'POST').length, count);
   assert.equal(await evaluate('localStorage.length + sessionStorage.length'), 0);
+  await checkFormPost();
   if (fatal) throw fatal;
-  console.log('Chromium verified four HTTPS mail landings, form actions, explicit send/accept, escaped details and eight invalid fragments.');
+  console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');
 }

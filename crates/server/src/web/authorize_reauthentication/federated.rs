@@ -104,7 +104,7 @@ pub(in crate::web) async fn complete(
     let pending = storage::load(state, &token, &browser, None).await?;
     let stored: FederatedRequest =
         serde_json::from_value(pending.snapshot.clone()).map_err(|_| invalid())?;
-    let ctx = rebuild(state, &pending, pending.id.to_string()).await?;
+    let ctx = rebuild(state, &pending, headers, pending.id.to_string()).await?;
     let session = state
         .browser_auth
         .auth_sessions

@@ -193,7 +193,7 @@ async fn complete_login(
     let hash = URL_SAFE_NO_PAD.encode(aegaeon_crypto::hash::sha256_digest(opaque.as_bytes()));
     let snapshot:Value=sqlx::query_scalar("SELECT request_snapshot FROM aegaeon.authorization_logins WHERE environment_id=$1 AND token_sha256=$2")
             .bind(state.environment_id).bind(hash).fetch_one(&state.db_pool).await?;
-    assert_eq!(snapshot["version"], 3);
+    assert_eq!(snapshot["version"], 4);
     assert_eq!(
         snapshot["request"]["dpop_jkt"],
         expected.map_or(Value::Null, |s| json!(s))

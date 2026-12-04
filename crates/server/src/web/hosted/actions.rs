@@ -84,6 +84,7 @@ pub(super) async fn import(
             generation,
             c.client_registration_id,
             link,
+            state.presentation_for(headers, None).locale,
             c.return_url,
             clock,
         )
@@ -253,6 +254,7 @@ pub(super) async fn act(
             f.retire(store, tx).await?;
             f.identity = None;
             f.expected_subject = None;
+            f.saved_purpose = None;
             f.session = None;
             f.session_subject = None;
             f.handle = Uuid::new_v4();
@@ -273,6 +275,8 @@ pub(super) async fn act(
         } if f.step == IdentityReady => {
             complete_identity(state, admission, f, password, password_confirmation, clock).await?;
         }
+        // A second submission after the BFF committed the save may read its result.
+        Action::IdentityComplete { .. } if f.awaiting_saved_sign_in() => {}
         Action::Status { .. }
             if f.grant.is_some() && !matches!(f.step, AcceptPending | SendPending | Complete) =>
         {
@@ -321,6 +325,8 @@ async fn request_identity(
         admission,
         f,
         IdentityAction::Request {
+            use_invitation_address: purpose == Purpose::PasswordRecovery
+                && login_identifier.is_none(),
             purpose,
             invitation_capability: f.capability.clone().ok_or(Error::Refused)?,
             login_identifier,
@@ -365,6 +371,7 @@ async fn complete_identity(
         },
     )
     .await?;
+    f.saved_purpose = Some(i.purpose);
     f.expected_subject = Some((
         response["subject"]
             .as_str()
@@ -388,7 +395,7 @@ fn login(state: &AppState, f: &mut Flow) -> Result<Option<Value>> {
         .authorization
         .as_ref()
         .ok_or(Error::Unavailable)?
-        .url()
+        .url(f.locale)
         .map_err(|_| Error::Unavailable)?;
     Ok(Some(json!({"navigateTo":url})))
 }

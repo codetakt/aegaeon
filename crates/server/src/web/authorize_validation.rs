@@ -14,6 +14,7 @@ use serde_json::json;
 
 #[derive(Clone, Copy)]
 pub(super) struct AuthorizeErrorContext<'a> {
+    pub(super) locale: super::Locale,
     pub(super) cfg: &'a ServerConfig,
     pub(super) clients: &'a ClientRegistry,
     pub(super) req: &'a AuthzReq,
@@ -24,37 +25,20 @@ pub(super) struct AuthorizeErrorContext<'a> {
 
 impl<'a> AuthorizeErrorContext<'a> {
     pub(super) fn for_request(
-        cfg: &'a ServerConfig,
-        clients: &'a ClientRegistry,
+        state: &'a super::AppState,
         req: &'a AuthzReq,
         response_mode: crate::form_post::ResponseMode,
         issuer_base: &'a str,
-    ) -> Self {
-        Self::with_state_for_echo(
-            cfg,
-            clients,
-            req,
-            response_mode,
-            issuer_base,
-            req.state.as_deref(),
-        )
-    }
-
-    pub(super) fn with_state_for_echo(
-        cfg: &'a ServerConfig,
-        clients: &'a ClientRegistry,
-        req: &'a AuthzReq,
-        response_mode: crate::form_post::ResponseMode,
-        issuer_base: &'a str,
-        state_for_echo: Option<&'a str>,
+        locale: super::Locale,
     ) -> Self {
         Self {
-            cfg,
-            clients,
+            cfg: &state.cfg,
+            clients: &state.clients,
             req,
             response_mode,
             issuer_base,
-            state_for_echo,
+            state_for_echo: req.state.as_deref(),
+            locale,
         }
     }
 }
@@ -87,12 +71,13 @@ pub(super) fn authorize_error_response(
                 }
             };
             if redirect_uri_valid {
-                if let Ok(resp) = crate::form_post::authorization_error(
+                if let Ok(resp) = crate::form_post::authorization_error_localized(
                     ru,
                     error,
                     description,
                     ctx.state_for_echo,
                     ctx.issuer_base,
+                    ctx.locale,
                 ) {
                     return resp;
                 }

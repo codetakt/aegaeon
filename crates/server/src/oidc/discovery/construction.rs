@@ -117,7 +117,7 @@ impl OidcDiscovery {
             claims_supported: Some(oidc_claims_supported()),
             service_documentation: None,
             claims_locales_supported: None,
-            ui_locales_supported: None,
+            ui_locales_supported: Some(crate::web::Locale::supported_tags()),
             claims_parameter_supported: Some(false),
             request_parameter_supported: Some(true),
             request_uri_parameter_supported: Some(true),

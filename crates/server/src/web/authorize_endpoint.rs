@@ -113,7 +113,7 @@ pub(super) async fn authorize(
         return response;
     }
     let mut ctx = match load_authorize_context(&state, &headers, &uri, request).await {
-        Ok(ctx) => ctx,
+        Ok(ctx) => ctx.with_browser_locale(&state, &headers),
         Err(mut response) => {
             util::apply_no_cache_headers(&mut response);
             return response;
@@ -200,7 +200,15 @@ async fn load_authorize_context(
         }
     }
     let input = super::authorize_input::admit(uri, request, &state.issuer).await?;
-    build_authorize_input_context(state, input, None, &state.issuer, request_id).await
+    build_authorize_input_context(
+        state,
+        input,
+        None,
+        &state.issuer,
+        request_id,
+        state.presentation_for(headers, None).locale,
+    )
+    .await
 }
 
 async fn finish_authorization(
@@ -218,6 +226,7 @@ async fn finish_authorization(
                 ctx.response_mode,
                 issuer_base,
                 ctx.state_for_echo.as_deref(),
+                ctx.presentation(state).locale,
             ),
             "server_error",
             Some("failed to load local profile"),

@@ -32,6 +32,9 @@ pub struct ParRequest {
     /// OIDC prompt from the pushed request, never from the later outer query.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// Preferred supported catalog for an unsigned pushed request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_locales: Option<String>,
     #[serde(default)]
     pub nonce: Option<String>,
     #[serde(default)]

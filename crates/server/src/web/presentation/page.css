@@ -5,7 +5,7 @@
   --primary: #6e56cf; --primary-hover: #5b48b7; --on-primary: #fff; --link: #6e56cf;
   --focus: #2c42ff; --error-bg: #feebec; --error-fg: #ce2c31;
   --shadow: 0 20px 25px -5px rgba(14, 15, 21, .08), 0 8px 10px -6px rgba(14, 15, 21, .08);
-  font: 100%/1.55 "Lexend Variable", Lexend, system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font: 100%/1.55 "Lexend Variable", Lexend, -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, "Noto Sans", "DejaVu Sans", "Noto Sans JP", "Noto Sans CJK JP", IPAexGothic, system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -19,9 +19,11 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); }
 .page { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; min-height: 100vh; padding: 3rem 1rem; }
-.brand { display: flex; align-items: center; justify-content: center; gap: .75rem; }
+.brand { max-width: 100%; display: flex; align-items: center; justify-content: center; gap: .75rem; }
 .brand-mark { width: 2.75rem; height: 2.75rem; flex: none; }
-.brand-name { font-size: 1.875rem; font-weight: 600; letter-spacing: -.025em; line-height: 1.2; }
+.brand-name { min-width: 0; overflow-wrap: anywhere; text-align: center; font-size: 1.875rem; font-weight: 600; letter-spacing: -.025em; line-height: 1.2; }
+.attribution { display: flex; align-items: center; gap: .375rem; color: var(--muted); font-size: .8125rem; }
+.attribution .brand-mark { width: 1rem; height: 1rem; }
 .card { width: 100%; max-width: 27.5rem; padding: 2rem; background: var(--panel); border: 1px solid var(--border-muted); border-radius: .75rem; box-shadow: var(--shadow); }
 h1 { margin: 0 0 .75rem; font-size: 1.5rem; font-weight: 600; line-height: 1.3; }
 h2 { margin: 1.5rem 0 .5rem; font-size: 1.125rem; font-weight: 600; line-height: 1.35; }
@@ -35,6 +37,8 @@ dt { margin-top: .5rem; color: var(--muted); font-size: .875rem; }
 dd { margin: 0; font-weight: 500; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
 .meta { color: var(--muted); font-size: .9375rem; }
+#view details { margin-block: .75rem; }
+#view summary { cursor: pointer; }
 label { display: block; margin-top: 1rem; font-weight: 500; }
 input, select { display: block; width: 100%; margin-top: .375rem; padding: .625rem .75rem; border: 1px solid var(--input-border); border-radius: .5rem; background: var(--panel); color: var(--fg); font: inherit; }
 input:hover, select:hover { border-color: var(--muted); }
@@ -48,7 +52,7 @@ form > :is(input:not([type="hidden"]), label) + button[type="submit"] { margin-b
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
 .actions button { flex: 1 1 10rem; margin: 0; }
 a { color: var(--link); text-underline-offset: .15em; }
-a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: .125rem solid var(--focus); outline-offset: .125rem; }
+summary:focus-visible, a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: .125rem solid var(--focus); outline-offset: .125rem; }
 .error { margin: 1rem 0; padding: .75rem 1rem; border-radius: .5rem; background: var(--error-bg); color: var(--error-fg); }
 @media (max-width: 30rem) {
   .page { justify-content: flex-start; gap: 1rem; padding: 1.5rem 1rem; }

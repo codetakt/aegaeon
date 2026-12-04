@@ -18,6 +18,7 @@ fn awaiting_response(
         generation(),
         Uuid::new_v4(),
         invitation(store.environment, now),
+        crate::web::Locale::En,
         None,
         now,
     );
@@ -88,7 +89,8 @@ async fn check_outcome(pool: &PgPool, hard_deadline: bool) -> anyhow::Result<()>
         .await
         .unwrap();
     anyhow::ensure!(f.step == Step::Unconfirmed && f.capability.is_none() && f.grant.is_none());
-    let generic = json!({"step":"unconfirmed","flow":f.handle,"csrfToken":f.csrf(&store)});
+    let generic =
+        json!({"step":"unconfirmed","flow":f.handle,"csrfToken":f.csrf(&store),"locale":"en"});
     anyhow::ensure!(f.view(&store, expires) == generic);
     anyhow::ensure!(!record_intent(&store, &mut f, &confirm, expires).unwrap());
     store.save(&mut tx, &f).await.unwrap();

@@ -147,7 +147,7 @@ impl Authorization {
     fn challenge(&self) -> String {
         URL_SAFE_NO_PAD.encode(sha256_digest(self.verifier.as_bytes()))
     }
-    pub(crate) fn url(&self) -> Result<String, Error> {
+    pub(crate) fn url(&self, locale: crate::web::Locale) -> Result<String, Error> {
         let mut url =
             Url::parse(&endpoint(&self.issuer, "/authorize")?).map_err(|_| Error::Refused)?;
         url.query_pairs_mut().extend_pairs([
@@ -164,6 +164,7 @@ impl Authorization {
             ("code_challenge", &self.challenge()),
             ("dpop_jkt", &self.key.jkt()?),
             ("prompt", "login consent"),
+            ("ui_locales", locale.tag()),
             ("max_age", "0"),
         ]);
         Ok(url.into())

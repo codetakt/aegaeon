@@ -14,6 +14,7 @@ import signal
 import ssl
 import sys
 import threading
+import time
 from collections import Counter
 from email.parser import BytesParser
 from urllib.parse import parse_qs
@@ -29,6 +30,7 @@ from hosted_setup import (
     SCOPE,
     configure_store,
     exchange_policy,
+    invite_first_admin,
     keys,
     register,
     register_domain,
@@ -135,6 +137,7 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             "/": "invitee@example.test",
             "/member": "person@example.test",
             "/pending": "pending@example.test",
+            "/expired": "expired@example.test",
         }
         if self.path not in recipients or self.headers.get("host") != "mailbox.example.org":
             self.send_error(404)
@@ -261,6 +264,28 @@ class ImportObserver:
         self.imports += 1
 
 
+def check_import_recovery(hosted_store, trace, run_browser, password):
+    # A shared lock allows the initial HTTP GET to check the store. The import
+    # then reaches its normal write timeout. Release the lock before the main
+    # journey reopens the same message.
+    first = len(trace)
+    with connect(hosted_store) as db, db.transaction():
+        db.execute("LOCK TABLE hosted_invitation.landing_import IN SHARE MODE")
+        before = stored_rows(db)
+        count = "SELECT count(*) FROM hosted_invitation.landing_import"
+        receipts = db.execute(count).fetchone()
+        run_browser(password, "busy-import")
+        require(stored_rows(db) == before, "failed import left the flow store intact")
+        require(db.execute(count).fetchone() == receipts, "failed import consumed no receipt")
+    landing = "/organization-invitations/hosted"
+    requests = [row for row in trace[first:] if row[1].startswith(landing)]
+    require(
+        requests == [("GET", landing, 200), ("POST", landing + "/actions", 503)],
+        "healthy mail landing followed by a single unavailable import",
+    )
+    run_browser(password, "admin")
+
+
 def verify_callback_head(transport, store):
     callback = "/organization-invitations/hosted/callback"
     with connect(store) as db:
@@ -360,6 +385,7 @@ def verify_application_access(  # noqa: PLR0913
         check_before_accept,
     )
     accept_member(sso)
+    check_promoted_session(transport)
     require(
         sso.observed == list(sso.subjects) and sso.prior_session_checked,
         "independent application SSO observed account replacement; original app session survived",
@@ -380,8 +406,7 @@ def verify_application_access(  # noqa: PLR0913
         and renewed.get("authorization_details") is None,
         "original independent refresh grant remains usable without new membership authority",
     )
-    new_access = selected(member_app, selection)
-    context = member_app.resource("GET", "/organizations/context", new_access)
+    context = member_app.resource("GET", "/organizations/context", selected(member_app, selection))
     require(context["organization"]["id"] == org, "fresh member application context")
 
 
@@ -394,6 +419,12 @@ def verify_accepted_memberships(f, org, invitation):
             (org, org, invitation),
         ).fetchone()
         require(records == ("active", 2, "accepted"), "activated organization with two members")
+        recovery = db.execute(
+            "SELECT target_user_id IS NOT NULL FROM aegaeon.organization_identity_requests "
+            "WHERE invitation_id=%s AND purpose='password_recovery'",
+            (invitation,),
+        ).fetchall()
+        require(sorted(recovery) == [(False,), (True,)], "only registered recipient can recover")
         pending = db.execute(
             "SELECT i.state, count(c.id) FROM aegaeon.organization_invitations i "
             "LEFT JOIN aegaeon.organization_invitation_challenges c ON c.invitation_id=i.id "
@@ -415,7 +446,92 @@ def verify_accepted_memberships(f, org, invitation):
     return records[1], len(accepted)
 
 
-def check_hosted_protocol(transport, store):
+def activate_existing_member(api, transport):
+    member, activation = user(api)
+    password = "Member-" + secrets.token_urlsafe(24) + "-2!"
+    transport.form(
+        "/auth/activate",
+        {
+            "token": activation["token"],
+            "password": password,
+            "password_confirmation": password,
+        },
+        json_response=False,
+    )
+    return member, password
+
+
+def wait_until_invitation_expires(f, invitation):
+    with connect(f.admin) as db:
+        remaining = db.execute(
+            "SELECT greatest(0, expires_at - floor(extract(epoch FROM clock_timestamp()))) "
+            "FROM aegaeon.organization_invitations WHERE id=%s",
+            (invitation,),
+        ).fetchone()[0]
+    require(0 <= remaining <= 60, "short invitation deadline")
+    time.sleep(float(remaining))
+
+
+def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_clock):
+    if controlled_clock:
+        # This isolated database belongs to one deployment. Let previous
+        # recipients' local-login buckets expire before creating a new invitation.
+        # The two sign-ins at the cutoff and the next second then need no wait.
+        with connect(f.admin) as db:
+            remaining = db.execute(
+                "SELECT COALESCE(ceil(extract(epoch FROM max(expires_at)-clock_timestamp())),0) "
+                "FROM aegaeon.runtime_security_budgets WHERE namespace LIKE %s "
+                "AND expires_at>clock_timestamp()",
+                ("%:rate-limit:local-login",),
+            ).fetchone()[0]
+        require(0 <= remaining <= 60, "bounded previous local sign-in window")
+        if remaining:
+            time.sleep(float(remaining) + 1)
+    second_org, second_invitation = invite_first_admin(
+        api,
+        api.base + "/organization-domains/" + f.domain,
+        ("hosted-second-org", "Second school"),
+        "invitee@example.test",
+    )
+    # Four CJK ideographs exercise the 12-byte minimum through recovery and sign-in.
+    password = "".join(chr(secrets.choice(range(0x4E00, 0xA000))) for _ in range(4))
+    with connect(f.admin) as db:
+        identifier = db.execute(
+            "SELECT subject FROM aegaeon.end_users WHERE environment_id=%s AND email=%s",
+            (f.receipt["environment"], "invitee@example.test"),
+        ).fetchone()[0]
+    run_browser(password, "second-org", second_org=second_org, recovery_identifier=identifier)
+    with connect(f.admin) as db:
+        subjects = db.execute(
+            "SELECT count(*) FROM aegaeon.organization_memberships a "
+            "JOIN aegaeon.organization_memberships b ON a.end_user_id=b.end_user_id "
+            "WHERE a.organization_id=%s AND a.state='active' "
+            "AND b.organization_id=%s AND b.state='active'",
+            (org, second_org),
+        ).fetchone()
+        if controlled_clock:
+            cutoff = json.loads((f.directory / "hosted-cutoff.json").read_text())
+            recorded = db.execute(
+                "SELECT u.organization_reauthentication_after "
+                "FROM aegaeon.end_users u JOIN aegaeon.organization_memberships m "
+                "ON m.end_user_id=u.id WHERE m.organization_id=%s AND m.state='active'",
+                (second_org,),
+            ).fetchall()
+            require(recorded == [(cutoff,)], "password reset stored the exact controlled cutoff")
+        events = db.execute(
+            "SELECT count(*) FROM aegaeon.organization_authority_events "
+            "WHERE organization_id=%s "
+            "AND event_type='organization.invitation_accepted' "
+            "AND data->>'invitation_id'=%s",
+            (second_org, str(second_invitation)),
+        ).fetchone()
+        require(
+            subjects == (1,) and events == (1,),
+            "one existing member joined the second organization once",
+        )
+
+
+def check_promoted_session(transport):
     # The last two navigations had the same anonymous binding. Only the
     # unrelated pending invitation could resume after losing the sign-in cookie.
     action_statuses = [
@@ -424,6 +540,9 @@ def check_hosted_protocol(transport, store):
         if method == "POST" and path == "/organization-invitations/hosted/actions"
     ]
     require(action_statuses[-2:] == [403, 200], "promoted flow refused; pending flow resumed")
+
+
+def check_hosted_protocol(transport, store):
     with connect(store) as db:
         receipts = db.execute("SELECT count(*) FROM hosted_invitation.landing_import").fetchone()[0]
     imports = transport.frontend.hosted_import_observer.imports
@@ -445,24 +564,35 @@ def check_delivered_messages(spool):
     require(
         messages
         == {
-            "Organization invitation": 3,
+            "Organization invitation": 5,
             "Complete account registration": 1,
-            "Recover your account": 1,
-            "Confirm your invitation": 7,
+            "Recover your account": 3,
+            "Confirm your invitation": 8,
         },
         "one email per explicit request, including the five shared admin challenges",
     )
     return messages
 
 
-def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR0915 — ordered, real browser and worker lifecycle.
+def exercise(directory, package, connection, helpers, browser_settings):  # noqa: PLR0915 — ordered, real browser and worker lifecycle.
+    chromium, locale, clock_environment = browser_settings
+    issuer_clock = clock_environment.get("FAKETIME_TIMESTAMP_FILE")
     f = Fixture(directory, package, connection, helpers, retain_operator_session=True)
     issuer = f.receipt["issuer"]
     for usage in ["OIDC_ID_TOKEN_SIGNING", "JWT_ACCESS_TOKEN_SIGNING"]:
         f.serve(usage.lower(), lambda api, u=usage: provision_key(api, f.root, u), restarts=True)
+    presentation = (
+        {"serviceName": "利用者ポータル", "defaultLocale": "ja"} if locale == "ja" else None
+    )
     f.serve(
         "hosted-policy",
-        lambda api: policy(api, extra_scopes=[SCOPE, "documents"], access_token_ttl=30),
+        lambda api: policy(
+            api,
+            extra_scopes=[SCOPE, "documents"],
+            access_token_ttl=30,
+            presentation=presentation,
+            enable_logout=True,
+        ),
         restarts=True,
     )
     f.serve("hosted-profile", profile)
@@ -485,25 +615,12 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
 
     def browser(api, replica):
         require(api.port != replica.port, "independently running serving replicas")
-        # The second recipient already has credentials from a separate,
-        # independently administered account.
-        _, activate = user(api)
         admin_password = "Test-" + secrets.token_urlsafe(24) + "-1!"
-        member_password = "Member-" + secrets.token_urlsafe(24) + "-2!"
         with (
             frontend(f, api.port, port=443) as transport,
             delivery_and_mailbox(f) as (spool, mailbox),
         ):
-            transport.form(
-                "/auth/activate",
-                {
-                    "token": activate["token"],
-                    "password": member_password,
-                    "password_confirmation": member_password,
-                },
-                json_response=False,
-            )
-
+            member, member_password = activate_existing_member(api, transport)
             lost_revoke = observe_hosted_protocol(
                 transport, hosted_store, f.registered["client"]["clientIdentifier"], replica.port
             )
@@ -513,7 +630,9 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                 f, api, "https://client.example.test/changed"
             )
 
-            def run_browser(password, delegated, sso=None):
+            def run_browser(
+                password, scenario, sso=None, *, second_org=None, recovery_identifier=None
+            ):
                 mailbox.application = sso
                 result = f.run(
                     ["node", f.root / "tests/organizations/hosted_mailbox.mjs"],
@@ -523,16 +642,24 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                         {
                             "directory": str(directory),
                             "issuer": issuer,
-                            "organization": org,
+                            "hostedClientId": f.registered["client"]["clientIdentifier"],
+                            "organization": second_org or org,
+                            "secondOrganization": second_org is not None,
+                            "recoveryIdentifier": recovery_identifier,
+                            "issuerClock": issuer_clock if second_org else None,
+                            "importStoreBusy": scenario == "busy-import",
                             "password": password,
-                            "delegated": delegated,
+                            "delegated": scenario == "member",
+                            "memberSignInId": member["subject"] if scenario == "member" else None,
+                            "locale": locale,
                             "returnUrl": RETURN_URL,
-                            "previousPassword": admin_password + "2" if delegated else None,
+                            "previousPassword": member_password
+                            if second_org
+                            else admin_password + "2",
                             "parentLifetimeSeconds": 30,
                         }
                     ),
-                    private_log=directory
-                    / ("browser-member.log" if delegated else "browser-admin.log"),
+                    private_log=directory / f"browser-{scenario}.log",
                 )
                 (directory / "hosted-endpoints.json").write_text(
                     json.dumps(transport.frontend.hosted_trace)
@@ -545,7 +672,16 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                 # Route the browser's retry to an independently started BFF
                 # once the first recipient challenge has actually committed.
                 transport.frontend.hosted_replay_backend = replica.port
-                run_browser(admin_password, False)
+                _, short_invitation = invite_first_admin(
+                    api,
+                    api.base + "/organization-domains/" + f.domain,
+                    ("hosted-expiry", "Expiry school"),
+                    "expired@example.test",
+                    lifetime_seconds=60,
+                )
+                check_import_recovery(
+                    hosted_store, transport.frontend.hosted_trace, run_browser, admin_password
+                )
                 require(
                     not transport.frontend.drop_hosted_responses
                     and transport.frontend.hosted_replay_backend is None
@@ -564,7 +700,11 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                     hosted_store,
                     admin_password=admin_password + "2",
                     member_password=member_password,
-                    accept_member=lambda sso: run_browser(member_password, True, sso),
+                    accept_member=lambda sso: run_browser(member_password, "member", sso),
+                )
+                wait_until_invitation_expires(f, short_invitation)
+                verify_second_organization_recovery(
+                    f, api, org, run_browser, controlled_clock=bool(issuer_clock)
                 )
                 worker.send_signal(signal.SIGTERM)
 
@@ -575,7 +715,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
                     directory / "worker.json",
                 ],
                 environment=f.env,
-                timeout=230,
+                timeout=410,
                 before_wait=journey,
                 private_log=directory / "worker.log",
             )
@@ -586,8 +726,13 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
         memberships, events = verify_accepted_memberships(f, org, invitation)
         return {
             "hosted_token_grant_types": grants,
+            "credential_layout": json.loads((directory / "hosted-form-layout.json").read_text()),
             "accepted_events": events,
             "cross_replica_continuation": True,
+            "reopened_mail_after_import_503": True,
+            "expired_mail_links": ["invitation", "recipient_challenge"],
+            "controlled_same_second_recovery": bool(issuer_clock),
+            "locale": locale,
             "hosted_schema": "fresh-and-populated-interrupted-and-retried",
             "lost_revocation_ack_replayed": True,
             "issuer_ca_reused_after_file_removal": True,
@@ -597,6 +742,7 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
             "per_invitation_device_admission": True,
             "first_admin": True,
             "delegated_member": True,
+            "existing_account_joined_second_organization_after_recovery": True,
             "mail_templates": len(messages),
             "adapter_messages": dict(messages),
             "memberships": memberships,
@@ -605,7 +751,12 @@ def exercise(directory, package, connection, helpers, chromium):  # noqa: PLR091
     try:
         return f.serve(
             "hosted-mailbox",
-            lambda api: f.serve("hosted-mailbox-replica", lambda replica: browser(api, replica)),
+            lambda api: f.serve(
+                "hosted-mailbox-replica",
+                lambda replica: browser(api, replica),
+                extra_environment=clock_environment,
+            ),
+            extra_environment=clock_environment,
         ) | {"passed": True}
     finally:
         (directory / "hosted-management.json").write_text(json.dumps(f.journal))

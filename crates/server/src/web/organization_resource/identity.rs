@@ -17,6 +17,9 @@ pub(in crate::web) enum Action {
         purpose: service::Purpose,
         invitation_capability: String,
         login_identifier: Option<String>,
+        // Only the hosted flow can select its already-bound invitation address.
+        #[serde(skip)]
+        use_invitation_address: bool,
         request_key: String,
     },
     Complete {
@@ -92,7 +95,7 @@ async fn execute(
     }
     if matches!(parts.method, Method::GET | Method::HEAD) {
         to_bytes(body, 0).await.map_err(|_| invalid(state))?;
-        return presentation::form(state, scope.domain_id, invitation).await;
+        return presentation::form(state, &parts.headers, scope.domain_id, invitation).await;
     }
     let request_id = super::super::request_id::request_id_from_headers(&parts.headers);
     let action = action(state, &parts, body).await?;
@@ -204,6 +207,7 @@ pub(in crate::web) async fn transaction(
             purpose,
             invitation_capability,
             login_identifier,
+            use_invitation_address,
             request_key,
         } => {
             let input = service::Request {
@@ -213,6 +217,7 @@ pub(in crate::web) async fn transaction(
                 capability: &invitation_capability,
                 purpose,
                 login_identifier: login_identifier.as_deref(),
+                use_invitation_address,
                 key: &request_key,
                 now: started,
             };
@@ -285,4 +290,29 @@ async fn recheck(
             .map_err(|e| members::storage_error(state, &e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Action;
+
+    #[test]
+    fn public_requests_cannot_select_the_bound_address() {
+        let mut request = serde_json::json!({
+            "action":"request", "purpose":"password_recovery",
+            "invitation_capability":"test", "request_key":"test"
+        });
+        for identifier in [serde_json::Value::Null, serde_json::json!("local-user")] {
+            request["login_identifier"] = identifier;
+            assert!(matches!(
+                serde_json::from_value::<Action>(request.clone()),
+                Ok(Action::Request {
+                    use_invitation_address: false,
+                    ..
+                })
+            ));
+        }
+        request["use_invitation_address"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<Action>(request).is_err());
+    }
 }

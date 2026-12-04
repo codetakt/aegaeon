@@ -94,14 +94,15 @@ async fn landing(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
+    let presentation = state.presentation_for(&headers, None);
     let Some(store) = state.hosted.as_ref() else {
-        return hosted_page::unavailable();
+        return hosted_page::unavailable(presentation);
     };
     if state.require_subject_namespace().is_err() {
-        return hosted_page::unavailable();
+        return hosted_page::unavailable(presentation);
     }
     let Some(clock) = store.landing_clock().await else {
-        return hosted_page::unavailable();
+        return hosted_page::unavailable(presentation);
     };
     let browser = cookies::browser(store, &headers).unwrap_or_else(|| cookies::new_browser(store));
     let handle = query
@@ -109,6 +110,7 @@ async fn landing(
         .and_then(|v| v.strip_prefix("flow="))
         .and_then(|h| Uuid::parse_str(h).ok());
     let mut r = hosted_page::landing(
+        presentation,
         &state.issuer,
         state.environment_id,
         &cookies::landing_csrf(store, &browser, handle, clock),

@@ -5,7 +5,7 @@ use axum::{
 };
 use uuid::Uuid;
 
-use super::presentation::{escape as attribute, Page};
+use super::presentation::{escape as attribute, text, Page, Presentation};
 
 mod fragment;
 pub(super) use fragment::{parse_fragment, MailLink};
@@ -13,19 +13,44 @@ pub(super) use fragment::{parse_fragment, MailLink};
 const SCRIPT: &str = include_str!("hosted_page/landing.js");
 const SCREENS: &str = include_str!("hosted_page/screens.js");
 
-pub(super) fn landing(issuer: &str, environment_id: Uuid, csrf: &str, now: i64) -> Response {
+pub(super) fn landing(
+    presentation: Presentation<'_>,
+    issuer: &str,
+    environment_id: Uuid,
+    csrf: &str,
+    now: i64,
+) -> Response {
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
     );
+    let catalogs = super::Locale::SUPPORTED.map(|locale| {
+        let shell = locale.messages();
+        serde_json::json!({
+            "tag": locale.tag(), "heading": shell.invitation_heading, "attribution": shell.attribution,
+            "messages": locale.invitation_messages(),
+        })
+    });
     let script = format!(
-        r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}">(() => {{ "use strict";
+        r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}" data-catalogs="{}">(() => {{ "use strict";
 {SCRIPT}
+const passwordMinBytes = {minimum};
+const passwordMaxBytes = {maximum};
 {SCREENS}
 start();
 }})();</script>"#,
         attribute(issuer),
         attribute(csrf),
+        attribute(&serde_json::json!(catalogs).to_string()),
+        minimum = crate::local_credentials::MIN_PASSWORD_BYTES,
+        maximum = crate::local_credentials::MAX_PASSWORD_BYTES,
+    );
+    let messages = presentation.messages();
+    let main = format!(
+        r#"<h1>{}</h1><div id="view" aria-live="polite"><p>{}</p></div><noscript>{}</noscript>"#,
+        text(messages.invitation_heading),
+        text(messages.opening_invitation),
+        text(messages.enable_javascript),
     );
     let html = Page {
         style_nonce: Some(&nonce),
@@ -33,10 +58,7 @@ start();
         referrer: Some("no-referrer"),
         // This CSP permits `img-src data:`.
         data_icon: true,
-        ..Page::new(
-            "Organization invitation",
-            r#"<h1>Organization invitation</h1><div id="view" aria-live="polite"><p>Opening the invitation…</p></div><noscript>Enable JavaScript and reopen the link from your email.</noscript>"#,
-        )
+        ..Page::new(presentation, messages.invitation_heading, &main)
     }
     .render();
     html_response(html, &csp)
@@ -44,7 +66,8 @@ start();
 
 /// A mail link can reach a replica whose authority or stores are unavailable.
 /// Strip the fragment without reading it, issuing a handle or contacting any service.
-pub(super) fn unavailable() -> Response {
+pub(super) fn unavailable(presentation: Presentation<'_>) -> Response {
+    let invitation = presentation.locale.invitation_messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
@@ -56,15 +79,18 @@ clearFragment();
 window.addEventListener("hashchange", clearFragment);
 </script>"#
     );
+    let main = format!(
+        "<h1>{}</h1><p>{}</p><noscript>{}</noscript>",
+        text(invitation.unavailable_heading),
+        text(invitation.retry_from_email),
+        text(presentation.messages().enable_javascript),
+    );
     let html = Page {
         style_nonce: Some(&nonce),
         before_assets: &clear_fragment,
         referrer: Some("no-referrer"),
         data_icon: true,
-        ..Page::new(
-            "Organization invitation",
-            "<h1>Invitation temporarily unavailable</h1><p>Reopen the link from your email to try again later.</p>",
-        )
+        ..Page::new(presentation, invitation.unavailable_heading, &main)
     }
     .render();
     html_response(html, &csp)
