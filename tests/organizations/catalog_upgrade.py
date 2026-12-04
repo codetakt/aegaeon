@@ -9,6 +9,8 @@ import os
 import re
 import shutil
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
@@ -82,7 +84,8 @@ LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
 CAPACITY = "20261126100000_public_notification_capacity.sql"
 WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
 HOSTED = "20261130100000_hosted_catalog_convergence.sql"
-FINAL = "20261204010000_verified_contact_recovery.sql"
+CONTACT = "20261204010000_verified_contact_recovery.sql"
+FINAL = "20261204020000_minimal_logout_confirmations.sql"
 CORRUPTIONS = [
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
@@ -187,6 +190,14 @@ def sql(database, statement, parameters=None):
     ):
         cursor.execute(statement, parameters)
         return cursor.fetchall() if cursor.description else None
+
+
+def check_contact_and_logout_revisions(database, previous):
+    expected_tail = sql("fresh", REVISIONS)[-2:]
+    assert [version for version, _ in expected_tail] == [
+        migration.split("_", 1)[0] for migration in (CONTACT, FINAL)
+    ]
+    assert sql(database, REVISIONS) == [*previous, *expected_tail]
 
 
 def connection_reader_privileges(database):
@@ -385,6 +396,7 @@ class Fixture:
             CAPACITY,
             WITHDRAWAL,
             HOSTED,
+            CONTACT,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -438,7 +450,7 @@ class Fixture:
             "DROP EVENT TRIGGER reject_runtime_fixture; "
             "DROP FUNCTION public.reject_runtime_fixture()",
         )
-        self.migrate("upgraded", self.args.migrations)
+        self.migrate_with_open_confirmation()
         observed_revisions = dict(sql("upgraded", REVISIONS))
         assert all(observed_revisions[version] == digest for version, digest in revisions)
         assert preserved("upgraded") == before
@@ -458,6 +470,116 @@ class Fixture:
         assert sql("upgraded", RUNTIME_SHAPE) == sql("fresh", RUNTIME_SHAPE)
         assert sql("upgraded", PREFLIGHT) == sql("fresh", PREFLIGHT)
         return before
+
+    def migrate_with_open_confirmation(self):
+        # The in-flight writer runs on the last schema the previous server used.
+        previous = Path(os.environ["TMPDIR"]) / "previous-logout-migrations"
+        previous.mkdir()
+        for migration in self.args.migrations.glob("*.sql"):
+            if migration.name != FINAL:
+                shutil.copyfile(migration, previous / migration.name)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{previous}"])
+        self.migrate("upgraded", previous)
+        insert = """
+            INSERT INTO aegaeon.logout_confirmations
+                (environment_id,issuer,token_sha256,browser_sha256,request_snapshot,
+                 presented_at,session_sha256,subject,expires_at)
+            VALUES ('00000000-0000-0000-0000-000000000003','test-logout',
+                    %s,'test-browser','{"state":"old-opaque-state"}',
+                    now(),'old-session','old-subject',now() + %s::interval)
+        """
+        sql("upgraded", insert, ("expired", "-1 minute"))
+        sql("upgraded", insert, ("pending", "5 minutes"))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with psycopg.connect(dbname="upgraded") as legacy:
+                legacy.execute(insert, ("in-flight", "5 minutes"))
+                migrate = executor.submit(self.migrate, "upgraded", self.args.migrations)
+                end = time.monotonic() + 50
+                while not sql(
+                    "upgraded",
+                    """SELECT 1 FROM pg_locks
+                       WHERE relation='aegaeon.logout_confirmations'::regclass
+                         AND mode='AccessExclusiveLock' AND NOT granted
+                         AND %s=ANY(pg_blocking_pids(pid))""",
+                    (legacy.info.backend_pid,),
+                ):
+                    if migrate.done():
+                        migrate.result()
+                        message = "cutover finished with the legacy write open"
+                        raise AssertionError(message)
+                    if time.monotonic() >= end:
+                        message = "logout migration did not reach the in-flight write"
+                        raise TimeoutError(message)
+                    time.sleep(0.05)
+            migrate.result()
+        # Both formats are admitted during the handoff. Preserve admission
+        # charges and absolute expiry for every original and overlapping write.
+        sql("upgraded", insert, ("after-expand", "5 minutes"))
+        sql(
+            "upgraded",
+            """INSERT INTO aegaeon.logout_confirmations
+                   (environment_id,issuer,token_sha256,browser_sha256,request_snapshot,
+                    presented_at,session_sha256,subject,expires_at)
+               SELECT environment_id,'test-batch','batch-' || n,browser_sha256,request_snapshot,
+                      presented_at,session_sha256,subject,expires_at
+               FROM aegaeon.logout_confirmations CROSS JOIN generate_series(1,257) AS n
+               WHERE issuer='test-logout' AND token_sha256='after-expand'""",
+        )
+        identities = (
+            "SELECT id,expires_at FROM aegaeon.logout_confirmations "
+            "WHERE issuer IN ('test-logout','test-batch') ORDER BY id"
+        )
+        original = sql(
+            "upgraded",
+            identities,
+        )
+        assert len(original) == 261
+        self.finalize_confirmations("upgraded")
+        self.check_scrubbed_confirmations("upgraded")
+        assert sql("upgraded", identities) == original
+        assert sql(
+            "upgraded",
+            """SELECT count(*) FROM aegaeon.logout_confirmations
+               WHERE issuer='test-batch' AND request_snapshot IS NULL
+                 AND verified_continuation=decode('00','hex')
+                 AND session_sha256 IS NULL AND subject IS NULL""",
+        ) == [(257,)]
+        with psycopg.connect(dbname="upgraded", autocommit=True) as database:
+            try:
+                database.execute(insert, ("late-legacy", "5 minutes"))
+            except psycopg.errors.CheckViolation as error:
+                assert error.diag.constraint_name == "logout_confirmations_sealed_only"
+            else:
+                raise AssertionError("finalized primary admitted a legacy confirmation")
+
+    def finalize_confirmations(self, database):
+        self.run(
+            ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", str(self.args.logout_finalizer)],
+            env=os.environ | {"PGDATABASE": database},
+        )
+
+    @staticmethod
+    def check_scrubbed_confirmations(database):
+        assert sql(
+            database,
+            """SELECT token_sha256, encode(verified_continuation,'hex'),
+               request_snapshot IS NULL,session_sha256,subject
+               FROM aegaeon.logout_confirmations
+               WHERE issuer='test-logout' ORDER BY token_sha256""",
+        ) == [
+            (token, "00", True, None, None)
+            for token in ("after-expand", "expired", "in-flight", "pending")
+        ]
+        assert sql(
+            database,
+            """SELECT conname,convalidated FROM pg_constraint
+               WHERE conrelid='aegaeon.logout_confirmations'::regclass
+               AND conname IN ('logout_confirmations_representation','logout_confirmations_sealed_only')
+               ORDER BY conname""",
+        ) == [
+            ("logout_confirmations_representation", True),
+            ("logout_confirmations_sealed_only", True),
+        ]
 
     def runtime_activation(self):
         # Actual product provisioning and operator SQL, without fixture-only grants.
@@ -526,6 +648,7 @@ class Fixture:
             CAPACITY,
             WITHDRAWAL,
             HOSTED,
+            CONTACT,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -655,6 +778,7 @@ class Fixture:
             CAPACITY.split("_", 1)[0],
             WITHDRAWAL.split("_", 1)[0],
             HOSTED.split("_", 1)[0],
+            CONTACT.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -750,7 +874,7 @@ class Fixture:
         ledger = "SELECT * FROM aegaeon.end_user_registration_generations ORDER BY environment_id"
         released = sql(database, ledger)
         assert len(released) == 1
-        for migration in (HOSTED, FINAL):
+        for migration in (HOSTED, CONTACT, FINAL):
             predecessor = sql(database, REVISIONS)
             shutil.copyfile(self.args.migrations / migration, directory / migration)
             self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
@@ -761,7 +885,7 @@ class Fixture:
             assert sql(database, ledger) == released
 
     def device_approval_upgrade(self):
-        directory = self.migration_prefix("device-approval-predecessor", FINAL)
+        directory = self.migration_prefix("device-approval-predecessor", CONTACT)
         database = "device_approval_upgrade"
         sql("postgres", f"CREATE DATABASE {database} OWNER catalog_migration")
         self.provision(database)
@@ -815,7 +939,7 @@ class Fixture:
         )
         self.migrate(database, self.args.migrations)
         self.provision(database)
-        assert sql(database, REVISIONS)[:-1] == revisions
+        check_contact_and_logout_revisions(database, revisions)
         assert sql(database, query) == before
         assert (
             sql(
@@ -849,6 +973,8 @@ class Fixture:
         self.run(["pg_dump", "-Fc", "--file", str(dump), "upgraded"])
         sql("postgres", "CREATE DATABASE restored OWNER catalog_migration")
         self.run(["pg_restore", "--exit-on-error", "--dbname=restored", str(dump)])
+        self.finalize_confirmations("restored")
+        self.check_scrubbed_confirmations("restored")
         assert connection_reader_privileges("restored") == connection_reader_privileges("upgraded")
         assert sql("restored", PHYSICAL) == sql("upgraded", PHYSICAL)
         assert sql("restored", RUNTIME_SHAPE) == sql("upgraded", RUNTIME_SHAPE)
@@ -963,7 +1089,7 @@ def device_approval_bounds(database):
 
 def contact_upgrade(fixture):
     """A late failure anywhere in the shared migration must roll back the entire slice."""
-    directory = fixture.migration_prefix("contact-predecessor", FINAL)
+    directory = fixture.migration_prefix("contact-predecessor", CONTACT)
     database = "contact_upgrade"
     sql("postgres", f"CREATE DATABASE {database} OWNER catalog_migration")
     fixture.provision(database)
@@ -1019,7 +1145,7 @@ def contact_upgrade(fixture):
         )
     fixture.migrate(database, fixture.args.migrations)
     fixture.provision(database)
-    assert sql(database, REVISIONS)[:-1] == revisions
+    check_contact_and_logout_revisions(database, revisions)
     assert (preserved(database), sql(database, legacy)) == before
     for table in tables:
         relation = psycopg.sql.Identifier("aegaeon", table)
@@ -1036,6 +1162,7 @@ def main():
         "provision",
         "management-provision",
         "management-evaluator",
+        "logout-finalizer",
         "runtime-provision",
         "activation",
         "baseline",
@@ -1068,6 +1195,8 @@ def main():
             "schema_physical_equal": True,
             "schema_discovery_import_function_bodies_owners_and_acls_equal": True,
             "actual_dump_restore_catalog_data_and_revisions_equal": True,
+            "logout_cutover_scrubs_pending_expired_and_in_flight_rows": True,
+            "legacy_logout_writes_rejected_after_cutover_and_restore": True,
             "external_identifier_predicate_preserved": True,
             "retained_attribute_provenance_and_identity": True,
             "retained_password_credentials": True,
