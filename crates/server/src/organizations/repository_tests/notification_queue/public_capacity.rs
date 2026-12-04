@@ -28,41 +28,16 @@ async fn counters(f: &QueueFixture) -> Result<(i32, i32, i32, i32), sqlx::Error>
     .await
 }
 
-// Populate occupancy without sealing or delivering thousands of test proofs.
-// The boundary enqueues below go through the real producer and PostgreSQL path.
 pub(super) async fn seed(f: &QueueFixture, count: i32, terminal: bool) -> TestResult {
-    let environment = f.base.env.environment_id;
-    let mut tx = f.base.pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO aegaeon.notification_queue_capacity(environment_id, active_messages, retained_messages, public_active_messages, public_retained_messages)
-         VALUES ($1, $2, $3, $2, $3)",
+    queue::test_backlog::seed_public_backlog(
+        &f.base.pool,
+        f.base.env.environment_id,
+        f.selection,
+        if terminal { 0 } else { count },
+        count,
+        f.context.expires_at,
     )
-    .bind(environment)
-    .bind(if terminal { 0 } else { count })
-    .bind(count)
-    .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "WITH ids AS MATERIALIZED (SELECT gen_random_uuid() AS id FROM generate_series(1,$1))
-         INSERT INTO aegaeon.notification_messages
-           (id, environment_id, object_id, deployment_id, runtime_generation, purpose, key_version,
-            context, encrypted_payload, created_at, expires_at, available_at, state, terminal_at, terminal_reason)
-         SELECT id,$2,id,$3,$4,'password_recovery','fixture',
-            $5::jsonb || jsonb_build_object('message_id',id::text,'purpose','password_recovery'),
-            CASE WHEN $6 THEN NULL ELSE 'opaque fixture' END,100,4000,100,
-            CASE WHEN $6 THEN 'terminal' ELSE 'pending' END,
-            CASE WHEN $6 THEN 101 END, CASE WHEN $6 THEN 'accepted' END
-         FROM ids",
-    )
-    .bind(count)
-    .bind(environment)
-    .bind(f.selection.deployment_id())
-    .bind(f.selection.generation())
-    .bind(serde_json::to_value(&f.context)?)
-    .bind(terminal)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
     Ok(())
 }
 

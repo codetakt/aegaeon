@@ -174,7 +174,7 @@ async fn pg_device_polling_decisions_and_wrong_context() -> anyhow::Result<()> {
             let user = code.user_code.clone();
             jobs.spawn(async move {
                 if i % 2 == 0 {
-                    store.try_approve_async(user, "subject".into()).await
+                    store.try_approve_async(user, "subject".into(), None).await
                 } else {
                     store.try_deny_async(user).await
                 }

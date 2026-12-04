@@ -88,6 +88,17 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON
   aegaeon.teams,
   aegaeon.tenants TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE (generation) ON aegaeon.end_user_registration_generations TO :"runtime_role";
+-- Withdrawal releases only the subject's verified address and outstanding mail.
+-- A separately provisioned management writer does not need enqueue or claim authority.
+GRANT SELECT, UPDATE(revoked_at) ON aegaeon.verified_contacts TO :"runtime_role";
+GRANT SELECT, UPDATE(state) ON aegaeon.contact_verifications TO :"runtime_role";
+GRANT SELECT ON aegaeon.contact_change_notices TO :"runtime_role";
+GRANT SELECT, UPDATE(state,terminal_reason,terminal_at,encrypted_payload,last_outcome,
+  attempt_id,worker_id,lease_until)
+  ON aegaeon.notification_messages TO :"runtime_role";
+GRANT SELECT, UPDATE(completed_at,outcome) ON aegaeon.notification_attempts TO :"runtime_role";
+GRANT SELECT, UPDATE(active_messages,public_active_messages)
+  ON aegaeon.notification_queue_capacity TO :"runtime_role";
 GRANT SELECT,INSERT ON aegaeon.audit_events, aegaeon.audit_events_default TO :"runtime_role";
 GRANT SELECT ON aegaeon.user_attribute_sources, aegaeon.active_runtime_environments TO :"runtime_role";
 -- SELECT FOR SHARE on this joined view requires one updateable view column.

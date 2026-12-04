@@ -67,6 +67,11 @@ GRANT UPDATE(active_messages,retained_messages,public_active_messages,public_ret
 GRANT SELECT,INSERT,DELETE ON aegaeon.notification_messages,aegaeon.notification_attempts TO :"runtime_role";
 GRANT UPDATE(key_version,encrypted_payload,available_at,state,attempts,fence,attempt_id,worker_id,lease_until,last_outcome,terminal_reason,terminal_at) ON aegaeon.notification_messages TO :"runtime_role";
 GRANT UPDATE(admitted_at,completed_at,outcome) ON aegaeon.notification_attempts TO :"runtime_role";
+GRANT SELECT,INSERT ON aegaeon.password_recovery_budget_keys TO :"runtime_role";
+GRANT SELECT,INSERT ON aegaeon.verified_contact_states,aegaeon.verified_contacts,aegaeon.contact_verifications,aegaeon.contact_change_notices TO :"runtime_role";
+GRANT UPDATE(revision,issuance_window,issuance_count) ON aegaeon.verified_contact_states TO :"runtime_role";
+GRANT UPDATE(revoked_at) ON aegaeon.verified_contacts TO :"runtime_role";
+GRANT UPDATE(state,result_contact_id,result_revision,completed_at) ON aegaeon.contact_verifications TO :"runtime_role";
 SELECT aegaeon.subject_history_preflight(:'runtime_role');
 \if :commit
 COMMIT;

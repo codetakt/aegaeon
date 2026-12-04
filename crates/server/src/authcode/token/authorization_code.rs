@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use thiserror::Error;
 
 pub struct AuthorizationCodeIssueInput {
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub(crate) organization_approval: Option<crate::organizations::consent::Consent>,
     pub application_grant: Option<crate::application_authorization::inorii::Grant>,
     pub req: AuthorizationRequest,
@@ -43,6 +44,7 @@ impl AuthorizationCodeIssueInput {
             pkce_required,
             auth_time_epoch_secs,
             acr: None,
+            local_authentication: None,
             auth_session_id: None,
             local_profile: None,
             claim_release_policy: None,
@@ -254,6 +256,7 @@ impl TokenIssuer {
             pkce_required,
             auth_time_epoch_secs,
             acr,
+            local_authentication,
             auth_session_id,
             local_profile,
             claim_release_policy,
@@ -308,6 +311,7 @@ impl TokenIssuer {
                 nonce: req.nonce,
                 auth_time_epoch_secs,
                 acr,
+                local_authentication,
                 auth_session_id,
                 local_profile,
                 claim_release_policy,

@@ -1,11 +1,8 @@
-use super::auth_session::{
-    AuthSession, AuthSessionTimes, SessionAuthentication, UpstreamLogoutSession,
-};
+use super::auth_session::{AuthSession, AuthSessionTimes, SessionAuthentication};
 use super::form_helpers::apply_auth_session_clear_cookie;
 use super::oauth_errors::{json_error_with_iss, no_cache_json_error_with_iss};
 use super::upstream_logout_sessions::build_upstream_logout_redirect_target;
 use super::AuthSessionStore;
-use crate::upstream::UpstreamClaimReleasePolicy;
 use axum::{http::StatusCode, response::Response};
 
 #[cfg(test)]
@@ -72,14 +69,13 @@ pub(super) fn auth_session_store_lookup_error_response(issuer_base: &str, error:
     )
 }
 
-pub(super) async fn create_auth_session_or_error_response_async(
+pub(super) async fn create_local_auth_session_or_error_response_async(
     auth_sessions: &AuthSessionStore,
     issuer_base: &str,
     user_id: String,
     times: AuthSessionTimes,
     acr: Option<String>,
-    claim_release_policy: Option<UpstreamClaimReleasePolicy>,
-    upstream_logout: Option<UpstreamLogoutSession>,
+    authority: crate::local_credentials::LocalCredentialAuthority,
 ) -> Result<String, Response> {
     create_bound_auth_session_or_error_response_async(
         auth_sessions,
@@ -89,9 +85,10 @@ pub(super) async fn create_auth_session_or_error_response_async(
         SessionAuthentication {
             origin: super::auth_session::AuthenticationOrigin::Local,
             acr,
-            claim_release_policy,
-            upstream_logout,
+            claim_release_policy: None,
+            upstream_logout: None,
             original: None,
+            local: Some(authority),
         },
     )
     .await

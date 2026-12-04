@@ -40,7 +40,7 @@ use client_auth::{token_resolve_client_id, token_validate_client_authentication}
 use policy::token_resolve_policy;
 
 /// Resolve the authenticated user from session cookie, if present.
-async fn resolve_auth_session(
+pub(in crate::web) async fn resolve_auth_session(
     state: &AppState,
     headers: &HeaderMap,
     issuer_base: &str,
@@ -58,17 +58,6 @@ async fn resolve_auth_session(
         .await
         .map(|session| session.map(|session| (sid, session)))
         .map_err(|err| auth_session_store_lookup_error_response(issuer_base, &err))
-}
-
-/// Resolve the authenticated user from session cookie, if present.
-pub(super) async fn resolve_session_user(
-    state: &AppState,
-    headers: &HeaderMap,
-    issuer_base: &str,
-) -> Result<Option<String>, Response> {
-    resolve_auth_session(state, headers, issuer_base)
-        .await
-        .map(|session| session.map(|(_, session)| session.user_id))
 }
 
 pub(super) struct TokenEndpointContext {

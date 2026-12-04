@@ -287,7 +287,9 @@ AND c.relname NOT IN ('subject_ownership_namespaces','subject_ownership_adoption
 'organization_identity_requests','organization_admin_access_grants',
 'organization_import_operations','organization_creation_receipts','organization_store_continuity',
 'subject_history_restorations','subject_history_restoration_pages',
-'end_user_registration_generations') LOOP
+'end_user_registration_generations','verified_contact_states','verified_contacts',
+'contact_verifications','contact_change_notices','password_recovery_budget_keys',
+'notification_messages','notification_attempts','notification_queue_capacity') LOOP
 IF r.relkind='v' THEN
 EXECUTE format('GRANT SELECT ON aegaeon.%I TO {management}',r.relname);
 ELSIF r.oid IN (SELECT relid FROM pg_partition_tree('aegaeon.audit_events'::regclass)) THEN
@@ -301,6 +303,15 @@ END LOOP; END $fixture$;
 GRANT UPDATE(configuration_version_id) ON aegaeon.active_runtime_environments
 TO {management};
 GRANT SELECT,INSERT,UPDATE(generation) ON aegaeon.end_user_registration_generations TO {management};
+GRANT SELECT, UPDATE(revoked_at) ON aegaeon.verified_contacts TO {management};
+GRANT SELECT, UPDATE(state) ON aegaeon.contact_verifications TO {management};
+GRANT SELECT ON aegaeon.contact_change_notices TO {management};
+GRANT SELECT, UPDATE(state,terminal_reason,terminal_at,encrypted_payload,last_outcome,
+  attempt_id,worker_id,lease_until)
+  ON aegaeon.notification_messages TO {management};
+GRANT SELECT, UPDATE(completed_at,outcome) ON aegaeon.notification_attempts TO {management};
+GRANT SELECT, UPDATE(active_messages,public_active_messages)
+  ON aegaeon.notification_queue_capacity TO {management};
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA aegaeon TO {management};
 """,  # noqa: S608 - runtime is a fixture-generated role identifier
     )

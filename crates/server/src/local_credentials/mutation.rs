@@ -335,10 +335,33 @@ WHERE end_user_id = $1
         .execute(&mut *tx)
         .await?;
 
+        let (credential_id, identity_revision): (Uuid, i64) = sqlx::query_as(
+            "SELECT pc.id,u.organization_identity_revision
+             FROM aegaeon.end_user_password_credentials pc
+             JOIN aegaeon.end_users u ON u.id=pc.end_user_id
+             WHERE u.id=$1 AND pc.status='ACTIVE' AND u.status='ACTIVE'",
+        )
+        .bind(end_user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let authority = super::LocalCredentialAuthority {
+            version: 1,
+            issuer: issuer.to_owned(),
+            environment_id: environment.environment_id,
+            end_user_id,
+            subject: subject.clone(),
+            credential_id,
+            identity_revision,
+        };
+        if !authority.matches_subject(&subject) {
+            return Err(sqlx::Error::Protocol(
+                "invalid local credential authority".into(),
+            ));
+        }
         crate::organizations::request_work::async_store::admit_current_commit()?;
         tx.commit().await?;
 
-        Ok(Some(RedeemedRecoveryToken { subject }))
+        Ok(Some(RedeemedRecoveryToken { subject, authority }))
     }
     .await;
     connection.release().await;

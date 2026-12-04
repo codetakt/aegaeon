@@ -54,6 +54,28 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
             )
         })?;
     }
+    if let Some(recovery) = &document.password_recovery {
+        recovery.validate(&document.policy).map_err(|_| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "configurationDocument.passwordRecovery is invalid",
+                None,
+                Some(request_id),
+            )
+        })?;
+    }
+    if let Some(contact) = &document.contact_verification {
+        contact.validate(&document.policy).map_err(|_| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "configurationDocument.contactVerification is invalid",
+                None,
+                Some(request_id),
+            )
+        })?;
+    }
     if let Some(mapping) = &document.attribute_mapping {
         mapping.validate().map_err(|_| {
             error_response(

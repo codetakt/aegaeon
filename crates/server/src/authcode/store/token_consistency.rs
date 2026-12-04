@@ -59,6 +59,11 @@ pub(crate) fn bearer_metadata_matches_access_token(
     access_token: &AccessToken,
     meta: &BearerTokenMeta,
 ) -> Result<(), &'static str> {
+    if meta.local_authentication.as_ref().is_some_and(|authority| {
+        !authority.matches_subject(&meta.user_id) || meta.client_credentials_grant.is_some()
+    }) {
+        return Err("invalid local credential dependency");
+    }
     if access_token.refresh_grant != meta.refresh_grant {
         return Err("access token and metadata refresh grant references must match");
     }
@@ -114,7 +119,8 @@ pub(super) fn refresh_token_matches_issued_grant(
     access_token: &AccessToken,
     meta: &BearerTokenMeta,
 ) -> Result<(), &'static str> {
-    if refresh_token.refresh_grant != access_token.refresh_grant
+    if refresh_token.local_authentication != meta.local_authentication
+        || refresh_token.refresh_grant != access_token.refresh_grant
         || refresh_token.refresh_grant != meta.refresh_grant
     {
         return Err("refresh grant references must match");
@@ -132,7 +138,8 @@ pub(super) fn refresh_token_covers_access_token(
     access_token: &AccessToken,
     meta: &BearerTokenMeta,
 ) -> Result<(), &'static str> {
-    if refresh_token.refresh_grant != access_token.refresh_grant
+    if refresh_token.local_authentication != meta.local_authentication
+        || refresh_token.refresh_grant != access_token.refresh_grant
         || refresh_token.refresh_grant != meta.refresh_grant
     {
         return Err("refresh grant references must match");

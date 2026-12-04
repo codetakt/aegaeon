@@ -11,6 +11,24 @@ pub(crate) struct Route {
 }
 
 impl Route {
+    pub(crate) fn channel_for(
+        self,
+        environment: Uuid,
+        deployment: Uuid,
+    ) -> Result<Channel, AuthorityError> {
+        self.validate()?;
+        if self.environment_id != environment
+            || self
+                .channel
+                .encryption
+                .as_ref()
+                .is_none_or(|key| key.deployment_id != deployment)
+        {
+            return Err(AuthorityError::Forbidden);
+        }
+        Ok(self.channel)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), AuthorityError> {
         self.channel.validate_environment(self.environment_id)
     }

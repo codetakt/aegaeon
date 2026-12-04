@@ -38,10 +38,11 @@ impl PostgresTokenStoreBackend {
             let mut records=Vec::new();
             let mut emitted=None;
             let mut next=None;
-            for row in rows {
+            for mut row in rows {
                 let group:[u8;32]=row.row.refresh_parent_digest.as_ref().unwrap_or(&row.row.token_digest).as_slice().try_into().map_err(|_|unavailable())?;
                 let token:[u8;32]=row.row.token_digest.as_slice().try_into().map_err(|_|unavailable())?;
-                if emitted!=Some(group) {
+                let known = row.check_credential_on(connection.as_mut().map_err(|_|unavailable())?, None).await?;
+                if known && emitted!=Some(group) {
                     if let Some(record)=record(&row,subject,kind)? {records.push(record);emitted=Some(group);}
                 }
                 next=Some(TokenInventoryCursor{group,token,group_emitted:emitted==Some(group)});
@@ -66,7 +67,7 @@ impl PostgresTokenStoreBackend {
                 "{} WHERE c.namespace=$1 AND c.token_digest=$2 AND c.subject_digest=$3",
                 observation_query("aegaeon.runtime_token_capabilities")
             );
-            let Some(row) = sqlx::query_as::<_, Observed>(&query)
+            let Some(mut row) = sqlx::query_as::<_, Observed>(&query)
                 .bind(self.database.namespace.as_ref())
                 .bind(digest.as_slice())
                 .bind(sha256_digest(subject.as_bytes()).to_vec())
@@ -76,6 +77,12 @@ impl PostgresTokenStoreBackend {
             else {
                 return Ok(None);
             };
+            if !row
+                .check_credential_on(connection.as_mut().map_err(|_| unavailable())?, None)
+                .await?
+            {
+                return Ok(None);
+            }
             if row.row.kind == 2 {
                 let raw: RefreshToken =
                     serde_json::from_str(&row.row.payload).map_err(|_| unavailable())?;

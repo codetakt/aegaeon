@@ -416,6 +416,7 @@ impl TokenIssuer {
             .exchange_grant
             .as_ref()
             .map(|grant| grant.attenuate(&meta.granted_scopes));
+        meta.local_authentication = refresh.local_authentication.clone();
         meta.claim_release_policy = refresh.claim_release_policy.clone();
         meta.application_grant = refresh.application_grant.clone();
 

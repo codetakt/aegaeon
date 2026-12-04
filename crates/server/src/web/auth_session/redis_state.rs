@@ -28,6 +28,10 @@ pub(super) struct StoredAuthSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) original_authentication:
         Option<crate::organizations::authentication::OriginalAuthentication>,
+    #[serde(
+        deserialize_with = "crate::local_credentials::LocalCredentialAuthority::deserialize_dependency"
+    )]
+    pub(super) local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub(super) claim_release_policy: Option<UpstreamClaimReleasePolicy>,
     pub(super) upstream_logout: Option<StoredUpstreamLogoutSession>,
 }
@@ -158,6 +162,7 @@ impl StoredAuthSession {
             acr: session.acr.clone(),
             origin: session.origin,
             original_authentication: session.original_authentication.clone(),
+            local_authentication: session.local_authentication.clone(),
             claim_release_policy: session.claim_release_policy.clone(),
             upstream_logout: session
                 .upstream_logout
@@ -167,6 +172,15 @@ impl StoredAuthSession {
     }
 
     pub(super) fn to_session(&self) -> Option<AuthSession> {
+        if self.local_authentication.as_ref().is_some_and(|local| {
+            self.origin != Some(super::AuthenticationOrigin::Local)
+                || self.original_authentication.is_some()
+                || self.upstream_logout.is_some()
+                || self.claim_release_policy.is_some()
+                || !local.matches_subject(&self.user_id)
+        }) {
+            return None;
+        }
         if let Some(evidence) = &self.original_authentication {
             if !evidence.matches_session(
                 &self.user_id,
@@ -188,6 +202,7 @@ impl StoredAuthSession {
             acr: self.acr.clone(),
             origin: self.origin,
             original_authentication: self.original_authentication.clone(),
+            local_authentication: self.local_authentication.clone(),
             claim_release_policy: self.claim_release_policy.clone(),
             upstream_logout,
         })

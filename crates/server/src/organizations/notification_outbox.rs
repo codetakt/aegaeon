@@ -19,6 +19,9 @@ use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+pub(crate) mod test_backlog;
+
 pub const MAX_BATCH: i64 = 32;
 pub const LEASE_SECONDS: i64 = 45;
 const ACTIVE_LIMIT: i32 = 10_000;
@@ -178,7 +181,7 @@ pub(crate) struct ClaimRoute<'a> {
     pub ring: &'a PrivateKeyRing,
 }
 
-/// Claim only domains whose current transport credential matches this worker.
+/// Match the active route, supported purpose and locally held opening key before leasing.
 /// Routing precedes the lease/attempt mutation; purpose admission still rechecks
 /// the current configuration before opening or sending any payload.
 ///
@@ -224,29 +227,7 @@ WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
   AND m.state IN ('pending','leased') AND m.available_at<=$4 AND m.expires_at>$4 AND m.attempts<$5
   AND (m.state='pending' OR m.lease_until<=$4)
   AND ($7::text IS NULL OR EXISTS (
-    SELECT 1 FROM aegaeon.authorization_domains d
-    JOIN aegaeon.organization_invitations i
-      ON i.environment_id=d.environment_id AND i.domain_id=d.id
-      AND i.id=COALESCE(m.parent_id,m.object_id)
-    CROSS JOIN LATERAL (
-      SELECT d.invitation_delivery AS channel
-      WHERE NOT (i.authority ? 'delivery_profile_revision')
-        AND NOT (i.authority ? 'hosted_client_registration_id')
-      UNION ALL
-      SELECT r->'channel'
-      FROM jsonb_array_elements(d.invitation_delivery->'routes') r
-      WHERE r->'revision'=COALESCE(i.authority->'delivery_profile_revision',d.invitation_delivery->'legacyRevision')
-        AND r->'enabled'='true'::jsonb
-        AND (r->>'hostedClientRegistrationId') IS NOT DISTINCT FROM (i.authority->>'hosted_client_registration_id')
-        AND (r->>'hostedClientRegistrationId' IS NULL OR EXISTS (
-          SELECT 1 FROM aegaeon.clients c
-          JOIN aegaeon.environments e ON e.id=c.environment_id AND e.active_configuration_version_id=c.configuration_version_id
-          JOIN aegaeon.organization_client_bindings b
-            ON b.client_registration_id=c.id AND b.environment_id=c.environment_id AND b.domain_id=d.id AND b.active
-          WHERE c.environment_id=d.environment_id AND c.id::text=r->>'hostedClientRegistrationId'
-            AND c.status='ACTIVE' AND c.deleted_at IS NULL))
-    ) selected
-    CROSS JOIN LATERAL (SELECT $8::jsonb -> m.key_version AS key) k
+    SELECT 1 FROM (SELECT $8::jsonb -> m.key_version AS key) k
     CROSS JOIN LATERAL (SELECT split_part(m.encrypted_payload, '.', 1) AS segment) h
     CROSS JOIN LATERAL (
       SELECT CASE WHEN octet_length(h.segment) BETWEEN 2 AND $9
@@ -255,12 +236,7 @@ WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
                     repeat('=', (4 - length(h.segment) % 4) % 4), 'base64'), 'escape')
              END AS header
     ) j
-    WHERE d.environment_id=m.environment_id AND d.id=m.domain_id
-      AND (NOT (i.authority ? 'custom_delivery_pin') OR
-           i.authority->'custom_delivery_pin'->>'endpoint_sha256'=encode(sha256(convert_to(selected.channel->>'endpoint','UTF8')),'hex'))
-      AND selected.channel->>'credentialSha256'=$7
-      AND jsonb_typeof(selected.channel->'encryption')='object'
-      AND k.key IS NOT NULL
+    WHERE k.key IS NOT NULL
       AND (k.key->>'domain' IS NULL OR k.key->>'domain'=m.domain_id::text)
       AND (k.key->>'organization' IS NULL OR k.key->>'organization'=m.organization_id::text)
       AND (k.key->>'until')::bigint>=m.expires_at
@@ -270,8 +246,48 @@ WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
       AND CASE WHEN pg_input_is_valid(j.header, 'jsonb')
                THEN (j.header::jsonb -> $10::text ->> 'spki_sha256') = (k.key->>'pin')
                ELSE false END
-      AND ((selected.channel->'encryption'->>'version')<>m.key_version
-           OR selected.channel->'encryption'->>'spkiSha256'=k.key->>'pin')
+      AND (EXISTS (
+        SELECT 1 FROM aegaeon.authorization_domains d
+        JOIN aegaeon.organization_invitations i
+          ON i.environment_id=d.environment_id AND i.domain_id=d.id
+          AND i.id=COALESCE(m.parent_id,m.object_id)
+        CROSS JOIN LATERAL (
+          SELECT d.invitation_delivery AS channel
+          WHERE NOT (i.authority ? 'delivery_profile_revision')
+            AND NOT (i.authority ? 'hosted_client_registration_id')
+          UNION ALL
+          SELECT r->'channel'
+          FROM jsonb_array_elements(d.invitation_delivery->'routes') r
+          WHERE r->'revision'=COALESCE(i.authority->'delivery_profile_revision',d.invitation_delivery->'legacyRevision')
+            AND r->'enabled'='true'::jsonb
+            AND (r->>'hostedClientRegistrationId') IS NOT DISTINCT FROM (i.authority->>'hosted_client_registration_id')
+            AND (r->>'hostedClientRegistrationId' IS NULL OR EXISTS (
+              SELECT 1 FROM aegaeon.clients c
+              JOIN aegaeon.environments e ON e.id=c.environment_id AND e.active_configuration_version_id=c.configuration_version_id
+              JOIN aegaeon.organization_client_bindings b
+                ON b.client_registration_id=c.id AND b.environment_id=c.environment_id AND b.domain_id=d.id AND b.active
+              WHERE c.environment_id=d.environment_id AND c.id::text=r->>'hostedClientRegistrationId'
+                AND c.status='ACTIVE' AND c.deleted_at IS NULL))
+        ) selected
+        WHERE d.environment_id=m.environment_id AND d.id=m.domain_id
+          AND (NOT (i.authority ? 'custom_delivery_pin') OR
+               i.authority->'custom_delivery_pin'->>'endpoint_sha256'=encode(sha256(convert_to(selected.channel->>'endpoint','UTF8')),'hex'))
+          AND selected.channel->>'credentialSha256'=$7
+          AND jsonb_typeof(selected.channel->'encryption')='object'
+          AND ((selected.channel->'encryption'->>'version')<>m.key_version
+               OR selected.channel->'encryption'->>'spkiSha256'=k.key->>'pin')
+      ) OR (m.domain_id IS NULL AND m.organization_id IS NULL
+        AND m.purpose IN ('contact_verification','contact_changed') AND EXISTS (
+          SELECT 1 FROM aegaeon.environments e
+          JOIN aegaeon.configuration_versions cv ON cv.id=e.active_configuration_version_id AND cv.environment_id=e.id
+          CROSS JOIN LATERAL (SELECT cv.configuration_document->'environmentNotificationDelivery' AS route) env
+          WHERE e.id=m.environment_id AND e.status='ACTIVE' AND cv.status='ACTIVE'
+            AND env.route->>'environmentId'=e.id::text
+            AND env.route->'channel'->>'credentialSha256'=$7
+            AND env.route->'channel'->'encryption'->>'deploymentId'=m.deployment_id::text
+            AND env.route->'channel'->'encryption'->>'version'=m.key_version
+            AND env.route->'channel'->'encryption'->>'spkiSha256'=k.key->>'pin'
+      )))
   ))
 ORDER BY m.available_at,m.id LIMIT $6 FOR UPDATE OF m SKIP LOCKED";
 
@@ -291,7 +307,7 @@ async fn claim_scoped(
     // A concurrent configuration change is still refused by admit_current.
     let keys = route.as_ref().map(|r| {
         r.ring
-            .domain_claim_keys(environment, selection.deployment_id(), now)
+            .claim_keys(environment, selection.deployment_id(), now)
     });
     let rows = sqlx::query(CLAIM_CANDIDATES)
         .bind(environment)

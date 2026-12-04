@@ -67,7 +67,9 @@ pub(super) fn validate_exchange_commit(
     now: SystemTime,
 ) -> Result<(), &'static str> {
     bearer_metadata_matches_access_token(access, output)?;
-    if output.refresh_grant != subject.refresh_grant
+    if output.local_authentication != subject.local_authentication
+        || parent.is_some_and(|parent| parent.local_authentication != subject.local_authentication)
+        || output.refresh_grant != subject.refresh_grant
         || parent.is_some_and(|parent| parent.refresh_grant != subject.refresh_grant)
     {
         return Err("exchange refresh grant references disagree");

@@ -53,6 +53,7 @@ impl Fixture {
         for sql in [
             crate::organization_schema::component!("runtime_token_grants"),
             crate::organization_schema::component!("runtime_device_codes"),
+            crate::organization_schema::component!("runtime_device_credential_authority"),
         ] {
             sqlx::raw_sql(sql).execute(&pool).await?;
         }
@@ -104,7 +105,7 @@ impl Fixture {
         code: &crate::device_authz::DeviceAuthorizationResponse,
     ) -> anyhow::Result<PostgresDeviceGrantCommit> {
         anyhow::ensure!(store
-            .try_approve_async(code.user_code.clone(), "subject".into())
+            .try_approve_async(code.user_code.clone(), "subject".into(), None)
             .await
             .map_err(anyhow::Error::msg)?);
         let (result, commit) = store

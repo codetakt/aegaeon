@@ -206,9 +206,15 @@ impl DeviceCodeStore {
         &self,
         user_code: String,
         user_id: String,
+        local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     ) -> Result<bool, String> {
         if let DeviceCodeStoreBackend::Postgres(backend) = &self.backend {
-            return backend.decide(&user_code, Some(&user_id)).await;
+            return backend
+                .decide(&user_code, Some(&user_id), local_authentication)
+                .await;
+        }
+        if local_authentication.is_some() {
+            return Err("local credential approval requires the PostgreSQL grant store".into());
         }
         let store = self.clone();
         blocking(move || store.try_approve(&user_code, &user_id))
@@ -238,7 +244,7 @@ impl DeviceCodeStore {
     /// Deny a device authorization by user code on the blocking worker pool.
     pub async fn try_deny_async(&self, user_code: String) -> Result<bool, String> {
         if let DeviceCodeStoreBackend::Postgres(backend) = &self.backend {
-            return backend.decide(&user_code, None).await;
+            return backend.decide(&user_code, None, None).await;
         }
         let store = self.clone();
         blocking(move || store.try_deny(&user_code))

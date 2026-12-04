@@ -11,10 +11,10 @@ use super::local_auth_support::{
     try_local_csrf_token_async,
 };
 use super::{
-    build_session_set_cookie, clock_error_response, create_auth_session_or_error_response_async,
-    enforce_no_credentials_in_uri_with_policy, now_epoch_secs, render_local_password_form,
-    render_local_result_page, request_id_from_headers, validate_return_to, AppState,
-    AuthSessionTimes, LocalPasswordForm, QueryCredentialPolicy,
+    build_session_set_cookie, clock_error_response,
+    create_local_auth_session_or_error_response_async, enforce_no_credentials_in_uri_with_policy,
+    now_epoch_secs, render_local_password_form, render_local_result_page, request_id_from_headers,
+    validate_return_to, AppState, AuthSessionTimes, LocalPasswordForm, QueryCredentialPolicy,
 };
 use crate::local_credentials::{self, RecoveryTokenPurpose};
 use crate::web::presentation::LocalMessage;
@@ -202,7 +202,7 @@ async fn local_recovery_success_response(
             ),
         );
     }
-    let sid = match create_auth_session_or_error_response_async(
+    let sid = match create_local_auth_session_or_error_response_async(
         &state.browser_auth.auth_sessions,
         state.issuer.as_str(),
         redeemed.subject.clone(),
@@ -211,8 +211,7 @@ async fn local_recovery_success_response(
             Err(_) => return clock_error_response(state.issuer.as_str()),
         }),
         state.cfg.local_password_acr.clone(),
-        None,
-        None,
+        redeemed.authority,
     )
     .await
     {

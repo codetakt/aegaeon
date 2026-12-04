@@ -139,24 +139,8 @@ struct Stored {
 
 /// This supported mailbox profile preserves case in the local part.
 pub fn recipient_address(value: &str) -> Result<String, AuthorityError> {
-    require(value.is_ascii() && value.len() <= 254)?;
-    let (local, domain) = value.split_once('@').ok_or(AuthorityError::Invalid)?;
-    require(!local.is_empty() && local.len() <= 64 && !domain.is_empty() && domain.len() <= 253)?;
-    require(local.split('.').all(|part| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&c))
-    }))?;
-    require(domain.split('.').all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-    }))?;
+    let (local, domain) =
+        crate::contact_primitives::mailbox_parts(value).map_err(|_| AuthorityError::Invalid)?;
     Ok(format!("{local}@{}", domain.to_ascii_lowercase()))
 }
 

@@ -13,6 +13,16 @@ pub(super) fn validate_runtime_configuration_document(
             RuntimeConfigurationError::InvalidDocument("environmentNotificationDelivery is invalid")
         })?;
     }
+    if let Some(recovery) = &document.password_recovery {
+        recovery.validate(&document.policy).map_err(|_| {
+            RuntimeConfigurationError::InvalidDocument("passwordRecovery is invalid")
+        })?;
+    }
+    if let Some(contact) = &document.contact_verification {
+        contact.validate(&document.policy).map_err(|_| {
+            RuntimeConfigurationError::InvalidDocument("contactVerification is invalid")
+        })?;
+    }
     if let Some(mapping) = &document.attribute_mapping {
         mapping.validate().map_err(|_| {
             RuntimeConfigurationError::InvalidDocument("attributeMapping is invalid")

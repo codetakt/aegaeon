@@ -156,10 +156,10 @@ impl PrivateKeyRing {
         Ok(Self(keys))
     }
 
-    /// Public metadata for pre-lease admission on domain routes. Private key
+    /// Public metadata for pre-lease admission on delivery routes. Private key
     /// bytes never leave this process. Keep retired sealing keys eligible until
     /// their opening deadline when the operator still holds them.
-    pub(crate) fn domain_claim_keys(
+    pub(crate) fn claim_keys(
         &self,
         environment: Uuid,
         deployment: Uuid,

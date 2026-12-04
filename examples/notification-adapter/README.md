@@ -134,3 +134,9 @@ transaction rollback, restart, expiry/retention boundaries, conflicting payloads
 private-file requirements and a real local HTTPS listener with certificate
 verification. They do not simulate a physical storage power failure or establish
 downstream mail-provider behavior.
+
+Contact payload version 3 supports `contact_verification` and `contact_changed`.
+The verification mail contains a code for the authenticated account contact-change
+operation, without an automatic action link. The security notice contains no code.
+Both use the same durable message-ID deduplication and bounded spool. These payloads
+do not implement a browser contact/recovery UI or independently authorize a recipient.

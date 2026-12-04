@@ -8,10 +8,28 @@ import sys
 import tempfile
 from pathlib import Path
 
-arguments = sys.argv[1:]
-hosted = "--hosted-invitations" in arguments
-enrollment = "--enrollment" in arguments
-arguments = [value for value in arguments if value != "--enrollment"]
+scenarios = {
+    "--hosted-invitations": "hosted-invitations",
+    "--environment-contact": "environment-contact",
+    "--retired-environment-contact": "retired-environment-contact",
+    "--enrollment": "enrollment",
+}
+chosen = [arg for arg in sys.argv[1:] if arg in scenarios]
+if len(chosen) > 1:
+    message = "choose one delivery scenario"
+    raise ValueError(message)
+scenario = scenarios[chosen[0]] if chosen else "delivery"
+arguments = [arg for arg in sys.argv[1:] if arg not in scenarios]
+if scenario == "hosted-invitations":
+    target = [str(Path(__file__).with_name("current_runtime.py")), "--hosted-invitations"]
+elif scenario in {"environment-contact", "retired-environment-contact"}:
+    target = [
+        str(Path(__file__).with_name("current_runtime.py")),
+        "--notification-worker",
+        scenario,
+    ]
+else:
+    target = [str(Path(__file__).with_name("production_runtime.py")), "--packaged-" + scenario]
 # No host network or hosts-file changes. A globally routable address class is
 # assigned only to this private loopback; no packet can leave the namespace.
 with tempfile.TemporaryDirectory(prefix="aegaeon-delivery-network-") as temporary:
@@ -55,12 +73,7 @@ with tempfile.TemporaryDirectory(prefix="aegaeon-delivery-network-") as temporar
             str(hosts),
             str(nsswitch),
             sys.executable,
-            str(
-                Path(__file__).with_name(
-                    "current_runtime.py" if hosted else "production_runtime.py"
-                )
-            ),
-            *([] if hosted else ["--packaged-enrollment" if enrollment else "--packaged-delivery"]),
+            *target,
             *arguments,
         ],
         check=False,

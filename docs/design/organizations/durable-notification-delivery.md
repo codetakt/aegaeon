@@ -202,6 +202,23 @@ and `spki_sha256` the public fingerprint format or pin mismatch. `key_file`
 covers path, access, file type, permissions and size. `key_document`,
 `credential`, `key_scope` and `key_metadata` cover the remaining file checks.
 
+### Contact mail for an Environment with no domains
+
+Select the Environment and its active PostgreSQL generation through the absolute
+`AEGAEON_ORGANIZATION_RUNTIME_CONFIG` path. Configure the authenticated
+`contactVerification` purpose and its shared `environmentNotificationDelivery`
+route in the active Environment configuration. Public signup and recovery can
+remain disabled. Put the HTTPS endpoint, transport credential digest and pinned
+public encryption key in the route. Supply the matching credential and the
+Environment-scoped private key in the worker's owner-only key file.
+
+Start a reference adapter with the issuer and `--environment-id` for this
+Environment. Configure its TLS trust and the matching transport credential.
+Run the delivery worker with the selected issuer host and key file. A contact
+verification sends a code to the proposed address. Completing that verification
+sends a security notice. An idle worker with pending work warrants checking
+the selected generation, route credential, scope, and key validity window.
+
 ### Rolling out or rolling back Environment delivery
 
 The current domain worker handles domain messages. During an upgrade that

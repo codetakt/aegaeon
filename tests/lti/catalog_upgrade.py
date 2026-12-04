@@ -46,7 +46,8 @@ DISPLAY = "20261120000000_organization_display.sql"
 LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
 CAPACITY = "20261126100000_public_notification_capacity.sql"
 WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
-FINAL = "20261130100000_hosted_catalog_convergence.sql"
+HOSTED = "20261130100000_hosted_catalog_convergence.sql"
+FINAL = "20261204010000_verified_contact_recovery.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -197,7 +198,7 @@ class Fixture:
     def predecessors(self):
         # Actual earlier checkers fail on the combined database; no simulated result.
         rejected = []
-        for name in [
+        predecessors = [
             "20261102103000_lti_admission_inventory.sql",
             ORGANIZATIONS,
             MANAGEMENT,
@@ -207,8 +208,9 @@ class Fixture:
             LOGOUT,
             CAPACITY,
             WITHDRAWAL,
-            FINAL,
-        ]:
+            HOSTED,
+        ]
+        for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
             definition = re.search(
                 r"CREATE OR REPLACE FUNCTION aegaeon.subject_history_preflight\(.*?"
@@ -234,7 +236,7 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 9
+        assert rejected == predecessors
         return rejected
 
     def schema(self):

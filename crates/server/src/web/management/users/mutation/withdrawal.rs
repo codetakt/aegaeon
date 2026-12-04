@@ -69,8 +69,16 @@ async fn finalize_withdrawal_inner(
         context.session.administrator_id,
     )
     .await
-    .map_err(failure)?
-    {
+    .map_err(|error| match error {
+        crate::organizations::repository::RepositoryError::Storage(db) => failure(db),
+        _ => super::super::super::error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "Could not finalize withdrawal",
+            None,
+            Some(request_id),
+        ),
+    })? {
         write_user_management_audit_event(
             &mut tx,
             context,

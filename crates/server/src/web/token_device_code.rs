@@ -227,14 +227,8 @@ async fn approved_device_grant_response(
         refresh_parent: None,
     });
     meta.application_grant = application_grant;
-    if let Err(error) = state
-        .tokens
-        .store
-        .store_device_grant_async(access, meta, commit)
-        .await
-        .map(|_| ())
-    {
-        return token_internal_error_response("device_code_access_token_store", Some(&error));
+    if let Err(response) = persist_device_grant(state, access, meta, commit).await {
+        return response;
     }
     device_access_token_response(
         &access_token,
@@ -242,6 +236,31 @@ async fn approved_device_grant_response(
         expires_in,
         grant.scope.as_deref(),
     )
+}
+
+async fn persist_device_grant(
+    state: &AppState,
+    access: AccessToken,
+    mut meta: BearerTokenMeta,
+    commit: Option<crate::device_authz::PostgresDeviceGrantCommit>,
+) -> Result<(), Response> {
+    meta.local_authentication = commit
+        .as_ref()
+        .map(|commit| commit.local_authentication())
+        .transpose()
+        .map_err(|error| {
+            token_internal_error_response("device_code_approval_authentication", Some(&error))
+        })?
+        .flatten();
+    state
+        .tokens
+        .store
+        .store_device_grant_async(access, meta, commit)
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            token_internal_error_response("device_code_access_token_store", Some(&error))
+        })
 }
 
 pub(super) async fn handle_token_device_code_grant(

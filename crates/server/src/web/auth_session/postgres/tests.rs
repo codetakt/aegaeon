@@ -174,6 +174,7 @@ fn session(now: u64, subject: &str) -> AuthSession {
         acr: Some("urn:example:acr".into()),
         origin: Some(crate::web::auth_session::AuthenticationOrigin::Local),
         original_authentication: None,
+        local_authentication: None,
         claim_release_policy: None,
         upstream_logout: None,
     }
