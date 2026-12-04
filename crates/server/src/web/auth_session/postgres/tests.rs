@@ -172,6 +172,7 @@ fn session(now: u64, subject: &str) -> AuthSession {
         auth_time_epoch_secs: now - 10,
         expires_at_epoch_secs: now + 60,
         acr: Some("urn:example:acr".into()),
+        origin: Some(crate::web::auth_session::AuthenticationOrigin::Local),
         original_authentication: None,
         claim_release_policy: None,
         upstream_logout: None,
@@ -224,6 +225,9 @@ async fn pg_browser_sessions_shared_identity_inventory_and_revocation() -> anyho
             i64::try_from(now - 10)?,
             i64::try_from(now)?,
         );
+        value.origin = Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+            connection_id: facts.context.connection_id,
+        });
         value.original_authentication = Some(facts);
         let id = sid();
         a.create(&id, &value, 10)
@@ -265,6 +269,44 @@ async fn pg_browser_sessions_shared_identity_inventory_and_revocation() -> anyho
         anyhow::ensure!(
             raw.0 == sha256_digest(id.as_bytes()) && raw.1.len() == 65 && !raw.2.contains(&id)
         );
+        // Old rows written before the origin marker retain signed upstream evidence.
+        let mut legacy = value.clone();
+        legacy.origin = None;
+        let legacy_id = sid();
+        a.create(&legacy_id, &legacy, 10)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            b.get(&legacy_id).await.map_err(anyhow::Error::msg)?,
+            Some(legacy.clone())
+        );
+        legacy.original_authentication = None;
+        let unknown = sid();
+        a.create(&unknown, &legacy, 10)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        assert!(b.get(&unknown).await.map_err(anyhow::Error::msg)?.is_none());
+        assert!(b
+            .find("user-A", &sha256_digest(unknown.as_bytes()))
+            .await
+            .map_err(anyhow::Error::msg)?
+            .is_none());
+        assert_eq!(
+            b.page("user-A", None, 10)
+                .await
+                .map_err(anyhow::Error::msg)?
+                .sessions
+                .len(),
+            2
+        );
+        for sid in [&legacy_id, &unknown] {
+            assert_eq!(
+                b.delete(Some(sid), Some("user-A"))
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+                1
+            );
+        }
         let mut locked = fixture.pool.begin().await?;
         sqlx::query("SELECT 1 FROM aegaeon.runtime_browser_session_scopes FOR UPDATE")
             .execute(&mut *locked)

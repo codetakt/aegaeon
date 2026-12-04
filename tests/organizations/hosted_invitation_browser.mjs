@@ -106,7 +106,10 @@ async function route(req, res) {
       // The local TLS frontend owns downstream framing.
       delete responseHeaders['transfer-encoding'];
       delete responseHeaders['connection'];
-      res.writeHead(200, responseHeaders); res.end(await page.text()); return;
+      const body = await page.text();
+      const clear = body.indexOf('clearFragment();');
+      assert(clear >= 0 && clear < body.indexOf('<link') && clear < body.indexOf('<style'));
+      res.writeHead(200, responseHeaders); res.end(body); return;
     }
     res.writeHead(200, headers); res.end(html); return;
   }
@@ -339,6 +342,9 @@ async function checkOutageLanguage(condition, preference, expected) {
   const { browserContextId } = await protocol.send('Target.createBrowserContext');
   try {
     await openPage(browserContextId);
+    await protocol.send('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+    }, session);
     await protocol.send('Network.enable', {}, session);
     await protocol.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': preference } }, session);
     const before = observed.length;
@@ -352,6 +358,9 @@ async function checkOutageLanguage(condition, preference, expected) {
     assert.equal(await evaluate('document.querySelector("footer.attribution span")?.textContent ?? null'),
       named ? (japanese ? '認証基盤: Aegaeon' : 'Sign-in powered by Aegaeon') : null);
     assert.equal(await evaluate('getComputedStyle(document.querySelector("header.brand")).display'), 'flex');
+    assert(await evaluate("Boolean(document.querySelector('header.brand svg, footer.attribution svg') && document.querySelector('main.card'))"));
+    assert.equal(await evaluate('window.innerWidth'), 390);
+    assert(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'));
     assert.equal(await evaluate('document.querySelector("h1").textContent'),
       japanese ? '現在、招待を開けません' : 'Invitation temporarily unavailable');
     assert.equal(await evaluate('document.querySelector("main p").textContent'),

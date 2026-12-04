@@ -8,12 +8,14 @@ mod concurrency;
 mod eligibility;
 mod initial_errors;
 mod localized_return;
+mod names;
 mod query_bounds;
 mod request_objects;
 mod resolved_budget;
 mod roleless;
 mod runtime;
 mod scope_errors;
+mod stale_session;
 
 async fn configured_discovery(f: &Fixture) -> TestResult<AppState> {
     let mut state = configured(f).await?;

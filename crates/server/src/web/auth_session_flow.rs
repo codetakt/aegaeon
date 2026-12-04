@@ -87,6 +87,7 @@ pub(super) async fn create_auth_session_or_error_response_async(
         user_id,
         times,
         SessionAuthentication {
+            origin: super::auth_session::AuthenticationOrigin::Local,
             acr,
             claim_release_policy,
             upstream_logout,
