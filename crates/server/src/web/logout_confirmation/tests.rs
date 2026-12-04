@@ -2,6 +2,7 @@ mod browser;
 mod continuation;
 mod cookie_slot;
 mod fixture;
+mod registration_snapshot;
 mod rejection;
 mod retention;
 use crate::web::test_support::{
@@ -20,6 +21,7 @@ async fn scenario(name: &str) -> TestResult {
             "cookie_slot" => cookie_slot::replacement(&fixture).await,
             "continuation" => continuation::hint_expiry(&fixture).await,
             "registration_replacement" => continuation::registration_replacement(&fixture).await,
+            "registration_snapshot" => registration_snapshot::after_writer_commit(&fixture).await,
             "browser" => browser::sessions(&fixture).await,
             "locale" => {
                 let replica = crate::web::test_support::test_app_state(pool.clone(), &env).await?;
@@ -93,4 +95,11 @@ async fn shared_redis_logout_minimal_continuation_preserves_entry_hint_time() ->
 #[ignore = "requires isolated PostgreSQL and Redis"]
 async fn shared_redis_logout_minimal_continuation_rejects_replacement_registration() -> TestResult {
     scenario("registration_replacement").await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL and Redis"]
+async fn shared_redis_logout_registration_check_sees_committed_metadata_after_lock_wait(
+) -> TestResult {
+    scenario("registration_snapshot").await
 }

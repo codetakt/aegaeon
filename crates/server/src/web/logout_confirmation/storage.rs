@@ -118,16 +118,30 @@ pub(super) async fn load(state: &AppState, token: &str, secret: &str) -> Result<
         .try_get("id")
         .map_err(|_| unavailable("transaction_id"))?;
     let query = continuation::open(state, id, secret, &sealed)?;
-    let mut tx = connection
-        .begin()
-        .await
-        .map_err(|_| unavailable("owned_storage"))?;
-    query.check_registration(state, &mut tx).await?;
+    let tx = begin_registration_check(state, &query, &mut connection).await?;
     tx.commit()
         .await
         .map_err(|_| unavailable("registration_lookup"))?;
     connection.release().await;
     Ok(Pending { id, sealed, query })
+}
+
+pub(super) async fn begin_registration_check<'a>(
+    state: &AppState,
+    query: &continuation::Continuation,
+    connection: &'a mut AdmittedConnection,
+) -> Result<sqlx::Transaction<'a, sqlx::Postgres>, Response> {
+    let mut tx = connection
+        .begin()
+        .await
+        .map_err(|_| unavailable("owned_storage"))?;
+    // The registration read needs a fresh snapshot after the Environment lock is acquired.
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| unavailable("registration_lookup"))?;
+    query.check_registration(state, &mut tx).await?;
+    Ok(tx)
 }
 
 async fn begin_decision<'a>(
@@ -137,12 +151,7 @@ async fn begin_decision<'a>(
     connection: &'a mut AdmittedConnection,
 ) -> Result<sqlx::Transaction<'a, sqlx::Postgres>, Response> {
     pending.query.check_browser(browser)?;
-    let mut tx = connection
-        .begin()
-        .await
-        .map_err(|_| unavailable("owned_storage"))?;
-    pending.query.check_registration(state, &mut tx).await?;
-    Ok(tx)
+    begin_registration_check(state, &pending.query, connection).await
 }
 
 pub(super) async fn present(
