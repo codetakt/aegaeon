@@ -56,7 +56,7 @@ async fn pg_recovery_checks_the_token_before_and_after_hashing() -> TestResult {
             revoked
                 .recv_timeout(Duration::from_secs(10))
                 .map_err(|error| error.to_string())?;
-            local_credentials::hash_password("replacement-password")
+            local_credentials::hash_password(&Uuid::new_v4().to_string())
         },
     );
     let revoke = async {
