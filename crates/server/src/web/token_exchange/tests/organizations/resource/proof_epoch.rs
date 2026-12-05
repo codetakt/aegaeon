@@ -13,7 +13,7 @@ async fn shared_redis_organizations_as_proof_loss_retains_witness_admission() ->
         redis::Client::open(std::env::var("AEGAEON_TEST_REDIS_URL")?)?,
     )
     .await?;
-    let result = exercise(&fixture, &state, &witness).await;
+    let result = Box::pin(exercise(&fixture, &state, &witness)).await;
     let witness_cleanup = witness.finish().await;
     let state_cleanup = fixture::finish(&state).await;
     let result = result.map_err(|error| -> Box<dyn std::error::Error> { error.into() });
