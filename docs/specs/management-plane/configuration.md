@@ -290,6 +290,11 @@ Hosted page presentation (`presentation`, optional; normative):
   and the keyboard focus ring for secondary actions such as Deny and Cancel. Labels use the
   body text color when it reaches 4.5:1 on the rendered surface. The border and focus ring
   use 3:1 against the surrounding card.
+- The `errorNotice` preview shows the error background, foreground and border in each scheme.
+  When both the error fill and the original border fall below 3:1 against the card, the
+  template selects a black or white border. Configuration validation checks the rendered
+  border. When the template replaces the border, the scheme's `originalBorderWarning` in
+  the preview records the original pair and its contrast ratio.
 - The contrast preview's `decisionInformation` reports each scheme's text, label, link and focus
   colors for consent, organization selection, invitation and sign-out confirmation. Decision
   text uses at least 4.5:1 on the card, and focus outlines use at least 3:1. The
