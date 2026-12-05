@@ -14,10 +14,13 @@ async fn check_names(f: &Fixture, state: &AppState) -> TestResult {
     let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
     let sid = session(state, format!("organization-user-{}", f.users[1])).await?;
     let uri = selector_uri(state, &key)?;
+    let silent = uri.replace("prompt=consent", "prompt=none");
     let second = uuid::Uuid::new_v4();
     roleless::add_membership(f, second, "second-org", json!(["reader"])).await?;
     let (status, unnamed) = page(state, &sid, &uri, None).await?;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(unnamed.matches("value=\"select:").count(), 2);
+    scope_errors::authorize_error(state, &sid, &silent, "interaction_required").await?;
     set_name(f, second, "North & South").await?;
     let choice = [
         ("transaction", transaction(&unnamed)?),
@@ -78,6 +81,17 @@ async fn check_names(f: &Fixture, state: &AppState) -> TestResult {
             && !current.contains("second-org")
             && !current.contains("<bdi>North</bdi>")
     );
+    // Removing one membership cannot make a new request select the other.
+    scope_errors::authorize_error(state, "", &silent, "login_required").await?;
+    scope_errors::authorize_error(state, &sid, &silent, "interaction_required").await?;
+    assert_eq!(current.matches("value=\"select:").count(), 1);
+    let choice = [
+        ("transaction", transaction(&current)?),
+        ("decision", "select:0"),
+    ];
+    let (status, approval) = page(state, &sid, "/auth/consent", Some(&choice)).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(approval.contains("Allow access") && code(&approval, &state.issuer).is_err());
     set_name(f, f.organization.id, "Current members only").await?;
     let (_, signed_out) = page(state, "", &uri, None).await?;
     assert!(
