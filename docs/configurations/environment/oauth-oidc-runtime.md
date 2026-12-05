@@ -252,6 +252,10 @@ of the issuer's `policy.jwtLeewaySeconds`.
 If an operation requires current issuer authority, use authorized introspection
 on each operation, require an active response, and deny the operation when the
 issuer is unavailable. Reusing a cached active result introduces its own delay.
+Password reset currently changes the password without advancing the subject's
+token generation. An unexpired non-organization token can therefore still
+return `active: true` on a fresh introspection after reset. #321 tracks
+credential-epoch revocation for this case.
 Selected-organization tokens require an authorized recipient for the target.
 [Organizations recipient contract](../../design/organizations/introspection-recipients.md)
 
