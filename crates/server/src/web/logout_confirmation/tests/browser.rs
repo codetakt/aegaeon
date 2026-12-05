@@ -113,7 +113,39 @@ pub(super) async fn sessions(f: &Fixture) -> TestResult {
             .status,
         StatusCode::OK
     );
-    f.ended(&foreign).await
+    f.ended(&foreign).await?;
+    registered_unicode_return(f).await
+}
+
+async fn registered_unicode_return(f: &Fixture) -> TestResult {
+    let session = f.session("return-user", None).await?;
+    let tx = f
+        .start(
+            Method::GET,
+            &[
+                ("client_id", CLIENT),
+                ("post_logout_redirect_uri", UNICODE_REDIRECT),
+                ("state", "return +"),
+            ],
+            Some(&session.id),
+        )
+        .await?;
+    assert_eq!(
+        tx.show(&f.state, Some(&session.id)).await?.status,
+        StatusCode::OK
+    );
+    let mut request = tx.choice_request(&f.state, Some(&session.id), "confirm")?;
+    request
+        .headers_mut()
+        .insert(header::ACCEPT, "text/html".parse()?);
+    let done = send_request(&f.state, request).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let destination = crate::util::append_state(UNICODE_REDIRECT, Some("return +"));
+    assert!(done
+        .body
+        .contains(&format!("href=\"{}\"", destination.replace('&', "&amp;"))));
+    assert!(!done.headers.contains_key(header::LOCATION));
+    f.ended(&session).await
 }
 
 pub(super) async fn upstream(f: &Fixture) -> TestResult {

@@ -119,19 +119,28 @@ pub(super) fn external_response(
     if !matches!(response.status(), StatusCode::FOUND | StatusCode::SEE_OTHER) {
         return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     }
-    let destination = match util::single_header_str(response.headers(), "location") {
-        Ok(Some(value))
-            if !value.is_empty()
-                && value.trim() == value
-                && !value.contains('\\')
-                && !value.chars().any(char::is_control)
-                && crate::dcr::validate_redirect_uris(&[value.to_string()]).is_ok() =>
-        {
-            value.to_string()
-        }
-        _ => return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR),
+    let Ok(Some(location)) = util::single_header_str(response.headers(), "location") else {
+        return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    // Keep the original Location bytes; validation does not reserialize the URL.
+    let destination = location.to_owned();
+    external_destination(presentation, response, destination, heading, link)
+}
+
+pub(super) fn external_destination(
+    presentation: Presentation<'_>,
+    response: Response,
+    destination: String,
+    heading: &str,
+    link: &str,
+) -> Response {
+    if destination.is_empty()
+        || destination.trim() != destination
+        || destination.contains('\\')
+        || destination.chars().any(char::is_control)
+        || crate::dcr::validate_redirect_uris(std::slice::from_ref(&destination)).is_err()
+    {
+        return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
+    }
     navigate(presentation, response, &destination, heading, link)
 }
 

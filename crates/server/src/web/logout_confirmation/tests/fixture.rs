@@ -18,6 +18,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tower::ServiceExt;
 pub(super) const CLIENT: &str = "logout-client";
 pub(super) const REDIRECT: &str = "https://rp.example/signed-out";
+pub(super) const UNICODE_REDIRECT: &str = "https://rp.example/サインアウト?lang=ja";
 
 pub(super) struct Fixture {
     pub state: AppState,
@@ -42,7 +43,7 @@ impl Fixture {
     pub async fn new(pool: &PgPool, env: &TestEnvironment) -> TestResult<Self> {
         for id in [CLIENT, "other-client"] {
             let mut client = sample_registered_client(id);
-            client.post_logout_redirect_uris = vec![REDIRECT.into()];
+            client.post_logout_redirect_uris = vec![REDIRECT.into(), UNICODE_REDIRECT.into()];
             crate::dcr_persistence::create_dynamic_registration(
                 pool,
                 &env.issuer_host,

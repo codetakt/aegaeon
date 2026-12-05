@@ -65,28 +65,26 @@ pub(super) async fn complete(
     // Prepare every return target (including relay persistence) before deleting
     // either session. This is reached only after the one-use approval wins.
     let mut response = match target(state, browser, query, client, request_id).await? {
+        Some(location) if html => {
+            let messages = presentation.messages();
+            let page = crate::web::browser_continuation::external_destination(
+                presentation,
+                StatusCode::OK.into_response(),
+                location,
+                messages.next_step_heading,
+                messages.continue_link,
+            );
+            if !page.status().is_success() {
+                return Err(page);
+            }
+            page
+        }
         Some(location) => {
             let value = HeaderValue::from_str(&location)
                 .map_err(|_| unavailable("redirect_preparation"))?;
             let mut response = StatusCode::SEE_OTHER.into_response();
             response.headers_mut().insert(header::LOCATION, value);
-            if html {
-                // Complete the same-origin form POST before the browser navigates to the
-                // registered application or upstream provider under the confirmation CSP.
-                let messages = presentation.messages();
-                let page = crate::web::browser_continuation::external_response(
-                    presentation,
-                    response,
-                    messages.next_step_heading,
-                    messages.continue_link,
-                );
-                if !page.status().is_success() {
-                    return Err(page);
-                }
-                page
-            } else {
-                response
-            }
+            response
         }
         None => rendering::result(presentation, false),
     };
