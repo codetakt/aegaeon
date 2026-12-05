@@ -171,15 +171,42 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
     def application_page(self):
         if self.path.startswith(("/sso/", "/cb?")) and self.server.application is not None:
             self.server.application.serve(self)
-            return
-        if self.path != "/organizations" or any(
+        elif self.path in {"/sign-out/en", "/sign-out/ja"}:
+            self.signout_form(self.path.rsplit("/", 1)[1])
+        elif self.path == "/organizations?state=signed%20out%20%2F%20%2B%20done":
+            require(not self.headers.get("Referer"), "sign-out state returned without a referrer")
+            self.page(
+                b"<!doctype html><title>Application</title>"
+                b"<h1>Back at the application after sign-out</h1>"
+            )
+        elif self.path == "/organizations" and not any(
             self.headers.get(name) for name in ["Referer", "Authorization", "Cookie"]
         ):
+            self.server.application_returns += 1
+            self.server.after_application_return()
+            self.page(b"<!doctype html><title>Application</title><h1>Organization application</h1>")
+        else:
             self.send_error(400)
-            return
-        self.server.application_returns += 1
-        self.server.after_application_return()
-        self.page(b"<!doctype html><title>Application</title><h1>Organization application</h1>")
+
+    def signout_form(self, locale):
+        fields = {
+            "client_id": self.server.logout_client_id,
+            "post_logout_redirect_uri": RETURN_URL,
+            "ui_locales": locale,
+            "state": "signed out / + done",
+        }
+        inputs = "".join(
+            f'<input type="hidden" name="{name}" value="{html.escape(value, quote=True)}">'
+            for name, value in fields.items()
+        )
+        endpoint = html.escape(self.server.logout_endpoint, quote=True)
+        self.page(
+            (
+                "<!doctype html><title>Application</title>"
+                f'<form method="post" action="{endpoint}">'
+                f"{inputs}<button>Sign out of the application</button></form>"
+            ).encode()
+        )
 
     def page(self, page):
         self.send_response(200)
@@ -224,6 +251,8 @@ def delivery_and_mailbox(f):
     ):
         mailbox = http.server.ThreadingHTTPServer(("127.0.0.2", 443), Mailbox)
         mailbox.spool, mailbox.landing = spool, landing
+        mailbox.logout_endpoint = f.receipt["issuer"] + "/logout"
+        mailbox.logout_client_id = f.app["client"]["clientIdentifier"]
         mailbox.application_returns = 0
         mailbox.application = None
         mailbox.socket = certificate(f, "mailbox.example.org", "client.example.test").wrap_socket(

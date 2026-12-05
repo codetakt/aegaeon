@@ -59,6 +59,7 @@ pub(super) async fn complete(
     query: &LogoutQuery,
     client: Option<&str>,
     request_id: &str,
+    html: bool,
 ) -> Result<Response, Response> {
     let state = namespace.state();
     // Prepare every return target (including relay persistence) before deleting
@@ -69,7 +70,23 @@ pub(super) async fn complete(
                 .map_err(|_| unavailable("redirect_preparation"))?;
             let mut response = StatusCode::SEE_OTHER.into_response();
             response.headers_mut().insert(header::LOCATION, value);
-            response
+            if html {
+                // Complete the same-origin form POST before the browser navigates to the
+                // registered application or upstream provider under the confirmation CSP.
+                let messages = presentation.messages();
+                let page = crate::web::browser_continuation::external_response(
+                    presentation,
+                    response,
+                    messages.next_step_heading,
+                    messages.continue_link,
+                );
+                if !page.status().is_success() {
+                    return Err(page);
+                }
+                page
+            } else {
+                response
+            }
         }
         None => rendering::result(presentation, false),
     };

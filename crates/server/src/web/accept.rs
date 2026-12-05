@@ -19,6 +19,14 @@ pub(super) fn select(
     headers: &HeaderMap,
     alternative: Option<&[u8]>,
 ) -> ParseResult<Representation> {
+    select_media(headers, b"application", alternative)
+}
+
+pub(super) fn select_media(
+    headers: &HeaderMap,
+    alternative_type: &[u8],
+    alternative: Option<&[u8]>,
+) -> ParseResult<Representation> {
     if !headers.contains_key(header::ACCEPT) {
         return Ok(Representation::Json);
     }
@@ -30,7 +38,7 @@ pub(super) fn select(
         }
         combined.extend_from_slice(value.as_bytes());
     }
-    select_present(&combined, alternative)
+    select_present(&combined, alternative_type, alternative)
 }
 
 #[derive(Default)]
@@ -52,7 +60,11 @@ impl Preference {
     }
 }
 
-fn select_present(bytes: &[u8], alternative: Option<&[u8]>) -> ParseResult<Representation> {
+fn select_present(
+    bytes: &[u8],
+    alternative_type: &[u8],
+    alternative: Option<&[u8]>,
+) -> ParseResult<Representation> {
     let mut cursor = Cursor(bytes);
     let mut json = Preference::default();
     let mut alt = Preference::default();
@@ -78,12 +90,18 @@ fn select_present(bytes: &[u8], alternative: Option<&[u8]>) -> ParseResult<Repre
         if type_ == b"*" && subtype == b"*" {
             json.include(0, quality);
             alt.include(0, quality);
-        } else if type_.eq_ignore_ascii_case(b"application") {
+            continue;
+        }
+        if type_.eq_ignore_ascii_case(b"application") {
             if subtype == b"*" {
                 json.include(1, quality);
-                alt.include(1, quality);
             } else if subtype.eq_ignore_ascii_case(b"json") {
                 json.include(2, quality);
+            }
+        }
+        if type_.eq_ignore_ascii_case(alternative_type) {
+            if subtype == b"*" {
+                alt.include(1, quality);
             } else if alternative.is_some_and(|name| subtype.eq_ignore_ascii_case(name)) {
                 explicit_alternative = true;
                 alt.include(2, quality);
