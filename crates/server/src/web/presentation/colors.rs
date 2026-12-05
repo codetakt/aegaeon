@@ -45,18 +45,9 @@ struct PrimaryState {
 
 impl PrimaryState {
     fn new(background: Rgb, configured: Rgb) -> Self {
-        let black = Rgb(0x000000);
-        let white = Rgb(0xffffff);
-        let foreground = if configured.contrast(background) >= 2.5 {
-            configured
-        } else if black.contrast(background) >= white.contrast(background) {
-            black
-        } else {
-            white
-        };
         Self {
             background,
-            foreground,
+            foreground: configured.legible_on(background, 2.5),
         }
     }
 }
@@ -69,12 +60,43 @@ struct PrimaryActions {
     hover: PrimaryState,
 }
 
+#[derive(Serialize)]
+struct PickerState {
+    background: Rgb,
+    foreground: Rgb,
+    border: Rgb,
+}
+
+#[derive(Serialize)]
+struct PickerOptions {
+    normal: PickerState,
+    hover: PickerState,
+    focus: Rgb,
+}
+
 impl Theme {
     fn primary_actions(&self) -> PrimaryActions {
         PrimaryActions {
             configured_foreground: self.on_primary,
             normal: PrimaryState::new(self.primary, self.on_primary),
             hover: PrimaryState::new(self.primary_hover, self.on_primary),
+        }
+    }
+
+    fn picker_options(&self) -> PickerOptions {
+        let state = |background: Rgb| PickerState {
+            background,
+            foreground: self.on_primary.legible_on(background, 4.5),
+            border: if background.contrast(self.surface) >= 3.0 {
+                background
+            } else {
+                self.border.legible_on(self.surface, 3.0)
+            },
+        };
+        PickerOptions {
+            normal: state(self.primary),
+            hover: state(self.primary_hover),
+            focus: self.focus.legible_on(self.surface, 3.0),
         }
     }
 
@@ -142,11 +164,14 @@ impl Theme {
             check(("errorBorder", error_text), panel, 3.0);
         }
         let primary = self.primary_actions();
+        let picker = self.picker_options();
         format!(
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
+             --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid var(--error-fg)}}",
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
+            picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
             self.page, self.surface, self.body_text, heading, self.border, self.surface.mix(self.border, 65),
             subtle, muted, control_border, control_border,
         )
@@ -156,6 +181,10 @@ impl Theme {
 impl BrandColors {
     pub(super) fn primary_action_preview(&self) -> serde_json::Value {
         serde_json::json!({"light": self.light.primary_actions(), "dark": self.dark.primary_actions()})
+    }
+
+    pub(super) fn picker_preview(&self) -> serde_json::Value {
+        serde_json::json!({"light": self.light.picker_options(), "dark": self.dark.picker_options()})
     }
 
     pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
@@ -179,6 +208,27 @@ impl BrandColors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_names_boundaries_and_focus_remain_visible_on_a_mid_gray_surface() {
+        let mut value = crate::web::presentation::fixture_palette();
+        for key in ["primary", "onPrimary", "surface", "border", "focus"] {
+            value["light"][key] = "#767676".into();
+        }
+        value["light"]["primaryHover"] = "#242424".into();
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        let theme = &palette.light;
+        let picker = theme.picker_options();
+        assert_eq!(picker.normal.background, theme.primary);
+        assert_eq!(picker.hover.background, theme.primary_hover);
+        assert_eq!(picker.normal.foreground, Rgb(0x000000));
+        assert_eq!(picker.hover.foreground, Rgb(0xffffff));
+        assert!(picker.focus.contrast(theme.surface) >= 3.0);
+        for state in [picker.normal, picker.hover] {
+            assert!(state.foreground.contrast(state.background) >= 4.5);
+            assert!(state.border.contrast(theme.surface) >= 3.0);
+        }
+    }
 
     #[test]
     fn primary_labels_keep_the_background_and_use_the_unrounded_cutoff() {

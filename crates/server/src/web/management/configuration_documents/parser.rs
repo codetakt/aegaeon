@@ -249,6 +249,11 @@ mod tests {
             })
         );
         assert_eq!(actions["dark"]["normal"]["foreground"], "#102428");
+        let choices = &error["details"]["pickerOptions"];
+        assert_eq!(choices["light"]["normal"]["background"], "#5ca6b6");
+        assert_eq!(choices["light"]["normal"]["foreground"], "#000000");
+        assert_eq!(choices["light"]["hover"]["foreground"], "#000000");
+        assert_eq!(choices["dark"]["normal"]["foreground"], "#102428");
         let pairs = error["details"]["pairs"].as_array().unwrap();
         let light = pairs
             .iter()
