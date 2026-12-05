@@ -189,6 +189,33 @@ SET password_hash = EXCLUDED.password_hash,
     Ok(())
 }
 
+/// Check the same eligibility used by redemption without holding locks while the password is hashed.
+pub(crate) async fn recovery_token_is_eligible(
+    pool: &PgPool,
+    issuer: &str,
+    raw_token: &str,
+    purpose: RecoveryTokenPurpose,
+) -> Result<bool, sqlx::Error> {
+    let Some(environment) = load_runtime_environment_context(pool, issuer).await? else {
+        return Ok(false);
+    };
+    let mut connection =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(pool).await?;
+    let eligible = sqlx::query_scalar(concat!(
+        "SELECT EXISTS (",
+        include_str!("eligible_recovery_token.sql"),
+        ")"
+    ))
+    .bind(hash_one_time_token(raw_token))
+    .bind(purpose.as_db_value())
+    .bind(environment.environment_id)
+    .fetch_one(connection.as_mut()?)
+    .await;
+    connection.release().await;
+    crate::organizations::request_work::async_store::task_owner()?;
+    eligible
+}
+
 /// # Errors
 ///
 /// Returns any `SQLx` error produced while redeeming the token or updating the
@@ -214,27 +241,10 @@ pub async fn redeem_recovery_token(
     let result = async {
         let mut tx = connection.begin().await?;
 
-        let row = sqlx::query(
-            r"
-SELECT
-  rt.id,
-  rt.end_user_id,
-  u.subject
-FROM aegaeon.end_user_recovery_tokens rt
-JOIN aegaeon.end_users u ON u.id = rt.end_user_id
-WHERE rt.token_hash = $1
-  AND rt.purpose = $2::aegaeon.end_user_recovery_token_purpose
-  AND rt.redeemed_at IS NULL
-  AND rt.revoked_at IS NULL
-  AND rt.expires_at > now()
-  AND u.environment_id = $3
-  AND (
-    ($2::aegaeon.end_user_recovery_token_purpose = 'activation' AND u.status = 'INVITED')
-    OR ($2::aegaeon.end_user_recovery_token_purpose = 'password_reset' AND u.status = 'ACTIVE')
-  )
-FOR UPDATE OF rt, u
-        ",
-        )
+        let row = sqlx::query(concat!(
+            include_str!("eligible_recovery_token.sql"),
+            "FOR UPDATE OF rt, u"
+        ))
         .bind(token_hash)
         .bind(purpose.as_db_value())
         .bind(environment.environment_id)
