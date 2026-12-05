@@ -67,6 +67,21 @@ pub async fn for_subject(
     lookup(pool, issuer, "s.subject=$3 COLLATE \"C\"", subject, purpose).await
 }
 
+macro_rules! no_other_legacy_owner {
+    () => {
+        r#"NOT EXISTS (
+    SELECT 1
+    FROM aegaeon.end_users other
+    LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=other.id
+    CROSS JOIN LATERAL (VALUES (other.email), (p.verified_delivery_address)) AS candidate(address)
+    WHERE other.environment_id=c.environment_id AND other.id<>c.end_user_id
+      -- Legacy identifiers may contain surrounding whitespace trimmed by local login.
+      AND lower(btrim(candidate.address, U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000') COLLATE "C")=c.comparison_key
+)
+"#
+    };
+}
+
 /// Observe the current eligible owner by login comparison key. Equal inputs
 /// resolve to the same stored spelling. Another reserved login or verified
 /// delivery address makes the owner ambiguous.
@@ -88,7 +103,7 @@ pub async fn find_unique(
         issuer,
         concat!(
             "c.comparison_key=$3 COLLATE \"C\" AND ",
-            include_str!("storage/no_other_legacy_owner.sql")
+            no_other_legacy_owner!()
         ),
         &key,
         purpose,
@@ -106,7 +121,7 @@ pub(crate) async fn available_to_owner(
         "SELECT NOT EXISTS (SELECT 1 FROM aegaeon.verified_contacts held
             WHERE held.environment_id=c.environment_id AND held.end_user_id<>c.end_user_id
               AND held.comparison_key=c.comparison_key AND held.revoked_at IS NULL) AND ",
-        include_str!("storage/no_other_legacy_owner.sql"),
+        no_other_legacy_owner!(),
         " FROM (VALUES ($1::uuid,$2::uuid,$3::text COLLATE \"C\")) AS c(environment_id,end_user_id,comparison_key)"
     )).bind(environment).bind(owner).bind(key).fetch_one(&mut **tx).await
 }
