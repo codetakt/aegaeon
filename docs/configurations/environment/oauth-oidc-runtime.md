@@ -233,6 +233,28 @@ the existing four-live-RETIRING limit and bounded verification overlap. These
 mutations still require issuer restart. Introspection retains its independent
 algorithm slots and existing EdDSA HTTP selection.
 
+### Access-token lifetime after a local password reset
+
+A resource server that validates an access JWT offline cannot observe a password
+reset at the issuer. An already-issued EdDSA or RS256 token keeps its signed
+`exp`. Both signing profiles use the Environment's
+`policy.accessTokenTimeToLiveSeconds` (default 3,600 seconds, maximum 86,400).
+A grant can set an earlier deadline. Reducing the policy affects future issuance.
+
+For each resource server, record its expiry tolerance and clock offset. On an
+aligned clock, the residual time at reset is bounded by
+`max(0, exp + recipient_expiry_tolerance - reset_time)` seconds. For example,
+a token with 90 seconds left at reset and a recipient tolerance of 30 seconds
+can remain acceptable for up to 120 seconds. A slow recipient clock extends
+that interval by its lag. The recipient sets its own tolerance independently
+of the issuer's `policy.jwtLeewaySeconds`.
+
+If an operation requires current issuer authority, use authorized introspection
+on each operation, require an active response, and deny the operation when the
+issuer is unavailable. Reusing a cached active result introduces its own delay.
+Selected-organization tokens require an authorized recipient for the target.
+[Organizations recipient contract](../../design/organizations/introspection-recipients.md)
+
 ## Device authorization (RFC 8628)
 
 | Variable | Default | Scope | Notes |
