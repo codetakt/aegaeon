@@ -4,6 +4,9 @@ mod rgb;
 use rgb::Rgb;
 use serde::{Deserialize, Serialize};
 
+const LIGHT_ALERT: (Rgb, Rgb) = (Rgb(0xce2c31), Rgb(0xfeebec));
+const DARK_ALERT: (Rgb, Rgb) = (Rgb(0xff9592), Rgb(0x3b1219));
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Theme {
@@ -85,6 +88,19 @@ struct DecisionInformation {
 }
 
 impl Theme {
+    fn error_notice(&self, (text, background): (Rgb, Rgb)) -> ControlState {
+        let border = if background.contrast(self.surface) < 3.0 {
+            text.legible_on(self.surface, 3.0)
+        } else {
+            text
+        };
+        ControlState {
+            background,
+            foreground: text,
+            border,
+        }
+    }
+
     fn decision_information(&self) -> DecisionInformation {
         let muted = self.muted_text();
         DecisionInformation {
@@ -153,8 +169,7 @@ impl Theme {
     fn stylesheet(
         &self,
         scheme: &'static str,
-        error_text: Rgb,
-        error_surface: Rgb,
+        (error_text, error_surface): (Rgb, Rgb),
         failures: &mut Vec<ContrastFailure>,
     ) -> String {
         let heading = self.heading_text.unwrap_or(self.body_text);
@@ -205,10 +220,11 @@ impl Theme {
             ("errorSurface", error_surface),
             4.5,
         );
-        // Either the filled alert or its fixed outline must distinguish it from the card.
+        // Keep the original shortfall in the preview even when the template replaces the border.
         if error_surface.contrast(self.surface) < 3.0 {
             check(("errorBorder", error_text), panel, 3.0);
         }
+        let error_border = self.error_notice((error_text, error_surface)).border;
         let primary = self.primary_actions();
         let picker = self.picker_options();
         let secondary = self.secondary_actions();
@@ -225,7 +241,7 @@ impl Theme {
              --login-text:{login_text};--login-focus:{login_focus};--login-border:{login_border};--login-hover-border:{login_hover_border};\
              --login-autofill:inset 0 0 0 100vmax var(--panel);\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
-             --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid var(--error-fg)}}",
+             --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid {error_border}}}",
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
             picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
             secondary.normal.foreground, secondary.hover.foreground, secondary.hover.border, secondary.focus,
@@ -237,6 +253,13 @@ impl Theme {
 }
 
 impl BrandColors {
+    pub(super) fn error_notice_preview(&self) -> serde_json::Value {
+        serde_json::json!({
+            "light": self.light.error_notice(LIGHT_ALERT),
+            "dark": self.dark.error_notice(DARK_ALERT),
+        })
+    }
+
     pub(super) fn decision_information_preview(&self) -> serde_json::Value {
         serde_json::json!({"light": self.light.decision_information(), "dark": self.dark.decision_information()})
     }
@@ -255,12 +278,8 @@ impl BrandColors {
 
     pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
         let mut failures = Vec::new();
-        let light = self
-            .light
-            .stylesheet("light", Rgb(0xce2c31), Rgb(0xfeebec), &mut failures);
-        let dark = self
-            .dark
-            .stylesheet("dark", Rgb(0xff9592), Rgb(0x3b1219), &mut failures);
+        let light = self.light.stylesheet("light", LIGHT_ALERT, &mut failures);
+        let dark = self.dark.stylesheet("dark", DARK_ALERT, &mut failures);
         if failures.is_empty() {
             Ok(format!(
                 "{light}@media (prefers-color-scheme: dark){{{dark}}}"
@@ -314,7 +333,7 @@ mod tests {
             (&palette.dark, "dark", "#ffffff"),
         ] {
             let mut failures = Vec::new();
-            let css = theme.stylesheet(scheme, Rgb(0xffffff), Rgb(0), &mut failures);
+            let css = theme.stylesheet(scheme, (Rgb(0xffffff), Rgb(0)), &mut failures);
             for role in [
                 "login-text",
                 "login-focus",
@@ -433,14 +452,27 @@ mod tests {
     }
 
     #[test]
-    fn an_extreme_card_still_needs_a_distinguishable_alert() {
+    fn an_alert_preserves_its_text_and_reports_a_visible_edge_in_each_scheme() {
         let mut value = crate::web::presentation::fixture_palette();
         value["light"]["surface"] = "#969696".into();
+        value["dark"]["surface"] = "#666666".into();
         let palette: BrandColors = serde_json::from_value(value).unwrap();
-        let failures = palette.stylesheet().unwrap_err();
-        assert!(failures.iter().any(|f| f.scheme == "light"
-            && f.foreground == "errorBorder"
-            && f.background == "surface"
-            && f.required_ratio == 3.0));
+        for (scheme, theme, fixed, border) in [
+            ("light", &palette.light, LIGHT_ALERT, Rgb(0x000000)),
+            ("dark", &palette.dark, DARK_ALERT, Rgb(0xffffff)),
+        ] {
+            let notice = theme.error_notice(fixed);
+            assert_eq!((notice.foreground, notice.background), fixed);
+            assert!(notice.foreground.contrast(notice.background) >= 4.5);
+            assert_eq!(notice.border, border);
+            assert!(border.contrast(theme.surface) >= 3.0);
+            let mut failures = Vec::new();
+            let css = theme.stylesheet(scheme, fixed, &mut failures);
+            assert!(css.contains(&format!("--alert-outline:1px solid {border}")));
+            assert!(failures.iter().any(|f| f.scheme == scheme
+                && f.foreground == "errorBorder"
+                && f.background == "surface"
+                && f.measured_ratio < f.required_ratio));
+        }
     }
 }

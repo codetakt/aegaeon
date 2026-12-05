@@ -105,6 +105,7 @@ impl PresentationSettings {
                     "pickerOptions": palette.picker_preview(),
                     "secondaryActions": palette.secondary_action_preview(),
                     "decisionInformation": palette.decision_information_preview(),
+                    "errorNotice": palette.error_notice_preview(),
                 }))
             })?;
         }

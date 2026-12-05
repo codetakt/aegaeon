@@ -255,6 +255,9 @@ mod tests {
         let disclosure = &error["details"]["decisionInformation"];
         assert_eq!(disclosure["light"]["text"], "#132b30");
         assert_eq!(disclosure["dark"]["link"], "#ffffff");
+        let notice = &error["details"]["errorNotice"];
+        assert_eq!(notice["light"]["foreground"], "#ce2c31");
+        assert_eq!(notice["dark"]["background"], "#3b1219");
         let pairs = error["details"]["pairs"].as_array().unwrap();
         let light = pairs
             .iter()
