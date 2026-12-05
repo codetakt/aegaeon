@@ -252,6 +252,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn validated_configuration_renders_corrected_alert_borders_on_hosted_login() {
+        let mut palette = crate::web::presentation::fixture_palette();
+        for (scheme, surface, ink, on_primary) in [
+            ("light", "#969696", "#000000", "#ffffff"),
+            ("dark", "#666666", "#ffffff", "#000000"),
+        ] {
+            for role in [
+                "primary",
+                "primaryHover",
+                "link",
+                "focus",
+                "bodyText",
+                "headingText",
+            ] {
+                palette[scheme][role] = ink.into();
+            }
+            for role in ["page", "surface", "border"] {
+                palette[scheme][role] = surface.into();
+            }
+            palette[scheme]["onPrimary"] = on_primary.into();
+        }
+        let config = document(Some(serde_json::json!({"colors": palette})));
+        validate(&config).unwrap();
+        let parsed = parse_configuration_document_shape(&config, "request-1").unwrap();
+        let settings = crate::runtime_configuration::PresentationDocument::settings(
+            parsed.presentation.as_ref(),
+        )
+        .unwrap();
+        let html = crate::web::form_helpers::render_local_login_form(
+            settings.for_request(None, None),
+            None,
+            None,
+            "csrf",
+            Some(crate::web::presentation::LocalMessage::SignInFailed),
+        );
+        assert!(html.contains(r#"role="alert" data-message-id="local_sign_in_failed""#));
+        let (light, dark) = html
+            .rsplit_once("@media (prefers-color-scheme: dark)")
+            .unwrap();
+        assert!(light.contains("--alert-outline:1px solid #000000"));
+        assert!(dark.contains("--alert-outline:1px solid #ffffff"));
+    }
+
     #[tokio::test]
     async fn contrast_errors_name_the_scheme_roles_and_unrounded_ratios() {
         let mut palette = crate::web::presentation::fixture_palette();
