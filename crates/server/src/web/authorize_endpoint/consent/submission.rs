@@ -43,12 +43,11 @@ fn fields(
     Ok((token[0].1.clone(), choice[0].1.clone()))
 }
 
-async fn process(
+async fn pending_for_browser(
     state: &AppState,
     headers: &HeaderMap,
     token: &str,
-    choice: &str,
-) -> Result<Response, Response> {
+) -> Result<storage::Pending, Response> {
     let origin = crate::util::single_header_str(headers, "origin")
         .map_err(|_| storage::rejected("consent_origin_malformed"))?;
     let expected = url::Url::parse(&state.issuer)
@@ -68,7 +67,16 @@ async fn process(
         .await
         .map_err(|_| storage::unavailable())?
         .ok_or_else(|| storage::rejected("consent_session_unavailable"))?;
-    let pending = storage::load(state, &sid, &browser.user_id, token).await?;
+    storage::load(state, &sid, &browser.user_id, token).await
+}
+
+async fn process(
+    state: &AppState,
+    headers: &HeaderMap,
+    token: &str,
+    choice: &str,
+) -> Result<Response, Response> {
+    let pending = pending_for_browser(state, headers, token).await?;
     let picker = if pending.uri == super::picker::URI {
         Some(super::picker::decode(&pending.snapshot)?)
     } else if pending.uri == "/authorize" {
@@ -81,11 +89,21 @@ async fn process(
     {
         return Err(storage::invalid());
     }
-    let (authorization, organization) = match &picker {
-        Some(picker) => (picker.authorization.clone(), None),
-        None => super::organizations::unpack(&pending.snapshot)?,
+    let organization = if picker.is_none() {
+        super::organizations::unpack(&pending.snapshot)?
+    } else {
+        None
     };
-    let saved = crate::web::authorization_snapshot::AuthorizationSnapshot::decode(&authorization)
+    let authorization = picker
+        .as_ref()
+        .map(|selection| &selection.authorization)
+        .or_else(|| {
+            organization
+                .as_ref()
+                .map(|envelope| &envelope.authorization)
+        })
+        .unwrap_or(&pending.snapshot);
+    let saved = crate::web::authorization_snapshot::AuthorizationSnapshot::decode(authorization)
         .map_err(|_| storage::invalid())?;
     let mut ctx = build_authorize_input_context(
         state,
@@ -107,7 +125,7 @@ async fn process(
     ctx.reauthentication_session = saved.authentication_session;
     // Rebuilding the context above also revalidates the resolved prompt.
     if !has_prompt(&ctx, "consent")
-        || super::snapshot(&ctx).map_err(|_| storage::unavailable())? != authorization
+        || super::snapshot(&ctx).map_err(|_| storage::unavailable())? != *authorization
     {
         return Err(storage::rejected("consent_request_snapshot_mismatch"));
     }
@@ -127,15 +145,20 @@ async fn process(
         }
     }
     if choice == "approve" {
-        if let Some(saved) = &organization {
-            let result = super::organizations::recheck(state, &ctx, &session, saved).await;
-            super::freshness::after_submission(result, state, &ctx, &session, &pending).await?;
+        if let Some(envelope) = &organization {
+            let result =
+                super::organizations::recheck(state, &ctx, &session, envelope, &pending).await;
+            if let Some(form) =
+                super::freshness::after_submission(result, state, &ctx, &session, &pending).await?
+            {
+                return Ok(form);
+            }
         } else if ctx.req.authorization_details.is_some() {
             return Err(storage::rejected("organization_consent_snapshot_missing"));
         }
     }
     storage::decide(state, &session, &pending, choice).await?;
-    ctx.organization_approval = organization;
+    ctx.organization_approval = organization.map(|envelope| envelope.organization);
     let response = if choice == "deny" {
         super::error(
             state,

@@ -12,6 +12,7 @@ pub(crate) use capture::{capture, client, CaptureContext};
 pub(crate) struct CapturedConsent {
     pub approval: Consent,
     pub issuer_management_target: bool,
+    pub organization_names: BTreeMap<String, String>,
 }
 
 pub const GRANT_TYPE: &str = "https://github.com/codetakt/aegaeon/spec/organization-grant/v1";

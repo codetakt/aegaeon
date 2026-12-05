@@ -127,7 +127,7 @@ pub(super) async fn begin_on_connection_with_limits<'a>(
     prepare(tx, environment, kind, limits).await
 }
 
-fn validate_input(uri: &str, snapshot: &Value) -> Result<(), Response> {
+pub(super) fn validate_input(uri: &str, snapshot: &Value) -> Result<(), Response> {
     if uri.len() > MAX_URI_BYTES
         || serde_json::to_vec(snapshot)
             .map_err(|_| unavailable())?

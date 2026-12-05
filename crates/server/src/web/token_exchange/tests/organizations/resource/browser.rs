@@ -5,6 +5,7 @@ mod budget;
 mod discovery;
 mod epoch;
 mod localized_consent;
+mod organization_names;
 
 async fn page(
     state: &AppState,
