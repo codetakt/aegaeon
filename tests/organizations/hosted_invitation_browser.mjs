@@ -493,10 +493,22 @@ async function walkthrough() {
   await protocol.send('Emulation.clearDeviceMetricsOverride', {}, session);
   const closed = await protocol.send('Accessibility.getFullAXTree', {}, session);
   assert.deepEqual(closed.nodes.filter(n => !n.ignored && n.role?.value === 'button').map(n => n.name.value), [
-    localized('Sign in', 'サインイン'), localized('Cancel invitation flow', '招待の手続きをキャンセル')
+    localized('Sign in', 'サインイン'), localized('Leave this invitation for now', '招待の手続きを中断')
   ]);
-  await openIdentityChoice('registration', localized('Create an account', 'アカウントを作成する'));
-  await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
+  const mailLimit = localized(
+    'For this invitation, you can request up to five emails in total to register or reset your password.',
+    '登録とパスワード再設定のメールは、この招待で合わせて5回まで依頼できます。'
+  );
+  assert.ok(!closed.nodes.some(node => !node.ignored && node.name?.value?.includes(mailLimit)));
+  for (const [choice, label] of [
+    ['registration', localized('Create an account', 'アカウントを作成する')],
+    ['recovery', localized('Recover your password', 'パスワードを再設定する')],
+  ]) {
+    await openIdentityChoice(choice, label);
+    const help = await evaluate('document.querySelector("#' + choice + ' p").innerText');
+    assert.ok(help.includes(mailLimit));
+    assert.ok(help.includes(localized('up to ten minutes', '最長10分')));
+  }
   const alternate = localized('Use a different sign-in identifier', '別のサインイン識別子を使う');
   await openIdentityChoice('alternate-login', alternate);
   await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'サインイン識別子を入力してください。'));
@@ -558,12 +570,13 @@ async function walkthrough() {
   await textIncludes(localized('The account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
   assert.equal(await evaluate('document.getElementById("view").textContent.includes(' + JSON.stringify(account.subject) + ')'), false);
   await textIncludes(localized('Verify the invited address', '招待先のアドレスを確認'));
-  await click('status', 'Check available challenge requests', '確認メールの要求可能回数を確認');
+  await click('status', 'Check how many emails you can still request', '確認メールをあと何回依頼できるか確認');
   await exchange({ action: 'status', flow }, { step: 'sendReady', remainingChallenges: 1, expiresAt: invitation.expiresAt, account, confirmation: 'send-1' });
-  await textIncludes(localized('1 of 5', '5回のうち残り1回'));
+  await textIncludes(localized('1 of 5 verification email requests left for this invitation across all your devices', 'すべての端末を合わせて5回までです。残り1回です。'));
   await click('send', 'Send verification email', '確認メールを送信');
   await exchange({ action: 'send', flow, confirmation: 'send-1' }, { step: 'challengeWaiting', remainingChallenges: 0, expiresAt: invitation.expiresAt });
-  await textIncludes(localized('profile where you requested it', 'メールを要求したブラウザープロファイル'));
+  await textIncludes(localized('same browser profile you used to request the email', 'メールを依頼したときと同じブラウザープロファイル'));
+  await textIncludes(localized('open the original invitation on that device, sign in and request a new verification email', 'その端末で元の招待メールを開き、サインインして新しい確認メールを依頼'));
   await readMail(proof('organization_recipient_challenge'), 'proofReady', { account });
   await textIncludes(localized('Review the invitation', '招待を確認'));
   await click('preview', 'Show invitation details', '招待の詳細を表示');
@@ -594,7 +607,7 @@ async function walkthrough() {
   await textIncludes(localized('Invitation accepted', '招待を承諾しました'));
   assert.equal(await evaluate('document.querySelectorAll("button").length'), 0);
   for (const [step, en, ja] of [
-    ['expired', 'The challenge has expired', '確認メールの有効期限が切れました'],
+    ['expired', 'The verification link has expired', '確認メールのリンクは期限切れです'],
     ['restart', 'Restart this invitation', '招待を最初からやり直す'],
     ['unconfirmed', 'Outcome unconfirmed', '結果を確認できません'],
   ]) {

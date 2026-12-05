@@ -258,5 +258,5 @@ function render(state) {
     default:
         throw new Error();
     }
-    post(messages.cancel, "cancel", {}, true);
+    post(messages.leave_procedure, "cancel", {}, true);
 }
