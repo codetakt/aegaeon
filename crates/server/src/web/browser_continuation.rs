@@ -100,12 +100,14 @@ pub(super) fn local_response(
     }
 }
 
-/// Only call on a trusted authorization result after the consent decision.
+/// Only call on a trusted redirect after the user has confirmed an operation.
 /// Early origin/session/transaction failures must never reach this conversion.
 /// Existing form_post/JSON/error bodies with no Location remain byte-for-byte.
-pub(super) fn authorization_response(
+pub(super) fn external_response(
     presentation: Presentation<'_>,
     response: Response,
+    heading: &str,
+    link: &str,
 ) -> Response {
     if !response.status().is_redirection() {
         return if response.headers().contains_key(header::LOCATION) {
@@ -130,11 +132,17 @@ pub(super) fn authorization_response(
         _ => return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR),
     };
     // Keep the original Location bytes; validation does not reserialize the URL.
+    navigate(presentation, response, &destination, heading, link)
+}
+
+pub(super) fn authorization_response(
+    presentation: Presentation<'_>,
+    response: Response,
+) -> Response {
     let messages = presentation.messages();
-    navigate(
+    external_response(
         presentation,
         response,
-        &destination,
         messages.returning_to_application,
         messages.return_to_application,
     )
