@@ -252,10 +252,12 @@ of the issuer's `policy.jwtLeewaySeconds`.
 If an operation requires current issuer authority, use authorized introspection
 on each operation, require an active response, and deny the operation when the
 issuer is unavailable. Reusing a cached active result introduces its own delay.
-Password reset currently changes the password without advancing the subject's
-token generation. An unexpired non-organization token can therefore still
-return `active: true` on a fresh introspection after reset. #321 tracks
-credential-epoch revocation for this case.
+On releases without local-credential revision checks, password reset replaces
+the password without advancing the subject's token generation. A fresh
+introspection can still return `active: true` for an unexpired non-organization
+token after reset. For a deployment with credential revision checks, consult
+its local credential contract to determine which tokens depend on the changed
+password. [Credential revocation tracking](https://github.com/codetakt/aegaeon/issues/321)
 Selected-organization tokens require an authorized recipient for the target.
 [Organizations recipient contract](../../design/organizations/introspection-recipients.md)
 
