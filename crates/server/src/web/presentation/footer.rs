@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use url::Url;
 
+const MAX_FOOTER_URL_BYTES: usize = 2048;
+const INVALID_FOOTER_URL: &str =
+    "presentation.links must contain absolute HTTPS URLs without credentials or whitespace";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FooterLinks {
@@ -23,23 +27,28 @@ impl FooterLinks {
             .into_iter()
             .flatten()
         {
+            if raw.len() > MAX_FOOTER_URL_BYTES {
+                return Err("presentation.links URLs may use at most 2048 bytes");
+            }
+            let url = Url::parse(raw).map_err(|_| INVALID_FOOTER_URL)?;
+            if url.as_str().len() > MAX_FOOTER_URL_BYTES {
+                return Err("presentation.links URLs may use at most 2048 bytes when encoded");
+            }
             let valid = raw
                 .get(..8)
                 .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
                 && !raw.contains('\\')
                 && !raw.chars().any(|c| c.is_control() || c.is_whitespace())
-                && Url::parse(raw).is_ok_and(|u| {
-                    u.scheme() == "https"
-                        && u.has_host()
-                        && u.username().is_empty()
-                        && u.password().is_none()
-                })
+                && url.scheme() == "https"
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
                 && raw[8..]
                     .split(['/', '?', '#'])
                     .next()
                     .is_some_and(|authority| !authority.is_empty() && !authority.contains('@'));
             if !valid {
-                return Err("presentation.links must contain absolute HTTPS URLs without credentials or whitespace");
+                return Err(INVALID_FOOTER_URL);
             }
         }
         Ok(())
@@ -121,6 +130,36 @@ mod tests {
             assert!(page.contains(r#"<span class="brand-name">Aegaeon</span>"#));
             assert_eq!(page.matches(r#"<svg class="brand-mark""#).count(), 1);
             assert!(!page.contains("<footer"));
+        }
+    }
+
+    #[test]
+    fn links_enforce_the_byte_limit_before_and_after_url_encoding() {
+        let prefix = "https://example.test/";
+        let ascii = format!(
+            "{prefix}{}",
+            "x".repeat(MAX_FOOTER_URL_BYTES - prefix.len())
+        );
+        // 界 is three UTF-8 bytes and becomes nine ASCII bytes in the URL.
+        let encoded = format!(
+            "{prefix}{}界",
+            "x".repeat(MAX_FOOTER_URL_BYTES - prefix.len() - 9)
+        );
+        assert_eq!(
+            Url::parse(&encoded).unwrap().as_str().len(),
+            MAX_FOOTER_URL_BYTES
+        );
+        for role in ["terms", "privacy", "support", "home"] {
+            for (value, accepted) in [
+                (ascii.clone(), true),
+                (format!("{ascii}x"), false),
+                (encoded.clone(), true),
+                (format!("{encoded}x"), false),
+                (format!("{ascii}/../short"), false),
+            ] {
+                let links: FooterLinks = serde_json::from_value(json!({(role): value})).unwrap();
+                assert_eq!(links.validate().is_ok(), accepted, "{role}");
+            }
         }
     }
 

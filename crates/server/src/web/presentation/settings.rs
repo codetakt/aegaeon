@@ -22,6 +22,8 @@ pub(crate) enum PresentationError {
     Contrast {
         pairs: Vec<ContrastFailure>,
         primary_actions: serde_json::Value,
+        picker_options: serde_json::Value,
+        secondary_actions: serde_json::Value,
     },
 }
 
@@ -39,9 +41,15 @@ impl PresentationError {
             Self::Contrast {
                 pairs,
                 primary_actions,
-            } => Some(
-                serde_json::json!({"field":"presentation.colors","pairs":pairs,"primaryActions":primary_actions}),
-            ),
+                picker_options,
+                secondary_actions,
+            } => Some(serde_json::json!({
+                "field": "presentation.colors",
+                "pairs": pairs,
+                "primaryActions": primary_actions,
+                "pickerOptions": picker_options,
+                "secondaryActions": secondary_actions,
+            })),
         }
     }
 }
@@ -117,6 +125,8 @@ impl PresentationSettings {
                     .map_err(|pairs| PresentationError::Contrast {
                         pairs,
                         primary_actions: palette.primary_action_preview(),
+                        picker_options: palette.picker_preview(),
+                        secondary_actions: palette.secondary_action_preview(),
                     })?;
         }
         if matches!(typeface, HeadingTypeface::Serif) {
