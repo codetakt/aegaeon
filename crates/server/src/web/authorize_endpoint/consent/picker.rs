@@ -230,7 +230,7 @@ async fn display(
             messages.select_organization_heading,
             &main,
         )
-        .render(),
+        .render_decision(),
     );
     response
         .headers_mut()

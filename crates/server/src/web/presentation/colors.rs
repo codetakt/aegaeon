@@ -74,7 +74,28 @@ struct ControlStates {
     focus: Rgb,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DecisionInformation {
+    text: Rgb,
+    label: Rgb,
+    link: Rgb,
+    focus: Rgb,
+    provider_attribution: Rgb,
+}
+
 impl Theme {
+    fn decision_information(&self) -> DecisionInformation {
+        let muted = self.muted_text();
+        DecisionInformation {
+            text: self.body_text.legible_on(self.surface, 4.5),
+            label: muted.legible_on(self.surface, 4.5),
+            link: self.link.legible_on(self.surface, 4.5),
+            focus: self.focus.legible_on(self.surface, 3.0),
+            provider_attribution: muted.legible_on(self.page, 4.5),
+        }
+    }
+
     fn primary_actions(&self) -> PrimaryActions {
         PrimaryActions {
             configured_foreground: self.on_primary,
@@ -191,6 +212,7 @@ impl Theme {
         let primary = self.primary_actions();
         let picker = self.picker_options();
         let secondary = self.secondary_actions();
+        let disclosure = self.decision_information();
         let login_text = self.body_text.legible_on(self.surface, 4.5);
         let login_focus = self.focus.legible_on(self.surface, 3.0);
         let login_border = control_border.legible_on(self.surface, 3.0);
@@ -199,6 +221,7 @@ impl Theme {
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
              --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
              --secondary-fg:{};--secondary-hover-fg:{};--secondary-hover-border:{};--secondary-focus:{};\
+             --decision-text:{};--decision-label:{};--decision-link:{};--decision-focus:{};--attribution-fg:{};\
              --login-text:{login_text};--login-focus:{login_focus};--login-border:{login_border};--login-hover-border:{login_hover_border};\
              --login-autofill:inset 0 0 0 100vmax var(--panel);\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
@@ -206,6 +229,7 @@ impl Theme {
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
             picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
             secondary.normal.foreground, secondary.hover.foreground, secondary.hover.border, secondary.focus,
+            disclosure.text, disclosure.label, disclosure.link, disclosure.focus, disclosure.provider_attribution,
             self.page, self.surface, self.body_text, heading, self.border, self.surface.mix(self.border, 65),
             subtle, muted, control_border, secondary.normal.border,
         )
@@ -213,6 +237,10 @@ impl Theme {
 }
 
 impl BrandColors {
+    pub(super) fn decision_information_preview(&self) -> serde_json::Value {
+        serde_json::json!({"light": self.light.decision_information(), "dark": self.dark.decision_information()})
+    }
+
     pub(super) fn primary_action_preview(&self) -> serde_json::Value {
         serde_json::json!({"light": self.light.primary_actions(), "dark": self.dark.primary_actions()})
     }
@@ -246,6 +274,31 @@ impl BrandColors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decision_labels_use_the_card_and_attribution_uses_the_page() {
+        let mut value = crate::web::presentation::fixture_palette();
+        for (scheme, surface, page) in [
+            ("light", "#777777", "#000000"),
+            ("dark", "#747474", "#ffffff"),
+        ] {
+            for role in ["bodyText", "surface", "link", "focus"] {
+                value[scheme][role] = surface.into();
+            }
+            value[scheme]["page"] = page.into();
+        }
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        for theme in [&palette.light, &palette.dark] {
+            let colors = theme.decision_information();
+            for ink in [colors.text, colors.label, colors.link] {
+                assert!(ink.contrast(theme.surface) >= 4.5);
+            }
+            assert!(colors.focus.contrast(theme.surface) >= 3.0);
+            assert_eq!(colors.provider_attribution, theme.muted_text());
+            assert!(colors.provider_attribution.contrast(theme.page) >= 4.5);
+        }
+        assert!(palette.stylesheet().is_err());
+    }
 
     #[test]
     fn login_fields_keep_readable_ink_and_edges_when_the_configured_colors_match() {
