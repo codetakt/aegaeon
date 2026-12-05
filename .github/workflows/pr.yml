@@ -449,7 +449,7 @@ jobs:
         if: github.event_name == 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 569a8a702854c9d787a2d3798e93716242efd234
+          ref: cba37b33ed7be2cd74877c0ff9541e298c037636
           path: group-validator
           sparse-checkout: scripts/ci
           persist-credentials: false
