@@ -110,7 +110,7 @@ pub(super) fn form(
     );
     let mut response = local_auth_response(
         StatusCode::OK,
-        Page::new(presentation, messages.consent_heading, &main).render(),
+        Page::new(presentation, messages.consent_heading, &main).render_decision(),
     );
     // Chromium otherwise sends Origin: null for this same-origin form POST.
     // Keep cross-origin referrers suppressed and the exact issuer Origin gate.

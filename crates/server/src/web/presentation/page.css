@@ -34,7 +34,9 @@ p { margin: .75rem 0; }
 p, li, dt, dd, label, strong, code, bdi { overflow-wrap: anywhere; }
 ul { padding-inline-start: 1.25rem; }
 ul.choices { list-style: none; padding: 0; }
-ul.choices button { width: 100%; text-align: start; }
+ul.choices button { width: 100%; text-align: start; background: var(--primary); color: var(--picker-fg, var(--on-primary)); border-color: var(--picker-border, var(--primary)); }
+ul.choices button:hover { background: var(--primary-hover); color: var(--picker-hover-fg, var(--on-primary-hover, var(--on-primary))); border-color: var(--picker-hover-border, var(--primary-hover)); }
+ul.choices button:focus-visible { outline-color: var(--picker-focus, var(--focus)); }
 dl { margin: 1rem 0; padding-inline-start: 1rem; border-inline-start: .2rem solid var(--border); }
 dt { margin-top: .5rem; color: var(--muted); font-size: .875rem; }
 dd { margin: 0; font-weight: 500; }
@@ -45,10 +47,31 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 label { display: block; margin-top: 1rem; font-weight: 500; }
 input, select { display: block; width: 100%; margin-top: .375rem; padding: .625rem .75rem; border: 1px solid var(--input-border); border-radius: .5rem; background: var(--panel); color: var(--fg); font: inherit; }
 input:hover, select:hover { border-color: var(--muted); }
+@media (forced-colors: none) {
+  .attribution { color: var(--attribution-fg, var(--muted)); }
+  .decision-information { color: var(--decision-text, var(--fg)); }
+  .decision-information dt { color: var(--decision-label, var(--muted)); }
+  .decision-information a { color: var(--decision-link, var(--link)); }
+  .decision-information :is(summary, a, button):focus-visible { outline-color: var(--decision-focus, var(--focus)); }
+  .local-login label, .local-login input { color: var(--login-text, var(--fg)); }
+  .local-login input { border-color: var(--login-border, var(--input-border)); }
+  .local-login input:hover { border-color: var(--login-hover-border, var(--muted)); }
+  .local-login input:focus-visible { outline-color: var(--login-focus, var(--focus)); }
+  .local-login input:autofill {
+    box-shadow: var(--login-autofill, none);
+    -webkit-text-fill-color: var(--login-text, currentColor);
+    caret-color: var(--login-text, auto);
+  }
+}
 button { min-height: 2.75rem; margin: .375rem .5rem .375rem 0; padding: .625rem 1rem; border: 1px solid var(--primary); border-radius: .5rem; background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 500; cursor: pointer; }
-button:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+button:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary-hover, var(--on-primary)); }
 button.secondary { background: transparent; border-color: var(--secondary-border, var(--input-border)); color: var(--fg); }
 button.secondary:hover { background: var(--subtle); border-color: var(--muted); }
+@media (forced-colors: none) {
+  button.secondary { color: var(--secondary-fg, var(--fg)); }
+  button.secondary:hover { color: var(--secondary-hover-fg, var(--fg)); border-color: var(--secondary-hover-border, var(--muted)); }
+  button.secondary:focus-visible { outline-color: var(--secondary-focus, var(--focus)); }
+}
 button:disabled { cursor: wait; opacity: .6; }
 form > button[type="submit"]:only-of-type { width: 100%; margin-inline-end: 0; }
 form > :is(input:not([type="hidden"]), label) + button[type="submit"] { margin-block-start: 1rem; }
@@ -65,5 +88,9 @@ summary:focus-visible, a:focus-visible, button:focus-visible, input:focus-visibl
 }
 @media (forced-colors: active) {
   button, input, select, .card { border-color: CanvasText; }
+  .local-login input { color: FieldText; -webkit-text-fill-color: FieldText; }
+  .local-login input:focus-visible { outline-color: Highlight; }
+  ul.choices button, ul.choices button:hover { border-color: ButtonText; }
+  ul.choices button:focus-visible { outline-color: Highlight; }
   .error { border: 1px solid CanvasText; }
 }

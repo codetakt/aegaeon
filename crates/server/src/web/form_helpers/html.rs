@@ -43,7 +43,7 @@ pub(in crate::web) fn render_local_login_form(
             r#"<h1>{heading}</h1>
 <p>{intro}</p>
 {error_block}
-<form method="post" action="/auth/login">
+<form class="local-login" method="post" action="/auth/login">
   {return_to_input}
   {acr_input}
   {csrf_input}
@@ -186,6 +186,7 @@ mod tests {
         assert!(html.contains(r#"<span class="brand-name">サンプル &lt;学園&gt;</span>"#));
         // Field names and the stable form contract do not change with language.
         for contract in [
+            r#"<form class="local-login" method="post" action="/auth/login">"#,
             r#"name="identifier""#,
             r#"name="password""#,
             r#"name="csrf_token" value="csrf""#,

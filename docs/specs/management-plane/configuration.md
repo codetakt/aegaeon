@@ -274,8 +274,27 @@ Hosted page presentation (`presentation`, optional; normative):
   `details.field` equal to `presentation.colors`. Each entry in `details.pairs` reports `scheme`, `foreground`,
   `background`, `measuredRatio` and `requiredRatio`. The measurement uses unrounded relative
   luminance. For example, white button text passes on `#356D79` and fails on `#5CA6B6`.
+  `details.primaryActions` previews the primary button label in each scheme. `normal` applies
+  at rest and on keyboard focus. `hover` also applies when the button has both hover and
+  focus. Each state reports the opaque background and foreground alongside the scheme’s
+  `configuredForeground`. At an unrounded ratio below 2.5:1 the template keeps the background
+  and selects the higher-contrast black or white foreground. The reported shortfalls still
+  use the configured colors and the 4.5:1 benchmark. A failed validation prevents activation.
+  `details.pickerOptions` shows the organization choices in each scheme. Each normal and hover
+  state reports its background, foreground and border. Names and identifiers need 4.5:1 on
+  the option background. The boundary and the separate keyboard focus ring need 3:1 against
+  the card. The preview reports the focus ring in `focus`.
   Validate a new configuration version before activating it. These palette and font settings
   apply to hosted HTML.
+  `details.secondaryActions` reports the normal and hover background, label and border colors
+  and the keyboard focus ring for secondary actions such as Deny and Cancel. Labels use the
+  body text color when it reaches 4.5:1 on the rendered surface. The border and focus ring
+  use 3:1 against the surrounding card.
+- The contrast preview's `decisionInformation` reports each scheme's text, label, link and focus
+  colors for consent, organization selection, invitation and sign-out confirmation. Decision
+  text uses at least 4.5:1 on the card, and focus outlines use at least 3:1. The
+  `providerAttribution` color uses 4.5:1 against the page behind the footer. The original
+  palette warnings remain available to the operator.
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
 - OAuth `form_post` success and error pages use the authorization's selected language for

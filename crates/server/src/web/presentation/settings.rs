@@ -4,7 +4,7 @@
 //! validated before use. An Environment without them shows the built-in
 //! Aegaeon identity in English.
 
-use super::colors::{BrandColors, ContrastFailure};
+use super::colors::BrandColors;
 use super::locale::Locale;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ pub(crate) enum HeadingTypeface {
 #[derive(Debug)]
 pub(crate) enum PresentationError {
     Field(&'static str),
-    Contrast(Vec<ContrastFailure>),
+    Contrast(serde_json::Value),
 }
 
 impl PresentationError {
@@ -33,9 +33,7 @@ impl PresentationError {
     pub(crate) fn details(&self) -> Option<serde_json::Value> {
         match self {
             Self::Field(_) => None,
-            Self::Contrast(pairs) => {
-                Some(serde_json::json!({"field":"presentation.colors","pairs":pairs}))
-            }
+            Self::Contrast(details) => Some(details.clone()),
         }
     }
 }
@@ -99,7 +97,16 @@ impl PresentationSettings {
         typeface: HeadingTypeface,
     ) -> Result<Self, PresentationError> {
         if let Some(palette) = colors {
-            self.theme_style = palette.stylesheet().map_err(PresentationError::Contrast)?;
+            self.theme_style = palette.stylesheet().map_err(|pairs| {
+                PresentationError::Contrast(serde_json::json!({
+                    "field": "presentation.colors",
+                    "pairs": pairs,
+                    "primaryActions": palette.primary_action_preview(),
+                    "pickerOptions": palette.picker_preview(),
+                    "secondaryActions": palette.secondary_action_preview(),
+                    "decisionInformation": palette.decision_information_preview(),
+                }))
+            })?;
         }
         if matches!(typeface, HeadingTypeface::Serif) {
             self.theme_style.push_str(
