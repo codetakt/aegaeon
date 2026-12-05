@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, directRegistration, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -483,8 +483,8 @@ async function restartFromInvitation(identifier, secret) {
   await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
   await click(controls.budget);
 }
-async function reviewDetails(count, identifier, role, name = 'Example school') {
-  await openMail('Confirm your invitation', count);
+async function reviewDetails(count, identifier, role, name = 'Example school', folder) {
+  await openMail('Confirm your invitation', count, folder);
   await waitText(localized('Review the invitation', '招待を確認'));
   await click(controls.preview);
   for (const text of [localized('Confirm organization membership', '組織への参加を確認'), name, role, identifier]) await waitText(text);
@@ -629,6 +629,46 @@ async function checkSignOutLanguage() {
     await waitText(explicit ? localized('Sign-out cancelled', 'サインアウトをキャンセルしました')
       : localized('You are signed out of this browser.', 'このブラウザからサインアウトしました。'));
     assert.equal(await evaluate('document.documentElement.lang'), locale);
+  }
+}
+async function registerAndJoin() {
+  const identifier = 'registration@example.test';
+  const {browserContextId} = await protocol.send('Target.createBrowserContext');
+  try {
+    session = await tab(browserContextId);
+    await openMail('Organization invitation', 1, 'registration');
+    await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+    assert.equal(await evaluate('document.documentElement.lang'), locale);
+    await click(controls.registrationChoice);
+    await click(controls.register);
+    await waitText(localized('Check your email', 'メールを確認'));
+    await openMail('Complete account registration', 1, 'registration');
+    await inputValue('password', password);
+    await inputValue('passwordConfirmation', password);
+    await click(controls.save);
+    await waitText(savedRegistration);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)"),
+      [controls.resumeSaved[1], controls.leaveSaved[1]]);
+    const {cookies} = await protocol.send('Network.getCookies', {urls: [issuer + '/auth/authorize']}, session);
+    assert.equal(cookies.some(cookie => cookie.name === 'aegaeon_auth_session'), false);
+    const savedBy = Math.floor(Date.now() / 1000);
+    await until(() => Math.floor(Date.now() / 1000) > savedBy, 'sign-in after registration');
+    await click(controls.resumeSaved);
+    await loginAs(identifier, password);
+    await click(controls.allow);
+    await waitText(verifyAddress);
+    await click(controls.budget);
+    await waitText(budget(5));
+    await click(controls.send);
+    await waitText(budget(4));
+    await reviewDetails(1, identifier, 'Administrator', 'Registration school', 'registration');
+    await click(controls.accept);
+    await waitText(accepted);
+    await click(controls.back);
+    await waitText('Organization application');
+    assert.equal(await evaluate('location.href'), returnUrl);
+  } finally {
+    await protocol.send('Target.disposeBrowserContext', {browserContextId});
   }
 }
 async function recoverAndJoinSecondOrganization() {
@@ -993,9 +1033,10 @@ try {
     assert.equal(await evaluate('document.documentElement.lang'), locale);
     assert.equal(await evaluate('location.search + location.hash'), '');
     assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
-  } else if (secondOrganization) await recoverAndJoinSecondOrganization();
+  } else if (directRegistration) await registerAndJoin();
+  else if (secondOrganization) await recoverAndJoinSecondOrganization();
   else await acceptInvitation();
-  if (!importStoreBusy && !delegated && !secondOrganization) {
+  if (!importStoreBusy && !delegated && !secondOrganization && !directRegistration) {
     assert.ok(credentialLayout.signIn && credentialLayout.passwordSetup);
     await writeFile(join(directory, 'hosted-form-layout.json'), JSON.stringify(credentialLayout));
   }

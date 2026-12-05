@@ -138,6 +138,7 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             "/member": "person@example.test",
             "/pending": "pending@example.test",
             "/expired": "expired@example.test",
+            "/registration": "registration@example.test",
         }
         if self.path not in recipients or self.headers.get("host") != "mailbox.example.org":
             self.send_error(404)
@@ -231,7 +232,9 @@ def delivery_and_mailbox(f):
         )
         with threaded(mailbox):
             yield spool, mailbox
-            require(mailbox.application_returns == 1, "one exact secret-free application return")
+            require(
+                mailbox.application_returns == 2, "one application return per configured invitation"
+            )
 
 
 def observe_hosted_protocol(transport, store, client, other_replica):
@@ -500,7 +503,7 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
             "SELECT subject FROM aegaeon.end_users WHERE environment_id=%s AND email=%s",
             (f.receipt["environment"], "invitee@example.test"),
         ).fetchone()[0]
-    run_browser(password, "second-org", second_org=second_org, recovery_identifier=identifier)
+    run_browser(password, "second-org", invited_org=second_org, recovery_identifier=identifier)
     with connect(f.admin) as db:
         subjects = db.execute(
             "SELECT count(*) FROM aegaeon.organization_memberships a "
@@ -531,6 +534,41 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
         )
 
 
+def verify_direct_registration(f, api, run_browser, mailbox):
+    require(mailbox.application_returns == 1, "first administrator returned to the app")
+    mailbox.after_application_return = lambda: None
+    recipient = "registration@example.test"
+    set_return_destination(f, api, RETURN_URL)
+    organization, invitation = invite_first_admin(
+        api,
+        api.base + "/organization-domains/" + f.domain,
+        ("hosted-registration", "Registration school"),
+        recipient,
+    )
+    run_browser(
+        "Test-" + secrets.token_urlsafe(24) + "-1!", "registration", invited_org=organization
+    )
+    with connect(f.admin) as db:
+        requests = db.execute(
+            "SELECT purpose, count(*) FROM aegaeon.organization_identity_requests "
+            "WHERE invitation_id=%s GROUP BY purpose",
+            (invitation,),
+        ).fetchall()
+        require(requests == [("registration", 1)], "one registration and zero recovery requests")
+        members = db.execute(
+            "SELECT u.email FROM aegaeon.organization_memberships m JOIN aegaeon.end_users u "
+            "ON m.end_user_id=u.id WHERE m.organization_id=%s AND m.state='active'",
+            (organization,),
+        ).fetchall()
+        events = db.execute(
+            "SELECT count(*) FROM aegaeon.organization_authority_events "
+            "WHERE organization_id=%s AND event_type='organization.invitation_accepted' "
+            "AND data->>'invitation_id'=%s",
+            (organization, str(invitation)),
+        ).fetchone()
+        require(members == [(recipient,)] and events == (1,), "new recipient accepted exactly once")
+
+
 def check_promoted_session(transport):
     # The last two navigations had the same anonymous binding. Only the
     # unrelated pending invitation could resume after losing the sign-in cookie.
@@ -542,7 +580,8 @@ def check_promoted_session(transport):
     require(action_statuses[-2:] == [403, 200], "promoted flow refused; pending flow resumed")
 
 
-def check_hosted_protocol(transport, store):
+def check_hosted_protocol(transport, store, lost_revoke):
+    require(lost_revoke.replayed.wait(45), "retry acknowledged for the same revoked family")
     with connect(store) as db:
         receipts = db.execute("SELECT count(*) FROM hosted_invitation.landing_import").fetchone()[0]
     imports = transport.frontend.hosted_import_observer.imports
@@ -564,10 +603,10 @@ def check_delivered_messages(spool):
     require(
         messages
         == {
-            "Organization invitation": 5,
-            "Complete account registration": 1,
+            "Organization invitation": 6,
+            "Complete account registration": 2,
             "Recover your account": 3,
-            "Confirm your invitation": 8,
+            "Confirm your invitation": 9,
         },
         "one email per explicit request, including the five shared admin challenges",
     )
@@ -634,7 +673,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             )
 
             def run_browser(
-                password, scenario, sso=None, *, second_org=None, recovery_identifier=None
+                password, scenario, sso=None, *, invited_org=None, recovery_identifier=None
             ):
                 mailbox.application = sso
                 result = f.run(
@@ -646,10 +685,11 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "directory": str(directory),
                             "issuer": issuer,
                             "hostedClientId": f.registered["client"]["clientIdentifier"],
-                            "organization": second_org or org,
-                            "secondOrganization": second_org is not None,
+                            "organization": invited_org or org,
+                            "secondOrganization": scenario == "second-org",
+                            "directRegistration": scenario == "registration",
                             "recoveryIdentifier": recovery_identifier,
-                            "issuerClock": issuer_clock if second_org else None,
+                            "issuerClock": issuer_clock if invited_org else None,
                             "importStoreBusy": scenario == "busy-import",
                             "password": password,
                             "delegated": scenario == "member",
@@ -658,7 +698,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "returnUrl": RETURN_URL,
                             "returnClientId": f.app["client"]["clientIdentifier"],
                             "previousPassword": member_password
-                            if second_org
+                            if scenario == "second-org"
                             else admin_password + "2",
                             "parentLifetimeSeconds": 30,
                         }
@@ -710,6 +750,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 verify_second_organization_recovery(
                     f, api, org, run_browser, controlled_clock=bool(issuer_clock)
                 )
+                verify_direct_registration(f, api, run_browser, mailbox)
                 worker.send_signal(signal.SIGTERM)
 
             worker = f.run(
@@ -724,8 +765,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 private_log=directory / "worker.log",
             )
             require(worker.returncode == 0, "worker drain")
-            require(lost_revoke.replayed.wait(45), "retry acknowledged for the same revoked family")
-            grants = check_hosted_protocol(transport, hosted_store)
+            grants = check_hosted_protocol(transport, hosted_store, lost_revoke)
             messages = check_delivered_messages(spool)
         memberships, events = verify_accepted_memberships(f, org, invitation)
         return {
@@ -745,6 +785,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "independent_browser_promotion": True,
             "per_invitation_device_admission": True,
             "first_admin": True,
+            "new_account_joined_after_registration": True,
             "delegated_member": True,
             "existing_account_joined_second_organization_after_recovery": True,
             "mail_templates": len(messages),
