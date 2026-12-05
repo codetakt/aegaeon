@@ -7204,6 +7204,7 @@ openid_logout:
     invariant: rp_logout_validate_id_token_hint
   tests:
   - crates/server/src/oidc/session/tests.rs
+  - crates/server/src/web/logout_id_token_hint/tests.rs
   ci_check: oidc-rp-logout
   status: verified
   runtime_link: crates/server/src/oidc/session/tests.rs
@@ -7214,6 +7215,12 @@ openid_logout:
     test: crates/server/src/web/upstream_tests/id_token/hint.rs
   notes:
   - Verified by `crates/server/src/oidc/session/tests.rs` (issuer/exp/aud negative-path coverage).
+  - The interactive logout entry resolves audience and authorized party in
+    `client_id_from_id_token_hint`. The Rust test `logout_hint_selects_an_unambiguous_audience`
+    covers string and array encodings and exact authorized-party membership.
+    The F* well-formed ID Token profile requires absent azp for its Single constructor
+    and present azp for its Multiple constructor. Runtime acceptance of a matching
+    azp on a string or absent azp on a singleton array has Rust test coverage only.
 - id: OIDC-3-002
   section: RP-Initiated Logout
   requirement: MUST

@@ -7,15 +7,19 @@ use crate::oidc::{required_rs256, Audience, IdTokenClaims, OidcConfig};
 use crate::util;
 
 pub(super) fn client_id_from_id_token_hint(claims: &IdTokenClaims) -> Result<String, String> {
-    match &claims.aud {
-        Audience::Single(client_id) if !client_id.trim().is_empty() => Ok(client_id.clone()),
-        Audience::Multiple(_) => claims
-            .azp
-            .clone()
-            .filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| "azp is required when aud contains multiple audiences".to_string()),
-        Audience::Single(_) => Err("invalid aud claim in id_token_hint".to_string()),
+    let client_id = match (&claims.azp, &claims.aud) {
+        (Some(authorized_party), _) => authorized_party,
+        (None, Audience::Single(client)) => client,
+        (None, Audience::Multiple(audiences)) => match audiences.as_slice() {
+            [client] => client,
+            [] => return Err("invalid aud claim in id_token_hint".to_string()),
+            _ => return Err("azp is required when aud contains multiple audiences".to_string()),
+        },
+    };
+    if client_id.trim().is_empty() || !claims.aud.contains(client_id) {
+        return Err("id_token_hint must identify a client in its audience".to_string());
     }
+    Ok(client_id.clone())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,3 +194,6 @@ fn validate_id_token_hint_claims(cfg: &OidcConfig, claims: &IdTokenClaims) -> Re
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

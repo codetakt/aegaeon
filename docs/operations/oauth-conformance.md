@@ -653,6 +653,14 @@ and RP set. A hint for another subject cannot select that subject's sessions.
 No current session means an idempotent no-op; it never triggers user-wide logout.
 HEAD does not end a session or create a new confirmation transaction.
 
+The signed ID Token hint identifies the relying party through its audience.
+A single client can be encoded as a string or a one-element array. If the
+hint supplies an authorized party (`azp`), that value must be an audience.
+Two or more audience entries require an explicit authorized party. Any
+`client_id` in the logout request must agree. These checks identify the
+client for the interactive confirmation. [OpenID Connect Core §2](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)
+and [RP-Initiated Logout §2](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout).
+
 The server checks a supplied hint, including expiry and leeway, at entry.
 The verified form remains usable until its own deadline. Before a decision
 the server checks current policy, the browser session, the immutable client
