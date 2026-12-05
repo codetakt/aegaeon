@@ -29,6 +29,7 @@ pub(super) struct AuthorizeDecision {
 }
 
 pub(super) struct AuthorizeSessionState {
+    pub(super) local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub(super) session_id: Option<String>,
     pub(super) set_cookie: Option<String>,
     pub(super) auth_time_epoch_secs: i64,
@@ -220,6 +221,7 @@ pub(super) async fn resolve_authorize_session_state(
         user_id: session.user_id.clone(),
         session_acr: decision.session_acr.clone(),
         claim_release_policy: session.claim_release_policy.clone(),
+        local_authentication: session.local_authentication.clone(),
         local_login_allowed: session.origin
             == Some(crate::web::auth_session::AuthenticationOrigin::Local)
             && session.original_authentication.is_none()

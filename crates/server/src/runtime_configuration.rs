@@ -7,7 +7,8 @@ mod revision;
 
 pub(crate) use self::document::{
     parse_configuration_document_v1, parse_federation_document_value,
-    serialize_canonical_configuration_document_v1, ConfigurationDocumentV1, PresentationDocument,
+    serialize_canonical_configuration_document_v1, validate_identity_policy_owners,
+    ConfigurationDocumentV1, PresentationDocument,
 };
 pub use self::document::{
     parse_runtime_configuration_document, RuntimeConfigurationState, RuntimeKeyStoreConfiguration,
@@ -192,6 +193,8 @@ async fn load_database_runtime_configuration_on_connection(
             "environmentNotificationDelivery belongs to another Environment",
         ));
     }
+    validate_identity_policy_owners(&configuration_document, environment_id)
+        .map_err(RuntimeConfigurationError::InvalidDocument)?;
     let revision =
         load_active_runtime_configuration_revision_for_issuer_host_in_tx(&mut tx, &issuer_host)
             .await?;

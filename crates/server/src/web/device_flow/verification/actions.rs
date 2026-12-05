@@ -12,7 +12,7 @@ use crate::util;
 
 use super::action_admission::{
     enforce_action_rate_limit, require_device_confirmation, require_result_user_code,
-    resolve_action_user, result_form_params, result_form_user_code, validate_result_form_csrf,
+    resolve_action_session, result_form_params, result_form_user_code, validate_result_form_csrf,
 };
 use super::response::{device_result_page_response, device_result_response};
 
@@ -62,14 +62,14 @@ pub(in crate::web) async fn device_approve(
     {
         return response;
     }
-    let user_id = match resolve_action_user(
+    let session = match resolve_action_session(
         &state,
         &headers,
         "Sign in before approving a device authorization request.",
     )
     .await
     {
-        Ok(user_id) => user_id,
+        Ok(session) => session,
         Err(response) => return response,
     };
 
@@ -80,7 +80,11 @@ pub(in crate::web) async fn device_approve(
     let approved = match state
         .device
         .code_store
-        .try_approve_async(user_code.clone(), user_id.clone())
+        .try_approve_async(
+            user_code.clone(),
+            session.user_id.clone(),
+            session.local_authentication,
+        )
         .await
     {
         Ok(approved) => approved,
@@ -99,7 +103,7 @@ pub(in crate::web) async fn device_approve(
             target: "audit",
             event = "device_authz_approved",
             user_code_hash = %user_code_hash,
-            user_id = %user_id,
+            user_id = %session.user_id,
             "device authorization approved"
         );
         let html = crate::device_authz::render_result_page(
@@ -164,14 +168,14 @@ pub(in crate::web) async fn device_deny(
     {
         return response;
     }
-    let user_id = match resolve_action_user(
+    let session = match resolve_action_session(
         &state,
         &headers,
         "Sign in before denying a device authorization request.",
     )
     .await
     {
-        Ok(user_id) => user_id,
+        Ok(session) => session,
         Err(response) => return response,
     };
 
@@ -197,7 +201,7 @@ pub(in crate::web) async fn device_deny(
             target: "audit",
             event = "device_authz_denied",
             user_code_hash = %user_code_hash,
-            user_id = %user_id,
+            user_id = %session.user_id,
             "device authorization denied"
         );
         let html = crate::device_authz::render_result_page(

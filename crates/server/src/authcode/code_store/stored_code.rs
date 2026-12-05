@@ -12,6 +12,11 @@ impl StoredAuthorizationCode {
         requested_code: &str,
         payload: String,
     ) -> Result<Option<Self>, AuthCodeStorageError> {
+        if !crate::local_credentials::LocalCredentialAuthority::dependency_present(&payload)
+            .map_err(|err| AuthCodeStorageError::Serialize(err.to_string()))?
+        {
+            return Ok(None);
+        }
         let code: AuthorizationCode = serde_json::from_str(&payload)
             .map_err(|err| AuthCodeStorageError::Serialize(err.to_string()))?;
         if !code_is_redeemable(

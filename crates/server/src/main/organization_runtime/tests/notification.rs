@@ -15,6 +15,9 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path, str::FromStr};
 use zeroize::Zeroizing;
 
+#[path = "notification_contact.rs"]
+mod contact;
+
 fn private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .create_new(true)
@@ -57,6 +60,7 @@ enum Scenario {
     LostReply,
     Refusal,
     Unavailable,
+    EnvironmentContact,
 }
 
 async fn exercise(once: bool, scenario: Scenario) -> Result<()> {
@@ -119,7 +123,9 @@ async fn exercise(once: bool, scenario: Scenario) -> Result<()> {
         let encryption = Encryption {
             version: "worker_test_1".into(), deployment_id: deployment,
             public_spki: URL_SAFE_NO_PAD.encode(public.as_ref()), spki_sha256: pin.clone(),
-            not_before: now - 10, seal_until: now + 7200, open_until: now + 14400,
+            not_before: now - 10, seal_until: now + 7200,
+            // The contact proof is short-lived. Its security notice has a full-day deadline.
+            open_until: now + if scenario == Scenario::EnvironmentContact { 172_800 } else { 14_400 },
         };
         let private = Zeroizing::new(serde_json::to_vec(&serde_json::json!({
             "version":1,"credential":super::delivery_setup::credential(),
@@ -131,6 +137,13 @@ async fn exercise(once: bool, scenario: Scenario) -> Result<()> {
         }))?);
         let key_path = path.with_file_name("notification-keys.json");
         private_file(&key_path, &private)?;
+        if scenario == Scenario::EnvironmentContact {
+            let selection = crate::organizations::lifecycle::Selection::new(deployment, generation)?;
+            crate::organizations::notification_outbox::test_backlog::seed_public_backlog(
+                &admin, environment, selection, 2_000, 20_000, now + 3_900,
+            ).await?;
+            return contact::issue(&admin, &initialized, encryption, &path).await;
+        }
         let prepared = Prepared::from_environment().await?;
         let trust = prepared.delivery_trust.clone();
         let (runtime, dispatcher) = build_issuing_fixture(prepared).await?;
@@ -348,5 +361,13 @@ fn notification_current_worker_continuous_continues_after_authority_refusal() ->
 fn notification_current_worker_storage_error_preserves_retry() -> Result<()> {
     with_environment(tokio::runtime::Builder::new_current_thread(), || {
         exercise(true, Scenario::Unavailable)
+    })
+}
+
+#[test]
+#[ignore = "requires isolated PostgreSQL and the packaged Environment delivery qualification"]
+fn notification_prepare_current_environment_contact() -> Result<()> {
+    with_environment(tokio::runtime::Builder::new_current_thread(), || {
+        exercise(true, Scenario::EnvironmentContact)
     })
 }

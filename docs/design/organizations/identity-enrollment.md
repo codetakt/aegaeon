@@ -75,7 +75,10 @@ deleted or unverified identities cannot be recovered through this path. No email
 A deleted or suspended identity still reserves its login and verified addresses. An operator can
 release those addresses through the management withdrawal finalization after soft deletion. Under the
 Environment enrollment lock, finalization advances each released address's registration generation,
-clears the old contact and revokes its local credentials. Request, delivery and completion check the
+revokes the verified contact, clears the old login and profile addresses, and revokes local credentials.
+It cancels the user's pending contact proofs and supersedes queued contact mail, including notices
+for earlier addresses. A send already accepted by the adapter can still arrive. An unconfirmed
+change request does not reserve its proposed address or advance that address's generation. Request, delivery and completion check the
 same generation. An already mailed link and a pending delivery both lose authority at release.
 An idempotent finalization retry leaves proofs issued to the new owner usable.
 

@@ -81,17 +81,47 @@ DISPLAY = "20261120000000_organization_display.sql"
 LOGOUT = "20261126020000_managed_post_logout_redirects.sql"
 CAPACITY = "20261126100000_public_notification_capacity.sql"
 WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
-FINAL = "20261130100000_hosted_catalog_convergence.sql"
+HOSTED = "20261130100000_hosted_catalog_convergence.sql"
+FINAL = "20261204010000_verified_contact_recovery.sql"
 CORRUPTIONS = [
-    (
-        "ALTER TABLE aegaeon.end_user_registration_generations "
-        "DROP CONSTRAINT end_user_registration_generations_pkey"
-    ),
-    "GRANT DELETE ON aegaeon.end_user_registration_generations TO catalog_runtime",
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
     "ALTER TABLE aegaeon.application_organizations DROP COLUMN display_revision",
     "ALTER TABLE aegaeon.organization_role_definitions DROP COLUMN display_label",
+    "GRANT UPDATE(key_digest) ON aegaeon.password_recovery_budget_keys TO catalog_runtime",
+    "GRANT DELETE ON aegaeon.password_recovery_budget_keys TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.password_recovery_budget_keys TO catalog_maintenance",
+    "ALTER TABLE aegaeon.password_recovery_budget_keys ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE aegaeon.password_recovery_budget_keys OWNER TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.password_recovery_budget_keys TO PUBLIC",
+    "DROP TRIGGER contact_configuration_revoke ON aegaeon.configuration_versions",
+    "DROP TRIGGER contact_configuration_revoke ON aegaeon.environments",
+    (
+        "GRANT EXECUTE ON FUNCTION aegaeon.subject_history_contact_configuration_guard() "
+        "TO catalog_runtime"
+    ),
+    "GRANT UPDATE(binding) ON aegaeon.contact_verifications TO catalog_runtime",
+    "GRANT UPDATE(binding) ON aegaeon.contact_change_notices TO catalog_runtime",
+    "GRANT DELETE ON aegaeon.contact_verifications TO catalog_runtime",
+    "DROP INDEX aegaeon.contact_verifications_pending_owner",
+    "GRANT SELECT ON aegaeon.contact_verifications TO catalog_maintenance",
+    "ALTER TABLE aegaeon.verified_contacts DROP COLUMN proof_id",
+    "ALTER TABLE aegaeon.verified_contacts ENABLE ROW LEVEL SECURITY",
+    "DROP INDEX aegaeon.verified_contacts_active_owner",
+    "GRANT UPDATE(address) ON aegaeon.verified_contacts TO catalog_runtime",
+    "GRANT UPDATE(proof_id) ON aegaeon.verified_contacts TO catalog_runtime",
+    "GRANT UPDATE(issuer) ON aegaeon.verified_contact_states TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.verified_contacts TO catalog_maintenance",
+    "GRANT MAINTAIN ON aegaeon.verified_contacts TO catalog_runtime",
+    "ALTER TABLE aegaeon.runtime_device_codes DROP COLUMN approval_authentication",
+    (
+        "ALTER TABLE aegaeon.runtime_device_codes "
+        "DROP CONSTRAINT runtime_device_approval_authentication_bound"
+    ),
+    "ALTER TABLE aegaeon.runtime_device_codes ENABLE ROW LEVEL SECURITY",
+    "GRANT TRUNCATE ON aegaeon.runtime_device_codes TO catalog_runtime",
+    "GRANT REFERENCES(approval_authentication) ON aegaeon.runtime_device_codes TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.runtime_device_codes TO catalog_maintenance",
     "ALTER TABLE aegaeon.authorization_domain_targets DROP COLUMN membership_discovery CASCADE",
     "DROP INDEX aegaeon.organization_memberships_subject_page",
     (
@@ -354,6 +384,7 @@ class Fixture:
             LOGOUT,
             CAPACITY,
             WITHDRAWAL,
+            HOSTED,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -420,6 +451,8 @@ class Fixture:
         self.provision("upgraded")
         self.migrate("fresh", self.args.migrations)
         self.provision("fresh")
+        for database in ("upgraded", "fresh"):
+            check_inventory_locks(database)
         assert connection_reader_privileges("upgraded") == connection_reader_privileges("fresh")
         assert sql("upgraded", PHYSICAL) == sql("fresh", PHYSICAL)
         assert sql("upgraded", RUNTIME_SHAPE) == sql("fresh", RUNTIME_SHAPE)
@@ -482,7 +515,7 @@ class Fixture:
     def predecessors(self):
         # Actual earlier checkers fail on the combined database; no simulated result.
         rejected = []
-        for name in [
+        predecessors = [
             "20261102103000_lti_admission_inventory.sql",
             ORGANIZATIONS,
             MANAGEMENT,
@@ -492,8 +525,9 @@ class Fixture:
             LOGOUT,
             CAPACITY,
             WITHDRAWAL,
-            FINAL,
-        ]:
+            HOSTED,
+        ]
+        for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
             definition = re.search(
                 r"CREATE OR REPLACE FUNCTION aegaeon.subject_history_preflight\(.*?"
@@ -519,18 +553,22 @@ class Fixture:
                     ]
                 )
                 rejected.append(name)
-        assert len(rejected) == 9
+        assert rejected == predecessors
         return rejected
+
+    def migration_prefix(self, name, first_excluded):
+        directory = Path(os.environ["TMPDIR"]) / name
+        directory.mkdir()
+        for source in self.args.migrations.glob("*.sql"):
+            if source.name < first_excluded:
+                shutil.copyfile(source, directory / source.name)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        return directory
 
     def notification_upgrade(self):
         # Upgrade an already deployed Organizations database, preserving legacy
         # hashes rather than inventing sendable messages from unavailable proofs.
-        directory = Path(os.environ["TMPDIR"]) / "notification-predecessor"
-        directory.mkdir()
-        for source in self.args.migrations.glob("*.sql"):
-            if source.name < NOTIFICATIONS:
-                shutil.copyfile(source, directory / source.name)
-        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        directory = self.migration_prefix("notification-predecessor", NOTIFICATIONS)
         database = "notification_upgrade"
         sql("postgres", f"CREATE DATABASE {database} OWNER catalog_migration")
         self.provision(database)
@@ -599,6 +637,11 @@ class Fixture:
             "DROP EVENT TRIGGER reject_notification_fixture; "
             "DROP FUNCTION public.reject_notification_fixture()",
         )
+        for migration in (NOTIFICATIONS, DISPLAY, LOGOUT):
+            shutil.copyfile(self.args.migrations / migration, directory / migration)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        assert sql(database, "SELECT count(*) FROM aegaeon.notification_messages") == [(0,)]
         self.public_capacity_upgrade(database, directory)
         self.provision(database)
         assert sql(database, query) == before
@@ -611,16 +654,12 @@ class Fixture:
             LOGOUT.split("_", 1)[0],
             CAPACITY.split("_", 1)[0],
             WITHDRAWAL.split("_", 1)[0],
+            HOSTED.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
 
     def public_capacity_upgrade(self, database, directory):
-        for migration in (NOTIFICATIONS, DISPLAY, LOGOUT):
-            shutil.copyfile(self.args.migrations / migration, directory / migration)
-        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
-        self.migrate(database, directory)
-        assert sql(database, "SELECT count(*) FROM aegaeon.notification_messages") == [(0,)]
         sql(
             database,
             """
@@ -661,6 +700,8 @@ class Fixture:
         assert len(messages) == 5
         predecessor = sql(database, REVISIONS)
         original_columns = sql(database, columns)
+        shutil.copyfile(self.args.migrations / CAPACITY, directory / CAPACITY)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         for damage in (
             None,  # Messages without a physical capacity row.
             (2, 5),  # The active count disagrees with the message states.
@@ -678,7 +719,7 @@ class Fixture:
                 )
             counts = "SELECT * FROM aegaeon.notification_queue_capacity ORDER BY environment_id"
             damaged = sql(database, counts)
-            failure = self.migrate(database, self.args.migrations, succeeds=False)
+            failure = self.migrate(database, directory, succeeds=False)
             assert "notification queue physical inventory mismatch" in failure
             assert sql(database, REVISIONS) == predecessor
             assert sql(database, columns) == original_columns
@@ -686,15 +727,107 @@ class Fixture:
             assert sql(database, counts) == damaged
 
         sql(database, "UPDATE aegaeon.notification_queue_capacity SET retained_messages=5")
-        self.migrate(database, self.args.migrations)
+        self.migrate(database, directory)
         assert sql(database, inventory) == messages
-        counters = sql(
+        occupancy = """SELECT active_messages, retained_messages,
+               public_active_messages, public_retained_messages
+               FROM aegaeon.notification_queue_capacity"""
+        assert sql(database, occupancy) == [(3, 5, 1, 2)]
+        self.withdrawn_address_upgrade(database, directory)
+        assert sql(database, inventory) == messages
+        assert sql(database, occupancy) == [(3, 5, 1, 2)]
+
+    def withdrawn_address_upgrade(self, database, directory):
+        shutil.copyfile(self.args.migrations / WITHDRAWAL, directory / WITHDRAWAL)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        sql(
             database,
-            """SELECT active_messages, retained_messages,
-                      public_active_messages, public_retained_messages
+            """INSERT INTO aegaeon.end_user_registration_generations
+               SELECT environment_id, decode(repeat('ab',32),'hex'), gen_random_uuid()
                FROM aegaeon.notification_queue_capacity""",
         )
-        assert counters == [(3, 5, 1, 2)]
+        ledger = "SELECT * FROM aegaeon.end_user_registration_generations ORDER BY environment_id"
+        released = sql(database, ledger)
+        assert len(released) == 1
+        for migration in (HOSTED, FINAL):
+            predecessor = sql(database, REVISIONS)
+            shutil.copyfile(self.args.migrations / migration, directory / migration)
+            self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+            self.migrate(database, directory)
+            revisions = sql(database, REVISIONS)
+            assert revisions[:-1] == predecessor
+            assert revisions[-1][0] == migration.split("_", 1)[0]
+            assert sql(database, ledger) == released
+
+    def device_approval_upgrade(self):
+        directory = self.migration_prefix("device-approval-predecessor", FINAL)
+        database = "device_approval_upgrade"
+        sql("postgres", f"CREATE DATABASE {database} OWNER catalog_migration")
+        self.provision(database)
+        self.migrate(database, directory)
+        self.provision(database)
+        sql(
+            database,
+            """
+            INSERT INTO aegaeon.runtime_device_codes(namespace,device_digest,user_digest,
+              client_id,status,subject,expires_us,interval_secs)
+            SELECT 'legacy',decode(repeat((n+1)::text,64),'hex'),
+              decode(repeat((n+1)::text,64),'hex'),'client',n,
+              CASE WHEN n=1 THEN 'subject' END,9223372036854775807,5
+            FROM generate_series(0,2) n;
+        """,
+        )
+        query = """SELECT jsonb_agg(to_jsonb(d)-'approval_authentication'
+          ORDER BY status) FROM aegaeon.runtime_device_codes d"""
+        before = sql(database, query)
+        revisions = sql(database, REVISIONS)
+        sql(
+            database,
+            """
+            CREATE FUNCTION public.reject_device_fixture() RETURNS event_trigger
+            LANGUAGE plpgsql AS $$ BEGIN
+              IF current_query() LIKE '%ADD COLUMN approval_authentication%' THEN
+                RAISE EXCEPTION 'injected device approval installation failure';
+              END IF;
+            END $$;
+            CREATE EVENT TRIGGER reject_device_fixture ON ddl_command_start
+              WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION public.reject_device_fixture();
+        """,
+        )
+        failure = self.migrate(database, self.args.migrations, succeeds=False)
+        assert "injected device approval installation failure" in failure
+        assert sql(database, REVISIONS) == revisions
+        assert sql(database, query) == before
+        assert (
+            sql(
+                database,
+                """SELECT count(*) FROM information_schema.columns
+          WHERE table_schema='aegaeon' AND table_name='runtime_device_codes'
+            AND column_name='approval_authentication'""",
+            )[0][0]
+            == 0
+        )
+        sql(
+            database,
+            "DROP EVENT TRIGGER reject_device_fixture; "
+            "DROP FUNCTION public.reject_device_fixture()",
+        )
+        self.migrate(database, self.args.migrations)
+        self.provision(database)
+        assert sql(database, REVISIONS)[:-1] == revisions
+        assert sql(database, query) == before
+        assert (
+            sql(
+                database,
+                "SELECT count(*) FROM aegaeon.runtime_device_codes "
+                "WHERE approval_authentication IS NOT NULL",
+            )[0][0]
+            == 0
+        )
+        assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
+        assert sql(database, PREFLIGHT) == sql("fresh", PREFLIGHT)
+        device_approval_bounds(database)
 
     def schema(self):
         # Physical shape only: never invent an Atlas history for the schema artifact.
@@ -722,6 +855,7 @@ class Fixture:
         assert sql("restored", PREFLIGHT) == sql("upgraded", PREFLIGHT)
         assert sql("restored", REVISIONS) == sql("upgraded", REVISIONS)
         assert preserved("restored") == preserved("upgraded")
+        check_inventory_locks("restored")
         # Same identifier contract: length and control rejection may not weaken.
         expression = sql("restored", PHYSICAL)[0][0]["constraints"]
         guard = next(
@@ -782,6 +916,118 @@ def corruptions():
             connection.rollback()
 
 
+def check_inventory_locks(database):
+    relations = ["aegaeon.configuration_versions", "aegaeon.runtime_device_codes"]
+    with psycopg.connect(dbname=database) as connection:
+        connection.execute("SET LOCAL ROLE aegaeon_subject_owner")
+        for (name,) in connection.execute(
+            """SELECT rel FROM unnest(%s::text[]) AS rel
+               WHERE has_table_privilege(current_user, rel, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                  OR has_table_privilege('catalog_maintenance', rel, 'MAINTAIN')
+                  OR has_table_privilege('catalog_runtime', rel, 'MAINTAIN')""",
+            (relations,),
+        ):
+            message = f"unexpected inventory privileges on {name}"
+            raise AssertionError(message)
+        connection.execute("SELECT aegaeon.subject_history_lock()")
+        locks = connection.execute(
+            """SELECT relation::regclass::text FROM pg_locks WHERE pid=pg_backend_pid()
+               AND granted AND mode='ShareRowExclusiveLock' AND relation=ANY(%s::regclass[])
+               ORDER BY 1""",
+            (relations,),
+        ).fetchall()
+        assert locks == [(name,) for name in relations]
+
+
+def device_approval_bounds(database):
+    for status, payload, permitted in [
+        (1, '{"version":1,"local_authentication":null}', True),
+        (0, '{"version":1,"local_authentication":null}', False),
+        (2, '{"version":1,"local_authentication":null}', False),
+        (1, "", False),
+        (1, "x" * 16385, False),
+    ]:
+        with psycopg.connect(dbname=database) as connection:
+            try:
+                connection.execute(
+                    "UPDATE aegaeon.runtime_device_codes "
+                    "SET approval_authentication=%s WHERE status=%s",
+                    (payload, status),
+                )
+            except psycopg.errors.CheckViolation:
+                assert not permitted
+            else:
+                assert permitted
+            connection.rollback()
+
+
+def contact_upgrade(fixture):
+    """A late failure anywhere in the shared migration must roll back the entire slice."""
+    directory = fixture.migration_prefix("contact-predecessor", FINAL)
+    database = "contact_upgrade"
+    sql("postgres", f"CREATE DATABASE {database} OWNER catalog_migration")
+    fixture.provision(database)
+    fixture.migrate(database, directory)
+    fixture.provision(database)
+    sql(database, SEED)
+    sql(
+        database,
+        """UPDATE aegaeon.end_users SET email='legacy+case@example.test';
+        UPDATE aegaeon.user_attribute_sources SET attribute_values=
+          attribute_values || '{"email":"Legacy+Case@example.test","email_verified":true}';
+        """,
+    )
+    legacy = "SELECT email FROM aegaeon.end_users ORDER BY id"
+    before = preserved(database), sql(database, legacy)
+    revisions = sql(database, REVISIONS)
+    tables = [
+        "verified_contact_states",
+        "verified_contacts",
+        "contact_verifications",
+        "contact_change_notices",
+        "password_recovery_budget_keys",
+    ]
+    for table in ["verified_contacts", "contact_verifications", "password_recovery_budget_keys"]:
+        sql(
+            database,
+            f"""CREATE FUNCTION public.reject_contact_fixture() RETURNS event_trigger
+            LANGUAGE plpgsql AS $$ BEGIN
+              IF current_query() LIKE '%CREATE TABLE aegaeon.{table} (%' THEN
+                RAISE EXCEPTION 'injected {table} installation failure';
+              END IF;
+            END $$;
+            CREATE EVENT TRIGGER reject_contact_fixture ON ddl_command_start
+              WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION public.reject_contact_fixture();
+            """,
+        )
+        failure = fixture.migrate(database, fixture.args.migrations, succeeds=False)
+        assert f"injected {table} installation failure" in failure
+        assert sql(database, REVISIONS) == revisions
+        assert (preserved(database), sql(database, legacy)) == before
+        assert all(
+            sql(database, "SELECT to_regclass(%s)", (f"aegaeon.{n}",)) == [(None,)] for n in tables
+        )
+        assert sql(
+            database,
+            "SELECT count(*) FROM pg_attribute WHERE attrelid="
+            "'aegaeon.runtime_device_codes'::regclass AND attname='approval_authentication'",
+        ) == [(0,)]
+        sql(
+            database,
+            "DROP EVENT TRIGGER reject_contact_fixture; "
+            "DROP FUNCTION public.reject_contact_fixture()",
+        )
+    fixture.migrate(database, fixture.args.migrations)
+    fixture.provision(database)
+    assert sql(database, REVISIONS)[:-1] == revisions
+    assert (preserved(database), sql(database, legacy)) == before
+    for table in tables:
+        relation = psycopg.sql.Identifier("aegaeon", table)
+        assert sql(database, psycopg.sql.SQL("SELECT count(*) FROM {}").format(relation)) == [(0,)]
+    assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
+    assert sql(database, PREFLIGHT) == sql("fresh", PREFLIGHT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in [
@@ -810,6 +1056,8 @@ def main():
         assert preserved("upgraded") == before
         fixture.schema()
         fixture.notification_upgrade()
+        fixture.device_approval_upgrade()
+        contact_upgrade(fixture)
         fixture.restore()
         fixture.runtime_activation()
         result = {
@@ -827,7 +1075,15 @@ def main():
             "linear_upgrade_preserves_old_ledger": True,
             "notification_upgrade_preserves_legacy_proofs_without_synthesizing_messages": True,
             "notification_installation_failure_rolls_back_before_same_source_retry": True,
+            "device_upgrade_preserves_legacy_rows_without_inventing_approval_origin": True,
+            "device_installation_failure_rolls_back_before_same_source_retry": True,
+            "device_approval_storage_bounds_and_status_checks": True,
+            "contact_upgrade_preserves_legacy_email_without_inventing_verification": True,
+            "contact_installation_failure_rolls_back_before_same_source_retry": True,
             "populated_public_backfill_and_physical_mismatch_rollback": True,
+            "contact_upgrade_preserves_capacity_and_queued_payloads": True,
+            "contact_upgrade_preserves_released_address_generations": True,
+            "contact_and_budget_installation_failures_roll_back_all_shared_changes": True,
             "actual_runtime_grants_and_maintenance_activation_script": True,
             "injected_late_failure_rolls_back_and_same_source_retry_succeeds": True,
             "predecessor_checkers_rejected": rejected,

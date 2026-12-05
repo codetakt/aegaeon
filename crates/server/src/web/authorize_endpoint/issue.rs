@@ -382,6 +382,7 @@ async fn issue_authorize_code_response(
             AuthorizationCodeIssueInput {
                 organization_approval: ctx.organization_approval,
                 acr: session.session_acr.clone(),
+                local_authentication: session.local_authentication.clone(),
                 auth_session_id: session.session_id.clone(),
                 local_profile,
                 application_grant,

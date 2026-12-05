@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../db/migrations/20261120000000_organization_display.sql",
         "../../db/migrations/20261126110000_registration_after_withdrawal.sql",
         "../../db/migrations/20261130100000_hosted_catalog_convergence.sql",
+        "../../db/migrations/20261204010000_verified_contact_recovery.sql",
     ];
     for migration in migrations {
         println!("cargo:rerun-if-changed={migration}");

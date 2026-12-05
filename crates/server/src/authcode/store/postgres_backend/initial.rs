@@ -63,6 +63,7 @@ impl PostgresTokenStoreBackend {
             if !crate::util::constant_time_eq(row.0.as_bytes(),commit.expected_authorization_code_payload.as_bytes()) {return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into());}
             let stored=crate::authcode::code_store::StoredAuthorizationCode::decode(&commit.code,row.0).map_err(|_|unavailable())?.ok_or_else(||AUTHORIZATION_CODE_GRANT_CODE_MISSING.to_owned())?;
             if stored.code().client_id!=grant.access.client_id||stored.code().user_id!=grant.access.user_id||micros(stored.code().expires_at)?!=row.2||row.1!=sha256_digest(grant.access.client_id.as_bytes()) {return Err(unavailable());}
+            if stored.code().local_authentication != grant.meta.local_authentication { return Err(unavailable()); }
             if let Some(oidc)=&commit.oidc_session {
                 let oidc=oidc.postgres_commit().ok_or_else(unavailable)?;
                 if stored.code().auth_session_id.as_ref().is_none_or(|sid|sha256_digest(sid.as_bytes())!=oidc.auth_digest) {return Err(unavailable());}
@@ -150,6 +151,15 @@ impl PostgresTokenStoreBackend {
     ) -> Result<(), String> {
         token_consistency::bearer_metadata_matches_access_token(access, meta)
             .map_err(str::to_string)?;
+        if let Some(authority) = &meta.local_authentication {
+            if !authority
+                .current_on(tx, &meta.user_id, true)
+                .await
+                .map_err(|_| unavailable())?
+            {
+                return Err("local authentication is no longer current".into());
+            }
+        }
         let expiry = access
             .created_at
             .checked_add(Duration::from_secs(access.expires_in))
@@ -169,6 +179,15 @@ impl PostgresTokenStoreBackend {
         refresh: &RefreshToken,
         generation: uuid::Uuid,
     ) -> Result<(), String> {
+        if let Some(authority) = &refresh.local_authentication {
+            if !authority
+                .current_on(tx, &refresh.user_id, true)
+                .await
+                .map_err(|_| unavailable())?
+            {
+                return Err("local authentication is no longer current".into());
+            }
+        }
         sqlx::query("INSERT INTO aegaeon.runtime_token_capabilities(namespace,token_digest,kind,payload,client_digest,subject_digest,family_id,root_id,rotated,expires_us,subject_generation) VALUES($1,$2,2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(self.database.namespace.as_ref()).bind(sha256_digest(refresh.token.as_bytes()).as_slice()).bind(encode(refresh)?)
             .bind(sha256_digest(refresh.client_id.as_bytes()).as_slice()).bind(sha256_digest(refresh.user_id.as_bytes()).as_slice())

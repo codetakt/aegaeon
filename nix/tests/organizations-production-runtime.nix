@@ -117,6 +117,11 @@ pkgs.runCommand "aegaeon-organizations-production-runtime"
     done
     cp "$TMPDIR/evidence/hosted-en/result.json" "$out/hosted-invitations.json"
     cp "$TMPDIR/evidence/hosted-ja/result.json" "$out/hosted-invitations-ja.json"
+    python3 ${../../tests/organizations}/delivery_namespace.py --environment-contact \
+      --root ${source} --package ${databaseTests} --server-package ${serverPackage} \
+      --postgres-bin ${pkgs.postgresql_18}/bin --atlas-bin ${pkgs.atlas}/bin \
+      --output "$TMPDIR/evidence/environment-contact"
+    cp "$TMPDIR/evidence/environment-contact/result.json" "$out/environment-contact.json"
     for mode in once continuous lost-reply refusal-once refusal-continuous unavailable; do
       if ! python3 ${../../tests/organizations}/current_runtime.py \
         --root ${source} --package ${databaseTests} --server-package ${serverPackage} \

@@ -39,6 +39,8 @@ mode.add_argument(
         "once",
         "continuous",
         "lost-reply",
+        "environment-contact",
+        "retired-environment-contact",
         "refusal-once",
         "refusal-continuous",
         "unavailable",
@@ -53,7 +55,10 @@ if (a.notification_worker or a.custom_issuer or a.hosted_invitations) and (
     a.disabled or a.management
 ):
     p.error("notification worker and custom issuer cases require the enabled runtime fixture")
-if not a.notification_worker and a.server_package is None:
+if (
+    a.notification_worker in {None, "environment-contact", "retired-environment-contact"}
+    and a.server_package is None
+):
     p.error("packaged server cases require --server-package")
 os.umask(0o077)
 root = a.root.resolve()
@@ -588,6 +593,8 @@ try:
         selector = {
             None: "organization_packaged_server_requires_configuration_and_drains_signals",
             "once": "notification_current_worker_once_delivers_and_releases",
+            "environment-contact": "notification_prepare_current_environment_contact",
+            "retired-environment-contact": "notification_prepare_current_environment_contact",
             "continuous": "notification_current_worker_continuous_drains_current_attempt",
             "lost-reply": "notification_current_worker_lost_reply_retries_same_usable_proof",
             "refusal-once": "notification_current_worker_once_continues_after_authority_refusal",
@@ -612,6 +619,24 @@ try:
         if not report["passed"]:
             message = "current packaged integration failed; private logs retained"
             raise RuntimeError(message)
+        if a.notification_worker == "environment-contact":
+            from current_environment_delivery import qualify
+
+            report["passed"] = False
+            report["environment_contact"] = qualify(
+                temporary, a.server_package, a.package, admin_db, (root, env, run)
+            )
+            check_cancellation()
+            report["passed"] = True
+        if a.notification_worker == "retired-environment-contact":
+            from current_environment_delivery import qualify_retired
+
+            report["passed"] = False
+            report["retired_environment_contact"] = qualify_retired(
+                temporary, a.server_package, admin_db, (root, env, run)
+            )
+            check_cancellation()
+            report["passed"] = True
         if a.notification_worker == "once" and a.server_package is not None:
             from current_notification_cli import exercise as notification_cli_exercise
 

@@ -79,21 +79,7 @@ fn build(
             get(super::upstream_logout_callback),
         )
         .route("/oauth/upstream/refresh", post(super::upstream_refresh))
-        .route(
-            "/auth/login",
-            get(local_auth::local_login_get).post(local_auth::local_login_post),
-        )
-        .route(
-            "/auth/activate",
-            get(local_auth_recovery::local_activate_get)
-                .post(local_auth_recovery::local_activate_post),
-        )
-        .route(
-            "/auth/password/reset",
-            get(local_auth_recovery::local_password_reset_get)
-                .post(local_auth_recovery::local_password_reset_post),
-        )
-        .route("/auth/logout", post(local_auth::local_logout_post))
+        .merge(local_identity_routes())
         .route(
             "/auth/consent",
             post(super::authorize_endpoint::consent_submit),
@@ -129,6 +115,26 @@ fn build(
         )),
         None => router,
     }
+}
+
+fn local_identity_routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/auth/login",
+            get(local_auth::local_login_get).post(local_auth::local_login_post),
+        )
+        .route(
+            "/auth/activate",
+            get(local_auth_recovery::local_activate_get)
+                .post(local_auth_recovery::local_activate_post),
+        )
+        .route(
+            "/auth/password/reset",
+            get(local_auth_recovery::local_password_reset_get)
+                .post(local_auth_recovery::local_password_reset_post),
+        )
+        .route("/auth/logout", post(local_auth::local_logout_post))
+        .merge(super::contact_verification::routes())
 }
 
 fn organization_routes() -> Router<AppState> {

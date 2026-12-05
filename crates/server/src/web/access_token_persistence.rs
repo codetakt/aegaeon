@@ -86,6 +86,7 @@ pub(super) async fn persist_access_with_meta_async(
         expires_at,
         refresh_parent,
     });
+    meta.local_authentication = exchange_subject.local_authentication.clone();
     meta.refresh_grant = exchange_subject.refresh_grant.clone();
     meta.client_credentials_grant = exchange_subject
         .client_credentials_grant

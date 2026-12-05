@@ -82,11 +82,19 @@ impl PostgresAuthCodeBackend {
             .map_err(|_| unavailable())?;
         let result = tokio::time::timeout(Duration::from_secs(5), async {
             crate::organizations::request_work::async_store::admit_current_commit().map_err(|_| unavailable())?;
-            sqlx::query_scalar::<_, i32>("SELECT aegaeon.issue_runtime_authorization_code($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+            let mut tx = connection.begin().await.map_err(|_| unavailable())?;
+            if let Some(authority) = &code.local_authentication {
+                if !authority.current_on(&mut tx, &code.user_id, true).await.map_err(|_| unavailable())? {
+                    return Err(unavailable());
+                }
+            }
+            let outcome = sqlx::query_scalar::<_, i32>("SELECT aegaeon.issue_runtime_authorization_code($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
                 .bind(self.database.namespace.as_ref()).bind(digest.as_slice()).bind(client.as_slice()).bind(payload).bind(expiry)
                 .bind(state.as_ref().map(|value| value.as_slice())).bind(nonce.as_ref().map(|value| value.as_slice())).bind(self.observation_ms)
                 .bind(inputs.par).bind(inputs.continuation).bind(inputs.jti).bind(inputs.jti_ms)
-                .fetch_one(connection.as_mut().map_err(|_| unavailable())?).await.map_err(|_| unavailable())
+                .fetch_one(&mut *tx).await.map_err(|_| unavailable())?;
+            tx.commit().await.map_err(|_| unavailable())?;
+            Ok(outcome)
         }).await.map_err(|_| unavailable()).and_then(|result| result);
         connection.release().await;
         match result? {

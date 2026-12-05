@@ -40,6 +40,7 @@ pub async fn authenticate_local_user(
         }
 
         let credential_id: Uuid = row.try_get("credential_id")?;
+        let identity_revision: i64 = row.try_get("organization_identity_revision")?;
         crate::organizations::request_work::async_store::admit_current_commit()?;
         let confirmed = sqlx::query(
             r"
@@ -51,6 +52,9 @@ WHERE pc.id = $1
   AND pc.status = 'ACTIVE'
   AND u.id = pc.end_user_id
   AND u.environment_id = $3
+  AND u.organization_identity_revision = $4
+  AND u.organization_identity_revision > 0
+  AND u.organization_identity_revision < 9223372036854775807
   AND u.status = 'ACTIVE'
 RETURNING pc.id
         ",
@@ -58,6 +62,7 @@ RETURNING pc.id
         .bind(credential_id)
         .bind(&password_hash)
         .bind(environment.environment_id)
+        .bind(identity_revision)
         .fetch_optional(connection.as_mut()?)
         .await?
         .is_some();
@@ -67,6 +72,15 @@ RETURNING pc.id
         }
 
         Ok(Some(AuthenticatedLocalUser {
+            authority: super::LocalCredentialAuthority {
+                version: 1,
+                issuer: issuer.to_owned(),
+                environment_id: environment.environment_id,
+                end_user_id: row.try_get("end_user_id")?,
+                subject: row.try_get("subject")?,
+                credential_id,
+                identity_revision,
+            },
             end_user_id: row.try_get("end_user_id")?,
             subject: row.try_get("subject")?,
             email: row.try_get("email")?,
@@ -92,6 +106,7 @@ SELECT
   u.id AS end_user_id,
   u.subject,
   u.email,
+  u.organization_identity_revision,
   pc.id AS credential_id,
   pc.password_hash
 FROM aegaeon.end_users u
@@ -116,6 +131,7 @@ SELECT
   u.id AS end_user_id,
   u.subject,
   u.email,
+  u.organization_identity_revision,
   pc.id AS credential_id,
   pc.password_hash
 FROM aegaeon.end_users u

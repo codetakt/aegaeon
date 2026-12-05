@@ -10,6 +10,10 @@ use crate::upstream::UpstreamClaimReleasePolicy;
 /// Authorization Code with security properties
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorizationCode {
+    #[serde(
+        deserialize_with = "crate::local_credentials::LocalCredentialAuthority::deserialize_dependency"
+    )]
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     #[serde(deserialize_with = "super::dpop_key::storage_version")]
     pub storage_version: u8,
     /// Accepted RFC 9449 authorization key, independent of later client policy.
@@ -48,6 +52,7 @@ pub struct AuthorizationCode {
 
 #[derive(Debug, Clone)]
 pub struct AuthorizationCodeInput {
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub dpop_jkt: Option<super::DpopKeyThumbprint>,
     pub client_id: String,
     pub user_id: String,
@@ -70,6 +75,7 @@ impl AuthorizationCodeInput {
     #[must_use]
     pub fn new(client_id: String, user_id: String, redirect_uri: Option<String>) -> Self {
         Self {
+            local_authentication: None,
             dpop_jkt: None,
             client_id,
             user_id,
@@ -100,6 +106,7 @@ impl AuthorizationCode {
     pub fn new_with_ttl(input: AuthorizationCodeInput, ttl_secs: u64) -> Self {
         let now = SystemTime::now();
         Self {
+            local_authentication: input.local_authentication,
             storage_version: 3,
             code: generate_secure_random(32),
             exchange_grant: None,

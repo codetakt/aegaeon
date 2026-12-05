@@ -19,6 +19,10 @@ pub struct RefreshTargetContext {
 /// Refresh Token with rotation tracking (RFC 9700)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RefreshToken {
+    #[serde(
+        deserialize_with = "crate::local_credentials::LocalCredentialAuthority::deserialize_dependency"
+    )]
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_grant: Option<super::RefreshGrantRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +91,7 @@ impl RefreshToken {
     pub fn with_ttl(input: RefreshTokenInput, ttl_secs: u64) -> Self {
         let now = SystemTime::now();
         Self {
+            local_authentication: None,
             token: generate_secure_random(32),
             refresh_grant: None,
             client_id: input.client_id,
@@ -122,6 +127,9 @@ impl RefreshToken {
             0,
         );
         new_token.expires_at = self.expires_at;
+        new_token
+            .local_authentication
+            .clone_from(&self.local_authentication);
         new_token.refresh_grant.clone_from(&self.refresh_grant);
         new_token.sender_binding.clone_from(&self.sender_binding);
         new_token.target_context.clone_from(&self.target_context);

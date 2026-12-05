@@ -51,7 +51,7 @@ fn version(name: &str) -> KeyVersion {
     }
 }
 
-fn material() -> (Zeroizing<Vec<u8>>, Vec<u8>, [u8; 32]) {
+pub(crate) fn material() -> (Zeroizing<Vec<u8>>, Vec<u8>, [u8; 32]) {
     let key = PrivateDecryptingKey::generate(KeySize::Rsa2048).unwrap();
     let public = key.public_key().as_der().unwrap().as_ref().to_vec();
     (

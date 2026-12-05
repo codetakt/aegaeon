@@ -16,6 +16,8 @@ mod exchange_tests;
 mod expiry_tests;
 #[path = "tests/inventory.rs"]
 mod inventory_tests;
+#[path = "tests/local_credentials.rs"]
+mod local_credentials_tests;
 #[path = "tests/revocation.rs"]
 mod revocation_tests;
 #[path = "tests/rotation.rs"]

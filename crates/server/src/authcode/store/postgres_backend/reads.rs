@@ -1,8 +1,16 @@
 use super::records::Capability;
 use super::*;
+use crate::local_credentials::LocalCredentialAuthority;
+
+enum CredentialDependency {
+    Missing,
+    Nonlocal,
+    Local(LocalCredentialAuthority, String),
+}
 
 pub(super) struct Observed {
     pub row: Capability,
+    pub(super) credential_active: bool,
     pub now_us: i64,
     pub family_active: bool,
     pub subject_active: bool,
@@ -30,6 +38,83 @@ fn read_query() -> String {
 }
 
 impl Observed {
+    fn credential_dependency(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<CredentialDependency, String> {
+        let payload = match self.row.kind {
+            1 => self.row.metadata.as_deref().ok_or_else(unavailable)?,
+            2 => &self.row.payload,
+            _ => return Err(unavailable()),
+        };
+        if !LocalCredentialAuthority::dependency_present(payload).map_err(|_| unavailable())? {
+            return Ok(CredentialDependency::Missing);
+        }
+        let (authority, subject) = match self.row.kind {
+            1 => {
+                let raw: AccessToken =
+                    serde_json::from_str(&self.row.payload).map_err(|_| unavailable())?;
+                let (_, meta) = self.row.access(requested.unwrap_or(&raw.token))?;
+                (meta.local_authentication, meta.user_id)
+            }
+            2 => {
+                let raw: RefreshToken =
+                    serde_json::from_str(&self.row.payload).map_err(|_| unavailable())?;
+                let token = self.row.refresh(requested.unwrap_or(&raw.token))?;
+                (token.local_authentication, token.user_id)
+            }
+            _ => return Err(unavailable()),
+        };
+        Ok(match authority {
+            Some(authority) => CredentialDependency::Local(authority, subject),
+            None => CredentialDependency::Nonlocal,
+        })
+    }
+
+    // Raw SQL observation alone never establishes current credential authority.
+    pub(super) async fn check_credential_on(
+        &mut self,
+        connection: &mut PgConnection,
+        requested: Option<&str>,
+    ) -> Result<bool, String> {
+        self.credential_active = match self.credential_dependency(requested)? {
+            CredentialDependency::Missing => return Ok(false),
+            CredentialDependency::Nonlocal => true,
+            CredentialDependency::Local(authority, subject) => authority
+                .current_on(connection, &subject, false)
+                .await
+                .map_err(|_| unavailable())?,
+        };
+        Ok(true)
+    }
+
+    pub(super) async fn check_inventory_page(
+        rows: &mut [Self],
+        connection: &mut PgConnection,
+        subject: &str,
+    ) -> Result<(), String> {
+        let mut local = Vec::new();
+        for (index, row) in rows.iter_mut().enumerate() {
+            match row.credential_dependency(None)? {
+                CredentialDependency::Missing => {}
+                CredentialDependency::Nonlocal => row.credential_active = true,
+                CredentialDependency::Local(authority, token_subject) => {
+                    if token_subject != subject {
+                        return Err(unavailable());
+                    }
+                    local.push((index, authority));
+                }
+            }
+        }
+        let current = LocalCredentialAuthority::current_inventory_rows(connection, subject, &local)
+            .await
+            .map_err(|_| unavailable())?;
+        for index in current {
+            rows[index].credential_active = true;
+        }
+        Ok(())
+    }
+
     fn authority(
         &self,
         deadline: SystemTime,
@@ -48,7 +133,8 @@ impl Observed {
                         .is_some_and(|expires| expires > self.now_us)
             }
         };
-        Ok(!self.row.revoked
+        Ok(self.credential_active
+            && !self.row.revoked
             && self.subject_active
             && self.family_active
             && family
@@ -107,6 +193,11 @@ impl PostgresTokenStoreBackend {
             .fetch_optional(&mut *connection)
             .await
             .map_err(|_| unavailable())?;
+        if let Some(row) = &mut row {
+            if !row.check_credential_on(connection, Some(requested)).await? {
+                return Ok(None);
+            }
+        }
         if lock {
             if let Some(row) = &mut row {
                 row.now_us = clock(connection).await?.0;
@@ -121,10 +212,11 @@ impl PostgresTokenStoreBackend {
             .map_err(|_| unavailable())?;
         let result = tokio::time::timeout(
             Duration::from_secs(5),
-            sqlx::query_as::<_, Observed>(&read_query())
-                .bind(self.database.namespace.as_ref())
-                .bind(sha256_digest(requested.as_bytes()).as_slice())
-                .fetch_optional(connection.as_mut().map_err(|_| unavailable())?),
+            self.load_on(
+                connection.as_mut().map_err(|_| unavailable())?,
+                requested,
+                false,
+            ),
         )
         .await
         .map_err(|_| unavailable())
@@ -172,6 +264,7 @@ impl sqlx::FromRow<'_, sqlx::postgres::PgRow> for Observed {
         use sqlx::Row;
         Ok(Self {
             row: Capability::from_row(row)?,
+            credential_active: false,
             now_us: row.try_get("now_us")?,
             family_active: row.try_get("family_active")?,
             subject_active: row.try_get("subject_active")?,

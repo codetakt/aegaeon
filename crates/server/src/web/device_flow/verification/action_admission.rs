@@ -8,12 +8,13 @@ use std::net::SocketAddr;
 use super::super::super::form_helpers::{
     form_field, reject_duplicate_form_fields, try_validate_form_csrf_async,
 };
-use super::super::super::{resolve_session_user, transport_rejection, AppState};
+use super::super::super::{transport_rejection, AppState};
 use super::response::{
     device_csrf_store_unavailable_response, device_result_page_response, device_result_response,
     DEVICE_CSRF_COOKIE_NAME,
 };
 use crate::util;
+use crate::web::{auth_session::AuthSession, token_endpoint::resolve_auth_session};
 
 pub(super) fn result_form_params(
     form: Result<extract::Form<Vec<(String, String)>>, extract::rejection::FormRejection>,
@@ -111,13 +112,13 @@ pub(super) async fn enforce_action_rate_limit(
     }
 }
 
-pub(super) async fn resolve_action_user(
+pub(super) async fn resolve_action_session(
     state: &AppState,
     headers: &HeaderMap,
     auth_required_message: &'static str,
-) -> Result<String, Response> {
-    match resolve_session_user(state, headers, state.issuer.as_str()).await {
-        Ok(Some(user_id)) => Ok(user_id),
+) -> Result<AuthSession, Response> {
+    match resolve_auth_session(state, headers, state.issuer.as_str()).await {
+        Ok(Some((_, session))) => Ok(session),
         Ok(None) => {
             let html = crate::device_authz::render_result_page(
                 "Authentication Required",

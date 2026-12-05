@@ -12,8 +12,8 @@ mod policy_validation;
 pub(super) use default_policy::default_policy_document;
 pub(super) use parser::{
     load_policy_from_configuration_snapshot, parse_activated_environment_configuration,
-    require_configuration_policy_for_request, validate_configuration_document_for_environment,
-    validate_configuration_version_document, validate_notification_route_owner,
+    require_configuration_owner, require_configuration_policy_for_request,
+    validate_configuration_document_for_environment, validate_configuration_version_document,
 };
 #[cfg(test)]
 pub(super) use parser::{parse_configuration_policy_document, parse_configuration_scope_allowlist};

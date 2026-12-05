@@ -25,6 +25,7 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
                 origin: crate::web::auth_session::AuthenticationOrigin::Upstream {
                     connection_id: facts.context.connection_id,
                 },
+                local: None,
                 original: Some(facts.clone()),
                 ..Default::default()
             },
@@ -45,6 +46,7 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
             connection_id: facts.context.connection_id,
         }),
         original_authentication: Some(facts.clone()),
+        local_authentication: None,
     };
     assert_eq!(
         dto.to_session().unwrap().original_authentication,
@@ -91,6 +93,7 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
             "user-B",
             AuthSessionTimes::from_upstream(1000, 990).unwrap(),
             SessionAuthentication {
+                local: None,
                 original: Some(evidence(1000)),
                 ..Default::default()
             }
@@ -116,6 +119,7 @@ fn redis_organizations_original_authentication_shared_store_preserves_signed_evi
                 origin: crate::web::auth_session::AuthenticationOrigin::Upstream {
                     connection_id: facts.context.connection_id,
                 },
+                local: None,
                 original: Some(facts.clone()),
                 ..Default::default()
             },

@@ -1,6 +1,6 @@
 use super::super::super::super::configuration_documents::{
-    prepare_configuration_document, validate_configuration_version_document,
-    validate_notification_route_owner,
+    prepare_configuration_document, require_configuration_owner,
+    validate_configuration_version_document,
 };
 use super::super::super::super::configuration_version_store::{
     configuration_version_from_row_result, insert_configuration_version_row,
@@ -64,7 +64,7 @@ pub(super) async fn create_configuration_version_inner(
             Some(request_id),
         ));
     }
-    validate_notification_route_owner(&req.configuration_document, scope.environment, request_id)?;
+    require_configuration_owner(&req.configuration_document, scope.environment, request_id)?;
     validate_configuration_version_document(
         &req.configuration_document,
         &environment_context.issuer_host,

@@ -22,6 +22,11 @@ pub(crate) struct ConfigurationDocumentV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) environment_notification_delivery:
         Option<crate::organizations::environment_delivery::Route>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) contact_verification:
+        Option<crate::contact_primitives::configuration::Configuration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) password_recovery: Option<crate::password_recovery::configuration::Configuration>,
 }
 
 /// Hosted end-user page settings. Absent fields use the built-in identity

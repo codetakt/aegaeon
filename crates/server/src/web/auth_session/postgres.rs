@@ -22,6 +22,32 @@ fn unavailable() -> String {
 }
 
 impl PostgresAuthSessions {
+    pub(super) fn contact_binding(
+        &self,
+        pool: &PgPool,
+        namespace: &str,
+        sid: &str,
+        session: &AuthSession,
+    ) -> Result<crate::contact_primitives::verification::BrowserBinding, String> {
+        if !Arc::ptr_eq(&self.pool.connect_options(), &pool.connect_options())
+            || self.namespace != namespace
+            || session.local_authentication.is_none()
+            || session.original_authentication.is_some()
+            || session.upstream_logout.is_some()
+        {
+            return Err("contact session binding unavailable".into());
+        }
+        let payload = serde_json::to_string(&StoredAuthSession::from_session(session))
+            .map_err(|_| unavailable())?;
+        Ok(
+            crate::contact_primitives::verification::BrowserBinding::new(
+                namespace.to_owned(),
+                sid,
+                &payload,
+            ),
+        )
+    }
+
     pub(super) fn new(pool: PgPool, namespace: String, key: [u8; 32]) -> Self {
         Self {
             pool,
@@ -63,10 +89,17 @@ impl PostgresAuthSessions {
             .map_err(|_| unavailable())?;
         let result = tokio::time::timeout(Duration::from_secs(5), async {
             crate::organizations::request_work::async_store::admit_current_commit().map_err(|_| unavailable())?;
+            let mut tx = connection.begin().await.map_err(|_| unavailable())?;
+            if let Some(local) = &session.local_authentication {
+                if !local.current_on(&mut tx, &session.user_id, true).await.map_err(|_| unavailable())? {
+                    return Err("local authentication is no longer current".into());
+                }
+            }
             sqlx::query("SELECT aegaeon.create_runtime_browser_session($1,$2,$3,$4,$5,$6,$7::text::timestamptz,$8)")
                 .bind(&self.namespace).bind(digest.as_slice()).bind(subject.as_slice()).bind(sealed)
                 .bind(payload).bind(created).bind(expiry).bind(capacity)
-                .execute(connection.as_mut().map_err(|_| unavailable())?).await.map_err(|_| unavailable())?;
+                .execute(&mut *tx).await.map_err(|_| unavailable())?;
+            tx.commit().await.map_err(|_| unavailable())?;
             Ok(())
         }).await.map_err(|_| unavailable()).and_then(|result| result);
         connection.release().await;

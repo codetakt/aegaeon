@@ -26,6 +26,7 @@ pub struct AuthenticatedLocalUser {
     pub subject: String,
     pub email: Option<String>,
     pub environment: RuntimeEnvironmentContext,
+    pub authority: super::LocalCredentialAuthority,
 }
 
 #[derive(Clone, Debug)]
@@ -65,4 +66,5 @@ pub struct IssuedRecoveryToken {
 #[derive(Clone, Debug)]
 pub struct RedeemedRecoveryToken {
     pub subject: String,
+    pub authority: super::LocalCredentialAuthority,
 }

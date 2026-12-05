@@ -25,7 +25,7 @@ pub(crate) const CATALOG_OWNER_ROLES: [&str; 2] = [
 ];
 
 fn security_catalog_migration() -> &'static str {
-    crate::organization_schema::component!("hosted_convergence_catalog")
+    crate::organization_schema::component!("verified_contact_recovery_catalog")
 }
 
 fn compiled_function_owner(name: &str) -> &'static str {
@@ -111,7 +111,7 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
         ),
         (MANAGEMENT_MIGRATION, "CREATE OR REPLACE FUNCTION aegaeon."),
         // Discovery replaced import handlers as well as the security catalog.
-        // Retain those definitions before applying the notification overrides.
+        // Retain those definitions before applying the current security overrides.
         (
             include_str!("../../../../../db/migrations/20261106020000_organization_discovery.sql"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
@@ -129,6 +129,14 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
         (
             crate::organization_schema::component!("withdrawal_catalog"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        (
+            crate::organization_schema::component!("hosted_convergence_catalog"),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        (
+            crate::organization_schema::component!("contact_verification"),
+            "CREATE FUNCTION aegaeon.",
         ),
         (
             security_catalog_migration(),
