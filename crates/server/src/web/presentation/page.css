@@ -47,6 +47,17 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 label { display: block; margin-top: 1rem; font-weight: 500; }
 input, select { display: block; width: 100%; margin-top: .375rem; padding: .625rem .75rem; border: 1px solid var(--input-border); border-radius: .5rem; background: var(--panel); color: var(--fg); font: inherit; }
 input:hover, select:hover { border-color: var(--muted); }
+@media (forced-colors: none) {
+  .local-login label, .local-login input { color: var(--login-text, var(--fg)); }
+  .local-login input { border-color: var(--login-border, var(--input-border)); }
+  .local-login input:hover { border-color: var(--login-hover-border, var(--muted)); }
+  .local-login input:focus-visible { outline-color: var(--login-focus, var(--focus)); }
+  .local-login input:autofill {
+    box-shadow: var(--login-autofill, none);
+    -webkit-text-fill-color: var(--login-text, currentColor);
+    caret-color: var(--login-text, auto);
+  }
+}
 button { min-height: 2.75rem; margin: .375rem .5rem .375rem 0; padding: .625rem 1rem; border: 1px solid var(--primary); border-radius: .5rem; background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 500; cursor: pointer; }
 button:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary-hover, var(--on-primary)); }
 button.secondary { background: transparent; border-color: var(--secondary-border, var(--input-border)); color: var(--fg); }
@@ -67,6 +78,8 @@ summary:focus-visible, a:focus-visible, button:focus-visible, input:focus-visibl
 }
 @media (forced-colors: active) {
   button, input, select, .card { border-color: CanvasText; }
+  .local-login input { color: FieldText; -webkit-text-fill-color: FieldText; }
+  .local-login input:focus-visible { outline-color: Highlight; }
   ul.choices button, ul.choices button:hover { border-color: ButtonText; }
   ul.choices button:focus-visible { outline-color: Highlight; }
   .error { border: 1px solid CanvasText; }

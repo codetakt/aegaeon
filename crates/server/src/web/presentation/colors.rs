@@ -165,9 +165,15 @@ impl Theme {
         }
         let primary = self.primary_actions();
         let picker = self.picker_options();
+        let login_text = self.body_text.legible_on(self.surface, 4.5);
+        let login_focus = self.focus.legible_on(self.surface, 3.0);
+        let login_border = control_border.legible_on(self.surface, 3.0);
+        let login_hover_border = muted.legible_on(self.surface, 3.0);
         format!(
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
              --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
+             --login-text:{login_text};--login-focus:{login_focus};--login-border:{login_border};--login-hover-border:{login_hover_border};\
+             --login-autofill:inset 0 0 0 100vmax var(--panel);\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid var(--error-fg)}}",
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
@@ -208,6 +214,37 @@ impl BrandColors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_fields_keep_readable_ink_and_edges_when_the_configured_colors_match() {
+        let mut value = crate::web::presentation::fixture_palette();
+        for (scheme, surface) in [("light", "#777777"), ("dark", "#747474")] {
+            for role in ["bodyText", "surface", "border", "focus"] {
+                value[scheme][role] = surface.into();
+            }
+        }
+        let palette: BrandColors = serde_json::from_value(value).unwrap();
+        for (theme, scheme, expected) in [
+            (&palette.light, "light", "#000000"),
+            (&palette.dark, "dark", "#ffffff"),
+        ] {
+            let mut failures = Vec::new();
+            let css = theme.stylesheet(scheme, Rgb(0xffffff), Rgb(0), &mut failures);
+            for role in [
+                "login-text",
+                "login-focus",
+                "login-border",
+                "login-hover-border",
+            ] {
+                assert!(css.contains(&format!("--{role}:{expected};")));
+            }
+            assert!(failures
+                .iter()
+                .any(|failure| failure.foreground == "bodyText"
+                    && failure.background == "surface"
+                    && failure.measured_ratio == 1.0));
+        }
+    }
 
     #[test]
     fn picker_names_boundaries_and_focus_remain_visible_on_a_mid_gray_surface() {
