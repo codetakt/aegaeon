@@ -189,6 +189,28 @@ SET password_hash = EXCLUDED.password_hash,
     Ok(())
 }
 
+macro_rules! eligible_recovery_token_query {
+    () => {
+        r"SELECT
+  rt.id,
+  rt.end_user_id,
+  u.subject
+FROM aegaeon.end_user_recovery_tokens rt
+JOIN aegaeon.end_users u ON u.id = rt.end_user_id
+WHERE rt.token_hash = $1
+  AND rt.purpose = $2::aegaeon.end_user_recovery_token_purpose
+  AND rt.redeemed_at IS NULL
+  AND rt.revoked_at IS NULL
+  AND rt.expires_at > now()
+  AND u.environment_id = $3
+  AND (
+    ($2::aegaeon.end_user_recovery_token_purpose = 'activation' AND u.status = 'INVITED')
+    OR ($2::aegaeon.end_user_recovery_token_purpose = 'password_reset' AND u.status = 'ACTIVE')
+  )
+"
+    };
+}
+
 /// Check the same eligibility used by redemption without holding locks while the password is hashed.
 pub(crate) async fn recovery_token_is_eligible(
     pool: &PgPool,
@@ -203,7 +225,7 @@ pub(crate) async fn recovery_token_is_eligible(
         crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(pool).await?;
     let eligible = sqlx::query_scalar(concat!(
         "SELECT EXISTS (",
-        include_str!("eligible_recovery_token.sql"),
+        eligible_recovery_token_query!(),
         ")"
     ))
     .bind(hash_one_time_token(raw_token))
@@ -242,7 +264,7 @@ pub async fn redeem_recovery_token(
         let mut tx = connection.begin().await?;
 
         let row = sqlx::query(concat!(
-            include_str!("eligible_recovery_token.sql"),
+            eligible_recovery_token_query!(),
             "FOR UPDATE OF rt, u"
         ))
         .bind(token_hash)
