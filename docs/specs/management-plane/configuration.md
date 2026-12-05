@@ -292,7 +292,9 @@ Hosted page presentation (`presentation`, optional; normative):
   use 3:1 against the surrounding card.
 - The `errorNotice` preview shows the error background, foreground and border in each scheme.
   When both the error fill and the original border fall below 3:1 against the card, the
-  template selects a black or white border. The preview keeps the original contrast warning.
+  template selects a black or white border. Configuration validation checks the rendered
+  border. When the template replaces the border, the scheme's `originalBorderWarning` in
+  the preview records the original pair and its contrast ratio.
 - The contrast preview's `decisionInformation` reports each scheme's text, label, link and focus
   colors for consent, organization selection, invitation and sign-out confirmation. Decision
   text uses at least 4.5:1 on the card, and focus outlines use at least 3:1. The

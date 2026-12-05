@@ -71,6 +71,16 @@ struct ControlState {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorNotice {
+    background: Rgb,
+    foreground: Rgb,
+    border: Rgb,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original_border_warning: Option<ContrastFailure>,
+}
+
+#[derive(Serialize)]
 struct ControlStates {
     normal: ControlState,
     hover: ControlState,
@@ -88,16 +98,23 @@ struct DecisionInformation {
 }
 
 impl Theme {
-    fn error_notice(&self, (text, background): (Rgb, Rgb)) -> ControlState {
+    fn error_notice(&self, scheme: &'static str, (text, background): (Rgb, Rgb)) -> ErrorNotice {
         let border = if background.contrast(self.surface) < 3.0 {
             text.legible_on(self.surface, 3.0)
         } else {
             text
         };
-        ControlState {
+        ErrorNotice {
             background,
             foreground: text,
             border,
+            original_border_warning: (border != text).then(|| ContrastFailure {
+                scheme,
+                foreground: "errorBorder",
+                background: "surface",
+                measured_ratio: text.contrast(self.surface),
+                required_ratio: 3.0,
+            }),
         }
     }
 
@@ -220,11 +237,12 @@ impl Theme {
             ("errorSurface", error_surface),
             4.5,
         );
-        // Keep the original shortfall in the preview even when the template replaces the border.
+        let error_border = self
+            .error_notice(scheme, (error_text, error_surface))
+            .border;
         if error_surface.contrast(self.surface) < 3.0 {
-            check(("errorBorder", error_text), panel, 3.0);
+            check(("errorBorder", error_border), panel, 3.0);
         }
-        let error_border = self.error_notice((error_text, error_surface)).border;
         let primary = self.primary_actions();
         let picker = self.picker_options();
         let secondary = self.secondary_actions();
@@ -255,8 +273,8 @@ impl Theme {
 impl BrandColors {
     pub(super) fn error_notice_preview(&self) -> serde_json::Value {
         serde_json::json!({
-            "light": self.light.error_notice(LIGHT_ALERT),
-            "dark": self.dark.error_notice(DARK_ALERT),
+            "light": self.light.error_notice("light", LIGHT_ALERT),
+            "dark": self.dark.error_notice("dark", DARK_ALERT),
         })
     }
 
@@ -461,7 +479,7 @@ mod tests {
             ("light", &palette.light, LIGHT_ALERT, Rgb(0x000000)),
             ("dark", &palette.dark, DARK_ALERT, Rgb(0xffffff)),
         ] {
-            let notice = theme.error_notice(fixed);
+            let notice = theme.error_notice(scheme, fixed);
             assert_eq!((notice.foreground, notice.background), fixed);
             assert!(notice.foreground.contrast(notice.background) >= 4.5);
             assert_eq!(notice.border, border);
@@ -469,10 +487,14 @@ mod tests {
             let mut failures = Vec::new();
             let css = theme.stylesheet(scheme, fixed, &mut failures);
             assert!(css.contains(&format!("--alert-outline:1px solid {border}")));
-            assert!(failures.iter().any(|f| f.scheme == scheme
-                && f.foreground == "errorBorder"
-                && f.background == "surface"
-                && f.measured_ratio < f.required_ratio));
+            assert!(failures.iter().all(|f| f.foreground != "errorBorder"));
+            let warning = notice.original_border_warning.unwrap();
+            assert_eq!(warning.scheme, scheme);
+            assert_eq!(
+                (warning.foreground, warning.background),
+                ("errorBorder", "surface")
+            );
+            assert!(warning.measured_ratio < warning.required_ratio);
         }
     }
 }
