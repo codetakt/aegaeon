@@ -28,6 +28,10 @@ pub(super) fn landing(
         let shell = locale.messages();
         serde_json::json!({
             "tag": locale.tag(), "heading": shell.invitation_heading, "attribution": shell.attribution,
+            "footer": {
+                "navigation": shell.footer_navigation, "terms": shell.footer_terms,
+                "privacy": shell.footer_privacy, "support": shell.footer_support, "home": shell.footer_home,
+            },
             "messages": locale.invitation_messages(),
         })
     });
@@ -66,7 +70,9 @@ start();
 
 /// A mail link can reach a replica whose authority or stores are unavailable.
 /// Strip the fragment without reading it, issuing a handle or contacting any service.
-pub(super) fn unavailable(presentation: Presentation<'_>) -> Response {
+pub(super) fn unavailable(mut presentation: Presentation<'_>) -> Response {
+    // The unavailable landing only clears the fragment and explains how to retry.
+    presentation.links = None;
     let invitation = presentation.locale.invitation_messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(

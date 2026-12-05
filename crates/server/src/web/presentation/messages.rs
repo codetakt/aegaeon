@@ -36,6 +36,11 @@ macro_rules! catalog {
 
 catalog! {
     attribution,
+    footer_navigation,
+    footer_terms,
+    footer_privacy,
+    footer_support,
+    footer_home,
     sign_in_heading,
     sign_in_intro,
     local_invalid_request,

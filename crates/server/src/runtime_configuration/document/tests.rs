@@ -334,7 +334,25 @@ fn presentation_settings_are_validated_and_canonical() -> Result<(), String> {
         .map_err(|err| format!("canonical: {err}"))?;
     assert!(canonical.contains(r#""presentation":{"defaultLocale":"ja","serviceName":"#));
 
+    document["presentation"]["hideProviderAttribution"] = json!(true);
+    let hidden = serialize_canonical_configuration_document_v1(&document)
+        .map_err(|err| format!("canonical hidden attribution: {err}"))?;
+    assert!(hidden.contains(r#""hideProviderAttribution":true"#));
+    document["presentation"]["hideProviderAttribution"] = json!(false);
+    assert_eq!(
+        serialize_canonical_configuration_document_v1(&document)
+            .map_err(|err| format!("canonical restored attribution: {err}"))?,
+        canonical
+    );
+
     for (presentation, shape) in [
+        (json!({"hideProviderAttribution": "true"}), true),
+        (json!({"hideProviderAttribution": null}), true),
+        (json!({"links": {"support": "/help"}}), false),
+        (
+            json!({"links": {"redirectUri": "https://example.test"}}),
+            true,
+        ),
         (json!({"defaultLocale": "fr"}), false),
         (json!({"defaultLocale": "ja-JP"}), false),
         (json!({"serviceName": ""}), false),
