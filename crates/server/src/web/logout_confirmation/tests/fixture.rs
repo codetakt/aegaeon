@@ -234,18 +234,20 @@ impl Transaction {
         sid: Option<&str>,
         choice: &str,
     ) -> TestResult<Page> {
-        send(
-            state,
-            Method::POST,
-            "/logout/confirm",
-            Some(&self.cookies(sid)),
-            Some(state.issuer.as_str()),
-            &serde_urlencoded::to_string([
-                ("transaction", self.token.as_str()),
-                ("decision", choice),
-            ])?,
-        )
-        .await
+        send_request(state, self.choice_request(state, sid, choice)?).await
+    }
+    pub fn choice_request(
+        &self,
+        state: &AppState,
+        sid: Option<&str>,
+        choice: &str,
+    ) -> TestResult<Request<Body>> {
+        let fields = [("transaction", self.token.as_str()), ("decision", choice)];
+        Ok(Request::post("/logout/confirm")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, self.cookies(sid))
+            .header(header::ORIGIN, state.issuer.as_str())
+            .body(Body::from(serde_urlencoded::to_string(fields)?))?)
     }
 }
 pub(super) async fn send(
