@@ -70,7 +70,9 @@ start();
 
 /// A mail link can reach a replica whose authority or stores are unavailable.
 /// Strip the fragment without reading it, issuing a handle or contacting any service.
-pub(super) fn unavailable(presentation: Presentation<'_>) -> Response {
+pub(super) fn unavailable(mut presentation: Presentation<'_>) -> Response {
+    // The unavailable landing only clears the fragment and explains how to retry.
+    presentation.links = None;
     let invitation = presentation.locale.invitation_messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
