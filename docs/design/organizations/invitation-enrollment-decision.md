@@ -39,12 +39,30 @@ replacement. An authorized inviter may issue a fresh invitation.
 
 ### Account identity and contact evidence
 
-Importing a live invitation may show the issuer-validated organization and offered
-role labels. Offer **Continue to join** and **Not now** first. Continuing records
-intent in the browser. Leaving ends this browser procedure and preserves the
-invitation. Membership requires the authenticated recipient's confirmation of
-the current organization, roles and account. A future terminal decline requires an
-explicit authenticated decision backed by recipient evidence.
+Before showing any account choices, show the organization name, the labels of
+the offered roles and who invited the recipient. Use the inviter's validated
+display name when available. Otherwise show a localized label identifying a
+delegated member or an administrator. An empty role set has an explicit label.
+Offer **Continue to join** and **Not now**. Continuing records intent in the
+browser. Leaving ends this browser procedure and preserves the invitation.
+
+The signed-out landing GET serves the page without disclosing offer details.
+On import or resume, the hosted client handles the same-origin POST using the
+browser's bound cookie and CSRF token. On the issuer's primary store, verify
+the invitation capability for its Environment, domain, invitation, purpose
+and delivery revision. Require a pending, unexpired invitation, its current
+delivery profile and pinned hosted client registration, and the inviter's
+current authority for the offered roles. Recheck these bindings on resume.
+If a check fails or required display metadata is unavailable, withhold the
+offer and account choices.
+
+Return only the organization and role labels and the inviter display described
+above as offer data, with `Cache-Control: no-store`. Keep the address used for
+registration, internal identifiers and capabilities out of that offer. This
+read establishes no recipient identity, spends no challenge slot and creates
+no membership or acceptance receipt. The account-bound `POST /preview`
+requires authenticated recipient evidence. Confirming the current organization,
+roles and account in that flow is the action that authorizes membership.
 
 Before the issuer can identify the recipient, show the same account choices for
 every address: **Create an account** and **I have an account**. Put password
@@ -107,9 +125,13 @@ revision in the contact validator. The invitation, recipient credential and
 hosted flow bound the deadline. Preview is read-only. Confirming Join commits
 one scoped decision record with no mail capability or notification.
 
-Require one strong `If-Match` and a valid request-specific sender proof.
-Check authority and evidence before disclosing precondition status. A missing
-validator returns 428 and a stale validator returns 412. Recheck the offer,
+Every acceptance requires a valid request-specific sender proof. Require one
+strong `If-Match` for verified-contact acceptance and for a mailed challenge
+on a hosted invitation pinned at issuance. Legacy and custom mailed-challenge
+clients may accept without the header or opt in with their preview ETag.
+Check authority and evidence before disclosing precondition status. Return
+428 when a required header is absent, 400 for an invalid header and 412 for
+a stale validator. Recheck the offer,
 inviter, client, sender, session, subject, display and evidence in the membership
 transaction. Serialize against withdrawal, replacement and reverification of
 the contact. Withdrawal first invalidates the preview. Acceptance first records
@@ -120,8 +142,12 @@ Commit the membership, any activation, audit event and replay receipt together.
 A retry by the same authenticated client, subject and sender with the original
 mode, evidence and validator can return the retained result while the original
 authority and exact membership are current. A different version, client,
-proof mode, expired authority or changed membership cannot replay it. Legacy
-requests and receipts keep their existing representation. Publish the two
+proof mode, expired authority or changed membership cannot replay it. A legacy
+unconditional receipt replays without the header under the existing proof and
+membership checks. A conditional receipt requires its original validator.
+[Acceptance and replay rules](invitation-flow.md#preview-confirmation-and-response-loss)
+
+Publish the two
 OpenAPI request variants, responses and errors alongside the implementation.
 [Current recipient API](../../../crates/server/src/openapi/organizations/invitations.rs)
 
