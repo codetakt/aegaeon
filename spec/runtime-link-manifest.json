@@ -189,7 +189,7 @@
       "critical": false
     },
     "crates/server/src/dcr.rs": {
-      "sha256": "8ce8ba633c050474001989118288146755c2bd691afd032f5428a1791ca27c03",
+      "sha256": "ef1c05d8d93f51a8cec025b3038f43b337dfd885c522c7d65e1bc6eae55dd2a0",
       "entries": [
         "7591-003"
       ],
