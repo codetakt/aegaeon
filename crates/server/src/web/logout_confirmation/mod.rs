@@ -30,6 +30,13 @@ impl Browser {
     }
 }
 
+#[cfg(test)]
+pub(in crate::web) fn confirmation_for_browser_test(
+    presentation: crate::web::presentation::Presentation<'_>,
+) -> Response {
+    rendering::form(presentation, "test-transaction", &Browser(None), None)
+}
+
 fn invalid() -> Response {
     error(
         StatusCode::BAD_REQUEST,
