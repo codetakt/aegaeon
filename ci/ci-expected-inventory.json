@@ -13080,17 +13080,19 @@
       {
         "attribute": "#[test]",
         "function": "rejects_unknown_roles_fields_duplicate_and_noncanonical_memberships",
-        "interpretation": "Lexical source candidate, not compiled module-qualified libtest/Kani inventory; cfg, macros and features may change expansion.",
+        "baseline_blob": "7ac3aadee79177edd1db76f6b9827ba7d0d933ca",
+        "interpretation": "Lexical source candidate, not compiled module-qualified libtest/Kani inventory; cfg, macros and features may change expansion. The path names the relocated module; the line and function identify the pinned baseline blob.",
         "line": 227,
-        "path": "crates/server/src/application_authorization/inorii.rs",
+        "path": "crates/server/src/application_authorization/grant.rs",
         "snapshot": "main"
       },
       {
         "attribute": "#[test]",
         "function": "selection_drops_global_override_and_cannot_invent_or_switch_membership",
-        "interpretation": "Lexical source candidate, not compiled module-qualified libtest/Kani inventory; cfg, macros and features may change expansion.",
+        "baseline_blob": "7ac3aadee79177edd1db76f6b9827ba7d0d933ca",
+        "interpretation": "Lexical source candidate, not compiled module-qualified libtest/Kani inventory; cfg, macros and features may change expansion. The path names the relocated module; the line and function identify the pinned baseline blob.",
         "line": 245,
-        "path": "crates/server/src/application_authorization/inorii.rs",
+        "path": "crates/server/src/application_authorization/grant.rs",
         "snapshot": "main"
       },
       {

@@ -26,7 +26,7 @@ fn refused(result: &(StatusCode, Value), code: &str) -> TestResult {
 
 async fn code_and_refresh(
     state: &AppState,
-    projection: &crate::application_authorization::inorii::Grant,
+    projection: &crate::application_authorization::grant::Grant,
 ) -> TestResult<String> {
     let code = projected_code(state, projection)?;
     let body = code_body(&code)?;
@@ -100,7 +100,7 @@ async fn code_and_refresh(
 async fn organization_exchange(
     state: &AppState,
     source: &str,
-    projection: &crate::application_authorization::inorii::Grant,
+    projection: &crate::application_authorization::grant::Grant,
 ) -> TestResult {
     let original = serde_json::to_value(state.tokens.store.try_get_bearer_meta(source)?)?;
     for suffix in [
@@ -133,7 +133,7 @@ async fn organization_exchange(
         let (status, body) = exchange_raw(state,source,&suffix).await?;
         check!(status == StatusCode::OK);
         let selected = output(state,&body,Some(&expected),"internal-api","api.read")?;
-        check!(!expected.claims.roles.contains(&crate::application_authorization::inorii::GlobalRole::SuperAdmin));
+        check!(!expected.claims.roles.contains(&crate::application_authorization::grant::GlobalRole::SuperAdmin));
         for ignored in [String::new(),format!("&organizationId={ORG_B}"),format!("&organization_id={ORG_A}&organizationId={ORG_B}")] {
             let (status, next) = exchange_raw(state,&selected,&ignored).await?;
             check!(status == StatusCode::OK);
@@ -189,7 +189,7 @@ async fn token_unknown_parameters_do_not_create_application_authority() -> TestR
                 let (status,body) = exchange_raw(&state,source,&suffix).await?;
                 check!(status == StatusCode::OK);
                 output(&state,&body,Some(&expected),"internal-api","api.read")?;
-                check!(expected.claims.roles.contains(&crate::application_authorization::inorii::GlobalRole::SuperAdmin));
+                check!(expected.claims.roles.contains(&crate::application_authorization::grant::GlobalRole::SuperAdmin));
             }
             refused(&exchange_raw(&state,source,&format!("&organization_id={ORG_A}")).await?,"invalid_target")?;
             let req = serde_json::from_value(json!({"dpop_jkt":null,"response_type":"code","client_id":CLIENT,

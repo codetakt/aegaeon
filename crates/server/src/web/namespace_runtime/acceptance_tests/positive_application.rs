@@ -13,7 +13,7 @@ use std::sync::Arc;
 async fn fixture() -> TestResult<(
     crate::web::AppState,
     String,
-    crate::application_authorization::inorii::Grant,
+    crate::application_authorization::grant::Grant,
 )> {
     let (pool, env) = p::pool_environment().await?;
     t::seed_oidc_configuration(
@@ -100,7 +100,7 @@ async fn namespace_positive_application_authorization_preserves_current_grant() 
     assert_eq!(response["sub"], "namespace-app-user");
     assert_eq!(response["client_id"], "namespace-app-client");
     assert_eq!(
-        response[crate::application_authorization::inorii::CLAIM_NAME],
+        response[crate::application_authorization::claim_names()?.active()],
         serde_json::to_value(grant.claims)?
     );
     sqlx::query("UPDATE aegaeon.application_authorizations SET enabled=false,revision=2,source_revision=2 WHERE environment_id=$1")

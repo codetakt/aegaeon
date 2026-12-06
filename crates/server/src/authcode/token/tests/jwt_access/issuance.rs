@@ -85,7 +85,7 @@ fn test_jwt_access_token_issuance_requires_public_verification_material() -> Tes
 
 #[tokio::test]
 async fn application_service_claim_release_and_dpop_type_follow_actual_grant() -> TestResult {
-    use crate::application_authorization::inorii::{Claims, Grant, CLAIM_NAME};
+    use crate::application_authorization::grant::{Claims, Grant};
     use crate::authcode::types::{CnfClaim, SenderBinding};
     let issuer = "https://auth.example.com";
     let token_issuer = TokenIssuer::new_process_local_for_tests(public_jwt_key_manager()?)
@@ -133,13 +133,17 @@ async fn application_service_claim_release_and_dpop_type_follow_actual_grant() -
         assert!(refresh_token.is_none());
         let payload = decode_jwt_part(access_token.split('.').nth(1).ok_or("JWT payload")?)?;
         assert_eq!(payload["cnf"]["jkt"], jkt);
+        let names = crate::application_authorization::claim_names()?;
+        for key in names.reserved().iter().filter(|key| *key != names.active()) {
+            assert!(payload.get(key).is_none());
+        }
         if audience == grant.audiences[0] {
             assert_eq!(
-                payload[CLAIM_NAME],
+                payload[names.active()],
                 serde_json::json!({"roles":[],"organization_roles":[]})
             );
         } else {
-            assert!(payload.get(CLAIM_NAME).is_none());
+            assert!(payload.get(names.active()).is_none());
         }
         let meta = token_issuer
             .token_store
@@ -153,7 +157,7 @@ async fn application_service_claim_release_and_dpop_type_follow_actual_grant() -
 
 #[test]
 fn exchange_minter_preserves_only_authorized_application_claims() -> TestResult {
-    use crate::application_authorization::inorii::{Claims, GlobalRole, Grant, CLAIM_NAME};
+    use crate::application_authorization::grant::{Claims, GlobalRole, Grant};
     use crate::authcode::BearerAccessTokenMint;
     let issuer = "https://auth.example.com";
     let token_issuer = TokenIssuer::new_process_local_for_tests(public_jwt_key_manager()?)
@@ -191,11 +195,11 @@ fn exchange_minter_preserves_only_authorized_application_claims() -> TestResult 
         let payload = decode_jwt_part(token.split('.').nth(1).ok_or("JWT payload")?)?;
         if audience == "service-a" {
             assert_eq!(
-                payload[CLAIM_NAME],
+                payload[crate::application_authorization::claim_names()?.active()],
                 serde_json::to_value(&grant.claims).map_err(|error| error.to_string())?
             );
         } else {
-            assert!(payload.get(CLAIM_NAME).is_none());
+            assert!(payload.get(crate::application_authorization::claim_names()?.active()).is_none());
         }
     }
     assert!(token_issuer

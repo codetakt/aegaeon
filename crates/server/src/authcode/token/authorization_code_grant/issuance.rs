@@ -21,7 +21,7 @@ pub(super) struct GrantIssueContext<'a> {
     pub(super) auth_session_id: Option<&'a str>,
     pub(super) local_profile: Option<&'a OidcProfileClaims>,
     pub(super) exchange_grant: Option<&'a crate::policy::token_exchange::ExchangeGrant>,
-    pub(super) application_grant: Option<&'a crate::application_authorization::inorii::Grant>,
+    pub(super) application_grant: Option<&'a crate::application_authorization::grant::Grant>,
     pub(super) claim_release_policy: Option<&'a UpstreamClaimReleasePolicy>,
     pub(super) nonce: Option<&'a str>,
 }

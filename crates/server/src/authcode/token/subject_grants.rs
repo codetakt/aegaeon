@@ -27,7 +27,7 @@ impl SubjectTokenGrantKind {
 
 struct SubjectTokenGrantRequest<'a> {
     client_credentials_grant: Option<&'a ClientCredentialsGrant>,
-    application_grant: Option<&'a crate::application_authorization::inorii::Grant>,
+    application_grant: Option<&'a crate::application_authorization::grant::Grant>,
     kind: SubjectTokenGrantKind,
     client_id: &'a str,
     subject: &'a str,
@@ -129,7 +129,7 @@ impl TokenIssuer {
         permit: AuthorizedClientCredentials,
         cnf: Option<&CnfClaim>,
         sender_binding: Option<&SenderBinding>,
-        application_grant: Option<&crate::application_authorization::inorii::Grant>,
+        application_grant: Option<&crate::application_authorization::grant::Grant>,
     ) -> Result<TokenResponse, String> {
         let grant = permit.into_grant();
         self.issue_subject_token_async(SubjectTokenGrantRequest {

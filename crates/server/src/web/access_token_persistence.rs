@@ -23,7 +23,7 @@ pub(super) fn access_token_expires_at(
 
 pub(super) struct AccessTokenPersistence {
     pub(super) selected_organization: Option<crate::organizations::selected::SelectedAuthority>,
-    pub(super) application_grant: Option<crate::application_authorization::inorii::Grant>,
+    pub(super) application_grant: Option<crate::application_authorization::grant::Grant>,
     pub(super) exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
     pub(super) exchange_subject: BearerTokenMeta,
     pub(super) audience: String,

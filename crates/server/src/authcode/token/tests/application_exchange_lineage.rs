@@ -1,7 +1,7 @@
 //! Issuer-level integration of application projection and actual refresh lineage.
 //! Projection authority is seeded directly; HTTP authority checks are separate.
 use super::*;
-use crate::application_authorization::inorii::{Grant, CLAIM_NAME};
+use crate::application_authorization::grant::Grant;
 
 fn projection() -> Result<Grant, String> {
     serde_json::from_value(serde_json::json!({
@@ -74,7 +74,7 @@ async fn application_exchange_lineage_retains_projection_with_and_without_refres
             let part = must_some!(access_token.split('.').nth(1), "JWT payload");
             let payload = decode_jwt_part(part)?;
             assert_eq!(
-                payload[CLAIM_NAME],
+                payload[crate::application_authorization::claim_names()?.active()],
                 must_ok!(serde_json::to_value(&projection.claims), "claims")
             );
             let meta = must_some!(

@@ -1,4 +1,4 @@
-use crate::application_authorization::inorii::Claims;
+use crate::application_authorization::grant::Claims;
 
 #[derive(serde::Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

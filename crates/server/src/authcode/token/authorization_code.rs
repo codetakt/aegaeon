@@ -12,7 +12,7 @@ use thiserror::Error;
 
 pub struct AuthorizationCodeIssueInput {
     pub(crate) organization_approval: Option<crate::organizations::consent::Consent>,
-    pub application_grant: Option<crate::application_authorization::inorii::Grant>,
+    pub application_grant: Option<crate::application_authorization::grant::Grant>,
     pub req: AuthorizationRequest,
     pub user_id: String,
     pub pkce_required: bool,

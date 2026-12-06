@@ -260,7 +260,7 @@ async fn test_fetch_userinfo_requires_openid_scope() -> TestResult {
 
 #[tokio::test]
 async fn test_fetch_userinfo_applies_claim_release_policy_to_custom_claims() -> TestResult {
-    let authority_claim = crate::application_authorization::inorii::CLAIM_NAME;
+    let authority_claim = crate::application_authorization::claim_names()?.active();
     let key_manager = Arc::new(InMemoryKeyManager::new());
     let token_store = crate::authcode::store::TokenStore::new_process_local_for_tests();
     let access_token = crate::authcode::types::AccessToken::new(

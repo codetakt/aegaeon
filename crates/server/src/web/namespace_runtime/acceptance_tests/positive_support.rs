@@ -81,7 +81,7 @@ pub(super) async fn bearer(
     subject: &str,
     audience: String,
     scopes: &str,
-    grant: Option<crate::application_authorization::inorii::Grant>,
+    grant: Option<crate::application_authorization::grant::Grant>,
 ) -> TestResult<String> {
     use crate::authcode::types::{AccessToken, BearerTokenMeta, BearerTokenMetaInput};
     let access = AccessToken::new(client.into(), subject.into(), Some(scopes.into()), 300);

@@ -171,7 +171,7 @@ For OIDC ID Token signing, a runtime key can use provider `databaseEncrypted` or
 ## Application authority database connection
 
 The [membership adapter configuration](../../../crates/server/src/application_authorization.rs)
-reads an optional connection URL from the server process environment. Use a separate SELECT-only
+reads the optional connection URL from `AEGAEON_APPLICATION_AUTHORITY_DATABASE_URL`. Use a separate SELECT-only
 database role for the authoritative Organization Service. Remote connections require `sslmode=verify-full`; plain
 TCP is allowed only on loopback for isolated local testing. The connection does not enable
 claim release. Releases remain explicitly configured through audited application projections.
@@ -179,6 +179,31 @@ No organization grants can be used if this connection is absent or unavailable. 
 empty machine grants do not require an organization membership lookup. Issuer and subject
 must have an explicit row in `authorization_subject_bindings`; UUID/string similarity is not
 an identity mapping. See the application authorization operation guide for migration and setup.
+
+The issuer publishes application authorization under `urn:aegaeon:application-authorization`
+by default. Set `AEGAEON_APPLICATION_AUTHORIZATION_CLAIM` to keep an existing
+private claim name. An override must be a canonical absolute HTTPS URL of at most
+512 ASCII bytes, without credentials, a query or a fragment. The issuer uses the
+same key in JWT access tokens, introspection and the application context response.
+`AEGAEON_APPLICATION_AUTHORIZATION_RETIRED_CLAIM` reserves a previous key without
+publishing it. The default, active and retired names are protected from profile
+and mapping claims. Set these values consistently on every serving process.
+
+For an existing deployment, copy the existing membership connection value to the
+new variable in private deployment configuration and set the active claim to the
+exact key the resource servers already read **before** upgrading any issuer.
+Keep the previous database setting during the rolling upgrade and rollback window.
+To move to the default key afterward, first finish the issuer rollout with the
+old key active. All issuers must reserve the new name before any resource server
+trusts it. Drain or expire tokens from issuers that could release the new name as
+profile data. Update every resource server to accept either key for the intended
+token type, issuer and audience. Then set the retired key to the old name and
+remove the active override on each issuer. Keep both readers until outstanding
+tokens have expired and rollback is complete. Keep the retired key reserved for
+as long as any consumer trusts it. Before rolling back to an executable that
+does not reserve the new key, switch consumers back to trusting only the original
+key and restore the previous connection setting.
+No database migration is required for this configuration change.
 
 ## Organizations selected-state operations
 

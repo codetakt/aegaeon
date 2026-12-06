@@ -1,6 +1,8 @@
 //! Optional application authorization adapters. Profile attributes are never authority.
 
-pub mod inorii;
+mod claim_names;
+pub(crate) use claim_names::claim_names;
+pub mod grant;
 pub mod store;
 
 #[derive(Clone)]
@@ -13,7 +15,8 @@ impl Authority {
     /// Connection credentials configure infrastructure, while all release permissions
     /// remain in privileged database state. No connection string is logged.
     pub fn from_env(projections: sqlx::PgPool) -> Result<Self, &'static str> {
-        let memberships = match std::env::var("AEGAEON_INORII_AUTHORITY_DATABASE_URL") {
+        claim_names()?;
+        let memberships = match std::env::var("AEGAEON_APPLICATION_AUTHORITY_DATABASE_URL") {
             Ok(url) => {
                 let options = authority_options(&url)?;
                 Some(
@@ -34,7 +37,7 @@ impl Authority {
 
     /// Every organization grant is checked against the OrganizationUser authority.
     /// Projection additions cannot create membership, and deletion requires no sync delay.
-    pub async fn memberships_current(&self, grant: &inorii::Grant) -> Result<bool, sqlx::Error> {
+    pub async fn memberships_current(&self, grant: &grant::Grant) -> Result<bool, sqlx::Error> {
         if grant.claims.organization_roles.is_empty() {
             return Ok(true);
         }
@@ -52,8 +55,8 @@ impl Authority {
                     org == &expected.organization_id
                         && current
                             == match role {
-                                inorii::OrganizationRole::OrganizationAdmin => "ORGANIZATION_ADMIN",
-                                inorii::OrganizationRole::OrganizationStaff => "ORGANIZATION_STAFF",
+                                grant::OrganizationRole::OrganizationAdmin => "ORGANIZATION_ADMIN",
+                                grant::OrganizationRole::OrganizationStaff => "ORGANIZATION_STAFF",
                             }
                 })
             })
@@ -62,7 +65,7 @@ impl Authority {
 }
 
 #[must_use]
-pub fn is_restriction(output: Option<&inorii::Grant>, parent: Option<&inorii::Grant>) -> bool {
+pub fn is_restriction(output: Option<&grant::Grant>, parent: Option<&grant::Grant>) -> bool {
     match (output, parent) {
         (None, _) => true,
         (Some(output), Some(parent)) => output.is_restriction_of(parent),

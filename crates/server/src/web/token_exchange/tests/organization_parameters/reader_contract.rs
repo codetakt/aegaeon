@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::application_authorization::inorii::OrganizationRole;
+use crate::application_authorization::grant::OrganizationRole;
 use serde::Deserialize;
 
 use super::TestResult;

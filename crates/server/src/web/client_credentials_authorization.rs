@@ -355,7 +355,7 @@ fn caller_eligible(
 pub(super) async fn bind_application_identity(
     state: &AppState,
     permit: &AuthorizedClientCredentials,
-    grant: Option<&crate::application_authorization::inorii::Grant>,
+    grant: Option<&crate::application_authorization::grant::Grant>,
     guard: Option<&mut crate::application_authorization::store::PublicationGuard>,
 ) -> Result<(), Response> {
     bind_application_registration(state, permit.caller_registration_id(), grant, guard).await
@@ -364,7 +364,7 @@ pub(super) async fn bind_application_identity(
 pub(super) async fn bind_application_registration(
     state: &AppState,
     registration_id: uuid::Uuid,
-    grant: Option<&crate::application_authorization::inorii::Grant>,
+    grant: Option<&crate::application_authorization::grant::Grant>,
     guard: Option<&mut crate::application_authorization::store::PublicationGuard>,
 ) -> Result<(), Response> {
     let Some(grant) = grant else {

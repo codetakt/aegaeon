@@ -1,17 +1,19 @@
 use super::*;
 
 #[test]
-fn custom_claim_release_never_promotes_reserved_profile_attributes() {
-    let name = crate::application_authorization::inorii::CLAIM_NAME;
-    let claims = HashMap::from([
-        (name.to_string(), json!({"roles":["SUPER_ADMIN"]})),
+fn custom_claim_release_never_promotes_reserved_profile_attributes() -> Result<(), &'static str> {
+    let names = crate::application_authorization::claim_names()?.reserved();
+    let mut claims = HashMap::from([
         ("sub".to_string(), json!("other-subject")),
         ("department".to_string(), json!("Identity")),
     ]);
+    for name in names {
+        claims.insert(name.clone(), json!({"roles":["SUPER_ADMIN"]}));
+    }
     let policy = UpstreamClaimReleasePolicy {
-        managed_custom_claims: vec![name.to_string()],
-        id_token_custom_claims: vec![name.to_string()],
-        userinfo_custom_claims: vec![name.to_string()],
+        managed_custom_claims: names.iter().cloned().collect(),
+        id_token_custom_claims: names.iter().cloned().collect(),
+        userinfo_custom_claims: names.iter().cloned().collect(),
     };
     for policy in [None, Some(&policy)] {
         for surface in [
@@ -25,6 +27,7 @@ fn custom_claim_release_never_promotes_reserved_profile_attributes() {
             );
         }
     }
+    Ok(())
 }
 
 #[test]

@@ -16,7 +16,7 @@ pub struct AuthorizationCode {
     #[serde(deserialize_with = "crate::authcode::types::dpop_key::required_expectation")]
     pub dpop_jkt: Option<crate::authcode::types::DpopKeyThumbprint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub application_grant: Option<crate::application_authorization::inorii::Grant>,
+    pub application_grant: Option<crate::application_authorization::grant::Grant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
     pub code: String,

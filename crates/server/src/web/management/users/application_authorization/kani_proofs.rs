@@ -1,5 +1,5 @@
 use super::{next_projection_revision, ApplicationAuthorizationUpdate};
-use crate::application_authorization::inorii::Claims;
+use crate::application_authorization::grant::Claims;
 
 #[kani::proof]
 #[kani::unwind(2)]
