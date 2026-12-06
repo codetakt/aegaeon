@@ -169,7 +169,10 @@ impl PolicyDefinition {
         };
         let contract = OutputContract {
             fields,
-            additional_reserved_names: crate::application_authorization::claim_names().map_err(|_| MappingError::ReservedClaim)?.reserved().clone(),
+            additional_reserved_names: crate::application_authorization::claim_names()
+                .map_err(|_| MappingError::ReservedClaim)?
+                .reserved()
+                .clone(),
         };
         policy.validate(&contract)?;
         Ok((policy, contract))

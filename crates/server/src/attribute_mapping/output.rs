@@ -59,8 +59,9 @@ impl OidcMappingSnapshot {
             self,
             aegaeon_attribute_mapping::MAX_OUTPUT_BYTES,
         )?;
-        let reserved =
-            crate::application_authorization::claim_names().map_err(|_| MappingError::ReservedClaim)?.reserved();
+        let reserved = crate::application_authorization::claim_names()
+            .map_err(|_| MappingError::ReservedClaim)?
+            .reserved();
         for (name, claim) in &self.output.claims {
             if aegaeon_attribute_mapping::is_protocol_owned_claim(name, reserved) {
                 return Err(MappingError::ReservedClaim);

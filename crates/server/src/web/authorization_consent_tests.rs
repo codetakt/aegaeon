@@ -573,7 +573,10 @@ async fn discovery_does_not_advertise_unguarded_application_extensions() -> Test
                 metadata["authorization_endpoint"],
                 format!("{}/authorize", env.issuer_url)
             );
-            let keys = metadata.as_object().ok_or("missing discovery object")?.keys();
+            let keys = metadata
+                .as_object()
+                .ok_or("missing discovery object")?
+                .keys();
             for key in keys {
                 assert!(!key.ends_with("_organization_id_parameter_supported"));
                 if key.ends_with("_authorization_endpoint") {

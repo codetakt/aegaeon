@@ -221,7 +221,9 @@ impl TokenIssuer {
                     .any(|audience| audience == mint.audience)
                 {
                     claims.insert(
-                        crate::application_authorization::claim_names()?.active().to_owned(),
+                        crate::application_authorization::claim_names()?
+                            .active()
+                            .to_owned(),
                         serde_json::to_value(&grant.claims).map_err(|error| error.to_string())?,
                     );
                 }
