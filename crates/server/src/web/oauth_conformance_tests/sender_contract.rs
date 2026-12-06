@@ -144,7 +144,7 @@ async fn userinfo_get_and_post_bearer_downgrade_challenge_the_attempted_scheme()
         let state = userinfo_state(&pool, &env).await?;
         // Simulate persisted legacy profile data: release allowlists must not
         // turn editable profile attributes into an application authority claim.
-        let authority_claim = crate::application_authorization::inorii::CLAIM_NAME;
+        let authority_claim = crate::application_authorization::claim_names()?.active();
         let user: uuid::Uuid = sqlx::query_scalar("INSERT INTO aegaeon.end_users(environment_id,subject,status) VALUES ($1,'user','ACTIVE') RETURNING id")
             .bind(env.environment_id).fetch_one(&pool).await?;
         sqlx::query("INSERT INTO aegaeon.end_user_profiles(end_user_id,custom_claims) VALUES ($1,$2)")

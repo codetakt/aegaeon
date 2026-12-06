@@ -131,7 +131,7 @@
       "critical": false
     },
     "crates/server/src/authcode/token.rs": {
-      "sha256": "541288ed6a00359c420f87ad9a54eb38d4b0837bc99d093ab3587d35ebd19084",
+      "sha256": "f707c0f3e7a9b9db2d2d8f0b4467c737b61b425f101dc39a688746b746c92a0a",
       "entries": [
         "6749-008",
         "7636-006",

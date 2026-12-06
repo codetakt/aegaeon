@@ -1,6 +1,6 @@
 use super::reader_contract::ReaderContract;
 use super::*;
-use crate::application_authorization::{inorii::Grant, store::capture, Authority};
+use crate::application_authorization::{grant::Grant, store::capture, Authority};
 
 pub(super) struct Membership {
     pub pool: PgPool,
@@ -259,7 +259,7 @@ pub(super) fn output(
     let claims = jwt(body)?;
     check!(claims["aud"] == audience);
     check!(claims["scope"] == scope);
-    let name = crate::application_authorization::inorii::CLAIM_NAME;
+    let name = crate::application_authorization::claim_names()?.active();
     if let Some(grant) = expected {
         check!(claims[name] == serde_json::to_value(&grant.claims)?);
     } else {

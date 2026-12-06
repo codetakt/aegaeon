@@ -2,7 +2,7 @@ use super::*;
 
 async fn redeem(
     state: &AppState,
-    projection: &crate::application_authorization::inorii::Grant,
+    projection: &crate::application_authorization::grant::Grant,
     code: &str,
 ) -> TestResult {
     let (status, issued) = send(state, code_body(code)?, true).await?;

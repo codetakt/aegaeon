@@ -18,7 +18,7 @@ use super::super::{
     management_internal_error, require_user_management_context, AppState, RequestContext,
     TeamEnvironmentPath,
 };
-use crate::application_authorization::inorii::Grant;
+use crate::application_authorization::grant::Grant;
 
 #[cfg(kani)]
 mod kani_proofs;

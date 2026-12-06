@@ -59,26 +59,7 @@ fn environment_documentation_covers_server_env_var_literals() -> TestResult {
     }
 
     let doc = environment_docs_text(manifest_dir)?;
-    let mut documented_vars = extract_env_vars(&doc);
-    // The operator guide documents the membership connection by linking to its
-    // configuration. That link accounts for exactly one runtime setting.
-    let guide_dir = manifest_dir.join("../../docs/configurations/environment");
-    let guide = fs::read_to_string(guide_dir.join("core-system.md"))
-        .test_context("core system configuration guide should be readable")?;
-    let adapter_path = "../../../crates/server/src/application_authorization.rs";
-    assert!(
-        guide.contains(&format!("]({adapter_path})")),
-        "core system configuration guide must link to the membership adapter"
-    );
-    let adapter = fs::read_to_string(guide_dir.join(adapter_path))
-        .test_context("linked membership adapter should be readable")?;
-    let adapter_vars = extract_quoted_env_vars(&adapter);
-    assert_eq!(
-        adapter_vars.len(),
-        1,
-        "the membership adapter link must identify a single environment setting"
-    );
-    documented_vars.extend(adapter_vars);
+    let documented_vars = extract_env_vars(&doc);
     let missing = code_vars
         .difference(&documented_vars)
         .cloned()

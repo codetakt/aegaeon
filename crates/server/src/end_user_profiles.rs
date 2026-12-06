@@ -31,12 +31,12 @@ mod tests {
     }
 
     #[test]
-    fn validate_custom_claims_rejects_reserved_claim_names() {
+    fn validate_custom_claims_rejects_reserved_claim_names() -> Result<(), &'static str> {
         assert_eq!(
             validate_custom_claims(&json!({ "email": "user@example.com" })),
             Err("customClaims contains reserved claim names")
         );
-        let authority_claim = crate::application_authorization::inorii::CLAIM_NAME;
+        let authority_claim = crate::application_authorization::claim_names()?.active();
         for name in [
             authority_claim.to_string(),
             authority_claim.to_ascii_uppercase(),
@@ -47,6 +47,7 @@ mod tests {
                 Err("customClaims contains reserved claim names"),
             );
         }
+        Ok(())
     }
 
     #[test]

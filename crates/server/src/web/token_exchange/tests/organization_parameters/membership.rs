@@ -3,7 +3,7 @@ use super::*;
 pub(super) async fn refusals(
     state: &AppState,
     membership: &Membership,
-    projection: &crate::application_authorization::inorii::Grant,
+    projection: &crate::application_authorization::grant::Grant,
 ) -> TestResult {
     // Each refusal is followed by restored live SQL state and successful use of the same code.
     for mutation in [

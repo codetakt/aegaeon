@@ -1,10 +1,8 @@
-//! The explicit Inorii application contract, separate from OAuth/OIDC claims.
+//! The application authorization contract, separate from OAuth/OIDC claims.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
-
-pub const CLAIM_NAME: &str = "https://inorii.com/claims";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]

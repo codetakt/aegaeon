@@ -1,7 +1,7 @@
 //! Approved-device issuance and online metadata checks, with PostgreSQL projections.
 //! Device polling/approval and deployed TLS are outside this handler fixture.
 use super::*;
-use crate::application_authorization::{inorii::CLAIM_NAME, Authority};
+use crate::application_authorization::Authority;
 use crate::web::test_support::*;
 use axum::body::to_bytes;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -98,8 +98,8 @@ async fn device_projection_is_retained_for_claim_release_and_online_revocation()
             let payload: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(1).ok_or("JWT payload")?)?)?;
             assert_eq!(payload["aud"], target);
             assert_eq!(payload["sub"], SUBJECT);
-            if target == audience { assert_eq!(payload[CLAIM_NAME], claims); }
-            else { assert!(payload.get(CLAIM_NAME).is_none()); }
+            if target == audience { assert_eq!(payload[crate::application_authorization::claim_names()?.active()], claims); }
+            else { assert!(payload.get(crate::application_authorization::claim_names()?.active()).is_none()); }
             let meta = state.tokens.store.try_get_bearer_meta(&token)?.ok_or("metadata")?;
             let projection = meta.application_grant.as_ref().ok_or("projection must be retained")?;
             assert_eq!(projection.client_id, CLIENT);

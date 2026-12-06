@@ -1,7 +1,7 @@
 {
   "version": 1,
   "mode": "diagnostic-only",
-  "inventory_sha256": "66e51d47ee0cf504d50c2510994f3d2ea0d93d841b4495745b87aa9264215772",
+  "inventory_sha256": "001078a0d640ef9eb6d1400d7dea65bd820b4b79ef65acce5011c0eace60416e",
   "coverage_equivalence_claimed": false,
   "correspondence": [
     {

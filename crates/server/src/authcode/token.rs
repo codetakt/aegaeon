@@ -32,7 +32,7 @@ const ACCESS_TOKEN_TYP: &str = "at+jwt";
 /// Input claims and timing for minting a bearer access token.
 #[derive(Clone, Copy)]
 pub struct BearerAccessTokenMint<'a> {
-    pub application_grant: Option<&'a crate::application_authorization::inorii::Grant>,
+    pub application_grant: Option<&'a crate::application_authorization::grant::Grant>,
     pub client_id: &'a str,
     pub subject: &'a str,
     pub scope: Option<&'a str>,
@@ -221,7 +221,9 @@ impl TokenIssuer {
                     .any(|audience| audience == mint.audience)
                 {
                     claims.insert(
-                        crate::application_authorization::inorii::CLAIM_NAME.to_owned(),
+                        crate::application_authorization::claim_names()?
+                            .active()
+                            .to_owned(),
                         serde_json::to_value(&grant.claims).map_err(|error| error.to_string())?,
                     );
                 }

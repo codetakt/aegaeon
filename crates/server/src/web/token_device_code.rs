@@ -100,7 +100,7 @@ async fn device_authorization(
     grant: &ApprovedDeviceGrant,
 ) -> Result<
     (
-        Option<crate::application_authorization::inorii::Grant>,
+        Option<crate::application_authorization::grant::Grant>,
         Option<crate::application_authorization::store::PublicationGuard>,
     ),
     Response,

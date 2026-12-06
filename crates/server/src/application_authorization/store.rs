@@ -1,4 +1,4 @@
-use super::inorii::{Claims, Grant};
+use super::grant::{Claims, Grant};
 use crate::{
     dcr_persistence::admitted_connection::AdmittedConnection,
     organizations::request_work::async_store,

@@ -96,7 +96,7 @@ fn test_id_token_sid_is_scoped_to_auth_session() -> TestResult {
 
 #[test]
 fn test_id_token_filters_broker_managed_custom_claims_by_release_policy() -> TestResult {
-    let authority_claim = crate::application_authorization::inorii::CLAIM_NAME;
+    let authority_claim = crate::application_authorization::claim_names()?.active();
     let issuer = TokenIssuer::new_process_local_for_tests(Arc::new(InMemoryKeyManager::new()))
         .with_oidc(Some(enabled_oidc_config()?));
 

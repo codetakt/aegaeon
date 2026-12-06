@@ -194,7 +194,15 @@ pub(super) async fn active_introspection_body(
                 Ok(true) => {}
             }
             if grant.audiences.contains(&meta.audience) {
-                body[crate::application_authorization::inorii::CLAIM_NAME] = json!(grant.claims);
+                let names = crate::application_authorization::claim_names().map_err(|_| {
+                    no_cache_json_error_with_iss(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "temporarily_unavailable",
+                        Some("application authority unavailable"),
+                        state.issuer.as_str(),
+                    )
+                })?;
+                body[names.active()] = json!(grant.claims);
             }
         }
         augment_introspection_body_with_meta(&mut body, meta, state.issuer.as_str())?;

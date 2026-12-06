@@ -1,5 +1,5 @@
 use super::{token_error_response, AppState, TokenEndpointContext};
-use crate::application_authorization::{inorii::Grant, store};
+use crate::application_authorization::{grant::Grant, store};
 use crate::authcode::types::BearerTokenMeta;
 use axum::{http::StatusCode, response::Response};
 
@@ -86,11 +86,14 @@ pub(super) async fn authorization_context(
             )
         };
     }
+    let Ok(names) = crate::application_authorization::claim_names() else {
+        return unavailable();
+    };
     super::token_json_response(
         StatusCode::OK,
         serde_json::json!({
             "iss":state.issuer.as_str(),"sub":meta.user_id,"client_id":meta.client_id,
-            crate::application_authorization::inorii::CLAIM_NAME: grant.claims,
+            (names.active()): grant.claims,
         }),
     )
 }
