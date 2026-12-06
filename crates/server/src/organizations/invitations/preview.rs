@@ -200,7 +200,7 @@ pub(super) async fn validated(
     input: &Acceptance<'_>,
     org: &Organization,
     stored: &Stored,
-    challenge_revision: i64,
+    proof_revision: i64,
     mode: ProofMode,
 ) -> Result<(Preview, String), Error> {
     let Metadata {
@@ -226,7 +226,10 @@ pub(super) async fn validated(
         stored.delivery_revision,
         input.recipient,
         input.challenge_id,
-        challenge_revision,
+        match mode {
+            ProofMode::Challenge => serde_json::json!(proof_revision),
+            ProofMode::VerifiedContact => serde_json::json!({"profileVersion": proof_revision}),
+        },
         org.revision,
         org.grant_generation,
         name,
@@ -267,7 +270,7 @@ pub(crate) async fn preview(
         input,
         &checked.org,
         &checked.stored,
-        checked.challenge_revision,
+        checked.proof_revision,
         mode,
     )
     .await?;

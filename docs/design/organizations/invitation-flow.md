@@ -176,10 +176,12 @@ fifth allocation can be replayed at zero remaining. A sixth new key is refused.
 proof uses `invitationCapability`, `challengeId` and `challengeCapability`.
 The verified-contact body uses `invitationCapability`,
 `proofMode: "verified_contact_v1"` and a non-nil `decisionId`. The hosted client
-reuses that decision ID when retrying. Its validator binds the mode, identity
-revision, decision and authenticated credential. The issuer rereads the primary
-contact before preview and Join. Explicit acceptance records the decision,
-membership, audit and receipt in one transaction and queues no verification mail.
+reuses that decision ID when retrying. Its validator binds the proof mode,
+decision, authenticated credential, identity revision and verified profile
+revision. Preview reads the current contact from the primary. Join checks the
+same profile revision while holding the user and profile locks. A later profile
+revision requires a fresh preview. Acceptance records the contact revision with
+the decision and commits the membership, audit event and receipt together. No verification mail is queued.
 For preview the invitation must be Pending, the current recipient must be
 eligible to join, and the invitation and selected contact evidence must still be
 current for the original credential. The response contains the issuer, the full
