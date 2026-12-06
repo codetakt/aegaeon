@@ -35,6 +35,8 @@ pub(in crate::web) struct AuthSession {
     pub(in crate::web) acr: Option<String>,
     pub(in crate::web) original_authentication:
         Option<crate::organizations::authentication::OriginalAuthentication>,
+    pub(in crate::web) local_authentication:
+        Option<crate::local_credentials::LocalCredentialAuthority>,
     pub(in crate::web) claim_release_policy: Option<UpstreamClaimReleasePolicy>,
     pub(in crate::web) upstream_logout: Option<UpstreamLogoutSession>,
 }
@@ -71,6 +73,7 @@ impl AuthSessionTimes {
 #[derive(Default)]
 pub(in crate::web) struct SessionAuthentication {
     pub origin: AuthenticationOrigin,
+    pub local: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub acr: Option<String>,
     pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
     pub upstream_logout: Option<UpstreamLogoutSession>,

@@ -190,8 +190,7 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             .bind(initialized.environment_id)
             .fetch_all(&reader)
             .await?;
-        // Check each predecessor against the upgraded schema before installing
-        // the checker that ships with the withdrawal migration.
+        // Each published predecessor refuses the upgraded schema.
         for (source, refusal) in [
             (
                 include_str!(
@@ -225,6 +224,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("hosted_convergence_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                crate::organization_schema::component!("verified_contact_recovery_catalog"),
                 None,
             ),
         ] {

@@ -1,5 +1,7 @@
 mod authentication;
+mod authority;
 mod environment;
+mod fresh;
 mod identity;
 mod mutation;
 mod password;
@@ -10,7 +12,9 @@ mod state;
 mod types;
 
 pub use self::authentication::authenticate_local_user;
+pub use self::authority::LocalCredentialAuthority;
 pub use self::environment::load_runtime_environment_context;
+pub use self::fresh::FreshLocalAuthentication;
 pub use self::identity::{normalize_email, normalize_subject};
 #[cfg(test)]
 use self::identity::{normalize_login_identifier, LoginIdentifier};

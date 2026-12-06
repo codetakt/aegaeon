@@ -77,14 +77,32 @@ async fn withdraw_and_register(f: &RecipientFixture, sid: &str) -> TestResult {
     let old_password = Uuid::new_v4().to_string();
     let old_hash = crate::local_credentials::hash_password(&old_password)?;
     let pool = &f.base.pool;
-    sqlx::query("UPDATE aegaeon.end_users SET email='invitee@example.test' WHERE id=$1")
+    sqlx::query("UPDATE aegaeon.end_users SET email='older-login@example.test' WHERE id=$1")
         .bind(old)
         .execute(pool)
         .await?;
     sqlx::query("INSERT INTO aegaeon.end_user_profiles(end_user_id,verified_delivery_address,email_verified)
-            VALUES($1,'Invitee@example.test',false)").bind(old).execute(pool).await?;
+            VALUES($1,'Older-Contact@example.test',false)").bind(old).execute(pool).await?;
     sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES($1,$2)")
             .bind(old).bind(old_hash).execute(pool).await?;
+    // This mailbox belongs to the verified-contact store alone. The two
+    // legacy addresses are deliberately distinct from the invited recipient.
+    sqlx::query(
+        "INSERT INTO aegaeon.verified_contact_states(environment_id,end_user_id,issuer,subject,revision)
+         VALUES($1,$2,$3,$4,1)",
+    )
+    .bind(f.state.environment_id).bind(old).bind(f.state.issuer.as_str()).bind(&old_subject)
+    .execute(pool).await?;
+    let contact: Uuid = sqlx::query_scalar(
+        "INSERT INTO aegaeon.verified_contacts(id,environment_id,end_user_id,contact_revision,address,
+           proof_id,proof_purpose,verified_at,configuration_version_id,deployment_id,runtime_generation,
+           recovery_eligible,notification_eligible)
+         SELECT gen_random_uuid(),e.id,$2,1,'Invitee@Example.TEST',gen_random_uuid(),'registration',
+           1,e.active_configuration_version_id,gen_random_uuid(),gen_random_uuid(),true,true
+         FROM aegaeon.environments e
+         WHERE e.id=$1 RETURNING id",
+    )
+    .bind(f.state.environment_id).bind(old).fetch_one(pool).await?;
     let token_id: Uuid = sqlx::query_scalar(
         "INSERT INTO aegaeon.end_user_recovery_tokens(end_user_id,token_hash,purpose,expires_at)
             VALUES($1,$2,'password_reset',now()+interval '10 minutes') RETURNING id",
@@ -183,7 +201,12 @@ async fn withdraw_and_register(f: &RecipientFixture, sid: &str) -> TestResult {
         manage(f, sid, Method::POST, &action).await?,
         StatusCode::NO_CONTENT
     );
-    let (status, body) = post(f, completion(fresh, &fresh_proof, PASSWORD), None).await?;
+    let (restored, registered) = tokio::join!(
+        manage(f, sid, Method::POST, &restore),
+        post(f, completion(fresh, &fresh_proof, PASSWORD), None)
+    );
+    assert_eq!(restored?, StatusCode::OK);
+    let (status, body) = registered?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let new_subject = body["subject"].as_str().ok_or("subject")?;
     assert_ne!(new_subject, old_subject);
@@ -204,10 +227,13 @@ async fn withdraw_and_register(f: &RecipientFixture, sid: &str) -> TestResult {
     .fetch_one(pool)
     .await?;
     assert_eq!(members, 0);
-    assert_eq!(
-        manage(f, sid, Method::POST, &restore).await?,
-        StatusCode::OK
-    );
+    let released: bool = sqlx::query_scalar(
+        "SELECT revoked_at IS NOT NULL FROM aegaeon.verified_contacts WHERE id=$1",
+    )
+    .bind(contact)
+    .fetch_one(pool)
+    .await?;
+    assert!(released);
     let old_row:(String,Option<String>,String,Option<String>,bool)=sqlx::query_as("SELECT u.status::text,u.email,u.subject,p.verified_delivery_address,p.email_verified FROM aegaeon.end_users u JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id WHERE u.id=$1")
             .bind(old).fetch_one(pool).await?;
     assert_eq!(

@@ -116,6 +116,7 @@ impl<'a> MakeWriter<'a> for CaptureMakeWriter {
 
 fn make_test_code(state: Option<&str>, nonce: Option<&str>) -> AuthorizationCode {
     AuthorizationCode {
+        local_authentication: None,
         storage_version: 3,
         dpop_jkt: None,
         application_grant: None,

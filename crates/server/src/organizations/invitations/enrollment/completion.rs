@@ -137,16 +137,12 @@ async fn register(
     address: &str,
     receipt: &crate::organizations::witness::creation::Receipt,
 ) -> Result<Uuid, RepositoryError> {
-    let exists: bool = sqlx::query_scalar(r#"SELECT EXISTS(
-        SELECT 1 FROM aegaeon.end_users u LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
-        WHERE u.environment_id=$1 AND (lower(u.email COLLATE "C")=$2 OR lower(p.verified_delivery_address COLLATE "C")=$2)
-    )"#)
-        .bind(scope.environment_id).bind(address.to_ascii_lowercase()).fetch_one(&mut **tx).await?;
-    if exists {
+    let id = receipt.owner_id();
+    let email =
+        crate::contact_primitives::comparison_key(address).map_err(|_| AuthorityError::Invalid)?;
+    if !crate::contact_primitives::available_to_owner(tx, scope.environment_id, id, &email).await? {
         return Err(AuthorityError::Conflict.into());
     }
-    let id = receipt.owner_id();
-    let email = address.to_ascii_lowercase();
     sqlx::query("INSERT INTO aegaeon.end_users(id,environment_id,subject,email,status) VALUES ($1,$2,$3,$4,'ACTIVE')")
         .bind(id).bind(scope.environment_id).bind(receipt.subject()).bind(&email).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO aegaeon.end_user_profiles(end_user_id,email_verified,verified_delivery_address) VALUES ($1,$2,$3)")

@@ -48,6 +48,11 @@ pub enum CnfClaim {
 /// Metadata tracked for bearer token enforcement
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BearerTokenMeta {
+    /// Private credential dependency; never a public JWT claim.
+    #[serde(
+        deserialize_with = "crate::local_credentials::LocalCredentialAuthority::deserialize_dependency"
+    )]
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     /// Private selected authority; absent legacy metadata never infers a grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) selected_organization: Option<crate::organizations::selected::SelectedAuthority>,
@@ -103,6 +108,7 @@ impl BearerTokenMeta {
     #[must_use]
     pub fn new(input: BearerTokenMetaInput) -> Self {
         Self {
+            local_authentication: None,
             selected_organization: None,
             token_id: input.token_id,
             refresh_grant: None,

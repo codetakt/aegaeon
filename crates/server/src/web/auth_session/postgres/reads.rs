@@ -37,15 +37,23 @@ impl PostgresAuthSessions {
         let mut connection = AdmittedConnection::acquire(&self.pool)
             .await
             .map_err(|_| unavailable())?;
-        let result = tokio::time::timeout(Duration::from_secs(5),
-            sqlx::query_as::<_, Row>("SELECT token_digest,subject_digest,session_envelope,payload,created_at_epoch_secs,extract(epoch from expires_at)::bigint AS expiry FROM aegaeon.runtime_browser_sessions WHERE namespace=$1 AND token_digest=$2 AND expires_at>statement_timestamp()")
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            let row = sqlx::query_as::<_, Row>("SELECT token_digest,subject_digest,session_envelope,payload,created_at_epoch_secs,extract(epoch from expires_at)::bigint AS expiry FROM aegaeon.runtime_browser_sessions WHERE namespace=$1 AND token_digest=$2 AND expires_at>statement_timestamp()")
                 .bind(&self.namespace).bind(digest.as_slice()).fetch_optional(connection.as_mut().map_err(|_| unavailable())?)
-        ).await.map_err(|_| unavailable()).and_then(|result| result.map_err(|_| unavailable()));
+                .await.map_err(|_| unavailable())?;
+            let Some((_, session)) = row.map(|row| self.decode(&row)).transpose()?.flatten() else {
+                return Ok(None);
+            };
+            if let Some(local) = &session.local_authentication {
+                if !local.current_on(connection.as_mut().map_err(|_| unavailable())?, &session.user_id, false)
+                    .await.map_err(|_| unavailable())? {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(session))
+        }).await.map_err(|_| unavailable()).and_then(|result| result);
         connection.release().await;
-        result?
-            .map(|row| self.decode(&row))
-            .transpose()
-            .map(|value| value.flatten().map(|(_, session)| session))
+        result
     }
 
     #[cfg(test)]
@@ -73,6 +81,11 @@ impl PostgresAuthSessions {
     }
 
     pub(super) fn decode(&self, row: &Row) -> Result<Option<(String, AuthSession)>, String> {
+        if !crate::local_credentials::LocalCredentialAuthority::dependency_present(&row.payload)
+            .map_err(|_| unavailable())?
+        {
+            return Ok(None);
+        }
         let stored: StoredAuthSession =
             serde_json::from_str(&row.payload).map_err(|_| unavailable())?;
         let session = stored.to_session().ok_or_else(unavailable)?;

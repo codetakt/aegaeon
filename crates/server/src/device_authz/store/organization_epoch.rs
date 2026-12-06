@@ -135,7 +135,7 @@ async fn exercise_selected(
                 .await
                 .map_err(anyhow::Error::msg)?;
             anyhow::ensure!(ordinary
-                .try_approve_async(code.user_code.clone(), "subject".into())
+                .try_approve_async(code.user_code.clone(), "subject".into(), None)
                 .await
                 .map_err(anyhow::Error::msg)?);
             ordinary
@@ -181,7 +181,7 @@ async fn refused_operation(
             .await
             .is_err(),
         3 => store
-            .try_approve_async(code.user_code.clone(), "subject".into())
+            .try_approve_async(code.user_code.clone(), "subject".into(), None)
             .await
             .is_err(),
         4 => store.try_deny_async(code.user_code.clone()).await.is_err(),

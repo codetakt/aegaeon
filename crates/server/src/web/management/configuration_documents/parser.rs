@@ -54,6 +54,28 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
             )
         })?;
     }
+    if let Some(recovery) = &document.password_recovery {
+        recovery.validate(&document.policy).map_err(|_| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "configurationDocument.passwordRecovery is invalid",
+                None,
+                Some(request_id),
+            )
+        })?;
+    }
+    if let Some(contact) = &document.contact_verification {
+        contact.validate(&document.policy).map_err(|_| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "configurationDocument.contactVerification is invalid",
+                None,
+                Some(request_id),
+            )
+        })?;
+    }
     if let Some(mapping) = &document.attribute_mapping {
         mapping.validate().map_err(|_| {
             error_response(
@@ -96,8 +118,7 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
     validate_configuration_document_federation(configuration_document, request_id)
 }
 
-/// Bind a proposed explicit route to the database Environment owning this configuration.
-pub(in crate::web::management) fn validate_notification_route_owner(
+pub(in crate::web::management) fn require_configuration_owner(
     raw: &serde_json::Value,
     environment_id: uuid::Uuid,
     request_id: &str,
@@ -115,7 +136,17 @@ pub(in crate::web::management) fn validate_notification_route_owner(
             ));
         }
     }
-    Ok(())
+    crate::runtime_configuration::validate_identity_policy_owners(raw, environment_id).map_err(
+        |message| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                message,
+                None,
+                Some(request_id),
+            )
+        },
+    )
 }
 
 pub(in crate::web::management) fn validate_configuration_version_document(

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 fn address_digest(environment: Uuid, address: &str) -> [u8; 32] {
     let mut key = environment.as_bytes().to_vec();
-    key.extend(address.bytes().map(|byte| byte.to_ascii_lowercase()));
+    key.extend(address.trim().bytes().map(|byte| byte.to_ascii_lowercase()));
     aegaeon_crypto::hash::sha256_digest(&key)
 }
 

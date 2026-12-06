@@ -108,7 +108,7 @@ async fn grant(
         state
             .device
             .code_store
-            .try_approve_async(grant.user_code.clone(), SUBJECT.into())
+            .try_approve_async(grant.user_code.clone(), SUBJECT.into(), None)
             .await?
     );
     Ok(grant)

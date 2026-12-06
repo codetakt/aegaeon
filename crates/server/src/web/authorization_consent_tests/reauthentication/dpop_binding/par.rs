@@ -90,6 +90,13 @@ async fn reject(
 }
 pub(super) async fn run(state: &AppState, sid: &str) -> TestResult {
     let key = Key::new(state)?;
+    // Each phase drives the full router. Keep only the active phase on the heap.
+    Box::pin(proofs(state, sid, &key)).await?;
+    Box::pin(empty_values(state, sid, &key)).await?;
+    Box::pin(strict_forms(state, sid, &key)).await
+}
+
+async fn proofs(state: &AppState, sid: &str, key: &Key) -> TestResult {
     let wrong = Key::new(state)?;
     for jar in [false, true] {
         let pairs = if jar {
@@ -166,11 +173,9 @@ pub(super) async fn run(state: &AppState, sid: &str) -> TestResult {
         token(state, &code, Some(&token_proof)).await?.1["error"],
         "invalid_dpop_proof"
     );
-    redeem_bound(state, &code, &key).await?;
-    strict_forms(state, sid, &key).await
+    redeem_bound(state, &code, key).await
 }
 async fn strict_forms(state: &AppState, sid: &str, key: &Key) -> TestResult {
-    empty_values(state, sid, key).await?;
     let encoded = serde_urlencoded::to_string(fields(state, None)?)?;
     for suffix in [
         "&unknown=%GG".into(),

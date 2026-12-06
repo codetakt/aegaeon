@@ -115,7 +115,7 @@ async fn execute(
     let at = now()?;
     // Reserve the fractional second omitted by the integer SQL deadline.
     let remaining = permitted
-        .lease_until
+        .lease_until()
         .checked_sub(at)
         .and_then(|n| n.checked_sub(1))
         .filter(|n| *n > 0)
@@ -123,10 +123,10 @@ async fn execute(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(remaining as u64);
     let plaintext = permitted.open(ring, at).map_err(|_| refused("open"))?;
     let client =
-        transport::client(&permitted.endpoint, trust).map_err(|_| refused("transport_client"))?;
+        transport::client(permitted.endpoint(), trust).map_err(|_| refused("transport_client"))?;
     let observed = transport::durable::send(
         &client,
-        &permitted.endpoint,
+        permitted.endpoint(),
         claim.message_id,
         plaintext,
         credential,
@@ -242,16 +242,7 @@ async fn admit_current(
     connection: &mut AdmittedConnection,
     claim: &queue::Claim,
     credential: &transport::Credential,
-) -> Result<Option<durable::Authorized>, ()> {
-    let scope = Scope {
-        environment_id: state.environment_id,
-        domain_id: claim.domain_id.ok_or(())?,
-    };
-    let runtime = invitations::delegated::Runtime {
-        store: &state.tokens.store,
-        admission: owner,
-        issuer: &state.issuer,
-    };
+) -> Result<Option<Authorized>, ()> {
     let mut tx = connection
         .begin()
         .await
@@ -260,32 +251,54 @@ async fn admit_current(
     // Roll back that provisional admission before recording a definite refusal.
     // Storage/supplier errors never enter the terminal path.
     let mut validation = tx.begin().await.map_err(|_| refused("send_savepoint"))?;
-    let mut permitted = durable::admit_current(
-        &mut validation,
-        scope,
-        claim,
-        selection,
-        &credential.digest(),
-        now()?,
-        Some(&runtime),
-    )
-    .await;
-    if permitted.is_ok() {
-        organization_authority::recheck_projection(state, &mut validation, expected)
-            .await
-            .map_err(|_| refused("send_projection"))?;
-        if let Err(error) = invitations::recheck(
+    let permitted = if let Some(domain_id) = claim.domain_id {
+        let scope = Scope {
+            environment_id: state.environment_id,
+            domain_id,
+        };
+        let runtime = invitations::delegated::Runtime {
+            store: &state.tokens.store,
+            admission: owner,
+            issuer: &state.issuer,
+        };
+        let admitted = durable::admit_current(
             &mut validation,
             scope,
-            claim.parent_id.unwrap_or(claim.object_id),
+            claim,
+            selection,
+            &credential.digest(),
             now()?,
-            &runtime,
+            Some(&runtime),
+        )
+        .await;
+        match admitted {
+            Ok(authorized) => {
+                organization_authority::recheck_projection(state, &mut validation, expected)
+                    .await
+                    .map_err(|_| refused("send_projection"))?;
+                invitations::recheck(
+                    &mut validation,
+                    scope,
+                    claim.parent_id.unwrap_or(claim.object_id),
+                    now()?,
+                    &runtime,
+                )
+                .await
+                .map(|()| Authorized::Invitation(Box::new(authorized)))
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        crate::contact_primitives::verification::admit_current(
+            &mut validation,
+            claim,
+            selection,
+            &credential.digest(),
+            now()?,
         )
         .await
-        {
-            permitted = Err(error);
-        }
-    }
+        .map(|authorized| Authorized::Contact(Box::new(authorized)))
+    };
     let permitted = match permitted {
         Ok(permitted) => {
             validation
@@ -348,6 +361,35 @@ fn refused(stage: &'static str) {
     tracing::warn!(target: "notification_worker", event="notification_cycle_refused", stage);
 }
 
+enum Authorized {
+    Invitation(Box<durable::Authorized>),
+    Contact(Box<crate::contact_primitives::verification::Authorized>),
+}
+impl Authorized {
+    fn endpoint(&self) -> &str {
+        match self {
+            Self::Invitation(v) => &v.endpoint,
+            Self::Contact(v) => &v.endpoint,
+        }
+    }
+    fn lease_until(&self) -> i64 {
+        match self {
+            Self::Invitation(v) => v.lease_until,
+            Self::Contact(v) => v.lease_until,
+        }
+    }
+    fn open(
+        &self,
+        ring: &PrivateKeyRing,
+        now: i64,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, crate::organizations::repository::RepositoryError>
+    {
+        match self {
+            Self::Invitation(v) => v.open(ring, now),
+            Self::Contact(v) => v.open(ring, now),
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

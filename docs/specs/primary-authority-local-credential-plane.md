@@ -1,6 +1,6 @@
 # Primary Authority Local Credential Plane Specification
 
-Last updated: 2026-07-07
+Last updated: 2026-11-17
 
 Status: current implementation baseline
 
@@ -225,6 +225,55 @@ The intended model is:
 This keeps browser handling aligned with the current `AuthSessionStore` model rather than creating
 an additional browser-held bearer-token layer.
 
+## Local credential dependencies and upgrade
+
+Successful password verification captures the issuer, Environment, immutable user
+and credential identifiers, subject and the owning identity revision. The database
+advances that revision on password insertion, replacement, revocation or deletion
+and relevant identity changes. Authentication-method labels and the current
+presence of a password cannot reconstruct this captured dependency.
+
+Browser sessions preserve the dependency through authorization codes, access and
+refresh grants, token exchange and device approval. PostgreSQL publication checks
+it while holding the identity and credential locks in the same transaction as
+session, code or token storage. Device polling observes the approved dependency;
+atomic redemption rechecks both the exact approval row and current credential.
+A caller cannot omit or substitute the dependency when redeeming a code or device
+approval, rotating a refresh grant or publishing an exchanged token.
+
+After a credential change, Aegaeon's session and token reads reject the old local
+dependency. A verification or device approval completed before the change cannot
+publish a new grant afterwards. Restoring an earlier password hash does not
+restore its old revision. Suspension also refuses the dependency. Newly created
+nonlocal grants explicitly record that no local password was involved; adding or
+changing a local password does not by itself make those grants local.
+
+This is current-state validation inside Aegaeon. It cannot recall a JWT already
+accepted by an external resource server using only offline signature validation.
+The resource server's existing current-state and token-lifetime contract remains
+necessary. A successful read is an observation, not a lock held over a subsequent
+external action.
+
+For the `20261204010000_verified_contact_recovery` cutover, drain older server
+processes, apply the additive migration and validate the current schema before
+starting the new version. Do not run older writers alongside the new version:
+they omit the authentication dependency. Existing browser sessions, authorization
+codes and token metadata without the explicit field become inactive, including
+records whose original local/nonlocal origin is unknown. Clients must restart
+authentication and authorization; do not backfill from ACR, email verification or
+current credential state.
+
+Pending device requests remain pending. Historical approved requests retain a
+NULL approval payload and cannot issue tokens; begin a new device request and
+approve it after current authentication. The migration preserves their existing
+rows instead of inventing authentication provenance. New approval payloads have
+bounded storage, an explicit version and an explicit nullable local dependency.
+
+The administrator-issued activation/reset flow retains its existing successful
+session-creation behavior using the newly committed credential revision. This
+change does not add invitation-independent password recovery, a public recovery
+request endpoint or verified-contact enrollment.
+
 ## Audit requirements
 
 A2 must emit audit events for at least:
@@ -271,6 +320,151 @@ Recommended order:
 4. bind those flows to the existing issuer auth session
 5. add admin-console control-plane affordances
 6. add WebAuthn and MFA after password/reset is stable
+
+## Shared verified-contact storage foundation — 2026-11-17
+
+The shared `contact_primitives` module distinguishes delivery-address syntax from
+verified contact facts. Its storage records an exact issuer, Environment, immutable
+subject owner, contact revision, verification purpose/proof identifier and time,
+configuration and runtime generation, purpose eligibility and revocation. Contact proofs and outgoing mail retain the verified spelling. Address lookup trims
+surrounding whitespace and folds ASCII case across the whole address. Tags remain
+significant. A unique partial index reserves each current verified key within its
+Environment. Another account's reserved login or verified profile address makes a
+recovery lookup ambiguous, including when that account is suspended. Subject-specific
+lookups retain that exact subject;
+neither lookup adopts another identity or reads verification from profile attributes.
+
+The additive migration creates empty contact tables. Existing email attributes,
+including `email_verified`, remain unchanged and do not become verification evidence.
+The authenticated writer below adds INSERT and column-specific state grants; immutable
+owner, destination and proof bindings cannot be rewritten by the checked runtime role.
+Synthetic storage fixtures remain distinct from tests of the proof-producing writer.
+
+`FreshLocalAuthentication` performs a new password check against the exact captured
+credential and subject, including subjects shaped like email addresses. The resulting
+process-local evidence expires after 60 seconds measured from before verification and
+cannot be restored from a serialized session. A transaction must recheck currentness
+and retain credential locks through its protected operation. This evidence establishes
+only a recent local-password check: it does not establish address possession, satisfy
+an additional factor requirement, or authorize a contact mutation by itself.
+
+`contact_primitives::verification` implements the internal authenticated contact-change
+transaction. An optional top-level `contactVerification` configuration enables it
+independently of signup and recovery. Version 1 requires the exact Environment UUID,
+`authentication: "local_password"`, `proofTtlSeconds` between 60 and 900, and the shared
+`environmentNotificationDelivery` route with a pinned Environment-scoped public encryption key. Absent
+configuration disables it. A default ACR that the configured local-password method
+cannot satisfy is refused; the method does not bypass or implement stronger factors.
+
+At issuance the selected key must support sealing through the last valid
+confirmation second and opening the resulting 24-hour change notice. If the
+remaining key lifetime falls short, the request leaves the issuance budget
+and the outbox untouched.
+
+A new exact password check is required at issuance and completion. One stable operation
+ID reconciles issuance without rotating its proof, message or expiry. An explicit new
+ID retires the previous pending proof. The 32-byte random proof is purpose-bound to the
+exact credential/identity revision, contact revision, issuer, active configuration ID
+and document digest, and selected runtime generation. Plaintext appears only in the
+encrypted delivery payload. Configuration disablement, replacement or restoration
+revokes pending proofs; restoring old configuration bytes does not revive them.
+
+Completion consumes the live proof, advances the contact revision, revokes the old
+contact, and records audit plus old/new contact notices in one transaction. Queue or
+key failure rolls the whole transaction back. The first enrollment sends the new
+contact notice; replacements also notify an eligible old contact. Notices describe a
+completed event and never contain a reset/login capability. Worker routing checks the
+configured transport credential before consuming an attempt, and purpose admission
+reconstructs immutable bindings under current authority before decrypting.
+
+The internal API accepts at most five new verification operations per owner per hour
+and retains at most 512 operation receipts per owner. Replays do not spend a new send
+budget. Exhaustion refuses contact changes without locking ordinary authentication.
+Receipt retention/collection, public recovery budgets and enumeration resistance are
+separate unfinished work. After response loss, `inspect_change` reads the committed
+result under fresh current authority; callers must not create another operation ID
+or repeat password mutation automatically.
+
+The authenticated browser routes `/auth/contact`, `/auth/contact/verify` and
+`/auth/contact/status` expose enrollment, confirmation and committed-result lookup.
+Each mutation requires the exact issuer Origin, a single-use session/action-bound
+CSRF form, and a new current password check. Codes and passwords travel only in
+bounded POST bodies. The PostgreSQL session that requested the proof must remain
+current through issuance, confirmation and worker admission; another session cannot
+redeem that proof. Contact transactions retain the original session lock through
+commit. Result lookup can use a new current local session for the same owner.
+These routes never create a login session or reset a password.
+
+Browser attempts share a durable ten-per-minute owner budget across sessions and
+generations. Forms retain at most one slot per session/action and 1,024 slots per
+Environment across generations, expire after five minutes and replace previous
+forms. Retained-capacity exhaustion refuses allocation. Single-use consumption,
+bounded expiry cleanup and allocation run against the selected PostgreSQL store.
+
+Public request integration with the independent recovery policy and budgets, atomic password recovery
+without autologin, and full delivery/browser/interruption qualification remain
+required before exposing standalone recovery or claiming its acceptance.
+
+## Independent recovery policy and durable attempt budgets
+
+The optional `passwordRecovery` configuration is independent of
+`contactVerification`, invitation policy and signup. Version 1 binds the
+Environment, a 60–900 second proof lifetime, the shared Environment delivery
+route and `budgetKeySha256`, the lowercase SHA256 pin of a distinct private
+32-byte random budget key. It does not contain that secret. Unsupported stronger
+local authentication policies fail closed. The budget API is an internal
+foundation; no standalone public recovery endpoint or password reset is enabled
+by this component alone.
+
+The first admitted attempt registers an immutable Environment/key pin in
+PostgreSQL. Process restart, configuration revision and runtime-generation change
+do not replenish counters. A different private key is refused even if a new
+configuration names it; automatic key rotation is unsupported and cannot be
+used to reset attempts. Deployment key custody/loading and a separately reviewed
+rotation procedure remain prerequisites for the public workflow.
+
+Every phase has an aggregate, keyed source and keyed address budget; delivery
+also requires a current local-account fact and an account budget. Verification
+can charge a current account after resolving a valid proof, while the public
+request phase never looks up an account. Limits are:
+
+| Phase | Window | Aggregate | Source | Address | Current account |
+| --- | --- | --- | --- | --- | --- |
+| Request | 60 seconds | 1,000 | 30 | 10 | No lookup |
+| Delivery | 3,600 seconds | 200 | 10 | 5 | 3 |
+| Verification | 600 seconds | 1,000 | 30 | 10 | 10 when resolved |
+
+HMAC-SHA256 maps exact normalized addresses and trusted peer addresses to 4,096
+fixed slots each, per Environment and phase. Collisions can conservatively refuse
+an attempt; they cannot grant extra allowance. IPv4 and IPv4-mapped IPv6 share a
+source identity. The budget table retains slot identities, not addresses, peer
+addresses or full address HMACs. Attacker-selected inputs cannot create more than
+8,193 public budget rows per phase. Only actual current accounts can create
+account buckets; expired historical account buckets still require the separate
+retention cleanup contract. These are operational bounds, not performance
+qualification.
+
+All applicable charges use one admitted PostgreSQL transaction and fixed lock
+order. Saturation rolls back every charge in that attempt. Storage errors,
+cancellation and response loss never automatically retry the charge. Budget
+admission is not authority to send a proof or change a password. The future
+public path must process lookup/eligibility asynchronously, preserve uniform
+bounded responses through saturation and failure, and complete the encrypted
+proof, atomic reset and actual browser/mail acceptance contracts.
+
+Migration `20261204010000_verified_contact_recovery.sql` adds the immutable key-pin
+table and successor catalog without changing predecessor migrations or inventing
+verified contacts. Drain serving processes and reapply the documented runtime
+provisioning before restart. Runtime receives SELECT/INSERT only for the pin;
+UPDATE/DELETE and maintenance access are rejected by the catalog contract.
+
+### Withdrawal and verified contacts
+
+Suspension and reversible deletion retain the verified address reservation. After deletion,
+management withdrawal finalization releases the address in the same transaction as credential
+revocation and registration-generation advancement. It also cancels outstanding contact proofs
+and their undelivered mail. A repeated finalization preserves subsequent registration proofs.
+Restoring the previous user preserves its subject and does not reclaim the released addresses.
 
 ## Definition of done for A2
 

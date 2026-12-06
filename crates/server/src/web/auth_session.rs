@@ -65,6 +65,41 @@ fn log_auth_session_storage_error(error: &AuthSessionStorageError, operation: &s
 }
 
 impl AuthSessionStore {
+    pub(in crate::web) fn contact_binding(
+        &self,
+        pool: &sqlx::PgPool,
+        environment: uuid::Uuid,
+        generation: uuid::Uuid,
+        sid: &str,
+        session: &AuthSession,
+    ) -> Result<crate::contact_primitives::verification::BrowserBinding, String> {
+        let namespace = RuntimeStateNamespace::from_generation(environment, generation)
+            .flow_namespace("browser", "session");
+        match &self.backend {
+            AuthSessionBackend::Postgres(store) => {
+                store.contact_binding(pool, &namespace, sid, session)
+            }
+            #[cfg(test)]
+            _ => Err("contact verification requires PostgreSQL sessions".into()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::web) fn postgres_for_contact_tests(
+        pool: sqlx::PgPool,
+        namespace: &RuntimeStateNamespace,
+    ) -> Self {
+        Self {
+            backend: AuthSessionBackend::Postgres(postgres::PostgresAuthSessions::new(
+                pool,
+                namespace.flow_namespace("browser", "session"),
+                aegaeon_crypto::rand::random_array(),
+            )),
+            ttl_secs: 3600,
+            max_sessions: 32,
+        }
+    }
+
     pub fn from_postgres(
         policy: &PolicyDocument,
         pool: sqlx::PgPool,
@@ -254,6 +289,7 @@ impl AuthSessionStore {
             times,
             SessionAuthentication {
                 origin: AuthenticationOrigin::Local,
+                local: None,
                 acr,
                 claim_release_policy,
                 upstream_logout,
@@ -310,6 +346,15 @@ impl AuthSessionStore {
         times: AuthSessionTimes,
         authentication: SessionAuthentication,
     ) -> Result<Option<AuthSession>, String> {
+        if authentication.local.as_ref().is_some_and(|local| {
+            authentication.origin != AuthenticationOrigin::Local
+                || authentication.original.is_some()
+                || authentication.upstream_logout.is_some()
+                || authentication.claim_release_policy.is_some()
+                || !local.matches_subject(user_id)
+        }) {
+            return Err("invalid local authentication binding".into());
+        }
         if authentication.original.as_ref().is_some_and(|e| {
             !i64::try_from(times.auth_time_epoch_secs)
                 .ok()
@@ -334,6 +379,7 @@ impl AuthSessionStore {
             claim_release_policy: authentication.claim_release_policy,
             upstream_logout: authentication.upstream_logout,
             original_authentication: authentication.original,
+            local_authentication: authentication.local,
         }))
     }
 
@@ -378,6 +424,7 @@ impl AuthSessionStore {
             times,
             SessionAuthentication {
                 origin: AuthenticationOrigin::Local,
+                local: None,
                 acr,
                 claim_release_policy,
                 upstream_logout,

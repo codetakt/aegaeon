@@ -11,6 +11,7 @@ use crate::upstream::{UpstreamClaimReleasePolicy, UpstreamLogoutRecoveryPolicy};
 
 type WebAuthSessionTestResult = Result<(), String>;
 
+mod local_authority;
 mod organization_epoch;
 mod original_authentication;
 
@@ -89,6 +90,7 @@ fn redis_auth_session_dto_round_trips_upstream_logout() -> WebAuthSessionTestRes
     let session = AuthSession {
         origin: None,
         original_authentication: None,
+        local_authentication: None,
         user_id: "user-A".to_string(),
         created_at_epoch_secs: 1_000,
         auth_time_epoch_secs: 900,
@@ -253,3 +255,5 @@ fn try_delete_for_user_session_reports_successful_not_found() -> WebAuthSessionT
     assert!(!deleted);
     Ok(())
 }
+
+mod local_device;

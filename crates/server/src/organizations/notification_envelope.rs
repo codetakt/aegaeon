@@ -352,3 +352,5 @@ impl PrivateKeyRing {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::material as generate_test_key_material;

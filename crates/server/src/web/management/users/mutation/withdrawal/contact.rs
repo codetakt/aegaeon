@@ -1,3 +1,4 @@
+use crate::organizations::repository::RepositoryError;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -8,16 +9,19 @@ pub(super) async fn release(
     user: Uuid,
     email: Option<String>,
     administrator: Uuid,
-) -> Result<bool, sqlx::Error> {
+) -> Result<bool, RepositoryError> {
     let verified: Option<String> = sqlx::query_scalar(
         "SELECT verified_delivery_address FROM aegaeon.end_user_profiles WHERE end_user_id=$1 FOR UPDATE",
     )
     .bind(user).fetch_optional(&mut **tx).await?.flatten();
+    let (contact, retired) =
+        crate::contact_primitives::verification::release(tx, environment, user).await?;
     let had_email = email.is_some();
     let mut addresses: Vec<_> = email
         .into_iter()
         .chain(verified)
-        .map(|address| address.to_ascii_lowercase())
+        .chain(contact)
+        .map(|address| address.trim().to_ascii_lowercase())
         .collect();
     addresses.sort_unstable();
     addresses.dedup();
@@ -46,10 +50,9 @@ pub(super) async fn release(
             .execute(&mut **tx)
             .await?;
     }
-    Ok(
-        had_email
-            || profile.rows_affected() > 0
-            || password.is_some()
-            || tokens.rows_affected() > 0,
-    )
+    Ok(retired
+        || had_email
+        || profile.rows_affected() > 0
+        || password.is_some()
+        || tokens.rows_affected() > 0)
 }

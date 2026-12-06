@@ -2,7 +2,7 @@ use super::*;
 use crate::authcode::store::RetainedRoot;
 use crate::policy::token_exchange::TokenExchangePolicy;
 
-fn policy() -> anyhow::Result<TokenExchangePolicy> {
+pub(super) fn policy() -> anyhow::Result<TokenExchangePolicy> {
     Ok(serde_json::from_value(
         serde_json::json!({"version":1,"targets":[{"audience":"api","resourceAliases":[]}],"rules":[{"clientId":"client","sourceAudience":"client","targetAudience":"api","scopes":[{"targetScope":"api.read","sourceScopes":["read"]}],"defaultScopes":["api.read"]}]}),
     )?)
@@ -41,7 +41,7 @@ async fn initial(fixture: &Fixture) -> anyhow::Result<(RefreshToken, BearerToken
     Ok((r, m))
 }
 
-fn output(subject: &BearerTokenMeta) -> anyhow::Result<(AccessToken, BearerTokenMeta)> {
+pub(super) fn output(subject: &BearerTokenMeta) -> anyhow::Result<(AccessToken, BearerTokenMeta)> {
     let (scopes, selected) = policy()?
         .authorize(
             subject
@@ -63,6 +63,7 @@ fn output(subject: &BearerTokenMeta) -> anyhow::Result<(AccessToken, BearerToken
     a.refresh_grant = subject.refresh_grant.clone();
     a.exchange_root = selected.root().cloned();
     m.refresh_grant = subject.refresh_grant.clone();
+    m.local_authentication = subject.local_authentication.clone();
     m.refresh_parent = subject.refresh_parent.clone();
     m.audience = "api".into();
     m.granted_scopes = scopes;

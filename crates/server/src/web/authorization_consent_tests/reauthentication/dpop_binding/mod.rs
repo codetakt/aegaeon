@@ -434,7 +434,7 @@ async fn run(case: &str) -> TestResult {
             "continuation" => continuation::run(&state, &sid).await,
             "nonce" => nonce::run(&state, &sid).await,
             "admission" => admission::run(&state, &sid).await,
-            "par" => par::run(&state, &sid).await,
+            "par" => Box::pin(par::run(&state, &sid)).await,
             _ => Err("unknown case".into()),
         }
     }

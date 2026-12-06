@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 
 use super::super::{
     auth_session_cookie, build_session_set_cookie, clock_error_response,
-    create_auth_session_or_error_response_async, local_password_session_acr, now_epoch_secs,
+    create_local_auth_session_or_error_response_async, local_password_session_acr, now_epoch_secs,
     render_local_result_page, request_id_from_headers, transport_rejection, AppState,
     AuthSessionTimes,
 };
@@ -68,14 +68,13 @@ async fn local_login_success_response(
         Ok(now) => now,
         Err(_) => return clock_error_response(state.issuer.as_str()),
     };
-    let sid = match create_auth_session_or_error_response_async(
+    let sid = match create_local_auth_session_or_error_response_async(
         &state.browser_auth.auth_sessions,
         state.issuer.as_str(),
         user.subject.clone(),
         AuthSessionTimes::local(now),
         session_acr,
-        None,
-        None,
+        user.authority,
     )
     .await
     {

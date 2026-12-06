@@ -7,7 +7,8 @@ use uuid::Uuid;
 use crate::management::types::PolicyDocument;
 
 use super::super::configuration_documents::{
-    require_configuration_policy_for_request, validate_configuration_document_for_environment,
+    require_configuration_owner, require_configuration_policy_for_request,
+    validate_configuration_document_for_environment,
 };
 use super::super::{error_response, management_internal_error, parse_uuid_param};
 use super::types::ManagementEnvironmentRecord;
@@ -92,6 +93,7 @@ WHERE id = $1
         row.try_get("configuration_document").map_err(|_| {
             management_internal_error(request_id, "Failed to read configuration document")
         })?;
+    require_configuration_owner(&configuration_document, environment_id, request_id)?;
     validate_configuration_document_for_environment(
         &configuration_document,
         issuer_host,

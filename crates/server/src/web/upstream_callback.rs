@@ -106,6 +106,7 @@ async fn finalize_upstream_callback_response(
             origin: super::auth_session::AuthenticationOrigin::Upstream {
                 connection_id: request.context.connection_id,
             },
+            local: None,
             acr,
             claim_release_policy: request.claim_release_policy.clone(),
             upstream_logout,
