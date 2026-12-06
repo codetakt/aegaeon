@@ -15,14 +15,15 @@ const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
 const credentialLayout = {};
 const viewportWidth = locale === 'ja' ? 390 : 1024;
-const budget = remaining => localized(remaining + ' of 5', '5回のうち残り' + remaining + '回');
+const budget = remaining => localized(remaining + ' of 5', '5回までです。残り' + remaining + '回です。');
 const accepted = localized('Invitation accepted', '招待を承諾しました');
 const savedRegistration = localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました');
 const savedRecovery = localized('Password reset complete', 'パスワードを再設定しました');
 const verifyAddress = localized('Verify the invited address', '招待先のアドレスを確認');
+const leaveInvitation = ['button[data-action="cancel"]', localized('Leave this invitation for now', '招待の手続きを中断')];
 const controls = {
   resumeSaved: ['button[data-action="login"]', localized('Sign in to this invitation', 'この招待にサインイン')],
-  leaveSaved: ['button[data-action="cancel"]', localized('Leave this invitation for now', '招待の手続きを中断')],
+  leaveSaved: leaveInvitation,
   checkStep: ['#view button', localized('Check current step', '現在の手順を確認')],
   login: ['button[data-action="login"]', localized('Sign in', 'サインイン')],
   continueLogin: ['button[data-action="login"]', localized('Continue sign-in', 'サインインを続ける')],
@@ -36,7 +37,7 @@ const controls = {
   save: ['button[data-action="identityComplete"]', localized('Save credentials', '認証情報を保存')],
   allow: ['button[name="decision"][value="approve"]', localized('Allow access', 'アクセスを許可')],
   deny: ['button[name="decision"][value="deny"]', localized('Deny access', 'アクセスを拒否')],
-  budget: ['button[data-action="status"]', localized('Check available challenge requests', '確認メールの要求可能回数を確認')],
+  budget: ['button[data-action="status"]', localized('Check how many emails you can still request', '確認メールをあと何回依頼できるか確認')],
   remaining: ['button[data-action="status"]', localized('Check remaining requests', '残りの要求回数を確認')],
   replacement: ['button[data-action="status"]', localized('Review a replacement request', '確認メールの再発行内容を確認')],
   send: ['button[data-action="send"]', localized('Send verification email', '確認メールを送信')],
@@ -44,7 +45,7 @@ const controls = {
   preview: ['button[data-action="preview"]', localized('Show invitation details', '招待の詳細を表示')],
   accept: ['button[data-action="confirm"]', localized('Accept and join organization', '招待を承諾して組織に参加')],
   retryAccept: ['button[data-action="confirm"]', localized('Retry the same acceptance', '同じ承諾要求を再試行')],
-  cancel: ['button[data-action="cancel"]', localized('Cancel invitation flow', '招待の手続きをキャンセル')],
+  cancel: leaveInvitation,
   restart: ['button[data-action="restart"]', localized('Restart invitation', '招待をやり直す')],
   back: ['button[data-action="return"]', localized('Return to application', 'アプリに戻る')],
 };
@@ -71,6 +72,14 @@ child.stderr.on('data', data => {
   startup = (startup + data).slice(-32768);
   devtools = startup.match(/DevTools listening on (ws:\/\/[^\s]+)\s/)?.[1];
 });
+async function expectClosedInvitation() {
+  await waitText(localized('Invitation flow closed', '招待の手続きは終了しました'));
+  await waitText(localized(
+    'If you still need to join, reopen the original invitation email. If the invitation has expired, ask the person who invited you for a new one.',
+    '参加手続きが済んでいない場合は、元の招待メールを開き直してください。招待の期限が切れていたら、招待した方に新しい招待を依頼してください。'
+  ));
+}
+
 async function until(check, message, limit = 12000) {
   const end = performance.now() + limit;
   while (!await check()) {
@@ -744,7 +753,7 @@ async function acceptInvitation() {
     await openMail('Organization invitation');
     await waitText(savedRegistration);
     await click(controls.leaveSaved);
-    await waitText(localized('Invitation flow closed', '招待の手続きは終了しました'));
+    await expectClosedInvitation();
     await openMail('Organization invitation');
     await waitText(localized('Restart this invitation', '招待を最初からやり直す'));
     await click(controls.restart);
@@ -827,7 +836,7 @@ async function acceptInvitation() {
     await applicationCheck('session', 'Original application session');
     await applicationCheck('start', 'Application observed member');
     await click(controls.cancel);
-    await waitText(localized('Invitation flow closed', '招待の手続きは終了しました'));
+    await expectClosedInvitation();
     await openMail('Organization invitation');
     await waitText(localized('Restart this invitation', '招待を最初からやり直す'));
     await click(controls.restart);
@@ -855,7 +864,7 @@ async function acceptInvitation() {
       'Reopen the original invitation email in the browser where you started.',
       '手続きを始めたブラウザーで、元の招待メールを開き直してください。'));
     await click(controls.replacement);
-    if (await evaluate('document.body.innerText.includes(' + JSON.stringify(localized('The challenge has expired', '確認メールの有効期限が切れました')) + ')')) {
+    if (await evaluate('document.body.innerText.includes(' + JSON.stringify(localized('The verification link has expired', '確認メールのリンクは期限切れです')) + ')')) {
       await click(controls.remaining);
     }
     await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
@@ -913,7 +922,7 @@ async function acceptInvitation() {
     const third = await protocol.send('Target.createBrowserContext');
     session = await tab(third.browserContextId);
     await restartFromInvitation(identifier, password + '2');
-    await waitText(localized('No more challenges available', '確認メールの要求回数が上限に達しました'));
+    await waitText(localized('You have used all five verification email requests', '確認メールの依頼が5回に達しました'));
     await waitText(localized('contact the inviter for a new invitation', '招待した方に新しい招待を依頼してください。'));
     assert.equal(await evaluate('!!document.querySelector(' + JSON.stringify(controls.send[0]) + ')'), false);
     await protocol.send('Target.disposeBrowserContext', {browserContextId: third.browserContextId});

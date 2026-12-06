@@ -63,8 +63,8 @@ invitation_catalog! {
         "例：name@example.com またはアカウントID";
     recovery_guidance: "If your account has a different verified email address, sign in as usual or use your account’s regular recovery process.",
         "アカウントで確認済みのメールアドレスが招待先と異なる場合は、通常のサインインまたはアカウントのパスワード回復手続きをご利用ください。";
-    identity_budget: "Registration and recovery use a separate email proof. Each request uses one of five identity requests and can expire in up to ten minutes. You will sign in separately afterward.",
-        "登録とパスワード回復には、それぞれ別の確認メールを使います。メールを要求できるのは合計5回までです。確認リンクの有効期限は最長10分です。手続きの後、改めてサインインしてください。";
+    identity_budget: "For this invitation, you can request up to five emails in total to register or reset your password. Each link is valid for up to ten minutes. After saving your password, sign in to continue.",
+        "登録とパスワード再設定のメールは、この招待で合わせて5回まで依頼できます。リンクの有効期限は最長10分です。パスワードを保存したら、サインインして手続きを続けてください。";
     send_registration: "Send registration email",
         "登録メールを送信";
     send_recovery: "Send recovery email",
@@ -107,8 +107,8 @@ invitation_catalog! {
         "参加すると、上に表示されているアカウントが組織のメンバーになります。";
     join: "Accept and join organization",
         "招待を承諾して組織に参加";
-    original_browser: "Open the email link in the browser profile where you requested it. If you are on a different device, open the original invitation there, sign in and explicitly request a new challenge.",
-        "確認メールのリンクは、メールを要求したブラウザープロファイルで開いてください。別の端末を使う場合は、その端末で元の招待を開き、サインインして新しい確認メールを要求してください。";
+    original_browser: "Open the verification link in the same browser profile you used to request the email. To use another device, open the original invitation on that device, sign in and request a new verification email.",
+        "確認メールのリンクは、メールを依頼したときと同じブラウザープロファイルで開いてください。別の端末で続けるには、その端末で元の招待メールを開き、サインインして新しい確認メールを依頼してください。";
     registration_saved: "Account created and password saved",
         "アカウントを登録し、パスワードを保存しました";
     recovery_saved: "Password reset complete",
@@ -139,8 +139,8 @@ invitation_catalog! {
         "もう一度サインイン";
     verify_address: "Verify the invited address",
         "招待先のアドレスを確認";
-    check_budget: "Check available challenge requests",
-        "確認メールの要求可能回数を確認";
+    check_budget: "Check how many emails you can still request",
+        "確認メールをあと何回依頼できるか確認";
     check_mail: "Check your email",
         "メールを確認";
     open_identity_mail: "Open the registration or recovery message in the same browser profile.",
@@ -149,8 +149,8 @@ invitation_catalog! {
         "確認メールを送信";
     send_verification: "Send verification email",
         "確認メールを送信";
-    no_send_slots: "If you still have a live challenge, open its email here. Otherwise contact the inviter for a new invitation.",
-        "有効な確認メールがあれば、ここで開いてください。ない場合は、招待した方に新しい招待を依頼してください。";
+    no_send_slots: "If you already have a verification email with a valid link, open it in the browser where you requested it. Otherwise, ask the person who invited you for a new invitation.",
+        "有効なリンクが届いていれば、確認メールを依頼したブラウザーで開いてください。有効なリンクが見つからない場合は、招待した方に新しい招待を依頼してください。";
     pending_send: "Check the pending send",
         "送信状況を確認";
     pending_send_help: "The first request may already have queued the message. Retry that same request to check.",
@@ -175,20 +175,20 @@ invitation_catalog! {
         "招待の詳細を表示できません";
     contact_operator: "Invitation details are unavailable. Contact the domain operator, then try again before the displayed deadline.",
         "招待の詳細を表示できません。ドメインの運用者に問い合わせ、表示された期限までにもう一度お試しください。";
-    exhausted: "No more challenges available",
-        "確認メールの要求回数が上限に達しました";
-    exhausted_help: "A current challenge can still complete. If its deadline has passed, contact the inviter for a new invitation.",
-        "有効な確認メールがあれば、引き続き手続きできます。期限を過ぎている場合は、招待した方に新しい招待を依頼してください。";
-    expired: "The challenge has expired",
-        "確認メールの有効期限が切れました";
-    expired_help: "Review the remaining requests before deciding whether to send another email.",
-        "次のメールを要求する前に、残りの回数を確認してください。";
+    exhausted: "You have used all five verification email requests",
+        "確認メールの依頼が5回に達しました";
+    exhausted_help: "If a verification link is still valid, open it in the browser where you requested it to continue. If it has expired, contact the inviter for a new invitation.",
+        "有効なリンクが残っていれば、メールを依頼したブラウザーで開いて手続きを続けてください。期限が切れていたら、招待した方に新しい招待を依頼してください。";
+    expired: "The verification link has expired",
+        "確認メールのリンクは期限切れです";
+    expired_help: "Check how many requests you have left before asking for another verification email.",
+        "次の確認メールを依頼する前に、残り回数を確認してください。";
     remaining: "Check remaining requests",
         "残りの要求回数を確認";
     restart_heading: "Restart this invitation",
         "招待を最初からやり直す";
-    restart_help: "Restarting discards the earlier challenge. The invitation retains its original request budget.",
-        "やり直すと、前の確認メールは使えなくなります。この招待の要求可能回数はリセットされません。";
+    restart_help: "If you start again, the previous verification link will stop working. The number of emails you can still request stays the same.",
+        "やり直すと、前の確認メールのリンクは使えなくなります。確認メールを依頼できる残り回数は変わりません。";
     restart: "Restart invitation",
         "招待をやり直す";
     accepted: "Invitation accepted",
@@ -203,12 +203,10 @@ invitation_catalog! {
         "別途アクセスが許可されたアプリで、組織への所属状況を確認してください。";
     closed: "Invitation flow closed",
         "招待の手続きは終了しました";
-    closed_help: "To start again, reopen the original invitation email.",
-        "もう一度始めるには、元の招待メールを開き直してください。";
-    cancel: "Cancel invitation flow",
-        "招待の手続きをキャンセル";
-    budget: "{remaining} of 5 challenge requests remaining across all devices.",
-        "すべての端末を合わせて、確認メールは5回のうち残り{remaining}回要求できます。";
+    closed_help: "If you still need to join, reopen the original invitation email. If the invitation has expired, ask the person who invited you for a new one.",
+        "参加手続きが済んでいない場合は、元の招待メールを開き直してください。招待の期限が切れていたら、招待した方に新しい招待を依頼してください。";
+    budget: "You have {remaining} of 5 verification email requests left for this invitation across all your devices.",
+        "この招待で確認メールを依頼できるのは、すべての端末を合わせて5回までです。残り{remaining}回です。";
     send_deadline: "Sending uses one request. The link expires no later than {deadline}. A delivery retry can take at least 60 seconds.",
         "送信すると残り回数が1回減ります。リンクは遅くとも{deadline}に失効します。配送の再試行には60秒以上かかることがあります。";
     complete_before: "Complete the address check before {deadline}.",
