@@ -45,13 +45,17 @@ pub(super) async fn hint_expiry(f: &Fixture) -> TestResult {
     .bind(storage::digest(&first.token))
     .fetch_one(&f.state.db_pool)
     .await?;
+    let stored: serde_json::Value = serde_json::from_str(&raw)?;
+    assert_eq!(
+        stored.get("request_snapshot"),
+        Some(&serde_json::Value::Null)
+    );
     for excluded in [
         &hint[..],
         "unrelated_mapped_claim",
         "synthetic-mapped-value",
         "opaque +& value",
         "minimal-logout-one",
-        "request_snapshot",
     ] {
         assert!(!raw.contains(excluded));
     }

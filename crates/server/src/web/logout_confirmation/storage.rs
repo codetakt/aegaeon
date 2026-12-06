@@ -97,6 +97,7 @@ pub(super) async fn load(state: &AppState, token: &str, secret: &str) -> Result<
     let row = sqlx::query(
         "SELECT id,verified_continuation FROM aegaeon.logout_confirmations
         WHERE environment_id=$1 AND issuer=$2 AND token_sha256=$3 AND browser_sha256=$4
+        AND verified_continuation IS NOT NULL
         AND decision IS NULL AND expires_at>statement_timestamp()",
     )
     .bind(state.environment_id)

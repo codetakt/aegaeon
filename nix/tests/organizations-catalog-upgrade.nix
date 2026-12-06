@@ -31,6 +31,7 @@ let
           --migrations ${../../db/migrations} --schema ${../../db/schema.sql} \
           --provision ${../../scripts/operations/provision-subject-ownership.sql} \
           --management-provision ${../../scripts/operations/provision-management-authority.sql} \
+          --logout-finalizer ${../../scripts/operations/finalize-logout-confirmations.sql} \
           --management-evaluator ${../../tests/management/grants.sql} \
           --runtime-provision ${../../scripts/operations/provision-organizations.sql} \
           --activation ${../../scripts/operations/activate-organizations-runtime.sql} \
