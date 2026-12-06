@@ -17,7 +17,7 @@ pub(super) fn form(
     ctx: &AuthorizeRequestContext,
     transaction: &str,
     issuer: &str,
-    organization: Option<&crate::organizations::consent::Consent>,
+    organization: Option<&crate::organizations::consent::CapturedConsent>,
     hosted: Option<(&str, &str, i64)>,
 ) -> Response {
     let messages = presentation.messages();
@@ -58,7 +58,8 @@ pub(super) fn form(
             escape(subject),
         )
     });
-    let organizations = organization.map_or_else(String::new, |consent| {
+    let organizations = organization.map_or_else(String::new, |captured| {
+        let consent = &captured.approval;
         let mut html = format!(
             "<section><h2>{}</h2><dl><dt>{}</dt><dd><bdi>{}</bdi></dd></dl><ul>",
             text(messages.organization_access_heading),
@@ -73,9 +74,13 @@ pub(super) fn form(
                 ));
             }
             html.push_str(&format!(
-                "<li><strong><bdi>{}</bdi></strong>: {}</li>",
+                "<li><strong><bdi>{}</bdi></strong>{}</li>",
                 escape(&selected.identifier),
-                escape(&selected.privileges.join(", "))
+                permissions::organization(
+                    messages,
+                    &selected.privileges,
+                    captured.issuer_management_target
+                )
             ));
         }
         html.push_str(&format!(

@@ -8,8 +8,7 @@ pub(super) fn list(
     userinfo_grant: bool,
     hosted: bool,
 ) -> String {
-    let mut items = String::new();
-    for key in scopes.split(' ').filter(|key| !key.is_empty()) {
+    render(scopes.split(' ').filter(|key| !key.is_empty()).map(|key| {
         let description = match key {
             "openid" => Some(messages.permission_openid),
             "profile" if userinfo_grant => Some(messages.permission_profile),
@@ -19,6 +18,32 @@ pub(super) fn list(
             "offline_access" if !hosted => Some(messages.offline_notice),
             _ => None,
         };
+        (key, description)
+    }))
+}
+
+pub(super) fn organization(
+    messages: &Messages,
+    privileges: &[String],
+    issuer_management_target: bool,
+) -> String {
+    use crate::organizations::delegation::MANAGE_MEMBERS;
+    use crate::web::organization_resource::{members::READ_MEMBERS, READ_CONTEXT};
+
+    render(privileges.iter().map(|key| {
+        let description = match (issuer_management_target, key.as_str()) {
+            (true, READ_CONTEXT) => Some(messages.permission_organization_context),
+            (true, READ_MEMBERS) => Some(messages.permission_members_read),
+            (true, MANAGE_MEMBERS) => Some(messages.permission_members_manage),
+            _ => None,
+        };
+        (key.as_str(), description)
+    }))
+}
+
+fn render<'a>(permissions: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> String {
+    let mut items = String::new();
+    for (key, description) in permissions {
         items.push_str("<li><bdi><code>");
         items.push_str(&escape(key));
         items.push_str("</code></bdi>");

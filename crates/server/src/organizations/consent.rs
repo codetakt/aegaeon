@@ -8,6 +8,12 @@ use uuid::Uuid;
 mod capture;
 pub(crate) use capture::{capture, client, CaptureContext};
 
+/// Only the approval is persisted in the authorization transaction.
+pub(crate) struct CapturedConsent {
+    pub approval: Consent,
+    pub issuer_management_target: bool,
+}
+
 pub const GRANT_TYPE: &str = "https://github.com/codetakt/aegaeon/spec/organization-grant/v1";
 pub(crate) const MAX_GRANT_REQUEST_BYTES: usize = 16 * 1024;
 

@@ -52,7 +52,7 @@ pub(super) async fn capture(
     )
     .await?;
     tx.commit().await?;
-    Ok(result)
+    Ok(result.approval)
 }
 
 #[tokio::test]

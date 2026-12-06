@@ -10,7 +10,7 @@ pub(super) async fn authenticate(
         state,
         admission,
         parts,
-        &format!("{}/organizations", state.issuer),
+        &crate::resource_audience::organizations(&state.issuer),
     )
     .await
 }

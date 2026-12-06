@@ -58,7 +58,7 @@ pub(super) async fn parent(
         &json!([{"type":GRANT_TYPE,"locations":[format!("{}/organizations",state.issuer)],"organizations":[{"identifier":IDENTIFIER,"privileges":[PRIVILEGE],"administrative_access":true}]}]),
     )?;
     let mut tx = f.pool.begin().await?;
-    let approval = consent::capture(
+    let captured = consent::capture(
         &mut tx,
         CaptureContext {
             environment_id: state.environment_id,
@@ -83,7 +83,7 @@ pub(super) async fn parent(
         true,
         evidence.auth_time,
     );
-    input.organization_approval = Some(approval);
+    input.organization_approval = Some(captured.approval);
     input.exchange_scope_ceiling = vec![
         "read".into(),
         "offline_access".into(),

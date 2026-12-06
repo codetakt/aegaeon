@@ -14,7 +14,7 @@ mod operation;
 
 pub(in crate::web) const LIST_PATH: &str = "/organizations/:organization/members";
 pub(in crate::web) const MEMBER_PATH: &str = "/organizations/:organization/members/:user";
-const READ: &str = "organization.members.read";
+pub(in crate::web) const READ_MEMBERS: &str = "organization.members.read";
 const MANAGE: &str = crate::organizations::delegation::MANAGE_MEMBERS;
 
 enum Action {
@@ -38,7 +38,7 @@ impl Action {
         if matches!(self, Self::Update { .. }) {
             MANAGE
         } else {
-            READ
+            READ_MEMBERS
         }
     }
 }

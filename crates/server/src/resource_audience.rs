@@ -12,6 +12,10 @@ pub fn userinfo(issuer: &str) -> String {
     format!("{}/userinfo", issuer_base(issuer))
 }
 
+pub(crate) fn organizations(issuer: &str) -> String {
+    format!("{issuer}/organizations")
+}
+
 #[must_use]
 pub fn upstream_refresh(issuer: &str) -> String {
     format!("{}/oauth/upstream/refresh", issuer_base(issuer))

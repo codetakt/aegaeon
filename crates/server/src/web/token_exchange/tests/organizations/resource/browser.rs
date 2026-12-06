@@ -92,9 +92,23 @@ fn authorize_selection(
     key: &aegaeon_crypto::signing::Ed25519KeyData,
     selection: Value,
 ) -> TestResult<String> {
+    authorize_selection_at(
+        state,
+        key,
+        &crate::resource_audience::organizations(&state.issuer),
+        selection,
+    )
+}
+
+fn authorize_selection_at(
+    state: &AppState,
+    key: &aegaeon_crypto::signing::Ed25519KeyData,
+    audience: &str,
+    selection: Value,
+) -> TestResult<String> {
     let signed = crate::web::test_support::native_dpop::proof(state, key, json!({}))?;
     let jkt = crate::util::compute_dpop_jkt_from_proof(&signed).ok_or("thumbprint")?;
-    let details = json!([{"type":GRANT_TYPE,"locations":[format!("{}/organizations",state.issuer)],
+    let details = json!([{"type":GRANT_TYPE,"locations":[audience],
         "organizations":[selection]}])
     .to_string();
     Ok(format!(

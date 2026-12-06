@@ -1,5 +1,5 @@
 use super::{error, freshness::Failure, has_prompt, storage};
-use crate::organizations::consent::{self, CaptureContext, Consent, GrantRequest};
+use crate::organizations::consent::{self, CaptureContext, CapturedConsent, Consent, GrantRequest};
 use crate::web::{
     authorize_context::AuthorizeRequestContext, authorize_endpoint::session::AuthorizeSessionState,
     AppState,
@@ -33,7 +33,7 @@ pub(super) async fn prepare(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     snapshot: Value,
-) -> Result<(Value, Option<Consent>), Failure> {
+) -> Result<(Value, Option<CapturedConsent>), Failure> {
     if ctx.req.authorization_details.is_none() {
         return Ok((snapshot, None));
     }
@@ -43,7 +43,7 @@ pub(super) async fn prepare(
         .and_then(|d| i64::try_from(d.as_secs()).ok())
         .ok_or_else(storage::unavailable)?;
     let consent = capture(state, ctx, session, captured_at).await?;
-    let envelope = pack(snapshot, &consent)?;
+    let envelope = pack(snapshot, &consent.approval)?;
     Ok((envelope, Some(consent)))
 }
 
@@ -69,7 +69,7 @@ pub(super) async fn capture(
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     captured_at: i64,
-) -> Result<Consent, Failure> {
+) -> Result<CapturedConsent, Failure> {
     let denied = || {
         error(
             state,
@@ -89,7 +89,7 @@ pub(super) async fn capture_request(
     session: &AuthorizeSessionState,
     captured_at: i64,
     request: &GrantRequest,
-) -> Result<Consent, Failure> {
+) -> Result<CapturedConsent, Failure> {
     let denied = || {
         error(
             state,
@@ -185,7 +185,7 @@ pub(super) async fn recheck(
     } else {
         capture(state, ctx, session, saved.captured_at).await?
     };
-    if current != *saved {
+    if current.approval != *saved {
         return Err(storage::rejected("organization_consent_authority_changed").into());
     }
     Ok(())
