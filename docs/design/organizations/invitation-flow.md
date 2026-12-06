@@ -204,7 +204,7 @@ revision and requires a new preview.
 
 For a hosted invitation send one specific strong `If-Match` on acceptance.
 Other clients may opt in by sending the preview ETag. The server checks current
-authority, eligibility or accepted membership, and both proofs before reporting
+authority, eligibility or accepted membership, and the selected evidence before reporting
 a missing required header (428), an invalid header (400), or a stale tag (412).
 If a name or offered label was cleared after allocation, an authorized Pending
 preview or conditional accept with a valid tag syntax returns
@@ -214,8 +214,8 @@ after the operator restores the metadata, up to its original deadline.
 The acceptance transaction creates the membership, performs any first-admin
 activation, records the event and stores the accepted challenge and result.
 For a conditional acceptance it also stores the matched pre-accept ETag.
-If the response is lost, send both proofs again with fresh request DPoP and
-that same ETag. While the original credential, challenge, authority and exact
+If the response is lost, resend the same decision body with fresh request DPoP and
+that same ETag. While the original credential, evidence, authority and exact
 membership remain current, the server returns the original organization ID,
 user ID, membership incarnation and revision with no duplicate effect.
 An accepted invitation cannot be previewed again. A legacy unconditional
@@ -226,7 +226,8 @@ All four endpoints reject query parameters, unsupported content types and
 duplicate or unknown JSON fields. GET and HEAD never accept. The existing
 Organizations request worker, body/deadline, connection ownership, primary
 projection and commit-admission checks apply. Changing the recipient
-credential requires a new challenge. A join never expands existing grants.
+credential requires a new preview bound to that credential and the current
+contact, or a new mailed challenge. A join never expands existing grants.
 
 This profile is an Aegaeon resource-server policy using existing OAuth/DPoP
 mechanisms, not a new OAuth grant or a claim that the invitation API is an IETF

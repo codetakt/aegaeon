@@ -125,6 +125,7 @@ pub(super) async fn issue_for_profile(
     };
     let pin = operators::mutations::delivery::issuing_pin(tx, input.scope).await?;
     require(hosted_client_registration_id.is_none() || pin.route.is_none())?;
+    authority.verified_contact = pin.route.is_some() && pin.client.is_some();
     authority.delivery_profile_revision = pin.route;
     authority.custom_delivery_pin = pin.custom;
     authority.hosted_client_registration_id = pin.client.or(hosted_client_registration_id);
