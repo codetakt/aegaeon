@@ -70,7 +70,7 @@ pub(super) async fn complete(
             let page = crate::web::browser_continuation::external_destination(
                 presentation,
                 StatusCode::OK.into_response(),
-                location,
+                &location,
                 messages.next_step_heading,
                 messages.continue_link,
             );

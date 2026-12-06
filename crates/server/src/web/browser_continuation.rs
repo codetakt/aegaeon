@@ -123,13 +123,13 @@ pub(super) fn external_response(
         return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     };
     let destination = location.to_owned();
-    external_destination(presentation, response, destination, heading, link)
+    external_destination(presentation, response, &destination, heading, link)
 }
 
 pub(super) fn external_destination(
     presentation: Presentation<'_>,
     response: Response,
-    destination: String,
+    destination: &str,
     heading: &str,
     link: &str,
 ) -> Response {
@@ -137,11 +137,11 @@ pub(super) fn external_destination(
         || destination.trim() != destination
         || destination.contains('\\')
         || destination.chars().any(char::is_control)
-        || crate::dcr::validate_redirect_uris(std::slice::from_ref(&destination)).is_err()
+        || crate::dcr::validate_redirect_uri(destination).is_err()
     {
         return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     }
-    navigate(presentation, response, &destination, heading, link)
+    navigate(presentation, response, destination, heading, link)
 }
 
 pub(super) fn authorization_response(
