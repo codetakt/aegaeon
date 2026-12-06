@@ -49,6 +49,22 @@ pub(super) struct Allocated {
     pub remaining: i64,
     pub proof: Option<MailLink>,
 }
+impl Allocated {
+    pub(super) fn at_limit(allocation: Option<&mut Self>) -> Step {
+        let Some(allocation) = allocation else {
+            return Exhausted;
+        };
+        allocation.remaining = 0;
+        if allocation.verified_contact {
+            Exhausted
+        } else if allocation.proof.is_some() {
+            ProofReady
+        } else {
+            ChallengeWaiting
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Identity {
     pub request: Uuid,

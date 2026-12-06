@@ -3,11 +3,80 @@ use super::*;
 
 pub(crate) const MODE: &str = "verified_contact_v1";
 
-pub(super) async fn matching_profile_revision(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Revision {
+    Profile(i64),
+    Contact { id: Uuid, revision: i64 },
+}
+
+impl Revision {
+    pub(super) fn validator(self) -> serde_json::Value {
+        match self {
+            Self::Profile(revision) => serde_json::json!({"profileVersion": revision}),
+            Self::Contact { id, revision } => {
+                serde_json::json!({"contactId": id, "contactRevision": revision})
+            }
+        }
+    }
+
+    fn key(self, decision: Uuid) -> String {
+        match self {
+            Self::Profile(revision) => format!("{MODE}/{decision}/{revision}"),
+            Self::Contact { id, revision } => format!("{MODE}/{decision}/contact/{id}/{revision}"),
+        }
+    }
+}
+
+/// The caller has locked the authenticated identity. A versioned contact takes
+/// precedence over the legacy, address-bound registration proof even after revocation.
+pub(crate) async fn current_address(
+    tx: &mut Transaction<'_, Postgres>,
+    environment: Uuid,
+    user: Uuid,
+    subject: &str,
+    issuer: &str,
+) -> Result<Option<(String, Revision)>, sqlx::Error> {
+    let profile: Option<(String, i64)> = sqlx::query_as(
+        "SELECT verified_delivery_address,profile_version FROM aegaeon.end_user_profiles
+         WHERE end_user_id=$1 AND verified_delivery_address IS NOT NULL FOR SHARE",
+    )
+    .bind(user)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let state: Option<(i64, bool)> = sqlx::query_as(
+        r#"SELECT revision,(issuer=$3 COLLATE "C" AND subject=$4 COLLATE "C")
+           FROM aegaeon.verified_contact_states WHERE environment_id=$1 AND end_user_id=$2 FOR SHARE"#,
+    )
+    .bind(environment)
+    .bind(user)
+    .bind(issuer)
+    .bind(subject)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let revision = match state {
+        Some((_, false)) => return Ok(None),
+        None | Some((0, true)) => {
+            return Ok(profile.map(|(address, v)| (address, Revision::Profile(v))))
+        }
+        Some((revision, true)) => revision,
+    };
+    let contact: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT address,id FROM aegaeon.verified_contacts
+         WHERE environment_id=$1 AND end_user_id=$2 AND contact_revision=$3 AND revoked_at IS NULL FOR SHARE",
+    )
+    .bind(environment)
+    .bind(user)
+    .bind(revision)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(contact.map(|(address, id)| (address, Revision::Contact { id, revision })))
+}
+
+pub(super) async fn matching_revision(
     tx: &mut Transaction<'_, Postgres>,
     input: &Acceptance<'_>,
     stored: &Stored,
-) -> Result<Option<i64>, RepositoryError> {
+) -> Result<Option<Revision>, RepositoryError> {
     let binding = &input.recipient.binding;
     if !stored.authority.verified_contact
         || stored.authority.delegated.is_none()
@@ -15,43 +84,26 @@ pub(super) async fn matching_profile_revision(
     {
         return Ok(None);
     }
-    // Keep both the identity and its versioned profile stable through Join.
-    let row = sqlx::query(
-        "SELECT u.email,p.verified_delivery_address,p.email_verified,p.profile_version
-         FROM aegaeon.end_users u JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
-         WHERE u.environment_id=$1 AND u.id=$2 AND u.subject=$3 COLLATE \"C\"
-           AND u.status='ACTIVE' AND u.organization_identity_revision=$4 FOR SHARE OF u,p",
+    let contact = current_address(
+        tx,
+        input.scope.environment_id,
+        binding.user_id,
+        &binding.subject,
+        &binding.issuer,
     )
-    .bind(input.scope.environment_id)
-    .bind(binding.user_id)
-    .bind(&binding.subject)
-    .bind(input.recipient.identity_revision)
-    .fetch_optional(&mut **tx)
     .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let delivery: Option<String> = row.try_get("verified_delivery_address")?;
-    let email: Option<String> = row.try_get("email")?;
-    let verified: Option<bool> = row.try_get("email_verified")?;
-    let revision: i64 = row.try_get("profile_version")?;
-    let matches = delivery
-        .or_else(|| email.filter(|_| verified == Some(true)))
-        .and_then(|address| recipient_address(&address).ok())
-        .is_some_and(|address| address == stored.recipient);
-    Ok(matches.then_some(revision))
-}
-
-fn key(id: Uuid, profile_revision: i64) -> String {
-    format!("{MODE}/{id}/{profile_revision}")
+    Ok(contact.and_then(|(address, revision)| {
+        (recipient_address(&address).ok().as_deref() == Some(stored.recipient.as_str()))
+            .then_some(revision)
+    }))
 }
 
 pub(super) async fn verify(
     tx: &mut Transaction<'_, Postgres>,
     input: &Acceptance<'_>,
     stored: &Stored,
-) -> Result<(i64, i64), RepositoryError> {
-    let profile_revision = matching_profile_revision(tx, input, stored)
+) -> Result<(Revision, i64), RepositoryError> {
+    let revision = matching_revision(tx, input, stored)
         .await?
         .ok_or(AuthorityError::Forbidden)?;
     let deadline = input.recipient.expires_at.min(stored.invitation.expires_at);
@@ -68,7 +120,7 @@ pub(super) async fn verify(
         .bind(input.scope.environment_id)
         .bind(input.scope.domain_id)
         .bind(input.invitation_id)
-        .bind(key(input.challenge_id, profile_revision))
+        .bind(revision.key(input.challenge_id))
         .bind(serde_json::to_value(input.recipient)?)
         .bind(stored.delivery_revision)
         .bind(deadline)
@@ -80,7 +132,7 @@ pub(super) async fn verify(
     } else if challenges::remaining(tx, input).await? == 0 {
         return Err(AuthorityError::Exhausted.into());
     }
-    Ok((profile_revision, deadline))
+    Ok((revision, deadline))
 }
 
 pub(super) async fn record(
@@ -88,7 +140,7 @@ pub(super) async fn record(
     input: &Acceptance<'_>,
     stored: &Stored,
     deadline: i64,
-    profile_revision: i64,
+    revision: Revision,
 ) -> Result<(), RepositoryError> {
     // Retain one scoped verification record with the existing snapshot graph.
     // No mail delivery is claimed, no capability is created, and a failed Join
@@ -105,7 +157,7 @@ pub(super) async fn record(
     .bind(input.invitation_id)
     .bind(stored.delivery_revision)
     .bind(serde_json::to_value(input.recipient)?)
-    .bind(key(input.challenge_id, profile_revision))
+    .bind(revision.key(input.challenge_id))
     .bind(input.now)
     .bind(deadline)
     .execute(&mut **tx)

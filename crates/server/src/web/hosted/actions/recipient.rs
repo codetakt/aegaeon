@@ -57,16 +57,8 @@ pub(super) async fn prepare(
         return verify(state, store, tx, f, None).await;
     }
     if remaining == 0 {
-        if let Some(c) = &mut f.challenge {
-            c.remaining = 0;
-            f.step = if c.proof.is_some() {
-                ProofReady
-            } else {
-                ChallengeWaiting
-            }
-        } else {
-            f.step = Exhausted
-        }
+        f.display = None;
+        f.step = Allocated::at_limit(f.challenge.as_mut());
     } else {
         f.prepared = Some(Preparation {
             child,

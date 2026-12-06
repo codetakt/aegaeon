@@ -82,7 +82,7 @@ pub(crate) async fn challenge_status(
     let remaining_challenges = remaining(tx, input).await?;
     Ok(ChallengeStatus {
         verified_contact_available: remaining_challenges > 0
-            && contact::matching_profile_revision(tx, input, &stored)
+            && contact::matching_revision(tx, input, &stored)
                 .await?
                 .is_some(),
         invitation_expires_at: stored.invitation.expires_at,

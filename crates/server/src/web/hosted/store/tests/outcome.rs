@@ -66,6 +66,28 @@ fn awaiting_response(
     Ok((f, action))
 }
 
+#[test]
+fn exhausted_challenges_only_wait_for_mail_that_was_sent() -> anyhow::Result<()> {
+    assert!(Allocated::at_limit(None) == Step::Exhausted);
+    let proof = invitation(Uuid::new_v4(), 100);
+    let mut allocation = Allocated {
+        verified_contact: false,
+        id: Uuid::new_v4(),
+        key: "allocation".into(),
+        remaining: 1,
+        expires: 200,
+        child: serde_json::from_value(json!({"access":"recipient","expires_at":200}))?,
+        proof: Some(proof),
+    };
+    assert!(Allocated::at_limit(Some(&mut allocation)) == Step::ProofReady);
+    assert_eq!(allocation.remaining, 0);
+    allocation.proof = None;
+    assert!(Allocated::at_limit(Some(&mut allocation)) == Step::ChallengeWaiting);
+    allocation.verified_contact = true;
+    assert!(Allocated::at_limit(Some(&mut allocation)) == Step::Exhausted);
+    Ok(())
+}
+
 async fn check_outcome(pool: &PgPool, hard_deadline: bool) -> anyhow::Result<()> {
     let environment = Uuid::new_v4();
     let store = replica(pool.clone(), 1, environment);

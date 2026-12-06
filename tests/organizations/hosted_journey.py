@@ -17,6 +17,7 @@ import threading
 import time
 from collections import Counter
 from email.parser import BytesParser
+from functools import partial
 from urllib.parse import parse_qs
 
 from browser_transport import frontend
@@ -24,6 +25,7 @@ from current_database import connect
 from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
+from hosted_contact import check_withdrawal_first, decision_counts, withdraw_contact
 from hosted_schema import stored_rows
 from hosted_setup import (
     RETURN_URL,
@@ -570,8 +572,17 @@ def verify_email_membership(f, transport, org, recovered_admin, run_browser):
     ]:
         token = selected(app, {"identifier": name, "privileges": ADMIN})
         invitation = invite_member(app, target, token, address, scenario)
-        if scenario == "new-member":
-            transport.frontend.drop_hosted_responses.add("accept")
+        contact = None
+        revision = None
+        if scenario == "verified-member":
+            contact, revision = check_withdrawal_first(
+                f.admin,
+                transport.frontend,
+                partial(run_browser, password),
+                invitation["id"],
+                address,
+            )
+        transport.frontend.drop_hosted_responses.add("accept")
         run_browser(password, scenario)
         require(
             "accept" not in transport.frontend.drop_hosted_responses,
@@ -580,8 +591,9 @@ def verify_email_membership(f, transport, org, recovered_admin, run_browser):
         with connect(f.admin) as db:
             decision = db.execute(
                 "SELECT i.state, c.delivery_revision, c.capability_hash IS NULL, "
-                "e.data->>'proof_mode', (e.data->>'contact_revision')::bigint = p.profile_version, "
-                "c.request_key = concat('verified_contact_v1/',c.id,'/',p.profile_version), "
+                "e.data->>'proof_mode', e.data->>'contact_id', "
+                "(e.data->>'contact_revision')::bigint, "
+                "p.profile_version, c.id, c.request_key, "
                 "count(*) OVER () "
                 "FROM aegaeon.organization_invitations i "
                 "JOIN aegaeon.organization_invitation_challenges c ON c.invitation_id=i.id "
@@ -595,10 +607,35 @@ def verify_email_membership(f, transport, org, recovered_admin, run_browser):
                 "WHERE i.id=%s AND c.id=i.accepted_challenge_id AND m.state='active'",
                 (address, invitation["id"]),
             ).fetchall()
+            require(len(decision) == 1, "one membership and retained decision")
+            (
+                state,
+                delivery,
+                unmailed,
+                mode,
+                contact_id,
+                observed_revision,
+                profile,
+                decision_id,
+                key,
+                count,
+            ) = decision[0]
+            expected = f"contact/{contact}/{revision}" if contact else str(profile)
             require(
-                decision == [("accepted", 0, True, "verified_contact_v1", True, True, 1)],
-                "one membership and an explicit verified-contact decision without mail",
+                (state, delivery, unmailed, mode, count)
+                == ("accepted", 0, True, "verified_contact_v1", 1)
+                and contact_id == (str(contact) if contact else None)
+                and observed_revision == (revision if contact else profile)
+                and key == f"verified_contact_v1/{decision_id}/{expected}",
+                "replayed the original address-bound decision without mail",
             )
+        if contact:
+            withdraw_contact(f.admin, contact)
+            with connect(f.admin) as db:
+                require(
+                    decision_counts(db, invitation["id"], address) == ("accepted", True, 1, 1, 1),
+                    "Join committed first; withdrawal preserved one membership and acceptance",
+                )
 
 
 def verify_direct_registration(f, api, run_browser, mailbox):
@@ -775,7 +812,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "password": password,
                             "delegated": scenario == "member",
                             "ordinaryMember": scenario
-                            if scenario in {"new-member", "verified-member"}
+                            if scenario in {"new-member", "verified-member", "withdrawn-member"}
                             else None,
                             "memberSignInId": member["subject"] if scenario == "member" else None,
                             "locale": locale,

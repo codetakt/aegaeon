@@ -200,8 +200,7 @@ pub(super) async fn validated(
     input: &Acceptance<'_>,
     org: &Organization,
     stored: &Stored,
-    proof_revision: i64,
-    mode: ProofMode,
+    proof_revision: acceptance::ProofRevision,
 ) -> Result<(Preview, String), Error> {
     let Metadata {
         name,
@@ -213,9 +212,9 @@ pub(super) async fn validated(
     // Compact JSON arrays fix field order and string boundaries. Role keys use
     // the same bytewise order as the role catalog. Never encode raw proofs.
     let basis = serde_json::json!([
-        match mode {
-            ProofMode::Challenge => "aegaeon-invitation-preview-v1",
-            ProofMode::VerifiedContact => contact::MODE,
+        match proof_revision {
+            acceptance::ProofRevision::Challenge(_) => "aegaeon-invitation-preview-v1",
+            acceptance::ProofRevision::Contact(_) => contact::MODE,
         },
         input.recipient.binding.issuer,
         input.scope.environment_id,
@@ -226,9 +225,9 @@ pub(super) async fn validated(
         stored.delivery_revision,
         input.recipient,
         input.challenge_id,
-        match mode {
-            ProofMode::Challenge => serde_json::json!(proof_revision),
-            ProofMode::VerifiedContact => serde_json::json!({"profileVersion": proof_revision}),
+        match proof_revision {
+            acceptance::ProofRevision::Challenge(v) => serde_json::json!(v),
+            acceptance::ProofRevision::Contact(r) => r.validator(),
         },
         org.revision,
         org.grant_generation,
@@ -271,7 +270,6 @@ pub(crate) async fn preview(
         &checked.org,
         &checked.stored,
         checked.proof_revision,
-        mode,
     )
     .await?;
     Ok((view, tag, checked.expires_at))

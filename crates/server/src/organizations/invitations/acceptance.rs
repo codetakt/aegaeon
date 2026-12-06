@@ -36,10 +36,16 @@ pub(crate) enum ProofMode {
     VerifiedContact,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ProofRevision {
+    Challenge(i64),
+    Contact(contact::Revision),
+}
+
 pub(super) struct Verified {
     pub org: Organization,
     pub stored: Stored,
-    pub proof_revision: i64,
+    pub proof_revision: ProofRevision,
     pub expires_at: i64,
 }
 
@@ -67,8 +73,14 @@ pub(super) async fn verified(
         return Err(AuthorityError::Forbidden.into());
     }
     let (proof_revision, expires_at) = match mode {
-        ProofMode::Challenge => verify_challenge(tx, input, &stored).await?,
-        ProofMode::VerifiedContact => contact::verify(tx, input, &stored).await?,
+        ProofMode::Challenge => {
+            let (r, until) = verify_challenge(tx, input, &stored).await?;
+            (ProofRevision::Challenge(r), until)
+        }
+        ProofMode::VerifiedContact => {
+            let (r, until) = contact::verify(tx, input, &stored).await?;
+            (ProofRevision::Contact(r), until)
+        }
     };
     match stored.invitation.state {
         State::Accepted => {
@@ -134,15 +146,17 @@ pub(crate) async fn accept_with_proof(
     let tag = match condition.tag(required)? {
         None => None,
         Some(presented) => {
-            let (_, current) =
-                preview::validated(tx, input, &org, &stored, proof_revision, mode).await?;
+            let (_, current) = preview::validated(tx, input, &org, &stored, proof_revision).await?;
             if current.as_bytes() != presented {
                 return Err(RepositoryError::from(AuthorityError::PreconditionFailed).into());
             }
             Some(current)
         }
     };
-    let contact_revision = (mode == ProofMode::VerifiedContact).then_some(proof_revision);
+    let contact_revision = match proof_revision {
+        ProofRevision::Challenge(_) => None,
+        ProofRevision::Contact(revision) => Some(revision),
+    };
     if let Some(revision) = contact_revision {
         contact::record(tx, input, &stored, expires_at, revision).await?;
     }
@@ -156,7 +170,7 @@ async fn commit(
     org: Organization,
     stored: &Stored,
     tag: Option<String>,
-    contact_revision: Option<i64>,
+    contact_revision: Option<contact::Revision>,
 ) -> Result<Membership, RepositoryError> {
     let actor = recipient_actor(input, stored)?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM aegaeon.organization_memberships WHERE environment_id=$1 AND domain_id=$2 LIMIT $3) bounded").bind(input.scope.environment_id).bind(input.scope.domain_id).bind(super::super::commands::capacity::MAX_MEMBERS).fetch_one(&mut **tx).await?;
@@ -202,7 +216,13 @@ async fn commit(
     let mut after = serde_json::json!({"invitation_id":input.invitation_id,"revision":revision,"before":{"revision":stored.invitation.revision,"state":stored.invitation.state},"after":{"revision":revision,"state":State::Accepted},
             "recipient_user_id":member.user_id,"incarnation":member.incarnation,"challenge_id":input.challenge_id});
     if let Some(revision) = contact_revision {
-        after["contact_revision"] = serde_json::json!(revision);
+        after["contact_revision"] = match revision {
+            contact::Revision::Profile(v) => serde_json::json!(v),
+            contact::Revision::Contact { id, revision } => {
+                after["contact_id"] = serde_json::json!(id);
+                serde_json::json!(revision)
+            }
+        };
         after["proof_mode"] = serde_json::json!(contact::MODE);
         after["identity_revision"] = serde_json::json!(input.recipient.identity_revision);
     }

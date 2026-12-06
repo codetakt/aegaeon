@@ -177,10 +177,13 @@ proof uses `invitationCapability`, `challengeId` and `challengeCapability`.
 The verified-contact body uses `invitationCapability`,
 `proofMode: "verified_contact_v1"` and a non-nil `decisionId`. The hosted client
 reuses that decision ID when retrying. Its validator binds the proof mode,
-decision, authenticated credential, identity revision and verified profile
-revision. Preview reads the current contact from the primary. Join checks the
-same profile revision while holding the user and profile locks. A later profile
-revision requires a fresh preview. Acceptance records the contact revision with
+decision, authenticated credential, identity revision and exact address proof.
+Preview and Join lock the current contact state and its active record, binding
+both the contact ID and revision. When the subject has no versioned contact
+history, its separately verified delivery address can supply a profile-version
+proof. A login address with only the generic email verification flag requires
+a mailed challenge. A replacement invalidates the previous preview, and
+withdrawing a contact prevents reuse of an older profile address. Acceptance records the contact revision with
 the decision and commits the membership, audit event and receipt together. No verification mail is queued.
 For preview the invitation must be Pending, the current recipient must be
 eligible to join, and the invitation and selected contact evidence must still be

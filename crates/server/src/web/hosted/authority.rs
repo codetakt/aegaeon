@@ -206,29 +206,33 @@ async fn entry_session(
     }
     let mut connection = admission.0.connection(&state.db_pool).await?;
     let mut tx = connection.begin().await?;
-    let record: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT COALESCE(p.verified_delivery_address, CASE WHEN p.email_verified THEN u.email END)
-         FROM aegaeon.end_users u LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
+    let user: Option<Uuid> = sqlx::query_scalar(
+        "SELECT u.id FROM aegaeon.end_users u
          WHERE u.environment_id=$1 AND u.subject=$2 COLLATE \"C\" AND u.status='ACTIVE'
-           AND u.organization_reauthentication_after < $3",
+           AND u.organization_reauthentication_after < $3 FOR SHARE",
     )
     .bind(state.environment_id)
     .bind(&session.user_id)
     .bind(i64::try_from(session.auth_time_epoch_secs).map_err(|_| Error::Unavailable)?)
     .fetch_optional(&mut *tx)
     .await?;
+    let same = match (user, &flow.expected_subject) {
+        (None, _) => None,
+        (Some(_), Some((subject, _))) => Some(*subject == session.user_id),
+        (Some(id), None) => invitations::contact::current_address(
+            &mut tx,
+            state.environment_id,
+            id,
+            &session.user_id,
+            state.issuer.as_str(),
+        )
+        .await?
+        .and_then(|(address, _)| invitations::recipient_address(&address).ok())
+        .zip(flow.offer.as_ref())
+        .map(|(address, offer)| address == offer.address),
+    };
     tx.commit().await?;
     connection.release().await;
-    let Some(address) = record else {
-        return Ok(None);
-    };
-    let same = match &flow.expected_subject {
-        Some((subject, _)) => Some(*subject == session.user_id),
-        None => address
-            .and_then(|s| invitations::recipient_address(&s).ok())
-            .zip(flow.offer.as_ref())
-            .map(|(s, offer)| s == offer.address),
-    };
     Ok(same.map(|matched| if matched { "matching" } else { "different" }))
 }
 async fn verify_related_mail(

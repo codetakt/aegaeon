@@ -1093,7 +1093,12 @@ async function ordinaryMemberJourney() {
   await waitText(address);
   await waitText('Member');
   await click(controls.accept);
-  if (registering) await click(controls.retryAccept);
+  if (ordinaryMember === 'withdrawn-member') {
+    await waitText(localized('Outcome unconfirmed', '結果を確認できません'));
+    await protocol.send('Target.disposeBrowserContext', context);
+    return;
+  }
+  await click(controls.retryAccept);
   await waitText(accepted);
   await protocol.send('Target.disposeBrowserContext', context);
   if (registering) {

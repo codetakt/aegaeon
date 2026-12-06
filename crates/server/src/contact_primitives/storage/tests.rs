@@ -153,6 +153,62 @@ async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL with current schema and restricted runtime role"]
+async fn pg_invitation_contact_uses_current_address_bound_proof() -> TestResult {
+    use crate::organizations::invitations::contact::{current_address, Revision};
+    let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
+    let admin = test_admin_pool(&pool).await?;
+    let env = setup_test_environment(&pool).await?;
+    let user = seed_user(&pool, &env, "login@example.test").await?;
+    let subject = user.to_string();
+    let read = async |issuer: &str| -> TestResult<Option<(String, Revision)>> {
+        let mut tx = pool.begin().await?;
+        let result = current_address(&mut tx, env.environment_id, user, &subject, issuer).await?;
+        tx.commit().await?;
+        Ok(result)
+    };
+    let issuer = env.issuer_url.as_str();
+    sqlx::query(
+        "INSERT INTO aegaeon.end_user_profiles(end_user_id,email_verified) VALUES($1,true)",
+    )
+    .bind(user)
+    .execute(&admin)
+    .await?;
+    assert_eq!(read(issuer).await?, None);
+    sqlx::query("UPDATE aegaeon.end_user_profiles SET verified_delivery_address='legacy@example.test' WHERE end_user_id=$1")
+        .bind(user).execute(&admin).await?;
+    assert!(
+        matches!(read(issuer).await?, Some((address, Revision::Profile(_))) if address == "legacy@example.test")
+    );
+    sqlx::query("DELETE FROM aegaeon.end_user_profiles WHERE end_user_id=$1")
+        .bind(user)
+        .execute(&admin)
+        .await?;
+    let id = seed(&admin, &env, user, "Current@Example.test").await?;
+    let expected = Some((
+        "Current@Example.test".to_owned(),
+        Revision::Contact { id, revision: 1 },
+    ));
+    assert_eq!(read(issuer).await?, expected);
+    assert_eq!(read("https://other.example.test").await?, None);
+    sqlx::query("INSERT INTO aegaeon.end_user_profiles(end_user_id,verified_delivery_address) VALUES($1,'legacy@example.test')").bind(user).execute(&admin).await?;
+    assert_eq!(read(issuer).await?, expected);
+    sqlx::query("UPDATE aegaeon.verified_contacts SET revoked_at=101 WHERE id=$1")
+        .bind(id)
+        .execute(&admin)
+        .await?;
+    assert_eq!(read(issuer).await?, None);
+    sqlx::query("UPDATE aegaeon.verified_contact_states SET revision=2 WHERE end_user_id=$1")
+        .bind(user)
+        .execute(&admin)
+        .await?;
+    assert_eq!(read(issuer).await?, None);
+    admin.close().await;
+    pool.close().await;
+    Ok(())
+}
+
 async fn seed_user(pool: &PgPool, env: &TestEnvironment, email: &str) -> TestResult<Uuid> {
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO aegaeon.end_users(id,environment_id,subject,email,status) VALUES($1,$2,$3,$4,'ACTIVE')")
