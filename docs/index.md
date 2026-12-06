@@ -97,7 +97,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/introspection-recipients.md` | design | Organizations introspection recipients | active plan | 2026-10-30 | Engineering | implementers, operators, resource server integrators |
 | `docs/design/organizations/invitation-capabilities.md` | design | Organizations Invitation Capabilities | active plan | 2026-10-30 | Engineering / Verification | implementers, security reviewers, operators |
 | `docs/design/organizations/invitation-delivery.md` | design | Organizations invitation delivery | active plan | 2026-11-20 | Engineering | implementers, operators and security reviewers |
-| `docs/design/organizations/invitation-enrollment-decision.md` | design | Invitation enrollment and the decision to join | draft | 2026-12-04 | Engineering | identity and Organizations maintainers, recipient client implementers |
+| `docs/design/organizations/invitation-enrollment-decision.md` | design | Invitation enrollment and the decision to join | draft | 2026-12-06 | Engineering | identity and Organizations maintainers, recipient client implementers |
 | `docs/design/organizations/invitation-flow.md` | design | Organizations invitation flow | active plan | 2026-12-04 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/maintenance-ownership.md` | design | Organizations maintenance ownership and entry inventory | historical record | 2026-11-04 | Engineering / Verification | runtime, operator and recovery implementers |
 | `docs/design/organizations/managed-postgres-provisioning.md` | design | PostgreSQL administrator provisioning boundary | current implementation baseline | 2026-11-19 | Engineering | operators, implementers, security reviewers |
