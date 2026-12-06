@@ -4,8 +4,8 @@ This directory contains helper scripts and a Docker Compose template to run the 
 
 ## Java toolchains
 
-The suite image builds with Maven on Java 21 LTS and runs on Eclipse Temurin
-25 LTS. Both versions are maintained [LTS releases](https://adoptium.net/support/).
+The build stage uses Maven with Eclipse Temurin 26, a feature release.
+The runtime stage uses Eclipse Temurin 25 LTS. See the [Temurin support roadmap](https://adoptium.net/support/).
 Validate build-toolchain upgrades separately with an actual suite image build:
 upstream uses `-Werror`, so new compiler diagnostics can fail compilation even
 when the bytecode target remains Java 21.
