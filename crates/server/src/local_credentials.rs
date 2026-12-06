@@ -14,6 +14,7 @@ pub use self::environment::load_runtime_environment_context;
 pub use self::identity::{normalize_email, normalize_subject};
 #[cfg(test)]
 use self::identity::{normalize_login_identifier, LoginIdentifier};
+pub(crate) use self::mutation::recovery_token_is_eligible;
 pub use self::mutation::{
     issue_recovery_token, redeem_recovery_token, revoke_password_credential, revoke_recovery_token,
 };

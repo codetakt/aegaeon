@@ -1,4 +1,5 @@
 mod presentation;
+mod redemption;
 mod submission;
 
 use super::browser_continuation;
@@ -23,13 +24,10 @@ use axum::response::Response;
 use http::{header, HeaderMap, HeaderValue, StatusCode};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::PgPool;
 
 pub(super) use presentation::RecoveryContext;
 use presentation::{local_recovery_form_response_async, local_recovery_presentation};
-#[cfg(test)]
 pub(super) use submission::parse_local_recovery_submission;
-use submission::parse_local_recovery_submission_async;
 use submission::LocalRecoverySubmission;
 
 #[derive(Deserialize, Default)]
@@ -180,13 +178,13 @@ async fn local_recovery_success_response(
     state: &AppState,
     headers: &HeaderMap,
     purpose: RecoveryTokenPurpose,
-    submission: &LocalRecoverySubmission,
+    return_to: Option<&str>,
     redeemed: local_credentials::RedeemedRecoveryToken,
 ) -> Response {
     let presentation = state.presentation_for(headers, None);
     let kind = local_recovery_presentation(purpose);
     if purpose == RecoveryTokenPurpose::PasswordReset {
-        if let Some(return_to) = submission.return_to.as_deref() {
+        if let Some(return_to) = return_to {
             let login =
                 super::authorize_login_redirect::build_local_login_redirect(return_to, None);
             return browser_continuation::local_response(presentation, &login)
@@ -220,7 +218,7 @@ async fn local_recovery_success_response(
         Err(response) => return response,
     };
     let cookie = build_session_set_cookie(&sid, state.browser_auth.auth_sessions.cookie_ttl_secs());
-    if let Some(return_to) = submission.return_to.as_deref() {
+    if let Some(return_to) = return_to {
         let mut response = match browser_continuation::local_response(presentation, return_to) {
             Ok(response) => response,
             Err(response) => return response,
@@ -244,12 +242,13 @@ async fn local_recovery_success_response(
 async fn local_recovery_failure_response(
     state: &AppState,
     headers: &HeaderMap,
-    pool: &PgPool,
     purpose: RecoveryTokenPurpose,
-    submission: &LocalRecoverySubmission,
+    token: &str,
+    return_to: Option<&str>,
     request_id: &str,
 ) -> Response {
     let presentation = state.presentation_for(headers, None);
+    let pool = &state.db_pool;
     let environment =
         match load_local_auth_audit_environment(presentation, pool, state.issuer.as_str()).await {
             Ok(Some(environment)) => environment,
@@ -284,8 +283,8 @@ async fn local_recovery_failure_response(
         RecoveryContext::new(state.device.local_auth_csrf_store.clone(), presentation),
         StatusCode::BAD_REQUEST,
         purpose,
-        Some(&submission.token),
-        submission.return_to.as_deref(),
+        Some(token),
+        return_to,
         LocalMessage::TokenUnavailable,
     )
     .await
@@ -300,14 +299,17 @@ async fn handle_local_recovery_post(
     >,
     purpose: RecoveryTokenPurpose,
 ) -> Response {
-    let pool = &state.db_pool;
     let request_id = request_id_from_headers(headers);
     let presentation = state.presentation_for(headers, None);
-    let submission = match parse_local_recovery_submission_async(
+    let LocalRecoverySubmission {
+        return_to,
+        token,
+        password,
+    } = match parse_local_recovery_submission(
         headers,
         form,
         purpose,
-        RecoveryContext::new(state.device.local_auth_csrf_store.clone(), presentation),
+        &RecoveryContext::new(state.device.local_auth_csrf_store.clone(), presentation),
     )
     .await
     {
@@ -315,38 +317,37 @@ async fn handle_local_recovery_post(
         Err(response) => return response,
     };
 
-    match local_credentials::redeem_recovery_token(
-        pool,
-        state.issuer.as_str(),
-        &submission.token,
+    match redemption::redeem(
+        &state,
         purpose,
-        &submission.password_hash,
+        &token,
         &request_id,
+        presentation,
+        move || local_credentials::hash_password(&password),
     )
     .await
     {
         Ok(Some(redeemed)) => {
-            local_recovery_success_response(&state, headers, purpose, &submission, redeemed).await
+            local_recovery_success_response(
+                &state,
+                headers,
+                purpose,
+                return_to.as_deref(),
+                redeemed,
+            )
+            .await
         }
         Ok(None) => {
             local_recovery_failure_response(
                 &state,
                 headers,
-                pool,
                 purpose,
-                &submission,
+                &token,
+                return_to.as_deref(),
                 &request_id,
             )
             .await
         }
-        Err(_) => local_auth_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            render_local_result_page(
-                presentation,
-                LocalMessage::ServerError,
-                LocalMessage::RedemptionFailed,
-                None,
-            ),
-        ),
+        Err(response) => response,
     }
 }

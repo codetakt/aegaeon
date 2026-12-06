@@ -7,7 +7,6 @@ use super::super::{
 };
 use super::presentation::{local_recovery_form_response, RecoveryContext};
 use crate::local_credentials::{self, RecoveryTokenPurpose};
-use crate::organizations::request_work::async_store::blocking;
 use crate::web::presentation::LocalMessage;
 use axum::response::Response;
 use http::{HeaderMap, StatusCode};
@@ -15,7 +14,7 @@ use http::{HeaderMap, StatusCode};
 pub(in crate::web) struct LocalRecoverySubmission {
     pub(super) return_to: Option<String>,
     pub(super) token: String,
-    pub(super) password_hash: String,
+    pub(super) password: String,
 }
 
 const LOCAL_RECOVERY_SINGLETON_FIELDS: &[&str] = &[
@@ -205,18 +204,6 @@ async fn validate_recovery_password(
     Ok(password)
 }
 
-fn hash_failure_response(context: &RecoveryContext<'_>) -> Response {
-    local_auth_response(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        render_local_result_page(
-            context.presentation,
-            LocalMessage::ServerError,
-            LocalMessage::PasswordProcessingFailed,
-            None,
-        ),
-    )
-}
-
 pub(in crate::web) async fn parse_local_recovery_submission(
     headers: &HeaderMap,
     form: Result<
@@ -241,37 +228,9 @@ pub(in crate::web) async fn parse_local_recovery_submission(
     let token = require_recovery_token(&params, purpose, context, return_to.as_deref()).await?;
     let password =
         validate_recovery_password(&params, purpose, context, &token, return_to.as_deref()).await?;
-    let password_hash = blocking(move || local_credentials::hash_password(&password))
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "local recovery hash worker failed");
-            local_auth_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                render_local_result_page(
-                    context.presentation,
-                    LocalMessage::TemporarilyUnavailable,
-                    LocalMessage::TryAgain,
-                    None,
-                ),
-            )
-        })?
-        .map_err(|_| hash_failure_response(context))?;
-
     Ok(LocalRecoverySubmission {
         return_to,
         token,
-        password_hash,
+        password,
     })
-}
-
-pub(in crate::web) async fn parse_local_recovery_submission_async(
-    headers: &HeaderMap,
-    form: Result<
-        axum::extract::Form<Vec<(String, String)>>,
-        axum::extract::rejection::FormRejection,
-    >,
-    purpose: RecoveryTokenPurpose,
-    context: RecoveryContext<'_>,
-) -> Result<LocalRecoverySubmission, Response> {
-    parse_local_recovery_submission(headers, form, purpose, &context).await
 }
