@@ -120,9 +120,10 @@ Use the existing preview and accept endpoints. The verified-contact request
 contains exactly `invitationCapability`, `proofMode: "verified_contact_v1"` and
 a non-nil `decisionId` selected by the hosted client for that decision.
 The mailed form retains its challenge ID and capability. Each variant rejects
-fields from the other. Include the mode, decision ID and current identity
-revision in the contact validator. The invitation, recipient credential and
-hosted flow bound the deadline. Preview is read-only. Confirming Join commits
+fields from the other. Bind the validator to the proof mode, decision ID,
+identity revision and the revision of the verified contact used for preview.
+For profile-backed evidence, this is the profile row’s `profile_version`.
+The invitation, recipient credential and hosted flow bound the deadline. Preview is read-only. Confirming Join commits
 one scoped decision record with no mail capability or notification.
 
 Every acceptance requires a valid request-specific sender proof. Require one
@@ -133,8 +134,10 @@ Check authority and evidence before disclosing precondition status. Return
 428 when a required header is absent, 400 for an invalid header and 412 for
 a stale validator. Recheck the offer,
 inviter, client, sender, session, subject, display and evidence in the membership
-transaction. Serialize against withdrawal, replacement and reverification of
-the contact. Withdrawal first invalidates the preview. Acceptance first records
+transaction. Compare the current verified-contact revision with the preview
+revision while holding the locks that order contact changes and membership
+creation. A different revision requires a fresh preview and decision, including
+when the same address is verified again. Withdrawal first invalidates the preview. Acceptance first records
 the justified membership. Later withdrawal changes eligibility for subsequent
 joins. Keep the original decision and contact revision in the audit record.
 
