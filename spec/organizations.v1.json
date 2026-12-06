@@ -845,7 +845,7 @@
     {
       "id": "ORG-R13",
       "title": "Invitations",
-      "statement": "Issue expiring, revocable, one-use invitation capabilities with 256 random bits stored as hashes; default lifetime 24 hours. Deliver via protected outbox. Accept only an authenticated POST with fresh recipient-address control, current inviter delegation and permitted organization/roles checked atomically. GET, email scanners, replay and invitation possession cannot activate or link an account.",
+      "statement": "Issue expiring, revocable, one-use invitation capabilities with 256 random bits stored as hashes; default lifetime 24 hours. Deliver via protected outbox. Accept only an authenticated POST. In the acceptance transaction check recipient-address control, current inviter authority and permitted organization/roles. Only a delegated member invitation issued for the same hosted client may use current independent proof of the exact invited address on the authenticated subject, bound to the proof revision shown at preview. First-admin and legacy invitations, other client bindings and recipients without qualifying proof require a fresh mailed challenge. GET, email scanners, replay and invitation possession cannot activate or link an account.",
       "actor": "Aegaeon AS/OP/own RS and organization authority; external consumers only where explicitly named",
       "strength": "required-by-project-profile",
       "condition": "Organizations v1 enabled; also admission/isolation duties when disabled",

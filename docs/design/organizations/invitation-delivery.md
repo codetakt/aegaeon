@@ -33,8 +33,13 @@ No caller HTML, template, redirect URL or alternate recipient is accepted.
 The adapter must render a link that keeps the capability out of query strings,
 access logs and referrers; link navigation never accepts an invitation.
 An acknowledgment means that the transport accepted the envelope, not that the
-recipient received it or is authorized. The separate fresh recipient challenge
-remains mandatory. Actual mail-provider operation is a deployment supplier.
+recipient received it or is authorized. First-admin and legacy invitations always require the
+separate fresh mailed challenge. Only a delegated invitation issued for the
+matching hosted client can use current independent proof of the exact invited
+address on the authenticated subject. Preview and Join bind its revision, and
+Join rechecks it in the acceptance transaction. Without qualifying proof the
+mailed challenge is required. The [delegated invitation contract](delegated-invitations.md)
+defines the proof and client binding. Actual mail-provider operation is a deployment supplier.
 
 Only absolute HTTPS with a DNS hostname, port 443, no userinfo/query/fragment
 and a bounded path is permitted. Disable redirects, system proxies and HTTP
