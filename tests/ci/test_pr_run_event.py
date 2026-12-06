@@ -826,3 +826,150 @@ def test_delayed_reopen_needs_one_corroborating_delivery_and_both_workflows(subt
     reader.history.append(timeline | {"id": "another"})
     with pytest.raises(ValueError, match="Missing successful"):
         check_return(reader, [a, b], pr)
+
+
+@pytest.fixture
+def delayed_return(monkeypatch):
+    reader = Reader()
+    transition = RETURN | {"__typename": "AutomaticBaseChangeSucceededEvent"}
+    reader.history = [transition]
+    a, b = run(PRODUCT, 1), run(INFRASTRUCTURE, 2)
+    updated = {"updated_at": "2026-11-27T03:47:25Z"}
+    reader.native(a, "required", **updated)
+    reader.native(b, "edit", **updated)
+    reader.listings[RETURN_RUNS] = [b, a]
+    parent_head = "e" * 40
+    associated = {"id": 120, "number": 20, "merged_at": SOURCE, "merge_commit_sha": BASE}
+    parent = associated | {
+        "head": {"sha": parent_head, "ref": "parent", "repo": {"full_name": REPOSITORY}},
+        "base": {"ref": "main", "repo": {"full_name": REPOSITORY}},
+        "merged": True,
+        "merged_by": {"login": "owner"},
+    }
+    lookup = f"commits/{BASE}/pulls"
+    reader.listings[lookup] = [associated]
+    get = reader.get
+    monkeypatch.setattr(reader, "get", lambda path: parent if path == "pulls/20" else get(path))
+    reader.commit["parents"] = [{"sha": parent_head}, {"sha": HEAD}]
+    return reader, a, b, associated, parent
+
+
+def test_delayed_automatic_return_recovers_only_the_original_source(delayed_return, monkeypatch):
+    reader, a, b, _, parent = delayed_return
+    parent_head = parent["head"]["sha"]
+    for first in (parent_head, BASE):
+        reader.commit["parents"] = [{"sha": first}, {"sha": HEAD}]
+        proof = original_return_source(reader, PR, reader.history)
+        assert (proof["head"], proof["event"], proof["transition"]) == (
+            HEAD,
+            EVENT_DIGEST,
+            "return",
+        )
+        assert (proof["run_id"], proof["infrastructure_run_id"], proof["merged_parent"]) == (
+            1,
+            2,
+            20,
+        )
+    reader.commit["parents"] = [{"sha": parent_head}, {"sha": HEAD}]
+    reader.native(b, "infrastructure", updated_at="2026-11-27T03:47:25Z")
+    reader.store(a, "pr-ci-plan", "ci-transport-admission.json", plan(a))
+    with pytest.raises(ValueError, match="Missing successful"):
+        check_return(reader, [a, b], PR)
+
+    new_product, new_infra = run(PRODUCT, 3), run(INFRASTRUCTURE, 4)
+    fresh_sha = "9" * 40
+    fresh = {
+        "test_sha": fresh_sha,
+        "action": "synchronize",
+        "previous_base": None,
+        "updated_at": "2026-11-27T03:50:00Z",
+        "change_keys": [],
+        "event_sha256": "8" * 64,
+    }
+    reader.native(new_product, "required", **fresh)
+    reader.native(new_infra, "infrastructure", **fresh)
+    protected = plan(new_product) | {"test_sha": fresh_sha}
+    protected["producer"]["event_payload_sha256"] = fresh["event_sha256"]
+    reader.store(new_product, "pr-ci-plan", "ci-transport-admission.json", protected)
+    original_get = reader.get
+    correct = reader.commit | {"sha": fresh_sha, "parents": [{"sha": BASE}, {"sha": HEAD}]}
+    monkeypatch.setattr(
+        reader,
+        "get",
+        lambda path: correct if path == f"git/commits/{fresh_sha}" else original_get(path),
+    )
+    proof = check_return(reader, [a, b, new_product, new_infra], PR)
+    assert (proof["recovery"], proof["test_sha"], proof["return_source"]["merged_parent"]) == (
+        "synchronize",
+        fresh_sha,
+        20,
+    )
+
+
+def test_delayed_return_needs_both_workflows_and_the_matching_parent(
+    delayed_return, monkeypatch, subtests
+):
+    reader, a, b, associated, parent = delayed_return
+    lookup = f"commits/{BASE}/pulls"
+    for rows in ([a], [b], [a, a, b]):
+        with subtests.test(runs=rows), monkeypatch.context() as m:
+            m.setitem(reader.listings, RETURN_RUNS, rows)
+            with pytest.raises(ValueError, match=r"identify the source|Multiple original"):
+                original_return_source(reader, PR, reader.history)
+    for rows in ([], [associated, associated], [associated | {"number": PR["number"]}]):
+        with subtests.test(associated=rows), monkeypatch.context() as m:
+            m.setitem(reader.listings, lookup, rows)
+            with pytest.raises(ValueError, match="merged parent"):
+                original_return_source(reader, PR, reader.history)
+    for field, value in (
+        ("head", parent["head"] | {"ref": "another-parent"}),
+        ("base", parent["base"] | {"repo": {"full_name": "elsewhere/repo"}}),
+        ("merged_at", "2026-11-27T03:47:25Z"),
+        ("merged_by", {"login": "other"}),
+        ("merge_commit_sha", HEAD),
+    ):
+        with subtests.test(field=field), monkeypatch.context() as m:
+            m.setitem(parent, field, value)
+            with pytest.raises(ValueError, match="Merged parent"):
+                original_return_source(reader, PR, reader.history)
+    for parents in (
+        [{"sha": HEAD}],
+        [{"sha": HEAD}, {"sha": HEAD}],
+        [{"sha": BASE}, {"sha": BASE}],
+    ):
+        with subtests.test(parents=parents), monkeypatch.context() as m:
+            m.setitem(reader.commit, "parents", parents)
+            with pytest.raises(ValueError, match="Original preview"):
+                original_return_source(reader, PR, reader.history)
+
+
+def test_delayed_return_rejects_ambiguous_history_and_receipts(delayed_return, subtests):
+    reader, a, _, _, _ = delayed_return
+    (transition,) = reader.history
+    updated = {"updated_at": "2026-11-27T03:47:25Z"}
+    for history in (
+        [RETURN],
+        [transition | {"actor": {"login": "other"}}],
+        [
+            transition,
+            {
+                "__typename": "ReopenedEvent",
+                "createdAt": updated["updated_at"],
+                "actor": {"login": "owner"},
+                "id": "reopen",
+            },
+        ],
+    ):
+        with subtests.test(history=history), pytest.raises(ValueError, match="identify the source"):
+            original_return_source(reader, PR, history)
+    for mismatch in (
+        {"base_sha": HEAD},
+        {"test_sha": HEAD},
+        {"event_sha256": "0" * 64},
+        {"updated_at": "2026-11-27T03:47:26Z"},
+        {"change_keys": ["base", "title"]},
+    ):
+        with subtests.test(mismatch=mismatch):
+            reader.native(a, "required", **(updated | mismatch))
+            with pytest.raises(ValueError, match=r"identify the source|Conflicting receipts"):
+                original_return_source(reader, PR, reader.history)

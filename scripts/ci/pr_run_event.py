@@ -403,6 +403,96 @@ def match_return(event: dict[str, Any], history: list[dict[str, Any]]) -> str | 
     return str(history[matches[0]]["id"])
 
 
+def delayed_automatic_return(
+    event: dict[str, Any], last: dict[str, Any], history: list[dict[str, Any]]
+) -> bool:
+    if (
+        last["__typename"] != "AutomaticBaseChangeSucceededEvent"
+        or last["currentRefName"] != event["base"]
+        or event["base"] != "main"
+        or last["previousRefName"] != event["previous_base"]
+        or event["action"] != "edited"
+        or event["change_keys"] != ["base"]
+        or not last["actor"]
+        or last["actor"]["login"] != event["sender"]
+    ):
+        return False
+    transition = datetime.fromisoformat(last["createdAt"])
+    updated = datetime.fromisoformat(event["updated_at"])
+    return updated - transition == timedelta(seconds=1) and [
+        row for row in history if transition <= datetime.fromisoformat(row["createdAt"]) <= updated
+    ] == [last]
+
+
+def merged_parent_of_return(
+    reader: Reader, pr: dict[str, Any], last: dict[str, Any], event: dict[str, Any]
+) -> int:
+    """Bind the automatic retarget to the merged parent PR and the original source."""
+    if not all(re.fullmatch(r"[0-9a-f]{40}", event[key]) for key in ("base_sha", "test_sha")):
+        raise ValueError("Invalid commit on the automatic base change")
+    associated = reader.pages(f"commits/{event['base_sha']}/pulls", None)
+    parents = [
+        p for p in associated if p["merge_commit_sha"] == event["base_sha"] and p["merged_at"]
+    ]
+    if len(parents) != 1 or parents[0]["number"] == pr["number"]:
+        raise ValueError("Cannot identify the merged parent of the automatic base change")
+    parent = reader.get(f"pulls/{parents[0]['number']}")
+    if (
+        parent["id"] != parents[0]["id"]
+        or parent["number"] != parents[0]["number"]
+        or parent["merged"] is not True
+        or parent["merge_commit_sha"] != event["base_sha"]
+        or parent["base"]["repo"]["full_name"] != REPOSITORY
+        or parent["head"]["repo"]["full_name"] != REPOSITORY
+        or parent["base"]["ref"] != event["base"]
+        or parent["head"]["ref"] != event["previous_base"]
+        or not parent["merged_by"]
+        or parent["merged_by"]["login"] != event["sender"]
+        or datetime.fromisoformat(parent["merged_at"]) > datetime.fromisoformat(last["createdAt"])
+    ):
+        raise ValueError("Merged parent does not identify the automatic base change")
+    # Either preview identifies the original source. Only product_plan can
+    # certify that a successful run actually tested the intended base.
+    preview = reader.get(f"git/commits/{event['test_sha']}")
+    tips = [p["sha"] for p in preview["parents"]]
+    if (
+        preview["sha"] != event["test_sha"]
+        or len(tips) != 2
+        or tips[0] not in {event["base_sha"], parent["head"]["sha"]}
+        or tips[1] != event["head"]
+    ):
+        raise ValueError("Original preview does not identify the automatic base change")
+    return int(parent["number"])
+
+
+def automatic_return_source(
+    reader: Reader,
+    pr: dict[str, Any],
+    last: dict[str, Any],
+    receipts: list[tuple[str, dict[str, Any]]],
+) -> dict[str, Any]:
+    pair = dict(receipts)
+    if len(receipts) != len(pair):
+        raise ValueError("Multiple original deliveries from the same workflow")
+    if pair.keys() != {PRODUCT, INFRASTRUCTURE}:
+        raise ValueError("Cannot identify the source without both original workflow receipts")
+    product, infrastructure = pair[PRODUCT], pair[INFRASTRUCTURE]
+    if any(
+        product[k] != infrastructure[k] for k in ("head", "event_sha256", "base_sha", "test_sha")
+    ):
+        raise ValueError("Conflicting receipts for the source commit at the original base change")
+    return {
+        "run_id": product["run_id"],
+        "attempt": product["run_attempt"],
+        "infrastructure_run_id": infrastructure["run_id"],
+        "infrastructure_attempt": infrastructure["run_attempt"],
+        "head": product["head"],
+        "event": product["event_sha256"],
+        "transition": last["id"],
+        "merged_parent": merged_parent_of_return(reader, pr, last, product),
+    }
+
+
 def original_return_source(
     reader: Reader, pr: dict[str, Any], history: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -415,6 +505,7 @@ def original_return_source(
     )
     runs = reader.pages(f"actions/runs?{query}", "workflow_runs")
     sources: dict[tuple[str, str], dict[str, Any]] = {}
+    delayed: list[tuple[str, dict[str, Any]]] = []
     for run in sorted(runs, key=lambda row: row["id"]):
         if (
             run["event"] != "pull_request"
@@ -426,7 +517,9 @@ def original_return_source(
             continue
         previous = {**pr, "head": {**pr["head"], "sha": run["head_sha"]}}
         event = retained_return_event(reader, run, previous)
-        if event is not None and match_return(event, history) == last["id"]:
+        if event is None:
+            continue
+        if match_return(event, history) == last["id"]:
             # Either workflow can retain the original delivery. Two receipts
             # for the same event give one source. Conflicting deliveries cannot.
             sources.setdefault(
@@ -439,13 +532,17 @@ def original_return_source(
                     "transition": last["id"],
                 },
             )
+        elif delayed_automatic_return(event, last, history):
+            delayed.append((run["path"], event))
+    if len(sources) > 1 or (sources and delayed):
+        raise ValueError("Conflicting receipts for the source commit at the original base change")
+    if delayed:
+        return automatic_return_source(reader, pr, last, delayed)
     if not sources:
         raise ValueError(
             "Cannot identify the source commit at the original base change. If the receipts "
             "have expired, return the PR to main again and wait for both full checks."
         )
-    if len(sources) != 1:
-        raise ValueError("Conflicting receipts for the source commit at the original base change")
     return next(iter(sources.values()))
 
 
