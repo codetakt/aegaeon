@@ -32,11 +32,10 @@ function account(state) {
     // A page may resume a flow on a replica still returning the older account label.
     detail(list, messages.signed_in_account, identifier === subject ? messages.current_account : identifier);
 }
-function loginNotice() {
-    paragraph(messages.switch_notice);
+function loginNotice(state) {
+    if (state.sessionAccount === "different") paragraph(messages.switch_notice);
 }
 function newAccount() {
-    loginNotice();
     post(messages.switch_account, "switch", {}, true);
 }
 function deadline(seconds) {
@@ -70,12 +69,63 @@ function form(text, action, collect, parent = view) {
         if (!sending) values();
     });
 }
-function identityOptions(state) {
-    if (state.canRegister) {
-        const registration = disclosure("registration", messages.create_account, view);
-        element("p", messages.identity_budget, registration);
-        post(messages.send_registration, "identityRequest", {purpose: "registration"}, true, registration);
+function accountRoute(label, route, show) {
+    const control = button(label, () => {
+        view.replaceChildren();
+        show();
+        const title = view.querySelector("h2");
+        if (title) { title.tabIndex = -1; title.focus(); }
+    });
+    control.dataset.route = route;
+}
+function signInOptions(state) {
+    heading(messages.have_account);
+    loginNotice(state);
+    post(messages.sign_in, "login");
+    recoveryOptions(state);
+    accountRoute(messages.back, "back", () => {
+        if (state.canRegister && state.sessionAccount !== "matching") accountChoices(state);
+        else invitationEntry(state);
+    });
+}
+function accountChoices(state) {
+    heading(messages.choose_account);
+    if (state.canRegister && state.sessionAccount !== "matching") {
+        accountRoute(messages.first_time, "register", () => {
+            heading(messages.create_account);
+            paragraph(messages.registration_email_help);
+            paragraph(messages.identity_budget);
+            post(messages.send_registration, "identityRequest", {purpose: "registration"});
+            accountRoute(messages.back, "back", () => accountChoices(state));
+        });
     }
+    accountRoute(messages.have_account, "signin", () => signInOptions(state));
+    post(messages.not_now, "cancel", {}, true);
+}
+function invitationEntry(state) {
+    if (state.offer === null) {
+        heading(messages.details_unavailable);
+        paragraph(messages.contact_operator);
+        button(messages.check_step, () => location.reload());
+        post(messages.not_now, "cancel", {}, true);
+        return;
+    }
+    heading(messages.entry_heading);
+    if (state.offer) {
+        const list = element("dl");
+        detail(list, messages.organization, state.offer.organizationName);
+        detail(list, messages.roles, state.offer.roleLabels.length ? state.offer.roleLabels.join(", ") : messages.no_roles);
+        detail(list, messages.invited_by, state.offer.inviterName ||
+            (state.offer.delegated ? messages.member_inviter : messages.administrator_inviter));
+    }
+    loginNotice(state);
+    accountRoute(messages.continue_join, "join", () => {
+        if (state.sessionAccount === "matching" || !state.canRegister) signInOptions(state);
+        else accountChoices(state);
+    });
+    post(messages.not_now, "cancel", {}, true);
+}
+function recoveryOptions(state) {
     if (!state.canRecover) return;
     const recovery = disclosure("recovery", messages.recover_password, view);
     element("p", messages.identity_budget, recovery);
@@ -169,30 +219,29 @@ function render(state) {
     view.replaceChildren();
     switch (state.step) {
     case "invitation":
-        heading(messages.continue_invitation);
         if (state.signInPending) {
+            heading(messages.continue_invitation);
             paragraph(messages.login_pending);
-            loginNotice(); post(messages.continue_login, "login"); break;
+            loginNotice(state); post(messages.continue_login, "login"); break;
         }
-        paragraph(messages.prove_address);
-        loginNotice(); post(messages.sign_in, "login"); identityOptions(state); break;
+        invitationEntry(state); return;
     case "passwordSaved":
         if (state.completedPurpose === "registration") heading(messages.registration_saved);
         else if (state.completedPurpose === "password_recovery") heading(messages.recovery_saved);
         else heading(messages.password_saved);
         if (state.loginUnavailable) paragraph(messages.login_unavailable_help);
         paragraph(messages.saved_sign_in_help);
-        loginNotice();
+        loginNotice(state);
         post(messages.sign_in_to_invitation, "login");
         post(messages.leave_procedure, "cancel", {}, true);
         return;
     case "loginUnavailable":
         heading(messages.login_unavailable);
         paragraph(messages.login_unavailable_help);
-        loginNotice(); post(messages.sign_in_again, "login"); break;
+        loginNotice(state); post(messages.sign_in_again, "login"); break;
     case "signedIn":
-        heading(messages.verify_address);
-        account(state); post(messages.check_budget, "status"); newAccount(); break;
+        heading(messages.continue_as_account);
+        account(state); loginNotice(state); post(messages.review_offer, "status"); newAccount(); break;
     case "identityWaiting":
         heading(messages.check_mail);
         paragraph(messages.open_identity_mail); break;

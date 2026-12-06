@@ -44,6 +44,7 @@ fn awaiting_response(
         ..invitation(store.environment, now)
     };
     f.challenge = Some(Allocated {
+        verified_contact: false,
         id: proof.object_id,
         key: "allocation".into(),
         remaining: 4,

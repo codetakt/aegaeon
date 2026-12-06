@@ -42,6 +42,20 @@ pub(super) async fn prepare(
     )?
     .min(child.expires_at);
     f.prepared = None;
+    if f.challenge.is_none() && remaining > 0 && r.body["verifiedContactAvailable"] == true {
+        let id = Uuid::new_v4();
+        f.challenge = Some(Allocated {
+            verified_contact: true,
+            child,
+            key: id.to_string(),
+            id,
+            expires: expires.min(f.deadline),
+            remaining,
+            proof: None,
+        });
+        f.step = ProofReady;
+        return verify(state, store, tx, f, None).await;
+    }
     if remaining == 0 {
         if let Some(c) = &mut f.challenge {
             c.remaining = 0;
@@ -146,6 +160,7 @@ pub(super) async fn send(
                 )?;
                 let p = f.prepared.take().ok_or(Error::Refused)?;
                 f.challenge = Some(Allocated {
+                    verified_contact: false,
                     child: p.child,
                     key: p.key,
                     id,
@@ -189,12 +204,19 @@ pub(super) async fn verify(
         }
     }
     let c = f.challenge.as_ref().ok_or(Error::Refused)?;
-    let proof = c
-        .proof
-        .as_ref()
-        .filter(|l| l.expires_at > now().unwrap_or(i64::MAX))
-        .ok_or(Error::Refused)?;
-    let fields = json!({"invitationCapability":f.capability,"challengeId":c.id,"challengeCapability":proof.capability});
+    let fields = if c.verified_contact {
+        if c.expires <= now()? {
+            return Err(Error::Refused);
+        }
+        json!({"invitationCapability":f.capability,"proofMode":crate::organizations::invitations::contact::MODE,"decisionId":c.id})
+    } else {
+        let proof = c
+            .proof
+            .as_ref()
+            .filter(|l| l.expires_at > now().unwrap_or(i64::MAX))
+            .ok_or(Error::Refused)?;
+        json!({"invitationCapability":f.capability,"challengeId":c.id,"challengeCapability":proof.capability})
+    };
     let op = if confirmation.is_some() {
         oauth::Operation::Accept(&f.display.as_ref().ok_or(Error::Refused)?.etag)
     } else {

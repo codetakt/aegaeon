@@ -137,6 +137,50 @@ pub(super) async fn details(
     }))
 }
 
+/// Labels released to the holder of a live, issuer-validated hosted invitation.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EntryOffer {
+    pub organization_name: String,
+    pub role_labels: Vec<String>,
+    pub inviter_name: Option<String>,
+    pub delegated: bool,
+    #[serde(skip)]
+    pub address: String,
+}
+
+pub(super) async fn entry_offer(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &Organization,
+    stored: &Stored,
+) -> Result<Option<EntryOffer>, RepositoryError> {
+    let Some(meta) = details(tx, org, &stored.authority.role_versions).await? else {
+        return Ok(None);
+    };
+    let delegated = stored.authority.delegated.is_some();
+    let inviter_name = if delegated {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT p.display_name FROM aegaeon.end_users u JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
+             WHERE u.environment_id=$1 AND u.id=$2 AND u.status='ACTIVE'",
+        )
+        .bind(org.scope.environment_id)
+        .bind(stored.authority.actor.id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .flatten()
+        .filter(|name| super::super::operators::mutations::display::valid_text(name))
+    } else {
+        None
+    };
+    Ok(Some(EntryOffer {
+        organization_name: meta.name,
+        role_labels: meta.roles.into_iter().map(|r| r.label).collect(),
+        inviter_name,
+        delegated,
+        address: stored.recipient.clone(),
+    }))
+}
+
 pub(super) async fn check_hosted_display(
     tx: &mut Transaction<'_, Postgres>,
     org: &Organization,
@@ -157,6 +201,7 @@ pub(super) async fn validated(
     org: &Organization,
     stored: &Stored,
     challenge_revision: i64,
+    mode: ProofMode,
 ) -> Result<(Preview, String), Error> {
     let Metadata {
         name,
@@ -168,7 +213,10 @@ pub(super) async fn validated(
     // Compact JSON arrays fix field order and string boundaries. Role keys use
     // the same bytewise order as the role catalog. Never encode raw proofs.
     let basis = serde_json::json!([
-        "aegaeon-invitation-preview-v1",
+        match mode {
+            ProofMode::Challenge => "aegaeon-invitation-preview-v1",
+            ProofMode::VerifiedContact => contact::MODE,
+        },
         input.recipient.binding.issuer,
         input.scope.environment_id,
         input.scope.domain_id,
@@ -208,8 +256,9 @@ pub(crate) async fn preview(
     tx: &mut Transaction<'_, Postgres>,
     input: &Acceptance<'_>,
     runtime: &delegated::Runtime<'_>,
+    mode: ProofMode,
 ) -> Result<(Preview, String, i64), Error> {
-    let checked = acceptance::verified(tx, input, Some(runtime)).await?;
+    let checked = acceptance::verified(tx, input, Some(runtime), mode).await?;
     if checked.stored.invitation.state != State::Pending {
         return Err(RepositoryError::from(AuthorityError::Forbidden).into());
     }
@@ -219,6 +268,7 @@ pub(crate) async fn preview(
         &checked.org,
         &checked.stored,
         checked.challenge_revision,
+        mode,
     )
     .await?;
     Ok((view, tag, checked.expires_at))

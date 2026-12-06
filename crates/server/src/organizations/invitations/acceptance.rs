@@ -30,6 +30,12 @@ pub(super) fn recipient_actor(
     Ok(actor)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProofMode {
+    Challenge,
+    VerifiedContact,
+}
+
 pub(super) struct Verified {
     pub org: Organization,
     pub stored: Stored,
@@ -41,6 +47,7 @@ pub(super) async fn verified(
     tx: &mut Transaction<'_, Postgres>,
     input: &Acceptance<'_>,
     runtime: Option<&delegated::Runtime<'_>>,
+    mode: ProofMode,
 ) -> Result<Verified, RepositoryError> {
     let stored = load(tx, input.scope, input.invitation_id).await?;
     let org = current_with_runtime(tx, input.scope, &stored, input.now, runtime).await?;
@@ -59,7 +66,10 @@ pub(super) async fn verified(
     {
         return Err(AuthorityError::Forbidden.into());
     }
-    let (challenge_revision, expires_at) = verify_challenge(tx, input, &stored).await?;
+    let (challenge_revision, expires_at) = match mode {
+        ProofMode::Challenge => verify_challenge(tx, input, &stored).await?,
+        ProofMode::VerifiedContact => contact::verify(tx, input, &stored).await?,
+    };
     match stored.invitation.state {
         State::Accepted => {
             let receipt = stored.result.as_ref().ok_or(AuthorityError::Forbidden)?;
@@ -93,12 +103,22 @@ pub(crate) async fn accept_conditional(
     runtime: Option<&delegated::Runtime<'_>>,
     condition: &preview::Condition,
 ) -> Result<(Membership, i64), preview::Error> {
+    accept_with_proof(tx, input, runtime, condition, ProofMode::Challenge).await
+}
+
+pub(crate) async fn accept_with_proof(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &Acceptance<'_>,
+    runtime: Option<&delegated::Runtime<'_>>,
+    condition: &preview::Condition,
+    mode: ProofMode,
+) -> Result<(Membership, i64), preview::Error> {
     let Verified {
         org,
         stored,
         challenge_revision,
         expires_at,
-    } = verified(tx, input, runtime).await?;
+    } = verified(tx, input, runtime, mode).await?;
     let required = stored.authority.hosted_client_registration_id.is_some();
     if stored.invitation.state == State::Accepted {
         let receipt = stored
@@ -115,14 +135,17 @@ pub(crate) async fn accept_conditional(
         None => None,
         Some(presented) => {
             let (_, current) =
-                preview::validated(tx, input, &org, &stored, challenge_revision).await?;
+                preview::validated(tx, input, &org, &stored, challenge_revision, mode).await?;
             if current.as_bytes() != presented {
                 return Err(RepositoryError::from(AuthorityError::PreconditionFailed).into());
             }
             Some(current)
         }
     };
-    let member = commit(tx, input, org, &stored, tag).await?;
+    if mode == ProofMode::VerifiedContact {
+        contact::record(tx, input, &stored, expires_at).await?;
+    }
+    let member = commit(tx, input, org, &stored, tag, mode).await?;
     Ok((member, expires_at))
 }
 
@@ -132,6 +155,7 @@ async fn commit(
     org: Organization,
     stored: &Stored,
     tag: Option<String>,
+    mode: ProofMode,
 ) -> Result<Membership, RepositoryError> {
     let actor = recipient_actor(input, stored)?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM aegaeon.organization_memberships WHERE environment_id=$1 AND domain_id=$2 LIMIT $3) bounded").bind(input.scope.environment_id).bind(input.scope.domain_id).bind(super::super::commands::capacity::MAX_MEMBERS).fetch_one(&mut **tx).await?;
@@ -174,9 +198,20 @@ async fn commit(
     };
     sqlx::query("UPDATE aegaeon.organization_invitations SET state='accepted',revision=$2,accepted_challenge_id=$3,result=$4 WHERE id=$1")
         .bind(input.invitation_id).bind(revision).bind(input.challenge_id).bind(result).execute(&mut **tx).await?;
-    repo::event(tx, &active, &actor, "organization.invitation_accepted",
-        serde_json::json!({"invitation_id":input.invitation_id,"revision":revision,"before":{"revision":stored.invitation.revision,"state":stored.invitation.state},"after":{"revision":revision,"state":State::Accepted},
-            "recipient_user_id":member.user_id,"incarnation":member.incarnation,"challenge_id":input.challenge_id})).await?;
+    let mut after = serde_json::json!({"invitation_id":input.invitation_id,"revision":revision,"before":{"revision":stored.invitation.revision,"state":stored.invitation.state},"after":{"revision":revision,"state":State::Accepted},
+            "recipient_user_id":member.user_id,"incarnation":member.incarnation,"challenge_id":input.challenge_id});
+    if mode == ProofMode::VerifiedContact {
+        after["proof_mode"] = serde_json::json!(contact::MODE);
+        after["identity_revision"] = serde_json::json!(input.recipient.identity_revision);
+    }
+    repo::event(
+        tx,
+        &active,
+        &actor,
+        "organization.invitation_accepted",
+        after,
+    )
+    .await?;
     Ok(member)
 }
 

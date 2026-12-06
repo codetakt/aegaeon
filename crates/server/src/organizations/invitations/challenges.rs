@@ -5,6 +5,8 @@ use super::{acceptance::new_recipient, acceptance::recipient_actor, *};
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub(crate) struct ChallengeStatus {
     pub invitation_expires_at: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub verified_contact_available: bool,
     pub remaining_challenges: i64,
 }
 
@@ -49,7 +51,7 @@ fn pending_with_proof(stored: &Stored, input: &Acceptance<'_>) -> bool {
 }
 
 // Callers hold the invitation lock, shared with all new allocations.
-async fn remaining(
+pub(super) async fn remaining(
     tx: &mut Transaction<'_, Postgres>,
     input: &Acceptance<'_>,
 ) -> Result<i64, RepositoryError> {
@@ -77,9 +79,12 @@ pub(crate) async fn challenge_status(
     {
         return Err(AuthorityError::Forbidden.into());
     }
+    let remaining_challenges = remaining(tx, input).await?;
     Ok(ChallengeStatus {
+        verified_contact_available: remaining_challenges > 0
+            && contact::matches(tx, input, &stored).await?,
         invitation_expires_at: stored.invitation.expires_at,
-        remaining_challenges: remaining(tx, input).await?,
+        remaining_challenges,
     })
 }
 

@@ -299,7 +299,7 @@ async fn execute(
     flow.finish_interaction(store, &mut tx, now()?).await?;
     let value = match extra.take() {
         Some(r) => r,
-        None => flow.view(store, now()?),
+        None => authority::browser_view(state, admission, headers, &flow, store).await?,
     };
     store.save(&mut tx, &flow).await?;
     if let Some((nonce, link_deadline)) = imported {

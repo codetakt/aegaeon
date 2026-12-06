@@ -221,7 +221,10 @@ Accepted authentication policy and evidence establish freshness and strength.
 Invitation issuance binds intended recipient, organization, role ceiling,
 inviter authority and expiry. Default lifetime is 24 hours. Store only a hash of
 a 256-bit random capability. GET may display a confirmation page but never accept;
-POST requires an authenticated principal and fresh recipient-address control.
+POST requires an authenticated principal and current evidence of recipient-address
+control. A new delegated invitation issued for the hosted client can reuse an
+independently verified contact of that subject. First administrators and
+invitations issued without that profile still require a fresh mailed challenge.
 Acceptance rechecks inviter/current assignable roles and organization state in
 one transaction. Concurrent acceptance has one effect; suspended/removed users
 or memberships cannot be revived. No automatic email-based account linking.
@@ -230,7 +233,9 @@ Aegaeon owns link issuance, revocation and acceptance. Delivery may use a
 configured transport with scoped templates and a protected outbox, without
 membership authority. Mail delivery alone is not acceptance. Self-registration
 and recovery follow explicit Environment policy and selected subject format;
-unregistered invitees complete these flows before acceptance.
+unregistered invitees complete these flows before acceptance. An invited local
+user who completes the independent registration proof can subsequently sign in
+with the invited email address and password in a fresh browser.
 
 ## Contract 8
 

@@ -34,6 +34,12 @@ pub(in crate::organizations) fn validate_row(
 fn invitation(data: &Value, scope: Scope) -> Result<()> {
     let authority: Authority = canonical(data, "authority")?;
     authority.actor.validate()?;
+    require(
+        !authority.verified_contact
+            || (authority.delegated.is_some()
+                && authority.hosted_client_registration_id.is_some()
+                && authority.delivery_profile_revision.is_some()),
+    )?;
     if let Some(pin) = &authority.custom_delivery_pin {
         require(
             authority.delivery_profile_revision.is_none()

@@ -108,6 +108,7 @@ pub(super) async fn import(
         Some(f) => import_related_mail(f, link, clock)?,
         None => return Err(Error::Refused),
     };
+    f.offer = current.offer;
     f.can_register = current.registration_allowed;
     f.can_recover = current.recovery_allowed;
     if f.step == Confirm {
@@ -216,6 +217,7 @@ pub(super) async fn act(
         return Ok(None);
     }
     let current = authority::current_for_flow(state, admission, f).await?;
+    f.offer = current.offer;
     f.can_register = current.registration_allowed;
     f.can_recover = current.recovery_allowed;
     match action {
@@ -225,7 +227,9 @@ pub(super) async fn act(
                 return Ok(None);
             }
             if f.step == MetadataUnavailable
-                && f.challenge.as_ref().is_some_and(|c| c.proof.is_some())
+                && f.challenge
+                    .as_ref()
+                    .is_some_and(|c| c.verified_contact || c.proof.is_some())
             {
                 f.step = ProofReady
             } else if f.step == MetadataUnavailable && f.challenge.is_none() {

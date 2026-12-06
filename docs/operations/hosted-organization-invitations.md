@@ -173,6 +173,18 @@ authenticated manifest available throughout the upgrade.
    and run the catalog and startup checks before returning traffic. Retain
    both ledger snapshots and the catalog check result with the release record.
 
+### Verified contact for member invitations
+
+Upgrade the components that read stored invitation authority (serving replicas,
+notification workers and snapshot tooling) before enabling issuance with
+`verified_contact`. The reader revision can handle both generations and keeps
+issuing the earlier form. The subsequent issuance revision marks new hosted
+member invitations. Previously issued invitations retain their original proof
+requirements. During rollback use the compatible reader revision while
+retained invitations and snapshots contain the new field. The former strict
+reader rejects those records. The database tables and mail queue keep their
+existing schema.
+
 ## Operation
 
 The landing page chooses English or Japanese from the browser's language preferences and the

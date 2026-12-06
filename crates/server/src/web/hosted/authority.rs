@@ -7,6 +7,7 @@ use crate::organizations::{
 use sqlx::Row;
 pub(super) struct Current {
     pub registration: delivery::HostedRegistration,
+    pub offer: Option<invitations::preview::EntryOffer>,
     pub registration_allowed: bool,
     pub recovery_allowed: bool,
 }
@@ -87,13 +88,13 @@ pub(super) async fn current(
     let expected = crate::web::organization_authority::projection(state).map_err(Error::from)?;
     let mut connection = admission.0.connection(&state.db_pool).await?;
     let mut tx = connection.begin().await?;
-    if let Some(link) = invitation {
+    let offer = if let Some(link) = invitation {
         let runtime = invitations::delegated::Runtime {
             store: &state.tokens.store,
             issuer: &state.issuer,
             admission: &admission.0,
         };
-        let expiry = invitations::hosted_invitation(
+        let (expiry, offer) = invitations::hosted_invitation(
             &mut tx,
             scope,
             id,
@@ -107,7 +108,10 @@ pub(super) async fn current(
         if expiry != link.expires {
             return Err(Error::Refused);
         }
-    }
+        offer
+    } else {
+        None
+    };
     let row = sqlx::query(
         "SELECT authority->>'delivery_profile_revision' AS pin,
                                   authority->>'hosted_client_registration_id' AS client
@@ -154,9 +158,78 @@ pub(super) async fn current(
     connection.release().await;
     Ok(Current {
         registration,
+        offer,
         registration_allowed: policy.as_ref().is_some_and(|p| p.registration),
         recovery_allowed: policy.is_some_and(|p| p.password_recovery),
     })
+}
+pub(super) async fn browser_view(
+    state: &AppState,
+    admission: &ResourceAdmission,
+    headers: &HeaderMap,
+    flow: &Flow,
+    store: &Store,
+) -> Result<Value> {
+    let mut view = flow.view(store, now()?);
+    if matches!(
+        flow.step,
+        flow::Step::Invitation | flow::Step::LoginUnavailable | flow::Step::SignedIn
+    ) {
+        if let Some(account) = entry_session(state, admission, headers, flow).await? {
+            view["sessionAccount"] = json!(account);
+        }
+    }
+    Ok(view)
+}
+
+/// Return only routing information for this browser. Never look up other accounts by address.
+async fn entry_session(
+    state: &AppState,
+    admission: &ResourceAdmission,
+    headers: &HeaderMap,
+    flow: &Flow,
+) -> Result<Option<&'static str>> {
+    let Some(sid) = cookies::cookie(headers, crate::web::AUTH_SESSION_COOKIE_NAME) else {
+        return Ok(None);
+    };
+    let Some(session) = state
+        .browser_auth
+        .auth_sessions
+        .try_get_async(sid.into())
+        .await
+        .map_err(|_| Error::Unavailable)?
+    else {
+        return Ok(None);
+    };
+    if session.expires_at_epoch_secs <= u64::try_from(now()?).map_err(|_| Error::Unavailable)? {
+        return Ok(None);
+    }
+    let mut connection = admission.0.connection(&state.db_pool).await?;
+    let mut tx = connection.begin().await?;
+    let record: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT COALESCE(p.verified_delivery_address, CASE WHEN p.email_verified THEN u.email END)
+         FROM aegaeon.end_users u LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
+         WHERE u.environment_id=$1 AND u.subject=$2 COLLATE \"C\" AND u.status='ACTIVE'
+           AND u.organization_reauthentication_after < $3",
+    )
+    .bind(state.environment_id)
+    .bind(&session.user_id)
+    .bind(i64::try_from(session.auth_time_epoch_secs).map_err(|_| Error::Unavailable)?)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    connection.release().await;
+    let Some(address) = record else {
+        return Ok(None);
+    };
+    let same = match &flow.expected_subject {
+        Some((subject, _)) => Some(*subject == session.user_id),
+        None => address
+            .and_then(|s| invitations::recipient_address(&s).ok())
+            .zip(flow.offer.as_ref())
+            .map(|(s, offer)| s == offer.address),
+    };
+    Ok(same.map(|matched| if matched { "matching" } else { "different" }))
 }
 async fn verify_related_mail(
     tx: &mut PgTransaction<'_>,

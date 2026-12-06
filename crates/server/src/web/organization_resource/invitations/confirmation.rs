@@ -50,6 +50,7 @@ pub(super) async fn run(
     input: &service::Acceptance<'_>,
     runtime: &service::delegated::Runtime<'_>,
     operation: Operation,
+    mode: service::ProofMode,
 ) -> Result<ResponseFields, Response> {
     let refusal = |e: preview::Error| match e {
         preview::Error::Storage(e) => members::storage_error(state, &e),
@@ -60,7 +61,7 @@ pub(super) async fn run(
     };
     match operation {
         Operation::Preview => {
-            let (view, tag, expires_at) = preview::preview(tx, input, runtime)
+            let (view, tag, expires_at) = preview::preview(tx, input, runtime, mode)
                 .await
                 .map_err(refusal)?;
             Ok(ResponseFields {
@@ -71,7 +72,7 @@ pub(super) async fn run(
         }
         Operation::Accept(condition) => {
             let (member, expires_at) =
-                service::accept_conditional(tx, input, Some(runtime), &condition)
+                service::accept_with_proof(tx, input, Some(runtime), &condition, mode)
                     .await
                     .map_err(refusal)?;
             Ok(ResponseFields {

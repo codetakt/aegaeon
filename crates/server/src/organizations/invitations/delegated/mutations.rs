@@ -43,6 +43,7 @@ async fn authorized(
             expires_at: cap::invitation_deadline(input.now, None).ok_or(AuthorityError::Invalid)?,
         },
         authority: Authority {
+            verified_contact: false,
             epoch: Some(epoch),
             hosted_client_registration_id: None,
             delivery_profile_revision: None,
