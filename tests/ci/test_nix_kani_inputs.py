@@ -22,6 +22,7 @@ EXCLUDED_FILES = (
     ".github/actions/setup-nix-ci/action.yml",
     "package-lock.json",
     "package.json",
+    "tests/organizations/hosted_journey.py",
 )
 RETAINED = (
     ".github/actions/setup-nix-ci/prepare-disk.sh",
@@ -44,6 +45,7 @@ RETAINED = (
     "tests/fixtures/verified-core/manifest.json",
     "tests/fixtures/verified-core/verified_core.wasm",
     "tests/fixtures/kani_admission/MANIFEST.json",
+    "tests/organizations/current_runtime.py",
     "tests/vectors/input.json",
     "spec/kani-evidence.json",
     "spec/kani-evidence.schema.json",
@@ -98,6 +100,7 @@ ADDITIONS = (
     "new-input/data",
     "docs/automation-extra/input",
     "tests/constant_time_extra/input",
+    "tests/organizations/hosted_journey.py.bak",
     "docs/new/input",
     "tests/circuit/input",
     "crates/new/src/lib.rs",
@@ -111,11 +114,8 @@ class KaniInputTests(unittest.TestCase):
     sources: ClassVar[dict[str, str]]
     actual_source: ClassVar[Path]
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.temporary = tempfile.TemporaryDirectory(prefix="kani-inputs-")
-        cls.addClassCleanup(cls.temporary.cleanup)
-        root = Path(cls.temporary.name)
+    @staticmethod
+    def make_fixtures(root: Path) -> dict[str, str]:
         fixtures: dict[str, str] = {}
 
         def fixture(name: str, changes: dict[str, bytes | None]) -> None:
@@ -133,6 +133,10 @@ class KaniInputTests(unittest.TestCase):
             fixtures[name] = str(directory)
 
         fixture("baseline", {})
+        fixture("linked-browser-driver", {})
+        linked = Path(fixtures["linked-browser-driver"]) / "tests/organizations/hosted_journey.py"
+        linked.unlink()
+        linked.symlink_to("current_runtime.py")
         for index, prefix in enumerate(EXCLUDED):
             fixture(f"excluded-change-{index}", {prefix + "/entry": b"changed\n"})
             fixture(f"excluded-add-{index}", {prefix + "/new/nested": b"new\n"})
@@ -146,6 +150,13 @@ class KaniInputTests(unittest.TestCase):
         for index, path in enumerate(ADDITIONS):
             fixture(f"retained-add-{index}", {path: b"new\n"})
         fixture("parent-change", {"upstream-omitted/entry": b"new\n"})
+        return fixtures
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temporary = tempfile.TemporaryDirectory(prefix="kani-inputs-")
+        cls.addClassCleanup(cls.temporary.cleanup)
+        fixtures = cls.make_fixtures(Path(cls.temporary.name))
         expression = f"""
           let
             flake = builtins.getFlake {nix_string("git+file://" + str(ROOT))};
@@ -228,13 +239,19 @@ class KaniInputTests(unittest.TestCase):
                         self.sources[f"retained-{operation}-{index}"], self.sources["baseline"]
                     )
 
-    def test_runner_and_npm_changes_preserve_source_identity(self) -> None:
+    def test_excluded_regular_files_preserve_source_identity(self) -> None:
         for index, path in enumerate(EXCLUDED_FILES):
             for operation in ("change", "delete"):
                 with self.subTest(path=path, operation=operation):
                     self.assertEqual(
                         self.sources[f"runner-{operation}-{index}"], self.sources["baseline"]
                     )
+
+    def test_linked_browser_driver_is_retained(self) -> None:
+        source = Path(self.sources["linked-browser-driver"])
+        driver = source / "tests/organizations/hosted_journey.py"
+        self.assertNotEqual(str(source), self.sources["baseline"])
+        self.assertEqual(driver.readlink(), Path("current_runtime.py"))
 
     def test_unknown_and_near_prefix_additions_are_retained(self) -> None:
         for index, path in enumerate(ADDITIONS):

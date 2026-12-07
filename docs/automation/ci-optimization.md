@@ -66,9 +66,11 @@ and test inventory; derivation comparisons confirmed reuse for CI-only changes.
 These checks establish cache eligibility, not a measured reduction in Hosted
 elapsed time.
 
-The full-scope Kani derivation excludes only `docs/automation/`, `tests/ci/`
-and `tests/constant_time/` from its existing source. Changes confined to these
-CI documentation and helper directories no longer invalidate that derivation.
+The full-scope Kani derivation excludes `docs/automation/`, `tests/ci/`
+and `tests/constant_time/`. It also excludes the two setup action descriptors,
+the root npm manifests and the hosted browser driver `tests/organizations/hosted_journey.py`
+when they are regular files. The packaged Organizations runtime still consumes
+the browser driver, so editing the driver invalidates its browser check.
 All other inputs remain, including Rust packages and build scripts, native and
 generated sources, embedded WASM and other fixtures, Cargo configuration, proof
 registries, citation data, tool packaging and unknown new paths. Other checks
@@ -79,7 +81,7 @@ derivation builds. The Hosted wrapper continues reconstructing the retained
 records against the current source and checking citations, including when Nix
 reuses an output. Discovery freshness, dependency preparation, flags, deadlines
 and rejection rules are unchanged. A future Kani dependency on one of the
-excluded directories requires revisiting this boundary before using that input.
+excluded paths requires revisiting this boundary before using that input.
 Source identity tests cover changes, additions, removals and near-prefix paths;
 cache eligibility alone does not establish a Hosted elapsed-time improvement.
 
