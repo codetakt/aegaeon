@@ -15,9 +15,20 @@ function selectCatalog(tag) {
     document.documentElement.lang = tag;
     document.title = catalog.heading;
     document.querySelector("main h1").textContent = catalog.heading;
+    localizeFooter(catalog);
+}
+function localizeFooter(catalog) {
     const attribution = document.querySelector(".attribution span");
     if (attribution) attribution.textContent = catalog.attribution;
+    const nav = document.querySelector(".service-links nav");
+    if (!nav) return;
+    nav.setAttribute("aria-label", catalog.footer.navigation);
+    for (const link of nav.querySelectorAll("a[data-service-link]")) {
+        link.textContent = catalog.footer[link.dataset.serviceLink];
+    }
 }
+// A response can select a locale while the parser is still before the footer.
+document.addEventListener("DOMContentLoaded", () => localizeFooter(catalogs.get(document.documentElement.lang)), { once: true });
 const landingPath = "/organization-invitations/hosted";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const nil = "00000000-0000-0000-0000-000000000000";

@@ -12,7 +12,7 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { locale, headers, html, outages, formPost, loginPages = {}, loginHeaders } = JSON.parse(Buffer.concat(chunks).toString());
+const { locale, headers, html, outages, formPost, loginPages = {}, loginHeaders, confirmations = {} } = JSON.parse(Buffer.concat(chunks).toString());
 if (!outages) assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
@@ -63,6 +63,20 @@ async function route(req, res) {
   assert(!req.url.includes(invitation.capability) && !req.url.includes('#'));
   const path = new URL(req.url, issuer).pathname;
   observed.push([req.method, path]);
+  if (path === '/logout') {
+    assert.equal(req.headers.host, 'issuer.example.test');
+    assert.equal(req.method, 'GET');
+    const page = confirmations[new URL(req.url, issuer).searchParams.get('ui_locales')];
+    assert.equal(page.headers['referrer-policy'], 'same-origin');
+    res.writeHead(200, page.headers); res.end(page.html); return;
+  }
+  if (path === '/legal/privacy' || path === '/service') {
+    assert.equal(req.headers.host, path === '/service' ? 'mail.example.org' : 'issuer.example.test');
+    assert.equal(req.url, path === '/service' ? '/service' : '/legal/privacy?edition=1&lang=all');
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers.referer, undefined);
+    res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Destination'); return;
+  }
   if (path === '/form-post/success' || path === '/form-post/denial') {
     assert.equal(req.headers.host, 'issuer.example.test');
     assert.equal(req.method, 'GET');
@@ -413,12 +427,34 @@ async function openIdentityChoice(id, label) {
   assert.equal(pending, undefined);
 }
 
+async function checkServiceLinks(language) {
+  const labels = language === 'ja'
+    ? ['サービス情報', '利用規約', 'プライバシーポリシー', 'お問い合わせ', 'サービスに戻る']
+    : ['Service links', 'Terms of service', 'Privacy policy', 'Contact support', 'Return to service'];
+  const actual = await evaluate(`(() => {
+    const nav = document.querySelector('.service-links nav');
+    return {
+      labels: [nav.getAttribute('aria-label'), ...Array.from(nav.querySelectorAll('a'), a => a.textContent)],
+      hrefs: Array.from(nav.querySelectorAll('a'), a => a.href),
+    };
+  })()`);
+  assert.deepEqual(actual.labels, labels);
+  assert.deepEqual(actual.hrefs, [issuer + '/legal/terms', issuer + '/legal/privacy',
+    'https://mail.example.org/support', 'https://mail.example.org/service']);
+}
+
 async function checkSignInTheme() {
   for (const path of Object.keys(loginPages)) {
     const [, , locale, face] = path.split('/');
     await protocol.send('Page.navigate', { url: issuer + path }, session);
     await until(() => evaluate('location.pathname === ' + JSON.stringify(path) +
       ' && document.readyState === "complete" && Boolean(document.querySelector("#identifier"))'), path);
+    const attribution = locale === 'ja' ? '認証基盤: Aegaeon' : 'Sign-in powered by Aegaeon';
+    const shown = face === 'sans';
+    assert.equal(await evaluate('Boolean(document.querySelector("footer.attribution"))'), shown);
+    assert.equal(await evaluate('Boolean(document.querySelector("footer.attribution svg"))'), shown);
+    const {nodes} = await protocol.send('Accessibility.getFullAXTree', {}, session);
+    assert.equal(nodes.some(node => !node.ignored && node.name?.value === attribution), shown);
     for (const scheme of ['light', 'dark']) {
       await protocol.send('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-color-scheme', value: scheme }],
@@ -640,9 +676,17 @@ async function walkthrough() {
   // A reopened page first uses its own browser preference. The durable flow
   // chooses the catalog for its data and the surrounding heading on resume.
   const other = locale === 'ja' ? 'en' : 'ja';
+  const otherHeading = other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません';
   await readMail(invitation, 'unconfirmed', { locale: other });
-  await textIncludes(other === 'en' ? 'Outcome unconfirmed' : '結果を確認できません');
+  await textIncludes(otherHeading);
   assert.equal(await evaluate('document.documentElement.lang'), other);
+  await protocol.send('Page.reload', {}, session);
+  await until(() => pending != null, 'resume before the saved language is returned');
+  await checkServiceLinks(locale);
+  await exchange({ action: 'resume', flow }, { step: 'unconfirmed', locale: other }, browserCsrf);
+  await textIncludes(otherHeading);
+  assert.equal(await evaluate('document.documentElement.lang'), other);
+  await checkServiceLinks(other);
   await checkImportFailures();
   await checkMailExpiry();
   const count = observed.filter(([method]) => method === 'POST').length;
@@ -656,6 +700,37 @@ async function walkthrough() {
   }
   assert.equal(observed.filter(([method]) => method === 'POST').length, count);
   assert.equal(await evaluate('localStorage.length + sessionStorage.length'), 0);
+  for (const [locale, labels] of Object.entries({
+    en: ['Privacy policy', 'Return to service'], ja: ['プライバシーポリシー', 'サービスに戻る'],
+  })) {
+    for (const [index, destination] of ['/legal/privacy', '/service'].entries()) {
+      const hits = () => observed.filter(([, path]) => path === destination).length;
+      const before = hits();
+      const url = issuer + '/logout?ui_locales=' + locale + '&state=confidential-test-state';
+      await protocol.send('Page.navigate', { url }, session);
+      await until(() => evaluate('location.href === ' + JSON.stringify(url)
+        + ' && document.readyState === "complete" && !!document.querySelector(".service-links a")'), 'logout form');
+      assert.equal(await evaluate('document.querySelector("footer.attribution")'), null);
+      assert.equal(hits(), before);
+      const selector = 'document.querySelectorAll(".service-links a")[' + index + ']';
+      const scheme = index === 0 ? 'light' : 'dark';
+      await protocol.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: scheme }],
+      }, session);
+      assert.equal(await evaluate(selector + '.textContent'), labels[index]);
+      await evaluate(selector + '.focus({focusVisible: true})');
+      const styles = await evaluate(`(() => {
+        const link = ${selector};
+        const style = getComputedStyle(link);
+        return [link === document.activeElement, style.color, style.outlineColor, style.outlineStyle];
+      })()`);
+      assert.deepEqual(styles, scheme === 'light'
+        ? [true, 'rgb(36, 88, 100)', 'rgb(20, 89, 102)', 'solid']
+        : [true, 'rgb(148, 209, 220)', 'rgb(164, 218, 226)', 'solid']);
+      await evaluate(selector + '.click()');
+      await until(() => hits() === before + 1, 'footer destination');
+    }
+  }
   await checkFormPost();
   if (fatal) throw fatal;
   console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');

@@ -636,6 +636,19 @@ async function checkSignOutLanguage() {
     await click(cancel);
     await waitText(localized('Sign-out cancelled', 'サインアウトをキャンセルしました'));
   }
+  const appSignOut = new URL('/sign-out/' + locale, returnUrl);
+  const state = 'signed out / + done';
+  await protocol.send('Page.navigate', {url: appSignOut.href}, session);
+  await waitText('Sign out of the application');
+  await click(['form button', 'Sign out of the application']);
+  await waitText(heading);
+  await waitText(localized('account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+  await click(confirm);
+  await waitText('Back at the application after sign-out');
+  const landed = new URL(await evaluate('location.href'));
+  assert.equal(landed.origin + landed.pathname, returnUrl);
+  assert.deepEqual([...landed.searchParams], [['state', state]]);
+
   for (const decision of ['cancel', 'confirm']) {
     // First choose the language in the request, then exercise the browser-only fallback.
     const explicit = decision === 'cancel';

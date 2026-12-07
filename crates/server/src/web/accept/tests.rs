@@ -13,6 +13,30 @@ fn selected(values: &[&[u8]], enabled: bool) -> ParseResult<Representation> {
 }
 
 #[test]
+fn html_document_requests_select_the_browser_continuation() {
+    for (value, document) in [
+        (
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            true,
+        ),
+        ("text/html,application/json", true),
+        ("text/html;q=0, */*;q=0.8", false),
+        ("text/html;q=0.2,application/json", false),
+        ("application/html,application/json", false),
+        ("text/*, */*", false),
+        ("*/*", false),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT, HeaderValue::from_static(value));
+        assert_eq!(
+            select_media(&headers, b"text", Some(b"html")) == Ok(Representation::Alternate),
+            document,
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn accepts_exact_media_types_and_explicit_opt_in() {
     use Representation::{Alternate, Json};
     for (values, expected) in [
@@ -184,7 +208,11 @@ fn rejects_malformed_ranges_parameters_and_quality() {
     ] {
         // Raw grammar entry covers controls that HeaderValue itself refuses to construct.
         assert_eq!(
-            select_present(value.as_bytes(), Some(b"token-introspection+jwt")),
+            select_present(
+                value.as_bytes(),
+                b"application",
+                Some(b"token-introspection+jwt")
+            ),
             Err(NegotiationError::Malformed),
             "{value:?}"
         );
