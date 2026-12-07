@@ -228,14 +228,16 @@ processes and resume domain delivery. Pin the compatible worker version for
 restart and scale-out before enabling Environment producers.
 
 The queue inspection below establishes whether Environment deliveries have
-drained. Check the packaged Atlas revision of both the server and the
-notification worker against the primary. In the packaged tests for #470, the
-server at `a1b4d484b` restarted after
+drained. Record the Aegaeon release or commit of each server and notification
+worker package, including any rollback package. Compare the migration version
+and checksum expected by each package with the migration history on the
+primary. In the packaged tests for #470, the server at `a1b4d484b` restarted
+after
 `20261204010000_verified_contact_recovery`. The pre-migration servers at
 `15a363da3` and `db77f1e1b` both exited with status 78 on the upgraded primary.
 The pre-migration worker also refused startup with an empty Environment queue.
-Keep schema-compatible server and worker packages for restarts and scale-out. To return to the pre-migration packages,
-stop writes and use the [coordinated restore procedure](restore-runbook.md) with
+Keep schema-compatible server and worker packages for restarts and scale-out.
+To return to the pre-migration packages, stop writes and use the [coordinated restore procedure](restore-runbook.md) with
 a recovery point before the migration. Verify the restored schema against the
 rollback package and activate a fresh runtime generation before reopening
 traffic. The restored stores lose writes committed after the chosen point.
