@@ -236,36 +236,39 @@ async fn cancelled_charge(
     .fetch_all(&mut *blocker)
     .await?;
     let before = count(admin, environment).await?;
-    let (blocked, observed) = tokio::join!(
-        tokio::time::timeout(
-            Duration::from_secs(1),
-            consume(pool, key, request(environment, "another@example.test"))
-        ),
-        async {
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(900);
-            loop {
-                let waiting: bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%consume_runtime_security_budget%')")
-                    .bind(blocker_pid).fetch_one(admin).await?;
-                if waiting {
-                    return Ok::<_, sqlx::Error>(true);
-                }
-                if tokio::time::Instant::now() >= deadline {
-                    return Ok(false);
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+    let wait_for_lock = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%consume_runtime_security_budget%')",
+            )
+            .bind(blocker_pid)
+            .fetch_one(admin)
+            .await?;
+            if waiting {
+                return Ok::<(), sqlx::Error>(());
             }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    );
+    };
+    // Dropping the pending charge here cancels it while we still hold the row.
+    let observed = tokio::select! {
+        biased;
+        _ = consume(pool, key, request(environment, "another@example.test")) => false,
+        result = tokio::time::timeout(Duration::from_secs(5), wait_for_lock) => {
+            result??;
+            true
+        }
+    };
+    blocker.rollback().await?;
     assert!(
-        observed?,
+        observed,
         "actual supplier lock wait must be observed before cancellation"
     );
-    assert!(blocked.is_err());
-    blocker.rollback().await?;
     // Await cleanup through a subsequent real query; admitted cleanup retains
     // its owner and runtime.close also drains it before the next restart.
     assert_eq!(count(admin, environment).await?, before);
     assert!(consume(pool, key, request(environment, "another@example.test")).await?);
+    assert_eq!(count(admin, environment).await?, before + 3);
     Ok(())
 }
 
