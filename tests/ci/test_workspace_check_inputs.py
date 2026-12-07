@@ -13,6 +13,7 @@ from typing import ClassVar, TypedDict, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED = ("docs/automation", "scripts/ci", "tests/ci")
+BROWSER_DRIVER = "tests/organizations/hosted_journey.py"
 RUNTIME_WORKFLOWS = (
     ".github/workflows/ci.yml",
     ".github/workflows/oidf-conformance.yml",
@@ -52,6 +53,7 @@ RETAINED = (
     "flake.nix",
     "flake.lock",
     *RUNTIME_WORKFLOWS,
+    BROWSER_DRIVER,
     "ci/check-ownership.json",
     "docs/verification/claims.md",
     "docs/configurations/environment/runtime.md",
@@ -125,6 +127,10 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             fixtures[name] = str(directory)
 
         fixture("baseline", {})
+        fixture("linked-browser-driver", {BROWSER_DRIVER: None})
+        (Path(fixtures["linked-browser-driver"]) / BROWSER_DRIVER).symlink_to(
+            "legacy-store-continuity.sql"
+        )
         for index, prefix in enumerate(EXCLUDED):
             fixture(f"excluded-change-{index}", {prefix + "/entry": b"changed\n"})
             fixture(f"excluded-add-{index}", {prefix + "/new/nested": b"new\n"})
@@ -143,6 +149,7 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             ".cargo/extra-config.toml",
             ".github/workflows/new.yml",
             ".github/workflows/performance.yml.extra",
+            BROWSER_DRIVER + ".bak",
         )
         for index, path in enumerate(cls.additions):
             fixture(f"retained-add-{index}", {path: b"new\n"})
@@ -314,13 +321,13 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse((baseline / path).exists())
 
-    def test_workflow_changes_reuse_compilation_but_invalidate_runtime(self) -> None:
+    def test_runtime_only_changes_reuse_compilation_and_invalidate_execution(self) -> None:
         for index, path in enumerate(RETAINED):
             for operation in ("change", "delete"):
                 with self.subTest(path=path, operation=operation):
                     changed = self.compilation_sources[f"retained-{operation}-{index}"]
                     baseline = self.compilation_sources["baseline"]
-                    if path in RUNTIME_WORKFLOWS:
+                    if path in (*RUNTIME_WORKFLOWS, BROWSER_DRIVER):
                         self.assertEqual(changed, baseline)
                     else:
                         self.assertNotEqual(changed, baseline)
@@ -334,6 +341,11 @@ class WorkspaceCheckInputTests(unittest.TestCase):
                     self.compilation_sources["baseline"],
                 )
 
+    def test_browser_driver_symlink_remains_a_compilation_input(self) -> None:
+        source = Path(self.compilation_sources["linked-browser-driver"])
+        self.assertNotEqual(str(source), self.compilation_sources["baseline"])
+        self.assertEqual((source / BROWSER_DRIVER).readlink(), Path("legacy-store-continuity.sql"))
+
     def test_actual_compilation_retains_every_other_runtime_input(self) -> None:
         self.assertTrue(self.uses_test_build)
         runtime = self.actual_sources["tests"]
@@ -342,6 +354,7 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             for path in runtime.rglob("*")
             if (path.is_file() or path.is_symlink())
             and path.relative_to(runtime).as_posix() not in RUNTIME_WORKFLOWS
+            and (path != runtime / BROWSER_DRIVER or path.is_symlink())
         }
         actual = {
             path.relative_to(self.compilation_source)
@@ -361,7 +374,7 @@ class WorkspaceCheckInputTests(unittest.TestCase):
                 else:
                     self.assertEqual(compiled.read_bytes(), original.read_bytes())
                     self.assertEqual(compiled.stat().st_mode, original.stat().st_mode)
-        for path in (*EXCLUDED, "upstream-omitted", *RUNTIME_WORKFLOWS):
+        for path in (*EXCLUDED, "upstream-omitted", *RUNTIME_WORKFLOWS, BROWSER_DRIVER):
             with self.subTest(excluded=path):
                 self.assertFalse((Path(self.compilation_sources["baseline"]) / path).exists())
 
