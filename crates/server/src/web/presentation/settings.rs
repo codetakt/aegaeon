@@ -47,6 +47,8 @@ pub(crate) struct PresentationSettings {
     service_name: Option<String>,
     default_locale: Locale,
     pub(super) theme_style: String,
+    pub(super) hide_provider_attribution: bool,
+    pub(super) links: Option<super::FooterLinks>,
 }
 
 impl Default for PresentationSettings {
@@ -55,6 +57,8 @@ impl Default for PresentationSettings {
             service_name: None,
             default_locale: Locale::En,
             theme_style: String::new(),
+            links: None,
+            hide_provider_attribution: false,
         }
     }
 }
@@ -88,6 +92,8 @@ impl PresentationSettings {
             service_name: service_name.map(str::to_owned),
             default_locale,
             theme_style: String::new(),
+            links: None,
+            hide_provider_attribution: false,
         })
     }
 
@@ -114,6 +120,19 @@ impl PresentationSettings {
                 r#":root{--heading-font:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}"#,
             );
         }
+        Ok(self)
+    }
+
+    pub(crate) fn with_footer(
+        mut self,
+        links: Option<&super::FooterLinks>,
+        hide_provider_attribution: bool,
+    ) -> Result<Self, PresentationError> {
+        if let Some(links) = links {
+            links.validate().map_err(PresentationError::Field)?;
+        }
+        self.links = links.cloned();
+        self.hide_provider_attribution = hide_provider_attribution;
         Ok(self)
     }
 

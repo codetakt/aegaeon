@@ -55,9 +55,18 @@ async fn browser_journey(locale: crate::web::Locale) {
     let environment = Uuid::from_u128(1);
     let name = "W".repeat(64);
     let colors = serde_json::from_value(crate::web::presentation::fixture_palette()).unwrap();
+    let landing_links = serde_json::from_value(serde_json::json!({
+        "terms": "https://issuer.example.test/legal/terms",
+        "privacy": "https://issuer.example.test/legal/privacy",
+        "support": "https://mail.example.org/support",
+        "home": "https://mail.example.org/service",
+    }))
+    .unwrap();
     let settings = crate::web::PresentationSettings::new(Some(&name), None)
         .unwrap()
         .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
+        .unwrap()
+        .with_footer(Some(&landing_links), false)
         .unwrap();
     let response = landing(
         settings.for_request(Some(locale.tag()), None),
@@ -76,25 +85,40 @@ async fn browser_journey(locale: crate::web::Locale) {
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_owned()))
         .collect();
     let mut login_pages = std::collections::BTreeMap::new();
-    for face in ["sans", "serif"] {
-        let doc = serde_json::from_value(serde_json::json!({
-            "serviceName":"学園", "defaultLocale":"en", "headingTypeface":face,
-            "colors":crate::web::presentation::fixture_palette(),
-        }))
-        .unwrap();
-        let settings =
-            crate::runtime_configuration::PresentationDocument::settings(Some(&doc)).unwrap();
-        let login = crate::web::form_helpers::render_local_login_form(
-            settings.for_request(Some(locale.tag()), None),
-            None,
-            None,
-            "csrf",
-            Some(crate::web::presentation::LocalMessage::SignInFailed),
-        );
-        login_pages.insert(format!("/theme/{}/{face}", locale.tag()), login);
+    for locale in ["en", "ja"] {
+        for face in ["sans", "serif"] {
+            let doc = serde_json::from_value(serde_json::json!({
+                "serviceName":"学園", "defaultLocale":"en", "headingTypeface":face,
+                "hideProviderAttribution": face == "serif",
+                "colors":crate::web::presentation::fixture_palette(),
+            }))
+            .unwrap();
+            let settings =
+                crate::runtime_configuration::PresentationDocument::settings(Some(&doc)).unwrap();
+            let login = crate::web::form_helpers::render_local_login_form(
+                settings.for_request(Some(locale), None),
+                None,
+                None,
+                "csrf",
+                Some(crate::web::presentation::LocalMessage::InvalidSignInSubmission),
+            );
+            login_pages.insert(format!("/theme/{locale}/{face}"), login);
+        }
     }
     page["loginPages"] = serde_json::json!(login_pages);
     page["loginHeaders"] = serde_json::json!(login_headers);
+    let links = serde_json::from_value(serde_json::json!({
+        "privacy": "https://issuer.example.test/legal/privacy?edition=1&lang=all",
+        "home": "https://mail.example.org/service"
+    }))
+    .unwrap();
+    let branded = settings.with_footer(Some(&links), true).unwrap();
+    for locale in ["en", "ja"] {
+        let form = crate::web::logout_confirmation::confirmation_for_browser_test(
+            branded.for_request(Some(locale), None),
+        );
+        page["confirmations"][locale] = browser_page(form).await;
+    }
     let callback = "https://mail.example.org/callback";
     let state = Some("opaque & state");
     page["formPost"] = serde_json::json!({
