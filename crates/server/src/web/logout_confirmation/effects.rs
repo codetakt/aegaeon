@@ -83,7 +83,7 @@ pub(super) async fn complete(
             response.headers_mut().insert(header::LOCATION, value);
             response
         }
-        None => rendering::result(presentation, false),
+        None => rendering::signed_out(presentation),
     };
     if let Some((sid, _)) = &browser.0 {
         let sessions = state

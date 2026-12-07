@@ -36,7 +36,7 @@ pub(super) fn form(
         oidc && target == userinfo,
         hosted.is_some(),
     );
-    let account = hosted.map_or_else(|| format!("<p>{}</p>", messages.browser_account_notice(messages.deny_access)), |(account, subject, seconds)| {
+    let account = hosted.map_or_else(|| format!("<p>{}</p>", messages.consent_account_notice()), |(account, subject, seconds)| {
         let notice = fill(
             messages.invitation_access_notice,
             &[

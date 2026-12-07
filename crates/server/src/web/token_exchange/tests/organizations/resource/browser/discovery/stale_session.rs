@@ -134,7 +134,7 @@ async fn same_second(f: &Fixture, state: &AppState, language: &'static str) -> T
     let (title, detail) = if language == "ja" {
         (
             "もう一度サインイン",
-            "このリクエストには、先ほどのサインインより新しい認証が必要です。",
+            "この操作には、もう一度サインインが必要です。",
         )
     } else {
         (

@@ -176,9 +176,7 @@ mod tests {
         assert!(html.contains(r#"<html lang="ja">"#));
         assert!(html.contains("<title>サインイン</title>"));
         assert!(html.contains("<h1>サインイン</h1>"));
-        assert!(html.contains(
-            "<p>続行するには サンプル &lt;学園&gt; のアカウントでサインインしてください。</p>"
-        ));
+        assert!(html.contains("<p>サンプル &lt;学園&gt;のアカウントでサインインしてください。</p>"));
         assert!(
             html.contains(r#"<label for="identifier">メールアドレスまたはアカウントID</label>"#)
         );
