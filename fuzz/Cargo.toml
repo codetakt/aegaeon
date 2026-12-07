@@ -17,7 +17,7 @@ sha2 = "0.10"
 serde_urlencoded = "0.7"
 urlencoding = "2"
 http = "1"
-serde_json = "1.0"
+serde_json = "1.0.157"
 
 [[bin]]
 name = "fuzz_bearer_token"
