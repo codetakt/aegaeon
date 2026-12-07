@@ -93,6 +93,7 @@ pub(super) async fn retry(
         sid,
         subject: &session.user_id,
         snapshot: &previous.snapshot,
+        token_digest: &previous.token_digest,
     });
     let acr = match super::super::authorize_selected_acr(state, ctx, &state.issuer) {
         Ok(value) => value,

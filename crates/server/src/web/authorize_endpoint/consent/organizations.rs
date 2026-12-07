@@ -10,22 +10,27 @@ use serde_json::Value;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope {
+pub(super) struct Envelope {
     version: u8,
-    authorization: Value,
-    organization: Consent,
+    pub authorization: Value,
+    pub organization: Consent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_digest: Option<String>,
 }
 
-pub(super) fn unpack(value: &Value) -> Result<(Value, Option<Consent>), Response> {
+pub(super) fn unpack(value: &Value) -> Result<Option<Envelope>, Response> {
     if value.get("organization").is_none() {
-        return Ok((value.clone(), None));
+        return Ok(None);
     }
     let envelope: Envelope =
         serde_json::from_value(value.clone()).map_err(|_| storage::invalid())?;
-    if envelope.version != 1 {
+    if !matches!(
+        (envelope.version, &envelope.name_digest),
+        (1, None) | (2, Some(_))
+    ) {
         return Err(storage::invalid());
     }
-    Ok((envelope.authorization, Some(envelope.organization)))
+    Ok(Some(envelope))
 }
 
 pub(super) async fn prepare(
@@ -43,15 +48,16 @@ pub(super) async fn prepare(
         .and_then(|d| i64::try_from(d.as_secs()).ok())
         .ok_or_else(storage::unavailable)?;
     let consent = capture(state, ctx, session, captured_at).await?;
-    let envelope = pack(snapshot, &consent.approval)?;
+    let envelope = pack(snapshot, &consent)?;
     Ok((envelope, Some(consent)))
 }
 
-pub(super) fn pack(authorization: Value, consent: &Consent) -> Result<Value, Response> {
+pub(super) fn pack(authorization: Value, consent: &CapturedConsent) -> Result<Value, Response> {
     let envelope = serde_json::to_value(Envelope {
-        version: 1,
+        version: 2,
         authorization,
-        organization: consent.clone(),
+        organization: consent.approval.clone(),
+        name_digest: Some(name_digest(consent)?),
     })
     .map_err(|_| storage::unavailable())?;
     if serde_json::to_vec(&envelope)
@@ -64,12 +70,27 @@ pub(super) fn pack(authorization: Value, consent: &Consent) -> Result<Value, Res
     Ok(envelope)
 }
 
+fn name_digest(consent: &CapturedConsent) -> Result<String, Response> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let names =
+        serde_json::to_vec(&consent.organization_names).map_err(|_| storage::unavailable())?;
+    Ok(URL_SAFE_NO_PAD.encode(aegaeon_crypto::hash::sha256_digest(&names)))
+}
+
 pub(super) async fn capture(
     state: &AppState,
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
     captured_at: i64,
 ) -> Result<CapturedConsent, Failure> {
+    let request = parse_request(state, ctx)?;
+    capture_request(state, ctx, session, captured_at, &request).await
+}
+
+fn parse_request(
+    state: &AppState,
+    ctx: &AuthorizeRequestContext,
+) -> Result<GrantRequest, Response> {
     let denied = || {
         error(
             state,
@@ -79,8 +100,7 @@ pub(super) async fn capture(
         )
     };
     let details = ctx.req.authorization_details.as_ref().ok_or_else(denied)?;
-    let request = GrantRequest::parse(details).map_err(|_| denied())?;
-    capture_request(state, ctx, session, captured_at, &request).await
+    GrantRequest::parse(details).map_err(|_| denied())
 }
 
 pub(super) async fn capture_request(
@@ -90,6 +110,19 @@ pub(super) async fn capture_request(
     captured_at: i64,
     request: &GrantRequest,
 ) -> Result<CapturedConsent, Failure> {
+    capture_form(state, ctx, session, captured_at, request, None)
+        .await
+        .map(|(consent, _)| consent)
+}
+
+async fn capture_form(
+    state: &AppState,
+    ctx: &AuthorizeRequestContext,
+    session: &AuthorizeSessionState,
+    captured_at: i64,
+    request: &GrantRequest,
+    submission: Option<(&Envelope, &storage::Pending)>,
+) -> Result<(CapturedConsent, Option<String>), Failure> {
     let denied = || {
         error(
             state,
@@ -122,7 +155,7 @@ pub(super) async fn capture_request(
             .begin()
             .await
             .map_err(|_| storage::unavailable())?;
-        let value = consent::capture(
+        let mut value = consent::capture(
             &mut tx,
             CaptureContext {
                 environment_id: state.environment_id,
@@ -138,21 +171,43 @@ pub(super) async fn capture_request(
         )
         .await
         .map_err(|error| Failure::from_repository(&error, denied))?;
+        value
+            .load_organization_names(&mut tx)
+            .await
+            .map_err(|_| storage::unavailable())?;
+        let mut replacement = None;
+        if let Some((envelope, pending)) = submission {
+            if value.approval != envelope.organization {
+                return Err(storage::rejected("organization_consent_authority_changed").into());
+            }
+            // The captured organization rows remain locked through the consent write.
+            if envelope.name_digest.as_ref() == Some(&name_digest(&value)?) {
+                storage::decide_on(&mut tx, state, session, pending, "approve").await?;
+            } else {
+                let snapshot = pack(envelope.authorization.clone(), &value)?;
+                replacement =
+                    Some(storage::redisplay_on(&mut tx, state, session, pending, &snapshot).await?);
+            }
+            crate::organizations::request_work::async_store::admit_current_commit()
+                .map_err(|_| storage::unavailable())?;
+        }
         tx.commit().await.map_err(|_| storage::unavailable())?;
         connection.release().await;
-        Ok(value)
+        Ok((value, replacement))
     })
     .await
     .map_err(|_| storage::unavailable())?;
     result
 }
 
-pub(super) async fn recheck(
+pub(super) async fn approve(
     state: &AppState,
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
-    saved: &Consent,
-) -> Result<(), Failure> {
+    envelope: &Envelope,
+    pending: &storage::Pending,
+) -> Result<Option<Response>, Failure> {
+    let saved = &envelope.organization;
     if !saved.support.is_empty() {
         let now = crate::util::now_unix_epoch_secs()
             .ok()
@@ -166,7 +221,7 @@ pub(super) async fn recheck(
             return Err(storage::rejected("organization_support_authentication_expired").into());
         }
     }
-    let current = if let Some(details) = ctx
+    let request = if let Some(details) = ctx
         .req
         .authorization_details
         .as_ref()
@@ -181,12 +236,28 @@ pub(super) async fn recheck(
         }
         // Discovery permission is independently revocable after selection.
         super::picker::page(state, ctx, session, None, None).await?;
-        capture_request(state, ctx, session, saved.captured_at, &saved.request).await?
+        saved.request.clone()
     } else {
-        capture(state, ctx, session, saved.captured_at).await?
+        parse_request(state, ctx)?
     };
-    if current.approval != *saved {
-        return Err(storage::rejected("organization_consent_authority_changed").into());
-    }
-    Ok(())
+    let (current, replacement) = capture_form(
+        state,
+        ctx,
+        session,
+        saved.captured_at,
+        &request,
+        Some((envelope, pending)),
+    )
+    .await?;
+    let Some(token) = replacement else {
+        return Ok(None);
+    };
+    Ok(Some(super::rendering::form(
+        ctx.presentation(state),
+        ctx,
+        &token,
+        &state.issuer,
+        Some(&current),
+        None,
+    )))
 }

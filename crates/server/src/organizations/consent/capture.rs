@@ -109,7 +109,40 @@ pub(crate) async fn capture(
         approval: consent,
         issuer_management_target: management
             && *audience == crate::resource_audience::organizations(context.issuer),
+        organization_names: BTreeMap::new(),
     })
+}
+
+impl CapturedConsent {
+    /// The capture transaction holds the locks for these authorized organizations.
+    pub(crate) async fn load_organization_names(
+        &mut self,
+        tx: &mut Transaction<'_, Postgres>,
+    ) -> Result<(), RepositoryError> {
+        let consent = &self.approval;
+        let ids: Vec<_> = consent
+            .memberships
+            .keys()
+            .chain(consent.support.keys())
+            .copied()
+            .collect();
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT external_id, display_name FROM aegaeon.application_organizations
+             WHERE environment_id=$1 AND domain_id=$2 AND id=ANY($3) AND display_name IS NOT NULL",
+        )
+        .bind(consent.scope.environment_id)
+        .bind(consent.scope.domain_id)
+        .bind(&ids)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut names = BTreeMap::new();
+        for (identifier, name) in rows {
+            require(crate::organizations::operators::mutations::display::valid_text(&name))?;
+            names.insert(identifier, name);
+        }
+        self.organization_names = names;
+        Ok(())
+    }
 }
 
 pub(crate) async fn client(
