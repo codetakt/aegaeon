@@ -157,6 +157,8 @@ pub(crate) enum Action {
         #[cfg_attr(feature = "openapi", schema(value_type = String, format = "uuid"))]
         flow: Uuid,
         confirmation: String,
+        #[serde(skip)]
+        first_attempt: Option<Uuid>,
     },
     Cancel {
         #[cfg_attr(feature = "openapi", schema(value_type = String, format = "uuid"))]
@@ -230,7 +232,7 @@ async fn execute(
         .await
         .map_err(|_| Error::Invalid)?
         .map_err(|_| Error::Invalid)?;
-    let action: Action = crate::util::deserialize_json_without_duplicate_object_keys(&bytes)
+    let mut action: Action = crate::util::deserialize_json_without_duplicate_object_keys(&bytes)
         .map_err(|_| Error::Invalid)?;
     let clock = now()?;
     let may_retire = matches!(
@@ -281,7 +283,7 @@ async fn execute(
                 .ok_or(Error::Refused)?;
             nonce.check_at_store(&mut tx).await?;
         }
-        if actions::record_intent(store, &mut flow, &action, clock)? {
+        if actions::record_intent(store, &mut flow, &mut action, clock)? {
             store.save(&mut tx, &flow).await?;
             admission.0.admit_commit().map_err(|_| Error::Unavailable)?;
             tx.commit().await?;

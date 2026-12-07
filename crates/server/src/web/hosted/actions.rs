@@ -298,8 +298,12 @@ pub(super) async fn act(
         Action::Preview { .. } if matches!(f.step, ProofReady | Confirm | MetadataUnavailable) => {
             verify(state, store, tx, f, None).await?
         }
-        Action::Confirm { confirmation, .. } if matches!(f.step, Confirm | AcceptPending) => {
-            verify(state, store, tx, f, Some(&confirmation)).await?
+        Action::Confirm {
+            confirmation,
+            first_attempt,
+            ..
+        } if matches!(f.step, Confirm | AcceptPending) => {
+            verify(state, store, tx, f, Some((&confirmation, first_attempt))).await?
         }
         Action::Confirm { .. } if f.step == Complete => {}
         _ => return Err(Error::Refused),

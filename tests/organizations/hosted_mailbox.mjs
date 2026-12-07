@@ -1094,7 +1094,15 @@ async function ordinaryMemberJourney() {
   await waitText('Member');
   await click(controls.accept);
   if (ordinaryMember === 'withdrawn-member') {
-    await waitText(localized('Outcome unconfirmed', '結果を確認できません'));
+    await waitText(signedInHeading);
+    await openMail('Organization invitation', 2, 'ordinary');
+    await waitText(signedInHeading);
+    await click(controls.budget);
+    await click(controls.send);
+    await openMail('Confirm your invitation', 1, 'ordinary');
+    await waitText(localized('Review the invitation', '招待を確認'));
+    await click(controls.preview);
+    for (const text of ['Second school', address, 'Member']) await waitText(text);
     await protocol.send('Target.disposeBrowserContext', context);
     return;
   }

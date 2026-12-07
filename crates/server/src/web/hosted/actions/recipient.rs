@@ -77,7 +77,7 @@ pub(super) async fn prepare(
 pub(in crate::web::hosted) fn record_intent(
     store: &Store,
     f: &mut Flow,
-    action: &Action,
+    action: &mut Action,
     now: i64,
 ) -> Result<bool> {
     if f.deadline <= now {
@@ -94,18 +94,30 @@ pub(in crate::web::hosted) fn record_intent(
             }
             f.step = SendPending;
         }
-        Action::Confirm { confirmation, .. } if f.step == Confirm => {
-            let d = f.display.as_ref().ok_or(Error::Refused)?;
+        Action::Confirm {
+            confirmation,
+            first_attempt,
+            ..
+        } if matches!(f.step, Confirm | AcceptPending) => {
+            let d = f.display.as_mut().ok_or(Error::Refused)?;
             if !cookies::equal(
                 confirmation,
                 &store.mac("confirm", &format!("{}:{}", f.handle, d.etag)),
             ) {
                 return Err(Error::Refused);
             }
-            if f.challenge.as_ref().is_none_or(|c| c.expires <= now) {
+            let Some(challenge) = f.challenge.as_ref().filter(|c| c.expires > now) else {
+                return Ok(false);
+            };
+            if f.step == Confirm {
+                *first_attempt = challenge.verified_contact.then(Uuid::new_v4);
+                d.first_attempt = *first_attempt;
+                f.step = AcceptPending;
+            } else if d.first_attempt.take().is_none() {
                 return Ok(false);
             }
-            f.step = AcceptPending;
+            // A retry invalidates the first sender's claim before either can
+            // contact the recipient again, even if their transactions interleave.
         }
         _ => return Ok(false),
     }
@@ -181,9 +193,9 @@ pub(super) async fn verify(
     store: &Store,
     tx: &mut PgTransaction<'_>,
     f: &mut Flow,
-    confirmation: Option<&str>,
+    confirmation: Option<(&str, Option<Uuid>)>,
 ) -> Result<()> {
-    if let Some(value) = confirmation {
+    if let Some((value, _)) = confirmation {
         let d = f.display.as_ref().ok_or(Error::Refused)?;
         if !cookies::equal(
             value,
@@ -234,7 +246,11 @@ pub(super) async fn verify(
                 .etag
                 .filter(|t| t.len() == 66 && t.starts_with('"') && t.ends_with('"'))
                 .ok_or(Error::Unavailable)?;
-            f.display = Some(Display { etag, view: r.body });
+            f.display = Some(Display {
+                first_attempt: None,
+                etag,
+                view: r.body,
+            });
             f.step = Confirm
         }
         Ok(r) if r.status == 409 && r.body["error"] == "display_metadata_unavailable" => {
@@ -244,6 +260,22 @@ pub(super) async fn verify(
         Ok(r) if r.status == 412 => {
             f.display = None;
             f.step = ProofReady
+        }
+        Ok(r)
+            if r.status == 403
+                && r.body["error"] == "insufficient_scope"
+                && c.verified_contact
+                && confirmation
+                    .and_then(|(_, attempt)| attempt)
+                    .is_some_and(|attempt| {
+                        f.display
+                            .as_ref()
+                            .is_some_and(|d| d.first_attempt == Some(attempt))
+                    }) =>
+        {
+            f.display = None;
+            f.challenge = None;
+            f.step = SignedIn;
         }
         Ok(r) if (400..500).contains(&r.status) => {
             f.display = None;

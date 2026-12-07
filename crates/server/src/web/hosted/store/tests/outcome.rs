@@ -53,17 +53,55 @@ fn awaiting_response(
         proof: Some(proof),
     });
     f.display = Some(Display {
+        first_attempt: None,
         etag: "validator".into(),
         view: json!({"organization":"private organization"}),
     });
     f.step = Step::Confirm;
-    let action = Action::Confirm {
+    let mut action = Action::Confirm {
+        first_attempt: None,
         flow: f.handle,
         confirmation: f.view(store, now)["confirmation"].as_str().unwrap().into(),
     };
-    anyhow::ensure!(record_intent(store, &mut f, &action, now).unwrap());
+    anyhow::ensure!(record_intent(store, &mut f, &mut action, now).unwrap());
     anyhow::ensure!(f.step == Step::AcceptPending);
     Ok((f, action))
+}
+
+#[tokio::test]
+async fn concurrent_verified_contact_confirmation_revokes_the_first_attempt_claim(
+) -> anyhow::Result<()> {
+    let pool = PgPool::connect_lazy("postgres://localhost/unused")?;
+    let store = replica(pool, 1, Uuid::new_v4());
+    let now = crate::web::hosted::now().unwrap();
+    let (mut flow, mut first) = awaiting_response(&store, now, now + 60, false)?;
+    flow.step = Step::Confirm;
+    flow.challenge.as_mut().unwrap().verified_contact = true;
+    let mut retry: Action = serde_json::from_value(json!({
+        "action": "confirm", "flow": flow.handle,
+        "confirmation": flow.view(&store, now)["confirmation"],
+    }))?;
+    assert!(record_intent(&store, &mut flow, &mut first, now).unwrap());
+    let Action::Confirm {
+        first_attempt: Some(owner),
+        ..
+    } = first
+    else {
+        anyhow::bail!("first verified confirmation must claim the decision");
+    };
+    assert_eq!(flow.display.as_ref().unwrap().first_attempt, Some(owner));
+    let mut persisted: Flow = serde_json::from_value(serde_json::to_value(&flow)?)?;
+    assert!(record_intent(&store, &mut persisted, &mut retry, now).unwrap());
+    assert_eq!(persisted.display.as_ref().unwrap().first_attempt, None);
+    assert!(matches!(
+        retry,
+        Action::Confirm {
+            first_attempt: None,
+            ..
+        }
+    ));
+    assert!(!record_intent(&store, &mut persisted, &mut retry, now).unwrap());
+    Ok(())
 }
 
 #[test]
@@ -93,7 +131,7 @@ async fn check_outcome(pool: &PgPool, hard_deadline: bool) -> anyhow::Result<()>
     let store = replica(pool.clone(), 1, environment);
     let now = crate::web::hosted::now().unwrap();
     let expires = now + 60;
-    let (pending, confirm) = awaiting_response(&store, now, expires, hard_deadline)?;
+    let (pending, mut confirm) = awaiting_response(&store, now, expires, hard_deadline)?;
     let mut tx = store.begin().await.unwrap();
     store.save(&mut tx, &pending).await.unwrap();
     tx.commit().await?;
@@ -115,7 +153,7 @@ async fn check_outcome(pool: &PgPool, hard_deadline: bool) -> anyhow::Result<()>
     let generic =
         json!({"step":"unconfirmed","flow":f.handle,"csrfToken":f.csrf(&store),"locale":"en"});
     anyhow::ensure!(f.view(&store, expires) == generic);
-    anyhow::ensure!(!record_intent(&store, &mut f, &confirm, expires).unwrap());
+    anyhow::ensure!(!record_intent(&store, &mut f, &mut confirm, expires).unwrap());
     store.save(&mut tx, &f).await.unwrap();
     tx.commit().await?;
     let mut tx = store.begin().await.unwrap();

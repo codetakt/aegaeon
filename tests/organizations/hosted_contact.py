@@ -60,7 +60,9 @@ def decision_counts(db, invitation, address):
     return db.execute(
         "SELECT i.state,i.result IS NOT NULL,"
         "(SELECT count(*) FROM aegaeon.organization_invitation_challenges c "
-        "WHERE c.invitation_id=i.id),"
+        "WHERE c.invitation_id=i.id AND c.delivery_revision=0 AND c.capability_hash IS NULL),"
+        "(SELECT count(*) FROM aegaeon.organization_invitation_challenges c "
+        "WHERE c.invitation_id=i.id AND c.delivery_revision>0 AND c.capability_hash IS NOT NULL),"
         "(SELECT count(*) FROM aegaeon.organization_memberships m JOIN aegaeon.end_users u "
         "ON u.id=m.end_user_id WHERE m.organization_id=i.organization_id AND u.email=%s),"
         "(SELECT count(*) FROM aegaeon.organization_authority_events e WHERE "
@@ -82,7 +84,7 @@ def check_withdrawal_first(admin, frontend, run_browser, invitation, address):
     require(frontend.after_invitation_preview is None, "committed preview barrier reached")
     with connect(admin) as db:
         require(
-            decision_counts(db, invitation, address) == ("pending", False, 0, 0, 0),
-            "withdrawal committed first; stale Join created no decision, member or audit",
+            decision_counts(db, invitation, address) == ("pending", False, 0, 1, 0, 0),
+            "withdrawal committed first; one mailed challenge, no decision, member or audit",
         )
         return seed_current_contact(db, address)

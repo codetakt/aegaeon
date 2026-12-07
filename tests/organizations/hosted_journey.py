@@ -633,7 +633,8 @@ def verify_email_membership(f, transport, org, recovered_admin, run_browser):
             withdraw_contact(f.admin, contact)
             with connect(f.admin) as db:
                 require(
-                    decision_counts(db, invitation["id"], address) == ("accepted", True, 1, 1, 1),
+                    decision_counts(db, invitation["id"], address)
+                    == ("accepted", True, 1, 1, 1, 1),
                     "Join committed first; withdrawal preserved one membership and acceptance",
                 )
 
@@ -715,8 +716,9 @@ def check_delivered_messages(spool):
                 "Organization invitation",
                 "Complete account registration",
                 "Organization invitation",
+                "Confirm your invitation",
             ],
-            "two messages for the new member, one for the returning member",
+            "registration mail and one requested challenge after contact withdrawal",
         )
     require(
         messages
@@ -724,7 +726,7 @@ def check_delivered_messages(spool):
             "Organization invitation": 8,
             "Complete account registration": 3,
             "Recover your account": 3,
-            "Confirm your invitation": 9,
+            "Confirm your invitation": 10,
         },
         "one email per explicit request, including the five shared admin challenges",
     )
@@ -908,7 +910,11 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "first_admin": True,
             "new_account_joined_after_registration": True,
             "delegated_member": True,
-            "ordinary_member_email_counts": {"new": 2, "verified": 1},
+            "ordinary_member_email_counts": {
+                "new": 2,
+                "returning_invitation": 1,
+                "withdrawal_challenge": 1,
+            },
             "fresh_browser_email_sign_in": True,
             "existing_account_joined_second_organization_after_recovery": True,
             "mail_templates": len(messages),

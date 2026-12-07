@@ -74,6 +74,8 @@ pub(super) struct Identity {
 }
 #[derive(Serialize, Deserialize)]
 pub(super) struct Display {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_attempt: Option<Uuid>,
     pub etag: String,
     pub view: Value,
 }
