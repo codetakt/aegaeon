@@ -56,11 +56,26 @@ pub(super) async fn complete(
     browser: &Browser,
     query: &Continuation,
     request_id: &str,
+    html: bool,
 ) -> Result<Response, Response> {
     let state = namespace.state();
     // Prepare every return target (including relay persistence) before deleting
     // either session. This is reached only after the one-use approval wins.
     let mut response = match target(state, browser, query, request_id).await? {
+        Some(location) if html => {
+            let messages = presentation.messages();
+            let page = crate::web::browser_continuation::external_destination(
+                presentation,
+                StatusCode::OK.into_response(),
+                &location,
+                messages.next_step_heading,
+                messages.continue_link,
+            );
+            if !page.status().is_success() {
+                return Err(page);
+            }
+            page
+        }
         Some(location) => {
             let value = HeaderValue::from_str(&location)
                 .map_err(|_| unavailable("redirect_preparation"))?;

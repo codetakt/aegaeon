@@ -15,11 +15,13 @@ const MARK: &str = include_str!("presentation/aegaeon-mark.svg");
 const BRAND_NAME: &str = "Aegaeon";
 
 mod colors;
+mod footer;
 mod locale;
 mod messages;
 mod settings;
 
 pub(crate) use colors::BrandColors;
+pub(crate) use footer::FooterLinks;
 pub(super) use locale::{accept_language_fields, from_ui_locales};
 pub(crate) use locale::{negotiate, Locale};
 pub(crate) use messages::{fill, text, LocalMessage, Messages};
@@ -32,6 +34,8 @@ pub(crate) struct Presentation<'a> {
     /// The operator's service name; plain text rendered literally.
     pub(crate) service_name: Option<&'a str>,
     pub(super) theme_style: &'a str,
+    pub(super) hide_provider_attribution: bool,
+    pub(crate) links: Option<&'a FooterLinks>,
 }
 
 #[cfg(test)]
@@ -41,6 +45,8 @@ impl Presentation<'static> {
         locale: Locale::En,
         service_name: None,
         theme_style: "",
+        links: None,
+        hide_provider_attribution: false,
     };
 }
 
@@ -67,6 +73,8 @@ impl PresentationSettings {
             locale: negotiate(ui_locales, accept_language, self.default_locale()),
             service_name: self.service_name(),
             theme_style: &self.theme_style,
+            links: self.links.as_ref(),
+            hide_provider_attribution: self.hide_provider_attribution,
         }
     }
 }
@@ -148,22 +156,24 @@ impl<'a> Page<'a> {
         let nonce = self.style_nonce.map_or_else(String::new, |nonce| {
             format!(r#" nonce="{}""#, escape(nonce))
         });
-        // A configured service name is the primary identity. The Aegaeon
-        // attribution then names the authentication provider, below the card.
-        let (header, attribution) = match self.presentation.service_name {
-            None => (
-                format!(r#"{}<span class="brand-name">{BRAND_NAME}</span>"#, mark()),
-                String::new(),
-            ),
-            Some(name) => (
-                format!(r#"<span class="brand-name">{}</span>"#, escape(name)),
-                format!(
-                    "<footer class=\"attribution\">{}<span>{}</span></footer>\n",
-                    mark(),
-                    text(self.presentation.messages().attribution)
-                ),
-            ),
+        let header = match self.presentation.service_name {
+            Some(name) => format!(r#"<span class="brand-name">{}</span>"#, escape(name)),
+            None => format!(r#"{}<span class="brand-name">{BRAND_NAME}</span>"#, mark()),
         };
+        let attribution = if self.presentation.service_name.is_some()
+            && !self.presentation.hide_provider_attribution
+        {
+            format!(
+                "<footer class=\"attribution\">{}<span>{}</span></footer>\n",
+                mark(),
+                text(self.presentation.messages().attribution)
+            )
+        } else {
+            String::new()
+        };
+        let links = self.presentation.links.map_or_else(String::new, |links| {
+            links.render(self.presentation.messages())
+        });
         format!(
             r#"<!doctype html>
 <html lang="{lang}">
@@ -180,7 +190,7 @@ impl<'a> Page<'a> {
 <main class="{card_class}">
 {main}
 </main>
-{attribution}</div>
+{links}{attribution}</div>
 {after_main}
 </body>
 </html>"#,
@@ -368,6 +378,7 @@ mod tests {
                 ("--fg", "--bg", 4.5),
                 ("--fg", "--subtle", 4.5),
                 ("--link", "--panel", 4.5),
+                ("--link", "--bg", 4.5),
                 ("--link", "--subtle", 4.5),
                 ("--on-primary", "--primary", 4.5),
                 ("--on-primary", "--primary-hover", 4.5),
@@ -375,6 +386,7 @@ mod tests {
                 ("--primary-hover", "--panel", 3.0),
                 ("--error-fg", "--error-bg", 4.5),
                 ("--focus", "--panel", 3.0),
+                ("--focus", "--bg", 3.0),
                 // WCAG 1.4.11: an unfocused field is identified by its border.
                 ("--input-border", "--panel", 3.0),
             ] {

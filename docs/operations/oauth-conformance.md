@@ -618,12 +618,26 @@ requires asking when no hint is provided or when the hint does not belong to the
 current OP/RP session and/or current End-User, and generally recommends asking.
 The unconditional confirmation policy also covers a matching hint.
 
+A confirmed sign-out with a destination returns an HTML continuation when the
+client explicitly requests HTML. The browser navigates automatically. A link
+provides the same return with JavaScript disabled. The confirmation form posts
+only to the issuer. Clients using the default response receive HTTP 303 with
+the validated destination and original caller state.
+
 POST parameters belong exclusively in the body; a nonempty query on POST is rejected. Input is strictly decoded and bounded
 before use, including malformed encoding and duplicate singleton rejection.
 `id_token_hint` retains the current signature, own-issuer and time checks.
 If `client_id` is also supplied, it must match the client identified by the hint.
 A registered `client_id` alone can identify an exact registered
 `post_logout_redirect_uri`. A redirect without any client identity is rejected.
+
+An application session can outlast its last ID Token. If the hint has expired
+beyond the issuer's entry leeway, the issuer rejects the request before opening
+confirmation. The application can offer a fresh sign-out action using a form
+POST with its registered `client_id` and exact registered
+`post_logout_redirect_uri`, omitting the expired hint. Keep the parameters,
+including optional `state`, in the form body. The user can confirm or cancel
+on the issuer's page. Cancellation leaves the issuer session available.
 
 A valid initial request responds with a 303 to `/logout/confirm`. It does not
 end sessions, create an upstream relay, send logout notifications or redirect to

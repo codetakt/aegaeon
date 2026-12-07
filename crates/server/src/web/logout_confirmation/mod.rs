@@ -36,6 +36,13 @@ impl Browser {
     }
 }
 
+#[cfg(test)]
+pub(in crate::web) fn confirmation_for_browser_test(
+    presentation: crate::web::presentation::Presentation<'_>,
+) -> Response {
+    rendering::form(presentation, "test-transaction", &Browser(None), None)
+}
+
 fn invalid() -> Response {
     error(
         StatusCode::BAD_REQUEST,
@@ -250,12 +257,17 @@ async fn process_decision(
             true,
         )
     } else {
+        let html = matches!(
+            super::accept::select_media(&headers, b"text", Some(b"html")),
+            Ok(super::accept::Representation::Alternate)
+        );
         match effects::complete(
             state.presentation_for(&headers, pending.query.ui_locales.as_deref()),
             &namespace,
             &browser,
             &pending.query,
             &super::request_id_from_headers(&headers),
+            html,
         )
         .await
         {
