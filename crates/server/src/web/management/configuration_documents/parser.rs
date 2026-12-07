@@ -307,6 +307,7 @@ mod tests {
 
         palette["light"]["primary"] = "#5CA6B6".into();
         palette["light"]["primaryHover"] = "#f5f5f5".into();
+        palette["light"]["focus"] = palette["light"]["surface"].clone();
         palette["dark"]["link"] = palette["dark"]["surface"].clone();
         let response = validate(&document(Some(serde_json::json!({"colors": palette}))))
             .expect_err("contrast fails independently in both schemes");
@@ -320,11 +321,14 @@ mod tests {
             actions["light"],
             serde_json::json!({
                 "configuredForeground": "#ffffff",
-                "normal": {"background": "#5ca6b6", "foreground": "#ffffff"},
-                "hover": {"background": "#f5f5f5", "foreground": "#000000"}
+                "normal": {"background": "#5ca6b6", "foreground": "#ffffff", "border": "#000000"},
+                "hover": {"background": "#f5f5f5", "foreground": "#000000", "border": "#000000"},
+                "focus": "#000000"
             })
         );
         assert_eq!(actions["dark"]["normal"]["foreground"], "#102428");
+        assert_eq!(actions["dark"]["normal"]["border"], "#94d1dc");
+        assert_eq!(actions["dark"]["focus"], "#a4dae2");
         let choices = &error["details"]["pickerOptions"];
         assert_eq!(choices["light"]["normal"]["background"], "#5ca6b6");
         assert_eq!(choices["light"]["normal"]["foreground"], "#000000");
@@ -351,6 +355,10 @@ mod tests {
             .unwrap();
         assert!((2.76..2.78).contains(&light["measuredRatio"].as_f64().unwrap()));
         assert_eq!(light["requiredRatio"], 4.5);
+        assert!(pairs.iter().any(|p| p["scheme"] == "light"
+            && p["foreground"] == "focus"
+            && p["background"] == "surface"
+            && p["measuredRatio"] == 1.0));
         assert!(pairs.iter().any(|p| p["scheme"] == "dark"
             && p["foreground"] == "link"
             && p["background"] == "surface"

@@ -290,8 +290,11 @@ Hosted page presentation (`presentation`, optional; normative):
   luminance. For example, white button text passes on `#356D79` and fails on `#5CA6B6`.
   `details.primaryActions` previews the primary button label in each scheme. `normal` applies
   at rest and on keyboard focus. `hover` also applies when the button has both hover and
-  focus. Each state reports the opaque background and foreground alongside the scheme’s
-  `configuredForeground`. At an unrounded ratio below 2.5:1 the template keeps the background
+  focus. Each state reports the opaque background, foreground and border. The scheme also
+  reports `configuredForeground` and the keyboard focus ring in `focus`. The border keeps
+  the button fill when it reaches 3:1 against the card. Otherwise it uses the configured
+  border or a contrasting template color. The focus ring also needs 3:1 against the card.
+  At an unrounded label contrast below 2.5:1 the template keeps the background
   and selects the higher-contrast black or white foreground. The reported shortfalls still
   use the configured colors and the 4.5:1 benchmark. A failed validation prevents activation.
   `details.pickerOptions` shows the organization choices in each scheme. Each normal and hover
