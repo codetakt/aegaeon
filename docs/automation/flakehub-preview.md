@@ -88,6 +88,10 @@ The third manual dispatch on protected main, attempt one, permits a fresh consum
 
 When the cold consumer step fails, the same runner separately queries cache metadata for the seven attested paths using its configured Nix reader. The consumption artifact records a match, a mismatch or unavailable metadata for each path. The scoped fetch determines the job result. Record the workflow run and attempt when the operator authorizes this read.
 
+[Trial three](https://github.com/codetakt/aegaeon/actions/runs/47733278399) resolved the private version and retained matching NAR metadata hashes for all seven paths. The scoped fetch exited before recursive verification and execution. Its diagnostic reported only version resolution.
+
+The fourth manual dispatch repeats the scoped read on a fresh runner using the same pinned inputs. Its consumption artifact records whether the verified CLI started its Nix copy and the copy subprocess's exit status. The diagnostic keeps the arguments and credential files out of the artifact. A successful read still requires all closure, signature and executable checks.
+
 ## Publish a preview
 
 After the workflow has merged to main and that commit's push workflows have

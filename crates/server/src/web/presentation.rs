@@ -385,6 +385,7 @@ mod tests {
                 ("--primary", "--panel", 3.0),
                 ("--primary-hover", "--panel", 3.0),
                 ("--error-fg", "--error-bg", 4.5),
+                ("--error-fg", "--panel", 3.0),
                 ("--focus", "--panel", 3.0),
                 ("--focus", "--bg", 3.0),
                 // WCAG 1.4.11: an unfocused field is identified by its border.

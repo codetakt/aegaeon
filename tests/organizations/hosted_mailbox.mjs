@@ -387,6 +387,7 @@ async function checkFailedLogin(identifier) {
   await submitLogin(identifier, 'incorrect-password');
   await until(() => evaluate("Boolean(document.querySelector('[role=alert]'))"), 'sign-in retry form');
   assert.equal(await evaluate('document.documentElement.lang'), locale);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[role=alert]')).borderTopStyle"), 'solid');
   assert.equal(await evaluate("document.querySelector('[role=alert]').textContent"),
     localized('Sign-in failed.', 'サインインできませんでした。'));
 }
