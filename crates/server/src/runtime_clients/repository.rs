@@ -361,6 +361,7 @@ pub(crate) async fn load_client_identities_guarded_in_tx(
 }
 
 pub(crate) struct AuthorizationClient {
+    pub(crate) registration_id: uuid::Uuid,
     pub(crate) environment_id: uuid::Uuid,
     pub(crate) configuration_id: uuid::Uuid,
     pub(crate) requested_profile_id: Option<uuid::Uuid>,
@@ -389,6 +390,7 @@ pub(crate) async fn load_authorization_client_in_tx(
     };
     let entry = runtime_client_entry_from_row(row)?;
     Ok(Some(AuthorizationClient {
+        registration_id: row.try_get("client_id")?,
         environment_id: row.try_get("environment_id")?,
         configuration_id: row.try_get("configuration_version_id")?,
         requested_profile_id: row.try_get("oauth_profile_id")?,

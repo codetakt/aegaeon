@@ -6,18 +6,21 @@ use crate::web::test_support::{
 async fn seed(pool: &PgPool, environment: Uuid, kind: Kind) -> TestResult {
     let (columns, values) = match kind {
         Kind::Login => (
-            "client_id,browser_sha256,authorize_uri",
-            "'fixture','browser','/authorize'",
+            "client_id,browser_sha256,authorize_uri,request_snapshot",
+            "'fixture','browser','/authorize','{}'::jsonb",
         ),
         Kind::Consent => (
-            "subject,session_sha256,authorize_uri",
-            "'fixture','session','/authorize'",
+            "subject,session_sha256,authorize_uri,request_snapshot",
+            "'fixture','session','/authorize','{}'::jsonb",
         ),
-        Kind::Logout => ("browser_sha256", "'browser'"),
+        Kind::Logout => (
+            "browser_sha256,verified_continuation",
+            "'browser',decode('00','hex')",
+        ),
     };
     let sql = format!(
-        "INSERT INTO {} (environment_id,issuer,token_sha256,request_snapshot,expires_at,{columns})
-        SELECT $1,'https://op.example',gen_random_uuid()::text,'{{}}'::jsonb,
+        "INSERT INTO {} (environment_id,issuer,token_sha256,expires_at,{columns})
+        SELECT $1,'https://op.example',gen_random_uuid()::text,
         statement_timestamp()-interval '1 second',{values} FROM generate_series(1,514)",
         kind.table()
     );
