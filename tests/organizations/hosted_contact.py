@@ -73,6 +73,27 @@ def decision_counts(db, invitation, address):
     ).fetchone()
 
 
+def check_unclaimed_invitation(admin, invitation, address):
+    with connect(admin) as db:
+        require(
+            decision_counts(db, invitation, address) == ("pending", False, 0, 0, 0, 0),
+            "forwarded entry changed the pending invitation or its recipient records",
+        )
+        counts = db.execute(
+            "SELECT (SELECT count(*) FROM aegaeon.end_users u "
+            "        WHERE u.environment_id=i.environment_id AND lower(u.email)=lower(%s)), "
+            "(SELECT count(*) FROM aegaeon.verified_contacts c "
+            " WHERE c.environment_id=i.environment_id AND c.address=%s), "
+            "(SELECT count(*) FROM aegaeon.end_user_profiles p "
+            " JOIN aegaeon.end_users u ON u.id=p.end_user_id "
+            " WHERE u.environment_id=i.environment_id AND p.email_verified "
+            " AND p.verified_delivery_address=%s) "
+            "FROM aegaeon.organization_invitations i WHERE i.id=%s",
+            (address, address, address, invitation),
+        ).fetchone()
+        require(counts == (0, 0, 0), "forwarded entry created a login alias or verified contact")
+
+
 def check_contact_changes_before_join(admin, frontend, run_browser, invitation, address):
     with connect(admin) as db:
         contact, _ = seed_current_contact(db, address)

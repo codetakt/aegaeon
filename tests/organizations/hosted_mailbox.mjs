@@ -1075,6 +1075,20 @@ async function acceptInvitation() {
   if (pending) await forgetPromotedSession(pending);
 }
 
+async function leaveForwardedInvitation() {
+  await waitForMail('Organization invitation', 1, 'ordinary');
+  const link = await evaluate(`Array.from(document.querySelectorAll('a'))
+    .find(a => a.textContent === 'Organization invitation').href`);
+  // The separate browser receives only the link, with no mailbox or account session.
+  const context = await protocol.send('Target.createBrowserContext');
+  session = await tab(context.browserContextId);
+  await protocol.send('Page.navigate', { url: link }, session);
+  await waitText(entryHeading);
+  await checkPrivateEntry();
+  await click(controls.notNow);
+  await expectClosedInvitation();
+}
+
 async function ordinaryMemberJourney() {
   const address = 'new-member@example.test';
   const registering = ordinaryMember === 'new-member';
@@ -1166,7 +1180,8 @@ try {
     assert.equal(await evaluate('document.documentElement.lang'), locale);
     assert.equal(await evaluate('location.search + location.hash'), '');
     assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
-  } else if (ordinaryMember) await ordinaryMemberJourney();
+  } else if (ordinaryMember === 'forwarded-entry') await leaveForwardedInvitation();
+  else if (ordinaryMember) await ordinaryMemberJourney();
   else if (directRegistration) await registerAndJoin();
   else if (secondOrganization) await recoverAndJoinSecondOrganization();
   else await acceptInvitation();

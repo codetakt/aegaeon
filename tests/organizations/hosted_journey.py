@@ -27,7 +27,12 @@ from current_database import connect
 from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
-from hosted_contact import check_contact_changes_before_join, decision_counts, withdraw_contact
+from hosted_contact import (
+    check_contact_changes_before_join,
+    check_unclaimed_invitation,
+    decision_counts,
+    withdraw_contact,
+)
 from hosted_schema import stored_rows
 from hosted_setup import (
     RETURN_URL,
@@ -622,7 +627,15 @@ def verify_email_membership(f, transport, org, recovered_admin, run_browser):
         invitation = invite_member(app, target, token, address, scenario)
         contact = None
         revision = None
-        if scenario == "verified-member":
+        if scenario == "new-member":
+            check_entry = partial(check_unclaimed_invitation, f.admin, invitation["id"], address)
+            transport.frontend.invitation_response_checks = [
+                ("/organization-invitations/hosted/actions", 200, check_entry),
+            ]
+            run_browser(None, "forwarded-entry")
+            require(not transport.frontend.invitation_response_checks, "observed invitation import")
+            check_entry()
+        else:
             contact, revision = check_contact_changes_before_join(
                 f.admin,
                 transport.frontend,
@@ -862,7 +875,13 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "password": password,
                             "delegated": scenario == "member",
                             "ordinaryMember": scenario
-                            if scenario in {"new-member", "verified-member", "withdrawn-member"}
+                            if scenario
+                            in {
+                                "forwarded-entry",
+                                "new-member",
+                                "verified-member",
+                                "withdrawn-member",
+                            }
                             else None,
                             "memberSignInId": member["subject"] if scenario == "member" else None,
                             "locale": locale,
