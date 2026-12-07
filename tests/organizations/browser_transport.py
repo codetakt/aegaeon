@@ -244,6 +244,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 )
             if self.drop_response(response.status, body):
                 return
+            if self.send_downstream(response, data):
+                self.observe_revocation(response.status, body, delivered=True)
+        finally:
+            link.close()
+
+    def send_downstream(self, response, data):
+        try:
             self.send_response(response.status)
             for name, value in response.getheaders():
                 if name.lower() not in {"transfer-encoding", "content-length", "connection"}:
@@ -251,9 +258,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("content-length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
-            self.observe_revocation(response.status, body, delivered=True)
-        finally:
-            link.close()
+        except (BrokenPipeError, ConnectionResetError):
+            # The browser can leave after the upstream response is complete.
+            self.close_connection = True
+            return False
+        return True
 
 
 class Connection(http.client.HTTPSConnection):

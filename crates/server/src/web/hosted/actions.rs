@@ -221,21 +221,15 @@ pub(super) async fn act(
     f.can_register = current.registration_allowed;
     f.can_recover = current.recovery_allowed;
     match action {
-        Action::Resume { .. } => {
-            if f.step == Confirm {
-                verify(state, store, tx, f, None).await?;
-                return Ok(None);
-            }
-            if f.step == MetadataUnavailable
-                && f.challenge
-                    .as_ref()
-                    .is_some_and(|c| c.verified_contact || c.proof.is_some())
-            {
-                f.step = ProofReady
-            } else if f.step == MetadataUnavailable && f.challenge.is_none() {
-                f.step = SignedIn
-            }
-        }
+        Action::Resume { .. } => match f.step {
+            Confirm => verify(state, store, tx, f, None).await?,
+            MetadataUnavailable => match &f.challenge {
+                None => f.step = SignedIn,
+                Some(c) if c.verified_contact || c.proof.is_some() => f.step = ProofReady,
+                Some(_) => {}
+            },
+            _ => {}
+        },
         Action::Return { .. }
             if f.step == Complete && f.confirmation_until.is_some_and(|u| clock < u) =>
         {
