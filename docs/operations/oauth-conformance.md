@@ -689,7 +689,11 @@ This sequence removes the old snapshots before the first new request.
 
 For a rolling handoff, the new pool can handle fresh confirmations while the
 previously stored snapshots are being removed. The transition completes after
-the finalizer has validated both constraints on every affected primary.
+the finalizer has validated both constraints on every affected primary. A backup
+or point-in-time recovery image from before validation can contain plaintext
+legacy snapshots, including snapshots created during the handoff. Record the
+validation time per primary so recovery operators can identify those images.
+Apply the restore procedure below before returning a restored primary to service.
 
 1. Keep the serving pool available while applying
    `20261204020000_minimal_logout_confirmations.sql`. The migration adds a
