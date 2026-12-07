@@ -42,26 +42,12 @@ pub(crate) struct ContrastFailure {
 }
 
 #[derive(Serialize)]
-struct PrimaryState {
-    background: Rgb,
-    foreground: Rgb,
-}
-
-impl PrimaryState {
-    fn new(background: Rgb, configured: Rgb) -> Self {
-        Self {
-            background,
-            foreground: configured.legible_on(background, 2.5),
-        }
-    }
-}
-
-#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PrimaryActions {
     configured_foreground: Rgb,
-    normal: PrimaryState,
-    hover: PrimaryState,
+    normal: ControlState,
+    hover: ControlState,
+    focus: Rgb,
 }
 
 #[derive(Serialize)]
@@ -130,27 +116,31 @@ impl Theme {
         }
     }
 
-    fn primary_actions(&self) -> PrimaryActions {
-        PrimaryActions {
-            configured_foreground: self.on_primary,
-            normal: PrimaryState::new(self.primary, self.on_primary),
-            hover: PrimaryState::new(self.primary_hover, self.on_primary),
-        }
-    }
-
-    fn picker_options(&self) -> ControlStates {
-        let state = |background: Rgb| ControlState {
+    fn action_state(&self, background: Rgb, label_contrast: f64) -> ControlState {
+        ControlState {
             background,
-            foreground: self.on_primary.legible_on(background, 4.5),
+            foreground: self.on_primary.legible_on(background, label_contrast),
             border: if background.contrast(self.surface) >= 3.0 {
                 background
             } else {
                 self.border.legible_on(self.surface, 3.0)
             },
-        };
+        }
+    }
+
+    fn primary_actions(&self) -> PrimaryActions {
+        PrimaryActions {
+            configured_foreground: self.on_primary,
+            normal: self.action_state(self.primary, 2.5),
+            hover: self.action_state(self.primary_hover, 2.5),
+            focus: self.focus.legible_on(self.surface, 3.0),
+        }
+    }
+
+    fn picker_options(&self) -> ControlStates {
         ControlStates {
-            normal: state(self.primary),
-            hover: state(self.primary_hover),
+            normal: self.action_state(self.primary, 4.5),
+            hover: self.action_state(self.primary_hover, 4.5),
             focus: self.focus.legible_on(self.surface, 3.0),
         }
     }
@@ -251,6 +241,7 @@ impl Theme {
         let login = self.sign_in_fields();
         format!(
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
+             --primary-border:{};--primary-hover-border:{};--primary-focus:{};\
              --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
              --secondary-fg:{};--secondary-hover-fg:{};--secondary-hover-border:{};--secondary-focus:{};\
              --decision-text:{};--decision-label:{};--decision-link:{};--decision-focus:{};--attribution-fg:{};\
@@ -259,6 +250,7 @@ impl Theme {
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid {error_border}}}",
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
+            primary.normal.border, primary.hover.border, primary.focus,
             picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
             secondary.normal.foreground, secondary.hover.foreground, secondary.hover.border, secondary.focus,
             disclosure.text, disclosure.label, disclosure.link, disclosure.focus, disclosure.provider_attribution,
@@ -418,12 +410,16 @@ mod tests {
     fn primary_labels_keep_the_background_and_use_the_unrounded_cutoff() {
         let white = Rgb(0xffffff);
         let black = Rgb(0);
+        let mut palette: BrandColors =
+            serde_json::from_value(crate::web::presentation::fixture_palette()).unwrap();
         for (background, configured, expected) in [
             (Rgb(0xa6a58f), white, black), // 2.4999745:1
             (Rgb(0xa4a68a), white, white), // 2.5000043:1
             (Rgb(0x111111), black, white),
         ] {
-            let state = PrimaryState::new(background, configured);
+            palette.light.primary = background;
+            palette.light.on_primary = configured;
+            let state = palette.light.primary_actions().normal;
             assert_eq!(state.background, background);
             assert_eq!(state.foreground, expected);
             if expected != configured {
