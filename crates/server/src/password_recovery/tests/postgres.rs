@@ -1,6 +1,6 @@
 use super::*;
 use crate::organizations::{
-    lifecycle::{Limits, Runtime, Selection},
+    lifecycle::{tests::wait_runtime_release, Limits, Runtime, Selection},
     request_work::CapacityClass,
 };
 use crate::password_recovery::budgets::{consume, Attempt};
@@ -68,6 +68,7 @@ async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
             .await?;
     let mut selection =
         Selection::new(previous.map_or_else(Uuid::new_v4, |v| v.0), Uuid::new_v4())?;
+    wait_runtime_release(admin).await?;
     sqlx::query("SELECT aegaeon_lifecycle.activate_v1($1,$2,$3,$4)")
         .bind(selection.deployment_id())
         .bind(previous.map(|v| v.1))
@@ -108,6 +109,7 @@ async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
             .result()
             .await?;
         runtime.close().await;
+        wait_runtime_release(admin).await?;
         result.map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
         if pass == 0 {
             let next = Selection::new(selection.deployment_id(), Uuid::new_v4())?;
