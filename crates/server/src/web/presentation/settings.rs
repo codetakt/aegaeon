@@ -110,6 +110,7 @@ impl PresentationSettings {
                     "primaryActions": palette.primary_action_preview(),
                     "pickerOptions": palette.picker_preview(),
                     "secondaryActions": palette.secondary_action_preview(),
+                    "signInFields": palette.sign_in_field_preview(),
                     "decisionInformation": palette.decision_information_preview(),
                     "errorNotice": palette.error_notice_preview(),
                 }))
