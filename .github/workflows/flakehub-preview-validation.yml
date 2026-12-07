@@ -121,7 +121,8 @@ jobs:
       github.ref == 'refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' &&
       github.run_attempt == 1 && ((github.run_number == 1 && needs.publish.result == 'success') ||
       (github.run_number == 2 && needs.publish.result == 'skipped') ||
-      (github.run_number == 3 && needs.publish.result == 'skipped'))
+      (github.run_number == 3 && needs.publish.result == 'skipped') ||
+      (github.run_number == 4 && needs.publish.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -172,6 +173,33 @@ jobs:
         with:
           use-gha-cache: disabled
 
+      - name: Observe the scoped copy on the fourth read
+        if: github.run_number == 4
+        run: |
+          set -euo pipefail
+          observer="$RUNNER_TEMP/preview-copy-observer"
+          mkdir -m 700 "$observer"
+          real_nix=$(type -P nix)
+          cat > "$observer/nix" <<'BASH'
+          #!/usr/bin/env bash
+          set -eu
+          # The pinned fh runs a capability probe before its actual Nix copy.
+          # Only the latter has a source store. Preserve every argument and its exit status.
+          for argument in "$@"; do
+            if [[ "$argument" == --from ]]; then
+              printf '%s\n' 'copy started' >> "$PREVIEW_EVIDENCE/copy-stage.txt"
+              result=0
+              "$PREVIEW_REAL_NIX" "$@" || result=$?
+              printf 'copy exited %d\n' "$result" >> "$PREVIEW_EVIDENCE/copy-stage.txt"
+              exit "$result"
+            fi
+          done
+          exec "$PREVIEW_REAL_NIX" "$@"
+          BASH
+          chmod 700 "$observer/nix"
+          printf 'PREVIEW_REAL_NIX=%s\nPREVIEW_COPY_OBSERVER=%s\n' "$real_nix" "$observer" >> "$GITHUB_ENV"
+          printf '%s\n' 'observer ready' > "$PREVIEW_EVIDENCE/copy-stage.txt"
+
       - name: Fetch and verify the exact cached closure
         id: fetch
         run: |
@@ -201,11 +229,15 @@ jobs:
           extra-substituters =
           require-sigs = true"
           printf '%s\n' 'edge.cache.flakehub.com' > "$PREVIEW_EVIDENCE/selected-cache.txt"
+          PATH="${PREVIEW_COPY_OBSERVER:+$PREVIEW_COPY_OBSERVER:}$PATH" \
           FH_CACHE_ADDR=https://edge.cache.flakehub.com "$fh_out/bin/fh" fetch \
             "$PREVIEW_REFERENCE#packages.x86_64-linux.server" "$RUNNER_TEMP/aegaeon" \
             2>&1 | sed -nE \
             -e 's@.*Resolved .* to /nix/store/[[:alnum:]]{32}-[^[:space:]]+.*@version resolved@p' \
             -e "s@.*https://((edge\\.)?cache\\.flakehub\\.com|api\\.flakehub\\.com)/[^']*': HTTP error ([1-5][0-9]{2}).*@\\1 HTTP \\3@p" \
+            -e '/Did not receive a scoped token from FlakeHub!/s/.*/version credential missing/p' \
+            -e '/Failed to copy resolved store path with Nix/s/.*/scoped copy failed/p' \
+            -e '/Could not use nix-store --realise/s/.*/result link failed/p' \
             | tee "$PREVIEW_EVIDENCE/fetch.log"
           nix store verify --recursive --sigs-needed 1 "$expected"
           python3 scripts/ci/preview_manifest.py verify --qualification \

@@ -189,6 +189,7 @@ class PreviewGateTests(unittest.TestCase):
             "github.run_number == 1 && needs.publish.result == 'success'",
             "github.run_number == 2 && needs.publish.result == 'skipped'",
             "github.run_number == 3 && needs.publish.result == 'skipped'",
+            "github.run_number == 4 && needs.publish.result == 'skipped'",
         ):
             assert guard in consumer["if"]
         steps = consumer["steps"]
@@ -234,6 +235,9 @@ class PreviewGateTests(unittest.TestCase):
             "warning: unable to download 'https://edge.cache.flakehub.com/secret': HTTP error 404\n"
             "warning: unable to download 'https://cache.flakehub.com/path?token=secret': "
             "HTTP error 401\n"
+            "Did not receive a scoped token from FlakeHub! private detail\n"
+            "Failed to copy resolved store path with Nix; private arguments\n"
+            "Could not use nix-store --realise /private/path\n"
             "unrelated authorization diagnostics including a secret\n"
         )
         program, *args = shlex.split(report.replace("\\\n", " "))
@@ -247,7 +251,71 @@ class PreviewGateTests(unittest.TestCase):
             "version resolved",
             "edge.cache.flakehub.com HTTP 404",
             "cache.flakehub.com HTTP 401",
+            "version credential missing",
+            "scoped copy failed",
+            "result link failed",
         ]
+
+    def test_copy_observer_preserves_scoped_arguments_output_and_exit_status(self):
+        steps = QUALIFICATION["jobs"]["consume"]["steps"]
+        observer = next(
+            s for s in steps if s.get("name") == "Observe the scoped copy on the fourth read"
+        )
+        assert observer["if"] == "github.run_number == 4"
+        fetch = next(s["run"] for s in steps if s.get("id") == "fetch")
+        assert 'PATH="${PREVIEW_COPY_OBSERVER:+$PREVIEW_COPY_OBSERVER:}$PATH"' in fetch
+        assert "set -euo pipefail" in fetch
+        bash = shutil.which("bash")
+        assert bash
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fake = root / "nix"
+            fake.write_text(
+                f"#!{bash}\n"
+                'printf "%s\\0" "$@" > "$RUNNER_TEMP/argv"\n'
+                'echo "ordinary stderr" >&2\n'
+                'exit "$NIX_RESULT"\n'
+            )
+            fake.chmod(0o700)
+            github_env = root / "env"
+            env = os.environ | {
+                "PATH": temp + os.pathsep + os.environ["PATH"],
+                "GITHUB_ENV": str(github_env),
+                "RUNNER_TEMP": temp,
+                "PREVIEW_EVIDENCE": temp,
+            }
+            subprocess.run([bash, "-ec", observer["run"]], env=env, check=True)  # noqa: S603
+            env.update(line.split("=", 1) for line in github_env.read_text().splitlines())
+            observed_nix = Path(env["PREVIEW_COPY_OBSERVER"]) / "nix"
+            evidence = root / "copy-stage.txt"
+            expected = ["observer ready"]
+            probe = ["copy", "--out-link"]
+            copy_args = [
+                "copy",
+                "--from",
+                "https://cache.example.test",
+                "--netrc-file",
+                "private file",
+            ]
+            for args, code in ((probe, 1), (copy_args, 17), (copy_args, 0)):
+                with self.subTest(args=args, code=code):
+                    result = subprocess.run(  # noqa: S603 - call the workflow observer with fixture Nix
+                        [observed_nix, *args],
+                        env=env | {"NIX_RESULT": str(code)},
+                        capture_output=True,
+                        check=False,
+                    )
+                    assert (root / "argv").read_bytes().split(b"\0")[:-1] == [
+                        os.fsencode(arg) for arg in args
+                    ]
+                    assert (result.returncode, result.stdout, result.stderr) == (
+                        code,
+                        b"",
+                        b"ordinary stderr\n",
+                    )
+                    if args == copy_args:
+                        expected.extend(["copy started", f"copy exited {code}"])
+                    assert evidence.read_text().splitlines() == expected
 
     def test_repository_reader_observes_only_attested_metadata_after_failure(self):
         consumer = QUALIFICATION["jobs"]["consume"]
