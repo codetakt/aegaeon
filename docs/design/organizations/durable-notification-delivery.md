@@ -1,6 +1,6 @@
 # Durable notification delivery
 
-Last updated: 2026-12-04
+Last updated: 2026-12-07
 
 Status: current implementation baseline
 
@@ -221,13 +221,34 @@ the selected generation, route credential, scope, and key validity window.
 
 ### Rolling out or rolling back Environment delivery
 
-The current domain worker handles domain messages. During an upgrade that
-adds Environment delivery, keep Environment message producers disabled while
-upgrading the workers and outbox maintenance processes that serve the queue.
-Include the versions used on restart and scale-out. Domain delivery can continue
-during this upgrade.
-Enable Environment producers after the compatible workers and maintenance
-processes are in place.
+Keep Environment message producers disabled during the schema upgrade. Stop
+writers that use the old schema, including the old notification workers. After
+the migration, start the matching server, workers and outbox maintenance
+processes and resume domain delivery. Pin the compatible worker version for
+restart and scale-out before enabling Environment producers.
+
+The queue inspection below establishes whether Environment deliveries have
+drained. Check the packaged Atlas revision of both the server and the
+notification worker against the primary. In the packaged tests for #470, the
+server at `a1b4d484b` restarted after
+`20261204010000_verified_contact_recovery`. The pre-migration servers at
+`15a363da3` and `db77f1e1b` both exited with status 78 on the upgraded primary.
+The pre-migration worker also refused startup with an empty Environment queue.
+Keep schema-compatible server and worker packages for restarts and scale-out. To return to the pre-migration packages,
+stop writes and use the [coordinated restore procedure](restore-runbook.md) with
+a recovery point before the migration. Verify the restored schema against the
+rollback package and activate a fresh runtime generation before reopening
+traffic. The restored stores lose writes committed after the chosen point.
+Previously delivered email remains in recipients’ mailboxes.
+
+The forward migration preserves pending delegated Organization invitations and
+their original deadlines. After signing in again, the recipient can use the
+original invitation email while it is still valid. If its domain-scoped
+message is still queued at cutover, a schema-compatible worker can deliver it
+with the original route and opening key. A restore before an
+acceptance also removes the membership and acceptance event created after the
+recovery point. An invitation already issued at that point returns to its
+then-current state and keeps its original expiry.
 
 Before rolling back, stop new Environment enqueues and wait for producer
 transactions already in flight. Keep the compatible delivery route, workers
