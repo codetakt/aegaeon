@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, hostedClientId, organization, password, locale, delegated, memberSignInId, recoveryIdentifier, secondOrganization, directRegistration, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, hostedClientId, organization, password, locale, delegated, ordinaryMember, memberSignInId, recoveryIdentifier, secondOrganization, directRegistration, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -19,9 +19,13 @@ const budget = remaining => localized(remaining + ' of 5', '5回までです。�
 const accepted = localized('Invitation accepted', '招待を承諾しました');
 const savedRegistration = localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました');
 const savedRecovery = localized('Password reset complete', 'パスワードを再設定しました');
-const verifyAddress = localized('Verify the invited address', '招待先のアドレスを確認');
+const signedInHeading = localized('Continue as this account', 'このアカウントで手続きを続ける');
 const leaveInvitation = ['button[data-action="cancel"]', localized('Leave this invitation for now', '招待の手続きを中断')];
+const entryHeading = localized('Would you like to join this organization?', 'この組織への参加手続きに進みますか？');
 const controls = {
+  join: ['button[data-route="join"]', localized('Continue to join', '参加手続きに進む')],
+  notNow: ['button[data-action="cancel"]', localized('Not now', '今は参加しない')],
+  existing: ['button[data-route="signin"]', localized('I have an account', 'アカウントをお持ちの方')],
   resumeSaved: ['button[data-action="login"]', localized('Sign in to this invitation', 'この招待にサインイン')],
   leaveSaved: leaveInvitation,
   checkStep: ['#view button', localized('Check current step', '現在の手順を確認')],
@@ -30,14 +34,14 @@ const controls = {
   switchAccount: ['button[data-action="switch"]', localized('Switch account', 'アカウントを切り替える')],
   register: ['button[data-action="identityRequest"][data-purpose="registration"]', localized('Send registration email', '登録メールを送信')],
   recoverBound: ['#recovery > button', localized('Send recovery email', 'パスワード回復メールを送信')],
-  registrationChoice: ['#registration > summary', localized('Create an account', 'アカウントを作成する')],
+  registrationChoice: ['button[data-route="register"]', localized('Create an account', '初めての方')],
   recoveryChoice: ['#recovery > summary', localized('Recover your password', 'パスワードを再設定する')],
   alternateChoice: ['#alternate-login > summary', localized('Use a different sign-in identifier', '別のサインイン識別子を使う')],
   recover: ['form button[data-action="identityRequest"]', localized('Send recovery email', 'パスワード回復メールを送信')],
   save: ['button[data-action="identityComplete"]', localized('Save credentials', '認証情報を保存')],
   allow: ['button[name="decision"][value="approve"]', localized('Allow access', 'アクセスを許可')],
   deny: ['button[name="decision"][value="deny"]', localized('Deny access', 'アクセスを拒否')],
-  budget: ['button[data-action="status"]', localized('Check how many emails you can still request', '確認メールをあと何回依頼できるか確認')],
+  budget: ['button[data-action="status"]', localized('Review participation', '参加内容を確認する')],
   remaining: ['button[data-action="status"]', localized('Check remaining requests', '残りの要求回数を確認')],
   replacement: ['button[data-action="status"]', localized('Review a replacement request', '確認メールの再発行内容を確認')],
   send: ['button[data-action="send"]', localized('Send verification email', '確認メールを送信')],
@@ -279,7 +283,7 @@ async function openPendingInvitation() {
   const main = session;
   session = await tab();
   await openMail('Organization invitation', 1, 'pending');
-  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  await waitText(entryHeading);
   const pending = {tab: session, url: await evaluate('location.href')};
   assert.ok(new URL(pending.url).searchParams.has('flow'), 'pending invitation has a handle');
   session = main;
@@ -306,7 +310,7 @@ async function verifyInvitationAdmission(pending) {
         await openMail('Organization invitation', 1, folder);
         await until(() => status !== undefined, 'invitation import response');
         assert.equal(status, expectedStatus);
-        if (expectedStatus === 200) await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+        if (expectedStatus === 200) await waitText(entryHeading);
       } finally {
         protocol.socket.removeEventListener('message', onResponse);
       }
@@ -327,7 +331,7 @@ async function resumePendingInvitation(pending) {
   await protocol.send('Page.navigate', {url: 'about:blank'}, session);
   await until(() => evaluate("location.href==='about:blank'"), 'clear previous page');
   await protocol.send('Page.navigate', {url: pending.url}, session);
-  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  await waitText(entryHeading);
   assert.ok(await evaluate('location.href') === pending.url, 'same anonymous flow resumed');
   session = main;
 }
@@ -444,7 +448,8 @@ async function startSignInWithPendingIdentityChecks(identifier) {
   for (const control of [controls.register, controls.recover]) {
     session = await tab();
     await openMail('Organization invitation');
-    await click(control === controls.register ? controls.registrationChoice : controls.recoveryChoice);
+    await enterAccountPath(control === controls.register);
+    if (control === controls.recover) await click(controls.recoveryChoice);
     if (control === controls.recover) {
       await click(controls.alternateChoice);
       await inputValue('loginIdentifier', identifier);
@@ -453,6 +458,7 @@ async function startSignInWithPendingIdentityChecks(identifier) {
     stale.push({target: session, control});
   }
   session = original;
+  await enterAccountPath(false);
   await click(controls.login);
   await until(() => evaluate("Boolean(document.querySelector('[name=identifier]'))"), 'issuer login started');
   // These are the original, valid forms in two already-open tabs. Neither
@@ -493,11 +499,12 @@ async function startSignInWithPendingIdentityChecks(identifier) {
 }
 async function restartFromInvitation(identifier, secret) {
   await openMail('Organization invitation');
-  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  await waitText(entryHeading);
+  await enterAccountPath(false);
   await click(controls.login);
   await loginAs(identifier, secret);
   await click(controls.allow);
-  await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
+  await waitText(localized('Continue as this account', 'このアカウントで手続きを続ける'));
   await click(controls.budget);
 }
 async function reviewDetails(count, identifier, role, name = 'Example school', folder) {
@@ -667,11 +674,15 @@ async function registerAndJoin() {
   try {
     session = await tab(browserContextId);
     await openMail('Organization invitation', 1, 'registration');
-    await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+    await waitText(entryHeading);
+    await checkPrivateEntry();
     assert.equal(await evaluate('document.documentElement.lang'), locale);
-    await expectNextTab(controls.login);
+    await expectNextTab(controls.join);
+    await expectNextTab(controls.notNow);
+    await click(controls.join);
     await expectNextTab(controls.registrationChoice);
-    await expectNextTab(controls.recoveryChoice);
+    await expectNextTab(controls.existing);
+    await expectNextTab(controls.notNow);
     await click(controls.registrationChoice);
     await click(controls.register);
     await waitText(localized('Check your email', 'メールを確認'));
@@ -689,7 +700,7 @@ async function registerAndJoin() {
     await click(controls.resumeSaved);
     await loginAs(identifier, password);
     await click(controls.allow);
-    await waitText(verifyAddress);
+    await waitText(signedInHeading);
     await click(controls.budget);
     await waitText(budget(5));
     await click(controls.send);
@@ -709,9 +720,12 @@ async function recoverAndJoinSecondOrganization() {
   const {browserContextId} = await protocol.send('Target.createBrowserContext');
   session = await tab(browserContextId);
   await openMail('Organization invitation', 2);
-  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  await waitText(entryHeading);
   await checkPrivateEntry();
-  await click(controls.recoveryChoice);
+  await enterAccountPath(false);
+  await expectNextTab(controls.login);
+  await expectNextTab(controls.recoveryChoice);
+  await pressEnter();
   await click(controls.alternateChoice);
   assert.ok(recoveryIdentifier && recoveryIdentifier !== identifier);
   await inputValue('loginIdentifier', recoveryIdentifier);
@@ -735,7 +749,7 @@ async function recoverAndJoinSecondOrganization() {
   await click(controls.resumeSaved);
   await loginAs(identifier, password);
   await click(controls.allow);
-  await waitText(verifyAddress);
+  await waitText(signedInHeading);
   if (issuerClock) await setIssuerClock(null);
   await click(controls.budget);
   await waitText(budget(5));
@@ -751,13 +765,19 @@ async function recoverAndJoinSecondOrganization() {
   await checkSignOutLanguage();
   await protocol.send('Target.disposeBrowserContext', {browserContextId});
 }
+async function enterAccountPath(register) {
+  await click(controls.join);
+  if (register) await click(controls.registrationChoice);
+  else if (await evaluate("!!document.querySelector('[data-route=signin]')")) await click(controls.existing);
+}
 async function checkPrivateEntry() {
   assert.equal(await evaluate('document.querySelector("#view").outerHTML.includes("@example.test")'), false);
-  assert.equal(await evaluate('document.querySelector("[name=loginIdentifier]")?.value'), '');
-  assert.equal(await evaluate('document.querySelector("#view button").dataset.action'), 'login');
-  assert.equal(await evaluate('document.querySelectorAll("#view details[open]").length'), 0);
+  assert.equal(await evaluate('!!document.querySelector("[name=loginIdentifier]")'), false);
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#view button'), b => b.dataset.route || b.dataset.action)"), ['join', 'cancel']);
+  assert.ok(await evaluate("document.querySelectorAll('#view dl dd').length >= 2"));
 }
 async function requestRecoveryToInvitationAddress() {
+  await enterAccountPath(false);
   await click(controls.recoveryChoice);
   const target = session;
   const actions = issuer + '/organization-invitations/hosted/actions';
@@ -788,7 +808,7 @@ async function requestRecoveryToInvitationAddress() {
 
 async function acceptInvitation() {
   await openMail('Organization invitation');
-  await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+  await waitText(entryHeading);
   assert.equal(await evaluate('document.documentElement.lang'), locale);
   assert.equal(await evaluate("document.querySelector('.brand-name').textContent"),
     localized('Aegaeon', '利用者ポータル'));
@@ -805,7 +825,7 @@ async function acceptInvitation() {
     await waitForMail('Recover your account', 1);
     await protocol.send('Target.disposeBrowserContext', context);
     session = registrationTab;
-    await click(controls.registrationChoice);
+    await enterAccountPath(true);
     await click(controls.register);
     await waitText(localized('Check your email', 'メールを確認'));
     await openMail('Complete account registration');
@@ -852,14 +872,15 @@ async function acceptInvitation() {
   if (delegated) {
     // Denial returns without a recipient exchange or mail allocation.
     await returnManually(controls.deny);
-    await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+    await waitText(entryHeading);
+    await enterAccountPath(false);
     await click(controls.login);
     // Start as the previous browser account, then explicitly switch before
     // requesting a challenge. An old BFF handle cannot resume that session.
     await loginAs('invitee@example.test', previousPassword);
     await click(controls.allow);
-    await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
-    await waitText(localized('Other applications can see the new account', '他のアプリでも、次のシングルサインオンから新しいアカウントが使われます。'));
+    await waitText(localized('Continue as this account', 'このアカウントで手続きを続ける'));
+    await waitText(localized('This browser is signed in to another account.', 'このブラウザーでは別のアカウントを使用中です。'));
     await applicationCheck('start', 'Application observed administrator');
     const oldHandle = await evaluate('location.href');
     await click(controls.switchAccount);
@@ -875,7 +896,7 @@ async function acceptInvitation() {
     let step;
     await until(async () => {
       step = await evaluate("document.querySelector('#view h2')?.textContent");
-      return step === verifyAddress || step === savedRecovery;
+      return step === signedInHeading || step === savedRecovery;
     }, 'fresh sign-in result');
     if (step === savedRecovery) {
       // The issuer accepts a fresh sign-in strictly after the password was saved.
@@ -886,7 +907,7 @@ async function acceptInvitation() {
       await click(controls.allow);
     }
   }
-  await until(() => evaluate(`document.querySelector('#view h2')?.textContent === ${JSON.stringify(verifyAddress)}`), 'verification step after sign-in');
+  await until(() => evaluate(`document.querySelector('#view h2')?.textContent === ${JSON.stringify(signedInHeading)}`), 'verification step after sign-in');
   if (!delegated) {
     const authenticated = session;
     session = await tab();
@@ -904,10 +925,11 @@ async function acceptInvitation() {
     await openMail('Organization invitation');
     await waitText(localized('Restart this invitation', '招待を最初からやり直す'));
     await click(controls.restart);
+    await enterAccountPath(false);
     await click(controls.login);
     await loginAs(identifier, password);
     await click(controls.allow);
-    await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
+    await waitText(localized('Continue as this account', 'このアカウントで手続きを続ける'));
   }
   await click(controls.budget);
   await waitText(budget(5));
@@ -931,15 +953,17 @@ async function acceptInvitation() {
     if (await evaluate('document.body.innerText.includes(' + JSON.stringify(localized('The verification link has expired', '確認メールのリンクは期限切れです')) + ')')) {
       await click(controls.remaining);
     }
-    await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+    await waitText(entryHeading);
+    await enterAccountPath(false);
     await click(controls.login);
     await loginAs(identifier, password + '2');
     await click(controls.deny);
-    await waitText(localized('Continue your invitation', '招待の手続きを続ける'));
+    await waitText(entryHeading);
+    await enterAccountPath(false);
     await click(controls.login);
     await loginAs(identifier, password + '2');
     await click(controls.allow);
-    await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
+    await waitText(localized('Continue as this account', 'このアカウントで手続きを続ける'));
     await click(controls.budget);
     // Denying re-consent and signing in again sent no email or allocation.
     await waitText(budget(4));
@@ -1004,7 +1028,7 @@ async function acceptInvitation() {
     await click(controls.switchAccount);
     await loginAs('invitee@example.test', previousPassword);
     await click(controls.allow);
-    await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
+    await waitText(localized('Continue as this account', 'このアカウントで手続きを続ける'));
     const switched = session;
     session = priorConfirmation;
     await click(controls.accept);
@@ -1018,7 +1042,7 @@ async function acceptInvitation() {
     await evaluate('document.querySelector("section details > summary").click()');
     await waitText(memberSignInId);
     await click(controls.allow);
-    await waitText(localized('Verify the invited address', '招待先のアドレスを確認'));
+    await waitText(localized('Continue as this account', 'このアカウントで手続きを続ける'));
     await click(controls.budget);
     await waitText(budget(4));
     await click(controls.send);
@@ -1051,6 +1075,80 @@ async function acceptInvitation() {
   if (pending) await forgetPromotedSession(pending);
 }
 
+async function ordinaryMemberJourney() {
+  const address = 'new-member@example.test';
+  const registering = ordinaryMember === 'new-member';
+  const context = await protocol.send('Target.createBrowserContext');
+  session = await tab(context.browserContextId);
+  await openMail('Organization invitation', registering ? 1 : 2, 'ordinary');
+  await waitText(entryHeading);
+  await checkPrivateEntry();
+  await enterAccountPath(registering);
+  if (registering) {
+    await click(controls.register);
+    await waitText(localized('Check your email', 'メールを確認'));
+    await openMail('Complete account registration', 1, 'ordinary');
+    await inputValue('password', password);
+    await inputValue('passwordConfirmation', password);
+    await click(controls.save);
+    await waitText(savedRegistration);
+    const savedAt = Math.floor(Date.now() / 1000);
+    await until(() => Math.floor(Date.now() / 1000) > savedAt, 'fresh sign-in after password setup');
+    await click(controls.resumeSaved);
+  } else {
+    await click(controls.login);
+  }
+  await loginAs(address, password);
+  await click(controls.allow);
+  await waitText(signedInHeading);
+  await click(controls.budget);
+  await waitText(localized('Confirm organization membership', '組織への参加を確認'));
+  await waitText(registering ? 'Example school' : 'Second school');
+  await waitText(address);
+  await waitText('Member');
+  await click(controls.accept);
+  if (ordinaryMember === 'withdrawn-member') {
+    // Renewing the same address invalidates the first confirmation.
+    await waitText(localized('Review the invitation', '招待を確認'));
+    await click(controls.preview);
+    const confirm = localized('Confirm organization membership', '組織への参加を確認');
+    await waitText(confirm);
+    await click(controls.accept);
+    // The changed address and the legacy invitation each require a new decision.
+    for (let retry = 0; retry < 2; retry++) {
+      await waitText(signedInHeading);
+      await click(controls.budget);
+      await waitText(confirm);
+      await click(controls.accept);
+    }
+    await waitText(signedInHeading);
+    await openMail('Organization invitation', 2, 'ordinary');
+    await waitText(signedInHeading);
+    await click(controls.budget);
+    await click(controls.send);
+    await openMail('Confirm your invitation', 1, 'ordinary');
+    await waitText(localized('Review the invitation', '招待を確認'));
+    await click(controls.preview);
+    for (const text of ['Second school', address, 'Member']) await waitText(text);
+    await protocol.send('Target.disposeBrowserContext', context);
+    return;
+  }
+  await click(controls.retryAccept);
+  await waitText(accepted);
+  await protocol.send('Target.disposeBrowserContext', context);
+  if (registering) {
+    const fresh = await protocol.send('Target.createBrowserContext');
+    session = await tab(fresh.browserContextId);
+    const hasSession = async () => (await protocol.send('Network.getCookies', {urls: [issuer]}, session))
+      .cookies.some(c => c.name === 'aegaeon_auth_session');
+    assert.equal(await hasSession(), false);
+    await protocol.send('Page.navigate', {url: issuer + '/auth/login'}, session);
+    await submitLogin(address, password);
+    await until(hasSession, 'ordinary sign-in by the invited email in a fresh browser');
+    await protocol.send('Target.disposeBrowserContext', fresh);
+  }
+}
+
 try {
   await until(() => {
     assert.equal(child.exitCode, null, 'Chromium exited before reporting its debug socket');
@@ -1068,10 +1166,11 @@ try {
     assert.equal(await evaluate('document.documentElement.lang'), locale);
     assert.equal(await evaluate('location.search + location.hash'), '');
     assert.equal(await evaluate('document.querySelectorAll("#view button, #view form").length'), 0);
-  } else if (directRegistration) await registerAndJoin();
+  } else if (ordinaryMember) await ordinaryMemberJourney();
+  else if (directRegistration) await registerAndJoin();
   else if (secondOrganization) await recoverAndJoinSecondOrganization();
   else await acceptInvitation();
-  if (!importStoreBusy && !delegated && !secondOrganization && !directRegistration) {
+  if (!importStoreBusy && !delegated && !secondOrganization && !ordinaryMember && !directRegistration) {
     assert.ok(credentialLayout.signIn && credentialLayout.passwordSetup);
     await writeFile(join(directory, 'hosted-form-layout.json'), JSON.stringify(credentialLayout));
   }

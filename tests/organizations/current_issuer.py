@@ -85,7 +85,7 @@ class Fixture:
                 pass
             time.sleep(0.05)
 
-    def serve(self, label, action, *, restarts=False, extra_environment=None):
+    def serve(self, label, action, *, restarts=False, extra_environment=None, timeout=240):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -119,7 +119,7 @@ class Fixture:
                 str(port),
             ],
             environment=self.env | (extra_environment or {}),
-            timeout=240,
+            timeout=timeout,
             before_wait=journey,
             private_log=self.directory / (label + ".log"),
         )

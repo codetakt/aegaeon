@@ -9,6 +9,7 @@ import html
 import http.server
 import importlib.util
 import json
+import re
 import secrets
 import signal
 import ssl
@@ -17,6 +18,8 @@ import threading
 import time
 from collections import Counter
 from email.parser import BytesParser
+from functools import partial
+from pathlib import Path
 from urllib.parse import parse_qs
 
 from browser_transport import frontend
@@ -24,6 +27,7 @@ from current_database import connect
 from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
+from hosted_contact import check_contact_changes_before_join, decision_counts, withdraw_contact
 from hosted_schema import stored_rows
 from hosted_setup import (
     RETURN_URL,
@@ -49,6 +53,23 @@ from issuer_configuration import (
 from issuer_oidc import provision_key
 from protocol_client import Client
 from protocol_setup import ADMIN, READ
+
+
+def check_browser_result(result, locale, scenario):
+    if result.returncode == 0:
+        return
+    # Node writes error values and stack frames to the same private stream.
+    # Report only line numbers from stack frames belonging to this test script.
+    script_url = re.escape(Path(result.args[1]).resolve().as_uri())
+    frames = re.findall(
+        rf"^ +at (?:[^()\r\n]{{1,160}} \(|async )?{script_url}:([0-9]{{1,5}}):[0-9]{{1,5}}\)?$",
+        result.stdout[-16_384:],
+        re.MULTILINE,
+    )
+    message = f"Chromium mailbox walkthrough ({locale}, {scenario}, exit {result.returncode})"
+    if frames:
+        message += " at hosted_mailbox.mjs lines " + ", ".join(frames[:4])
+    raise RuntimeError(message)
 
 
 class LostRevocationReply:
@@ -136,6 +157,7 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
         recipients = {
             "/": "invitee@example.test",
             "/member": "person@example.test",
+            "/ordinary": "new-member@example.test",
             "/pending": "pending@example.test",
             "/expired": "expired@example.test",
             "/registration": "registration@example.test",
@@ -450,7 +472,7 @@ def verify_accepted_memberships(f, org, invitation):
             "(SELECT state FROM aegaeon.organization_invitations WHERE id=%s)",
             (org, org, invitation),
         ).fetchone()
-        require(records == ("active", 2, "accepted"), "activated organization with two members")
+        require(records == ("active", 3, "accepted"), "activated organization with three members")
         recovery = db.execute(
             "SELECT target_user_id IS NOT NULL FROM aegaeon.organization_identity_requests "
             "WHERE invitation_id=%s AND purpose='password_recovery'",
@@ -464,6 +486,24 @@ def verify_accepted_memberships(f, org, invitation):
             (org, "pending@example.test"),
         ).fetchall()
         require(pending == [("pending", 0)], "other tab kept its invitation and challenge budget")
+        mailed_proof = db.execute(
+            "SELECT p.verified_delivery_address IS NULL AND p.email_verified IS NOT TRUE, "
+            "c.delivery_revision > 0 AND c.capability_hash IS NOT NULL, "
+            "e.data ? 'contact_revision' "
+            "FROM aegaeon.organization_invitations i "
+            "JOIN aegaeon.organization_invitation_challenges c ON c.id=i.accepted_challenge_id "
+            "JOIN aegaeon.organization_authority_events e ON e.organization_id=i.organization_id "
+            "AND e.event_type='organization.invitation_accepted' "
+            "AND e.data->>'invitation_id'=i.id::text "
+            "JOIN aegaeon.end_users u ON u.id::text=e.data->>'recipient_user_id' "
+            "LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id "
+            "WHERE i.organization_id=%s AND i.recipient=%s AND i.state='accepted'",
+            (org, "person@example.test"),
+        ).fetchall()
+        require(
+            mailed_proof == [(True, True, False)],
+            "the existing account with an unverified address joined using the mailed challenge",
+        )
         accepted = db.execute(
             "SELECT data->>'invitation_id', count(*) "
             "FROM aegaeon.organization_authority_events "
@@ -472,7 +512,7 @@ def verify_accepted_memberships(f, org, invitation):
             (org,),
         ).fetchall()
         require(
-            len(accepted) == 2 and all(item and count == 1 for item, count in accepted),
+            len(accepted) == 3 and all(item and count == 1 for item, count in accepted),
             "one acceptance event per invitation",
         )
     return records[1], len(accepted)
@@ -561,6 +601,90 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
             subjects == (1,) and events == (1,),
             "one existing member joined the second organization once",
         )
+    return second_org, password
+
+
+def verify_email_membership(f, transport, org, recovered_admin, run_browser):
+    second_org, admin_password = recovered_admin
+    address = "new-member@example.test"
+    password = "New-" + secrets.token_urlsafe(24) + "-2!"
+    transport.form(
+        "/auth/login",
+        {"identifier": "invitee@example.test", "password": admin_password},
+        json_response=False,
+    )
+    app = Client(f, transport, f.app_secret)
+    for target, name, scenario in [
+        (org, "hosted-first-admin", "new-member"),
+        (second_org, "hosted-second-org", "verified-member"),
+    ]:
+        token = selected(app, {"identifier": name, "privileges": ADMIN})
+        invitation = invite_member(app, target, token, address, scenario)
+        contact = None
+        revision = None
+        if scenario == "verified-member":
+            contact, revision = check_contact_changes_before_join(
+                f.admin,
+                transport.frontend,
+                partial(run_browser, password),
+                invitation["id"],
+                address,
+            )
+        transport.frontend.drop_hosted_responses.add("accept")
+        run_browser(password, scenario)
+        require(
+            "accept" not in transport.frontend.drop_hosted_responses,
+            "accepted response-loss fixture",
+        )
+        with connect(f.admin) as db:
+            decision = db.execute(
+                "SELECT i.state, c.delivery_revision, c.capability_hash IS NULL, "
+                "e.data->>'proof_mode', e.data->>'contact_id', "
+                "(e.data->>'contact_revision')::bigint, "
+                "p.profile_version, c.id, c.request_key, "
+                "count(*) OVER () "
+                "FROM aegaeon.organization_invitations i "
+                "JOIN aegaeon.organization_invitation_challenges c ON c.invitation_id=i.id "
+                "JOIN aegaeon.organization_authority_events e "
+                "ON e.organization_id=i.organization_id "
+                "AND e.event_type='organization.invitation_accepted' "
+                "AND e.data->>'invitation_id'=i.id::text "
+                "JOIN aegaeon.organization_memberships m ON m.organization_id=i.organization_id "
+                "JOIN aegaeon.end_users u ON u.id=m.end_user_id AND u.email=%s "
+                "JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id "
+                "WHERE i.id=%s AND c.id=i.accepted_challenge_id AND m.state='active'",
+                (address, invitation["id"]),
+            ).fetchall()
+            require(len(decision) == 1, "one membership and retained decision")
+            (
+                state,
+                delivery,
+                unmailed,
+                mode,
+                contact_id,
+                observed_revision,
+                profile,
+                decision_id,
+                key,
+                count,
+            ) = decision[0]
+            expected = f"contact/{contact}/{revision}" if contact else str(profile)
+            require(
+                (state, delivery, unmailed, mode, count)
+                == ("accepted", 0, True, "verified_contact_v1", 1)
+                and contact_id == (str(contact) if contact else None)
+                and observed_revision == (revision if contact else profile)
+                and key == f"verified_contact_v1/{decision_id}/{expected}",
+                "replayed the original address-bound decision without mail",
+            )
+        if contact:
+            withdraw_contact(f.admin, contact)
+            with connect(f.admin) as db:
+                require(
+                    decision_counts(db, invitation["id"], address)
+                    == ("accepted", True, 1, 1, 1, 1),
+                    "Join committed first; withdrawal preserved one membership and acceptance",
+                )
 
 
 def verify_direct_registration(f, api, run_browser, mailbox):
@@ -609,7 +733,8 @@ def check_promoted_session(transport):
     require(action_statuses[-2:] == [403, 200], "promoted flow refused; pending flow resumed")
 
 
-def check_hosted_protocol(transport, store, lost_revoke):
+def check_drained_hosted_protocol(transport, store, lost_revoke, worker):
+    require(worker.returncode == 0, "worker drain")
     require(lost_revoke.replayed.wait(45), "retry acknowledged for the same revoked family")
     with connect(store) as db:
         receipts = db.execute("SELECT count(*) FROM hosted_invitation.landing_import").fetchone()[0]
@@ -625,17 +750,31 @@ def check_hosted_protocol(transport, store, lost_revoke):
 
 def check_delivered_messages(spool):
     with contextlib.closing(spool.connect()) as db:
-        messages = Counter(
-            str(BytesParser(policy=email.policy.default).parsebytes(row[0])["Subject"])
-            for row in db.execute("SELECT mail FROM accepted")
+        delivered = [
+            BytesParser(policy=email.policy.default).parsebytes(row[0])
+            for row in db.execute("SELECT mail FROM accepted ORDER BY rowid")
+        ]
+        messages = Counter(str(msg["Subject"]) for msg in delivered)
+        ordinary = [
+            str(msg["Subject"]) for msg in delivered if str(msg["To"]) == "new-member@example.test"
+        ]
+        require(
+            ordinary
+            == [
+                "Organization invitation",
+                "Complete account registration",
+                "Organization invitation",
+                "Confirm your invitation",
+            ],
+            "registration mail and one requested challenge after contact withdrawal",
         )
     require(
         messages
         == {
-            "Organization invitation": 6,
-            "Complete account registration": 2,
+            "Organization invitation": 8,
+            "Complete account registration": 3,
             "Recover your account": 3,
-            "Confirm your invitation": 9,
+            "Confirm your invitation": 10,
         },
         "one email per explicit request, including the five shared admin challenges",
     )
@@ -722,6 +861,9 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "importStoreBusy": scenario == "busy-import",
                             "password": password,
                             "delegated": scenario == "member",
+                            "ordinaryMember": scenario
+                            if scenario in {"new-member", "verified-member", "withdrawn-member"}
+                            else None,
                             "memberSignInId": member["subject"] if scenario == "member" else None,
                             "locale": locale,
                             "returnUrl": RETURN_URL,
@@ -737,7 +879,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 (directory / "hosted-endpoints.json").write_text(
                     json.dumps(transport.frontend.hosted_trace)
                 )
-                require(result.returncode == 0, "Chromium mailbox walkthrough")
+                check_browser_result(result, locale, scenario)
 
             def journey(worker):
                 require(worker.poll() is None, "running worker")
@@ -776,9 +918,10 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                     accept_member=lambda sso: run_browser(member_password, "member", sso),
                 )
                 wait_until_invitation_expires(f, short_invitation)
-                verify_second_organization_recovery(
+                recovered_admin = verify_second_organization_recovery(
                     f, api, org, run_browser, controlled_clock=bool(issuer_clock)
                 )
+                verify_email_membership(f, transport, org, recovered_admin, run_browser)
                 verify_direct_registration(f, api, run_browser, mailbox)
                 worker.send_signal(signal.SIGTERM)
 
@@ -793,8 +936,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 before_wait=journey,
                 private_log=directory / "worker.log",
             )
-            require(worker.returncode == 0, "worker drain")
-            grants = check_hosted_protocol(transport, hosted_store, lost_revoke)
+            grants = check_drained_hosted_protocol(transport, hosted_store, lost_revoke, worker)
             messages = check_delivered_messages(spool)
         memberships, events = verify_accepted_memberships(f, org, invitation)
         return {
@@ -816,6 +958,12 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "first_admin": True,
             "new_account_joined_after_registration": True,
             "delegated_member": True,
+            "ordinary_member_email_counts": {
+                "new": 2,
+                "returning_invitation": 1,
+                "withdrawal_challenge": 1,
+            },
+            "fresh_browser_email_sign_in": True,
             "existing_account_joined_second_organization_after_recovery": True,
             "mail_templates": len(messages),
             "adapter_messages": dict(messages),
@@ -829,8 +977,10 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 "hosted-mailbox-replica",
                 lambda replica: browser(api, replica),
                 extra_environment=clock_environment,
+                timeout=420,
             ),
             extra_environment=clock_environment,
+            timeout=430,
         ) | {"passed": True}
     finally:
         (directory / "hosted-management.json").write_text(json.dumps(f.journal))

@@ -122,14 +122,7 @@ impl Fixture {
     pub fn hint(&self, user: &str, sid: Option<&str>) -> TestResult<String> {
         let now = crate::util::now_unix_epoch_secs_i64()?;
         let claims = serde_json::json!({"iss":self.state.issuer.as_str(),"sub":user,"aud":CLIENT,"iat":now,"exp":now+300,"sid":sid});
-        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
-        header.kid = Some("logout-confirmation".into());
-        let pem = include_bytes!("../../../../tests/fixtures/rsa2048-private.pk8.pem");
-        let token = jsonwebtoken::encode(
-            &header,
-            &claims,
-            &jsonwebtoken::EncodingKey::from_rsa_pem(pem)?,
-        )?;
+        let token = Self::sign_claims(&claims)?;
         // This invokes the production signature/own-issuer/time checks.
         crate::web::logout_id_token_hint::decode_id_token_hint(
             self.state.oidc.config.as_ref().ok_or("config")?,
@@ -138,6 +131,16 @@ impl Fixture {
         )
         .map_err(|e| e.public_description().to_string())?;
         Ok(token)
+    }
+    pub fn sign_claims(claims: &serde_json::Value) -> TestResult<String> {
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+        header.kid = Some("logout-confirmation".into());
+        let pem = include_bytes!("../../../../tests/fixtures/rsa2048-private.pk8.pem");
+        Ok(jsonwebtoken::encode(
+            &header,
+            claims,
+            &jsonwebtoken::EncodingKey::from_rsa_pem(pem)?,
+        )?)
     }
     pub async fn intact(&self, session: &Session) -> TestResult {
         assert!(self

@@ -9,6 +9,10 @@ pub(super) async fn complete(
     presented: &str,
 ) -> Result<Completion, RepositoryError> {
     let authority = fresh.authority();
+    // Serialize replacement of the first address-bound profile proof with an
+    // invitation using that proof, including when its contact state is still absent.
+    sqlx::query("SELECT end_user_id FROM aegaeon.end_user_profiles WHERE end_user_id=$1 AND verified_delivery_address IS NOT NULL FOR UPDATE")
+        .bind(authority.end_user_id()).fetch_optional(&mut **tx).await?;
     let revision = requests::lock_state(tx, authority).await?;
     let now = context::now(tx).await?;
     let stored = requests::load(tx, context.environment, authority.end_user_id(), id)

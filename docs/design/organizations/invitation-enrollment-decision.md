@@ -107,6 +107,53 @@ membership. #325 tracks remembered consent separately. A future terminal
 decline would need its own authenticated, independently verified and audited
 decision. “Not now” closes the browser procedure and allows a later return.
 
+### Recipient authorization alternatives
+
+The interactive grant above is the profile selected for this delivery. Two
+alternatives considered for #441 would change who authorizes the recipient
+API calls that occur before Join.
+
+- **Interactive grant.** The dedicated hosted client requests fresh sign-in
+  and explicit consent to the exchange and offline scope. The resulting
+  sender-bound recipient token authorizes challenge status, a requested mail
+  challenge and the account-bound preview. The code, exchange root and
+  refresh family share the original flow deadline. The recipient token lasts
+  at most 300 seconds and can expire sooner. Refusing consent ends this
+  authorization attempt. Leaving the offer keeps the invitation pending.
+  [Hosted grant and revocation](invitation-flow.md#hosted-browser-authorization)
+- **Session-bound online root proposed in #325.** The same dedicated client
+  would need an approved online ceiling for the recipient audience and scope.
+  A still-valid remembered approval could cover an unchanged request if both
+  client policy and user choice allowed reuse. An explicit consent prompt or
+  fresh-authentication requirement would still require interaction. Challenge
+  status, mail requests and the account-bound preview would use the online
+  recipient token. Each operation would check its sender, live session, root
+  and current approval. The root would expire at the earlier of the captured
+  session deadline and its configured finite lifetime. An exchanged token
+  would also keep the 300-second recipient limit. This profile would issue no
+  refresh family. Refusal would leave the invitation pending and issue no new
+  root. [Online authorization proposal](https://github.com/codetakt/aegaeon/issues/325)
+- **Invitation-specific Join.** A separate recipient protocol could authorize
+  the hosted client and invitation capability to read the limited offer.
+  Reading challenge status, requesting mail and displaying an account-bound
+  preview would require separate preliminary authority bound to the signed-in
+  recipient, client and invitation. The later Join could never authorize
+  those earlier operations. In this alternative the visible decision would
+  authorize one membership for the displayed account, organization and roles.
+  Its authority would end on use or at the earliest applicable invitation,
+  flow, recipient-evidence or session deadline. It would grant no offline
+  access. A retry could read only the committed outcome under its original
+  bindings. Leaving before Join would record no membership or terminal
+  decline. This alternative would require new preliminary-read and decision
+  contracts and their assurance review.
+
+For all three profiles, declining an OAuth consent request, closing the
+browser procedure and declining the invitation are distinct actions. The
+first two leave the inviter's offer available. The selected profile has no
+terminal recipient-decline operation or inviter notification for leaving.
+An inviter can revoke or reissue through the existing management flow.
+Invitation issuance with member-management privileges is a separate grant.
+
 ## Recipient API, retries and withdrawal
 
 Pin eligibility for contact reuse when issuing a new delegated invitation to

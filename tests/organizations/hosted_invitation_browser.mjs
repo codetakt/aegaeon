@@ -184,6 +184,13 @@ async function click(action, en, ja, purpose) {
   assert.equal(await evaluate(target + '.disabled'), false);
   await evaluate(target + '.click()');
 }
+async function navigateChoice(name, en, ja) {
+  const selector = 'button[data-route="' + name + '"]';
+  await until(() => evaluate('!!document.querySelector(' + JSON.stringify(selector) + ')'), name);
+  const target = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  assert.equal(await evaluate(target + '.textContent'), localized(en, ja));
+  await evaluate(target + '.click()');
+}
 async function savedActions(action) {
   const tree = await protocol.send('Accessibility.getFullAXTree', {}, session);
   const buttons = tree.nodes.filter(node => !node.ignored && node.role?.value === 'button');
@@ -222,7 +229,7 @@ async function checkMailExpiry() {
   for (const link of [invitation, proof('organization_identity_registration'),
     proof('organization_identity_recovery'), proof('organization_recipient_challenge')]) {
     await readMail({...link, expiresAt: now + 1}, 'invitation');
-    await textIncludes(localized('Continue your invitation', '招待の手続きを続ける'));
+    await textIncludes(localized('Would you like to join this organization?', 'この組織への参加手続きに進みますか？'));
     const before = observed.length;
     for (const expiresAt of [now, now - 1]) {
       await openMail(encode({...link, expiresAt}));
@@ -488,8 +495,11 @@ async function checkSignInTheme() {
 
 async function walkthrough() {
   await checkSignInTheme();
-  await readMail(invitation, 'invitation', { canRegister: true, canRecover: true, canRecoverToInvitationAddress: true });
-  await textIncludes(localized('separate browser profile', '別のブラウザープロファイル'));
+  await readMail(invitation, 'invitation', { canRegister: true, canRecover: true, canRecoverToInvitationAddress: true,
+    offer: {organizationName: 'Example school', roleLabels: ['Member'], inviterName: 'Membership office', delegated: true} });
+  await textIncludes('Membership office');
+  await textIncludes('Example school');
+  await textIncludes('Member');
   // The real mail landing admits only its nonce-bound stylesheet.
   assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(17, 33, 35)');
   assert.match(await evaluate('getComputedStyle(document.querySelector("h1")).fontFamily'), /Yu Mincho/);
@@ -529,35 +539,47 @@ async function walkthrough() {
   await protocol.send('Emulation.clearDeviceMetricsOverride', {}, session);
   const closed = await protocol.send('Accessibility.getFullAXTree', {}, session);
   assert.deepEqual(closed.nodes.filter(n => !n.ignored && n.role?.value === 'button').map(n => n.name.value), [
-    localized('Sign in', 'サインイン'), localized('Leave this invitation for now', '招待の手続きを中断')
+    localized('Continue to join', '参加手続きに進む'), localized('Not now', '今は参加しない')
   ]);
   const mailLimit = localized(
     'For this invitation, you can request up to five emails in total to register or reset your password.',
     '登録とパスワード再設定のメールは、この招待で合わせて5回まで依頼できます。'
   );
   assert.ok(!closed.nodes.some(node => !node.ignored && node.name?.value?.includes(mailLimit)));
-  for (const [choice, label] of [
-    ['registration', localized('Create an account', 'アカウントを作成する')],
-    ['recovery', localized('Recover your password', 'パスワードを再設定する')],
-  ]) {
-    await openIdentityChoice(choice, label);
-    const help = await evaluate('document.querySelector("#' + choice + ' p").innerText');
-    assert.ok(help.includes(mailLimit));
-    assert.ok(help.includes(localized('up to ten minutes', '最長10分')));
-  }
+  await navigateChoice('join', 'Continue to join', '参加手続きに進む');
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-route]'), b => b.dataset.route)"), ['register', 'signin']);
+  await navigateChoice('signin', 'I have an account', 'アカウントをお持ちの方');
+  await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
+  assert.ok((await evaluate('document.getElementById("recovery").innerText')).includes(mailLimit));
   const alternate = localized('Use a different sign-in identifier', '別のサインイン識別子を使う');
   await openIdentityChoice('alternate-login', alternate);
   await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'サインイン識別子を入力してください。'));
   await typeField('loginIdentifier', 'あ'.repeat(86));
   await rejectedField('loginIdentifier', localized('Use at most 255 bytes, without leading or trailing whitespace or control characters.', '識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。'));
   assert.deepEqual(observed.filter(([method]) => method === 'POST').length, 1);
+  await navigateChoice('back', 'Back', '戻る');
+  await navigateChoice('register', 'Create an account', '初めての方');
+  await textIncludes(mailLimit);
   await click('identityRequest', 'Send registration email', '登録メールを送信', 'registration');
   await exchange({ action: 'identityRequest', purpose: 'registration', flow }, { step: 'identityWaiting' });
   await textIncludes(localized('Check your email', 'メールを確認'));
+  const switchMessage = localized('This browser is signed in to another account.', 'このブラウザーでは別のアカウントを使用中です。');
+  for (const sessionAccount of [null, 'different', 'matching']) {
+    await readMail(invitation, 'invitation', {canRegister: true, sessionAccount});
+    await textIncludes(localized('Would you like to join this organization?', 'この組織への参加手続きに進みますか？'));
+    assert.equal(await evaluate('document.querySelector("#view").innerText.includes(' + JSON.stringify(switchMessage) + ')'), sessionAccount === 'different');
+    await navigateChoice('join', 'Continue to join', '参加手続きに進む');
+    assert.equal(await evaluate('!!document.querySelector("[data-route=register]")'), sessionAccount !== 'matching');
+    if (sessionAccount === 'matching') await navigateChoice('back', 'Back', '戻る');
+    await click('cancel', 'Not now', '今は参加しない');
+    await exchange({action: 'cancel', flow}, {step: 'closed'});
+    await textIncludes(localized('Invitation flow closed', '招待の手続きは終了しました'));
+  }
   // An older replica offers the existing manual form. The hosted default is only
   // available when the serving replica explicitly advertises it.
   for (const bound of [false, true]) {
     await readMail(invitation, 'invitation', bound ? {canRecover: true, canRecoverToInvitationAddress: true} : {canRecover: true});
+    await navigateChoice('join', 'Continue to join', '参加手続きに進む');
     await textIncludes(localized('Recover your password', 'パスワードを再設定する'));
     await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
     const request = {action: 'identityRequest', purpose: 'password_recovery', flow};
@@ -605,8 +627,8 @@ async function walkthrough() {
   await readMail(invitation, 'signedIn', { account: {identifier: account.subject, subject: account.subject} });
   await textIncludes(localized('The account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
   assert.equal(await evaluate('document.getElementById("view").textContent.includes(' + JSON.stringify(account.subject) + ')'), false);
-  await textIncludes(localized('Verify the invited address', '招待先のアドレスを確認'));
-  await click('status', 'Check how many emails you can still request', '確認メールをあと何回依頼できるか確認');
+  await textIncludes(localized('Continue as this account', 'このアカウントで手続きを続ける'));
+  await click('status', 'Review participation', '参加内容を確認する');
   await exchange({ action: 'status', flow }, { step: 'sendReady', remainingChallenges: 1, expiresAt: invitation.expiresAt, account, confirmation: 'send-1' });
   await textIncludes(localized('1 of 5 verification email requests left for this invitation across all your devices', 'すべての端末を合わせて5回までです。残り1回です。'));
   await click('send', 'Send verification email', '確認メールを送信');

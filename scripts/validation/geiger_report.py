@@ -18,7 +18,7 @@ HOSTED_PAGE = Path("crates/server/src/web/hosted_page")
 PRESENTATION = Path("crates/server/src/web/presentation")
 EMBEDDED_TEXT = {
     HOSTED_PAGE / "landing.js": "03e741198fc001aab9e62887f2a3f1b1f8c54066b29b548ea44b3d055b8db445",
-    HOSTED_PAGE / "screens.js": "327aa5c5619b1705859771f1b18097aa7c2fc653e09ab3bd2724bf712e3e3d73",
+    HOSTED_PAGE / "screens.js": "4473dd82d688c8adc9ae43073b01b434705b6be5f80eefd78b962805fd184289",
     PRESENTATION / "page.css": "eff8b65cc450c5b3164e59b05810c5d2db98bfc4dfb1907ae20fa0014362e7d2",
     PRESENTATION
     / "aegaeon-mark.svg": "6aea20b9f7aeb6a0f015d41ea13ae3134830362dab9e0602430c7f76af8b6995",

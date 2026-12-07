@@ -42,17 +42,23 @@ pub(super) async fn prepare(
     )?
     .min(child.expires_at);
     f.prepared = None;
+    if f.challenge.is_none() && remaining > 0 && r.body["verifiedContactAvailable"] == true {
+        let id = Uuid::new_v4();
+        f.challenge = Some(Allocated {
+            verified_contact: true,
+            child,
+            key: id.to_string(),
+            id,
+            expires: expires.min(f.deadline),
+            remaining,
+            proof: None,
+        });
+        f.step = ProofReady;
+        return verify(state, store, tx, f, None).await;
+    }
     if remaining == 0 {
-        if let Some(c) = &mut f.challenge {
-            c.remaining = 0;
-            f.step = if c.proof.is_some() {
-                ProofReady
-            } else {
-                ChallengeWaiting
-            }
-        } else {
-            f.step = Exhausted
-        }
+        f.display = None;
+        f.step = Allocated::at_limit(f.challenge.as_mut());
     } else {
         f.prepared = Some(Preparation {
             child,
@@ -71,7 +77,7 @@ pub(super) async fn prepare(
 pub(in crate::web::hosted) fn record_intent(
     store: &Store,
     f: &mut Flow,
-    action: &Action,
+    action: &mut Action,
     now: i64,
 ) -> Result<bool> {
     if f.deadline <= now {
@@ -88,18 +94,30 @@ pub(in crate::web::hosted) fn record_intent(
             }
             f.step = SendPending;
         }
-        Action::Confirm { confirmation, .. } if f.step == Confirm => {
-            let d = f.display.as_ref().ok_or(Error::Refused)?;
+        Action::Confirm {
+            confirmation,
+            first_attempt,
+            ..
+        } if matches!(f.step, Confirm | AcceptPending) => {
+            let d = f.display.as_mut().ok_or(Error::Refused)?;
             if !cookies::equal(
                 confirmation,
                 &store.mac("confirm", &format!("{}:{}", f.handle, d.etag)),
             ) {
                 return Err(Error::Refused);
             }
-            if f.challenge.as_ref().is_none_or(|c| c.expires <= now) {
+            let Some(challenge) = f.challenge.as_ref().filter(|c| c.expires > now) else {
+                return Ok(false);
+            };
+            if f.step == Confirm {
+                *first_attempt = challenge.verified_contact.then(Uuid::new_v4);
+                d.first_attempt = *first_attempt;
+                f.step = AcceptPending;
+            } else if d.first_attempt.take().is_none() {
                 return Ok(false);
             }
-            f.step = AcceptPending;
+            // A retry invalidates the first sender's claim before either can
+            // contact the recipient again, even if their transactions interleave.
         }
         _ => return Ok(false),
     }
@@ -146,6 +164,7 @@ pub(super) async fn send(
                 )?;
                 let p = f.prepared.take().ok_or(Error::Refused)?;
                 f.challenge = Some(Allocated {
+                    verified_contact: false,
                     child: p.child,
                     key: p.key,
                     id,
@@ -174,9 +193,9 @@ pub(super) async fn verify(
     store: &Store,
     tx: &mut PgTransaction<'_>,
     f: &mut Flow,
-    confirmation: Option<&str>,
+    confirmation: Option<(&str, Option<Uuid>)>,
 ) -> Result<()> {
-    if let Some(value) = confirmation {
+    if let Some((value, _)) = confirmation {
         let d = f.display.as_ref().ok_or(Error::Refused)?;
         if !cookies::equal(
             value,
@@ -189,12 +208,19 @@ pub(super) async fn verify(
         }
     }
     let c = f.challenge.as_ref().ok_or(Error::Refused)?;
-    let proof = c
-        .proof
-        .as_ref()
-        .filter(|l| l.expires_at > now().unwrap_or(i64::MAX))
-        .ok_or(Error::Refused)?;
-    let fields = json!({"invitationCapability":f.capability,"challengeId":c.id,"challengeCapability":proof.capability});
+    let fields = if c.verified_contact {
+        if c.expires <= now()? {
+            return Err(Error::Refused);
+        }
+        json!({"invitationCapability":f.capability,"proofMode":crate::organizations::invitations::contact::MODE,"decisionId":c.id})
+    } else {
+        let proof = c
+            .proof
+            .as_ref()
+            .filter(|l| l.expires_at > now().unwrap_or(i64::MAX))
+            .ok_or(Error::Refused)?;
+        json!({"invitationCapability":f.capability,"challengeId":c.id,"challengeCapability":proof.capability})
+    };
     let op = if confirmation.is_some() {
         oauth::Operation::Accept(&f.display.as_ref().ok_or(Error::Refused)?.etag)
     } else {
@@ -220,7 +246,11 @@ pub(super) async fn verify(
                 .etag
                 .filter(|t| t.len() == 66 && t.starts_with('"') && t.ends_with('"'))
                 .ok_or(Error::Unavailable)?;
-            f.display = Some(Display { etag, view: r.body });
+            f.display = Some(Display {
+                first_attempt: None,
+                etag,
+                view: r.body,
+            });
             f.step = Confirm
         }
         Ok(r) if r.status == 409 && r.body["error"] == "display_metadata_unavailable" => {
@@ -232,6 +262,10 @@ pub(super) async fn verify(
             f.step = ProofReady
         }
         Ok(r) if (400..500).contains(&r.status) => {
+            let first_attempt = confirmation.and_then(|(_, attempt)| attempt);
+            if f.resume_after_contact_refusal(r.status, r.body["error"].as_str(), first_attempt) {
+                return Ok(());
+            }
             f.display = None;
             if confirmation.is_some() {
                 f.retire(store, tx).await?;
@@ -244,4 +278,29 @@ pub(super) async fn verify(
         _ => return Err(Error::Unavailable),
     }
     Ok(())
+}
+
+impl Flow {
+    pub(in crate::web::hosted) fn resume_after_contact_refusal(
+        &mut self,
+        status: u16,
+        error: Option<&str>,
+        first_attempt: Option<Uuid>,
+    ) -> bool {
+        let Some(owner) = first_attempt else {
+            return false;
+        };
+        if !matches!(
+            (status, error),
+            (403, Some("insufficient_scope")) | (409, Some("invalid_request"))
+        ) || !self.challenge.as_ref().is_some_and(|c| c.verified_contact)
+            || self.display.as_ref().and_then(|d| d.first_attempt) != Some(owner)
+        {
+            return false;
+        }
+        self.display = None;
+        self.challenge = None;
+        self.step = SignedIn;
+        true
+    }
 }

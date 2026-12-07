@@ -1,6 +1,6 @@
 use super::*;
 use crate::organizations::{
-    lifecycle::{Limits, Runtime, Selection},
+    lifecycle::{tests::wait_runtime_release, Limits, Runtime, Selection},
     request_work::CapacityClass,
 };
 use crate::password_recovery::budgets::{consume, Attempt};
@@ -68,6 +68,7 @@ async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
             .await?;
     let mut selection =
         Selection::new(previous.map_or_else(Uuid::new_v4, |v| v.0), Uuid::new_v4())?;
+    wait_runtime_release(admin).await?;
     sqlx::query("SELECT aegaeon_lifecycle.activate_v1($1,$2,$3,$4)")
         .bind(selection.deployment_id())
         .bind(previous.map(|v| v.1))
@@ -108,6 +109,7 @@ async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
             .result()
             .await?;
         runtime.close().await;
+        wait_runtime_release(admin).await?;
         result.map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
         if pass == 0 {
             let next = Selection::new(selection.deployment_id(), Uuid::new_v4())?;
@@ -234,36 +236,39 @@ async fn cancelled_charge(
     .fetch_all(&mut *blocker)
     .await?;
     let before = count(admin, environment).await?;
-    let (blocked, observed) = tokio::join!(
-        tokio::time::timeout(
-            Duration::from_secs(1),
-            consume(pool, key, request(environment, "another@example.test"))
-        ),
-        async {
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(900);
-            loop {
-                let waiting: bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%consume_runtime_security_budget%')")
-                    .bind(blocker_pid).fetch_one(admin).await?;
-                if waiting {
-                    return Ok::<_, sqlx::Error>(true);
-                }
-                if tokio::time::Instant::now() >= deadline {
-                    return Ok(false);
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+    let wait_for_lock = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%consume_runtime_security_budget%')",
+            )
+            .bind(blocker_pid)
+            .fetch_one(admin)
+            .await?;
+            if waiting {
+                return Ok::<(), sqlx::Error>(());
             }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    );
+    };
+    // Dropping the pending charge here cancels it while we still hold the row.
+    let observed = tokio::select! {
+        biased;
+        _ = consume(pool, key, request(environment, "another@example.test")) => false,
+        result = tokio::time::timeout(Duration::from_secs(5), wait_for_lock) => {
+            result??;
+            true
+        }
+    };
+    blocker.rollback().await?;
     assert!(
-        observed?,
+        observed,
         "actual supplier lock wait must be observed before cancellation"
     );
-    assert!(blocked.is_err());
-    blocker.rollback().await?;
     // Await cleanup through a subsequent real query; admitted cleanup retains
     // its owner and runtime.close also drains it before the next restart.
     assert_eq!(count(admin, environment).await?, before);
     assert!(consume(pool, key, request(environment, "another@example.test")).await?);
+    assert_eq!(count(admin, environment).await?, before + 3);
     Ok(())
 }
 

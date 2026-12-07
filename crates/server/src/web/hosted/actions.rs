@@ -108,6 +108,7 @@ pub(super) async fn import(
         Some(f) => import_related_mail(f, link, clock)?,
         None => return Err(Error::Refused),
     };
+    f.offer = current.offer;
     f.can_register = current.registration_allowed;
     f.can_recover = current.recovery_allowed;
     if f.step == Confirm {
@@ -216,22 +217,19 @@ pub(super) async fn act(
         return Ok(None);
     }
     let current = authority::current_for_flow(state, admission, f).await?;
+    f.offer = current.offer;
     f.can_register = current.registration_allowed;
     f.can_recover = current.recovery_allowed;
     match action {
-        Action::Resume { .. } => {
-            if f.step == Confirm {
-                verify(state, store, tx, f, None).await?;
-                return Ok(None);
-            }
-            if f.step == MetadataUnavailable
-                && f.challenge.as_ref().is_some_and(|c| c.proof.is_some())
-            {
-                f.step = ProofReady
-            } else if f.step == MetadataUnavailable && f.challenge.is_none() {
-                f.step = SignedIn
-            }
-        }
+        Action::Resume { .. } => match f.step {
+            Confirm => verify(state, store, tx, f, None).await?,
+            MetadataUnavailable => match &f.challenge {
+                None => f.step = SignedIn,
+                Some(c) if c.verified_contact || c.proof.is_some() => f.step = ProofReady,
+                Some(_) => {}
+            },
+            _ => {}
+        },
         Action::Return { .. }
             if f.step == Complete && f.confirmation_until.is_some_and(|u| clock < u) =>
         {
@@ -294,8 +292,12 @@ pub(super) async fn act(
         Action::Preview { .. } if matches!(f.step, ProofReady | Confirm | MetadataUnavailable) => {
             verify(state, store, tx, f, None).await?
         }
-        Action::Confirm { confirmation, .. } if matches!(f.step, Confirm | AcceptPending) => {
-            verify(state, store, tx, f, Some(&confirmation)).await?
+        Action::Confirm {
+            confirmation,
+            first_attempt,
+            ..
+        } if matches!(f.step, Confirm | AcceptPending) => {
+            verify(state, store, tx, f, Some((&confirmation, first_attempt))).await?
         }
         Action::Confirm { .. } if f.step == Complete => {}
         _ => return Err(Error::Refused),
