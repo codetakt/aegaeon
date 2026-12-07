@@ -304,6 +304,10 @@ Hosted page presentation (`presentation`, optional; normative):
   and the keyboard focus ring for secondary actions such as Deny and Cancel. Labels use the
   body text color when it reaches 4.5:1 on the rendered surface. The border and focus ring
   use 3:1 against the surrounding card.
+- `details.signInFields` reports the sign-in field colors for each scheme. Labels, entered
+  text and password masking glyphs use `foreground` on the card or field `background`,
+  including during keyboard focus and supported browser autofill. The field uses `border`
+  at rest, `hoverBorder` under the pointer and `focus` for the keyboard focus outline.
 - The `errorNotice` preview shows the error background, foreground and border in each scheme.
   When both the error fill and the original border fall below 3:1 against the card, the
   template selects a black or white border. Configuration validation checks the rendered

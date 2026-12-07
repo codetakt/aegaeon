@@ -357,6 +357,40 @@ mod tests {
             && p["measuredRatio"] == 1.0));
     }
 
+    #[tokio::test]
+    async fn sign_in_field_preview_keeps_the_surface_and_reports_each_boundary() {
+        let mut palette = crate::web::presentation::fixture_palette();
+        for scheme in ["light", "dark"] {
+            for role in ["surface", "bodyText", "border", "focus"] {
+                palette[scheme][role] = "#767676".into();
+            }
+        }
+        // Retain an eligible hover border in the dark scheme.
+        palette["dark"]["bodyText"] = "#f5f5f7".into();
+        let response = validate(&document(Some(serde_json::json!({"colors": palette}))))
+            .expect_err("a low-contrast palette returns a preview");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let fields = &error["details"]["signInFields"];
+        assert_eq!(
+            fields["light"],
+            serde_json::json!({
+                "background": "#767676", "foreground": "#000000", "border": "#000000",
+                "hoverBorder": "#000000", "focus": "#000000"
+            })
+        );
+        assert_eq!(
+            fields["dark"],
+            serde_json::json!({
+                "background": "#767676", "foreground": "#000000", "border": "#f5f5f7",
+                "hoverBorder": "#e2e2e4", "focus": "#000000"
+            })
+        );
+    }
+
     #[test]
     fn theme_values_and_both_schemes_are_strict() {
         for value in ["#123", "#12345678", "transparent", "var(--fg)", "#abcdef;"] {

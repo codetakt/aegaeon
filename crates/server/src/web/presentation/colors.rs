@@ -1,5 +1,6 @@
 //! Validate the same opaque colors that the hosted page renders.
 mod rgb;
+mod sign_in;
 
 use rgb::Rgb;
 use serde::{Deserialize, Serialize};
@@ -247,16 +248,13 @@ impl Theme {
         let picker = self.picker_options();
         let secondary = self.secondary_actions();
         let disclosure = self.decision_information();
-        let login_text = self.body_text.legible_on(self.surface, 4.5);
-        let login_focus = self.focus.legible_on(self.surface, 3.0);
-        let login_border = control_border.legible_on(self.surface, 3.0);
-        let login_hover_border = muted.legible_on(self.surface, 3.0);
+        let login = self.sign_in_fields();
         format!(
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
              --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
              --secondary-fg:{};--secondary-hover-fg:{};--secondary-hover-border:{};--secondary-focus:{};\
              --decision-text:{};--decision-label:{};--decision-link:{};--decision-focus:{};--attribution-fg:{};\
-             --login-text:{login_text};--login-focus:{login_focus};--login-border:{login_border};--login-hover-border:{login_hover_border};\
+             --login-text:{};--login-focus:{};--login-border:{};--login-hover-border:{};\
              --login-autofill:inset 0 0 0 100vmax var(--panel);\
              --bg:{};--panel:{};--fg:{};--heading:{};--border:{};--border-muted:{};\
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid {error_border}}}",
@@ -264,6 +262,7 @@ impl Theme {
             picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
             secondary.normal.foreground, secondary.hover.foreground, secondary.hover.border, secondary.focus,
             disclosure.text, disclosure.label, disclosure.link, disclosure.focus, disclosure.provider_attribution,
+            login.foreground, login.focus, login.border, login.hover_border,
             self.page, self.surface, self.body_text, heading, self.border, self.surface.mix(self.border, 65),
             subtle, muted, control_border, secondary.normal.border,
         )
