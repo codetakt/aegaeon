@@ -41,8 +41,20 @@ The owned blocking store worker retains the finite request lease until it ends,
 including when the caller times out. Missing runtime authority refuses delegated
 operations; the native first-admin test entry cannot authenticate a delegate.
 
-Acceptance follows the existing fresh address-challenge flow and requires no
-existing membership row for that user, including suspended or removed rows.
+A delegated invitation issued for a particular hosted client may use independent
+proof of the invited address on the authenticated subject when the client
+registration matches. Join rechecks the address and the proof revision from
+preview under the same locks as acceptance. A versioned contact binds both its
+identifier and revision. An address-bound registration proof binds the verified
+delivery address and profile version. A generic email-verification flag or the
+invitation link alone supplies no address proof. If the proof changes, the old
+decision cannot be used. Show a fresh preview and use a mailed challenge when
+there is no qualifying proof. First-admin invitations, previously issued
+invitations without the hosted binding and other client registrations require
+the fresh challenge. See the [recipient flow](invitation-flow.md#recipient-http-credential-profile).
+
+Acceptance requires no existing membership row for that user, including
+suspended or removed rows.
 Such an existing membership refuses both challenge issuance and new acceptance
 with 403; it is an authorization refusal, not malformed request input.
 Create one active membership with the retained roles and a new incarnation.

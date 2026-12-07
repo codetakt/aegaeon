@@ -88,6 +88,7 @@ pub(crate) async fn for_profile(
     let pin = operators::mutations::delivery::issuing_pin(tx, scope).await?;
     require(hosted_client_registration_id.is_none() || pin.route.is_none())?;
     let authority = Authority {
+        verified_contact: false,
         epoch: Some(epoch),
         delivery_profile_revision: pin.route,
         custom_delivery_pin: pin.custom,

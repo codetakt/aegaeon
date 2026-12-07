@@ -66,26 +66,28 @@ domain. Reject whitespace, controls, display names, quoted local parts, empty
 labels and non-ASCII addresses. These are explicit supported-profile limits,
 not a claim that other standards-compliant mailbox forms are invalid.
 
-A link only selects a pending invitation. GET/HEAD never accept it. An
-authenticated, active Environment user requests a fresh address challenge by
-POST with the invitation capability. Deliver this challenge to the retained
-recipient, never to an address supplied by the claimant. Bind the challenge to
-the exact user UUID/subject, client registration/client ID, root and DPoP key.
-The recipient token must be authenticated and current before entering the
-transaction; an ordinary Organizations selected token cannot be required before
-the user has joined. The consuming HTTP boundary must establish this separate
-recipient credential profile before mounting a route.
+Importing a live hosted invitation shows the organization's display name, role
+labels and inviter. Choose Continue to join or Not now. Leaving closes the
+browser procedure and preserves the invitation. A fresh browser offers equal
+choices for creating an account and signing in, with recovery under sign-in.
+Only the current browser's active session can influence routing or show a
+switch notice. The invitation carries the registration address. Independent
+registration mail authorizes attaching that address to a new local credential.
+The recipient can subsequently sign in with that address and password from
+a clean browser.
 
-Acceptance is an explicit authenticated POST with both capabilities and the
-challenge ID. The challenge has an exclusive five-minute maximum deadline,
-capped by invitation and authenticated credential deadlines. No profile email
-claim or mail-provider acknowledgment substitutes for this fresh challenge.
-An active account may accept an address invitation without changing its login
-identity or automatically linking accounts. Unregistered recipients must first
-complete the separately enabled signup/activation/recovery policy.
+Acceptance requires an explicit authenticated POST. The dedicated recipient
+credential binds the user, client, root and DPoP key. For a newly issued
+delegated hosted invitation, an independently verified, matching address on
+that subject can satisfy the contact check. Otherwise the recipient requests a
+fresh challenge at the retained invitation address and presents its capability.
+First administrators, existing invitations and custom delivery profiles use
+the challenge. Its exclusive five-minute limit is capped by the invitation and
+credential deadlines. Opening mail, viewing the offer and reviewing a preview
+create no membership. Password recovery always requires its own fresh proof.
 
 Lock the domain, organization and invitation, recheck the current inviter and
-recipient, and verify the invitation, challenge and exact role ceiling in one
+recipient, and verify the invitation, recipient evidence and exact role ceiling in one
 transaction. First-admin acceptance creates one active membership and activates
 the provisioning organization atomically. Any existing membership, including
 invited/suspended/removed membership, rejects this first-admin operation. Existing
@@ -158,7 +160,9 @@ takes strict JSON `invitationCapability`. A live Pending invitation, current
 inviter, eligible new recipient, recipient credential and invitation proof are
 required. It returns `remainingChallenges` and `invitationExpiresAt` (exclusive
 Unix seconds). All recipients and devices share the five allocations. Reading
-status takes no slot, sends no mail and makes no reservation.
+status takes no slot, sends no mail and makes no reservation. It also returns
+`verifiedContactAvailable: true` when the current recipient is eligible for
+verified-contact acceptance. A missing field selects the mailed challenge.
 
 `POST /challenges` takes the same body and an `Idempotency-Key`. Ordinary JSON
 returns only `challengeId`. An explicit
@@ -171,11 +175,22 @@ fifth allocation can be replayed at zero remaining. A sixth new key is refused.
 
 ### Preview, confirmation and response loss
 
-`POST /preview` and `POST /accept` take the same strict JSON fields
-`invitationCapability`, `challengeId` and `challengeCapability`.
+`POST /preview` and `POST /accept` accept either of two strict JSON bodies. The mailed
+proof uses `invitationCapability`, `challengeId` and `challengeCapability`.
+The verified-contact body uses `invitationCapability`,
+`proofMode: "verified_contact_v1"` and a non-nil `decisionId`. The hosted client
+reuses that decision ID when retrying. Its validator binds the proof mode,
+decision, authenticated credential, identity revision and exact address proof.
+Preview and Join lock the current contact state and its active record, binding
+both the contact ID and revision. When the subject has no versioned contact
+history, its separately verified delivery address can supply a profile-version
+proof. A login address with only the generic email verification flag requires
+a mailed challenge. A replacement invalidates the previous preview, and
+withdrawing a contact prevents reuse of an older profile address. Acceptance records the contact revision with
+the decision and commits the membership, audit event and receipt together. No verification mail is queued.
 For preview the invitation must be Pending, the current recipient must be
-eligible to join, and both the invitation and challenge proofs must still be
-live for the original credential. The response contains the issuer, the full
+eligible to join, and the invitation and selected contact evidence must still be
+current for the original credential. The response contains the issuer, the full
 organization UUID and display name, and each offered role's key and label.
 It carries a strong opaque ETag and `Cache-Control: no-store`. Preview spends
 no challenge slot, changes no membership and leaves both deadlines intact.
@@ -197,7 +212,7 @@ revision and requires a new preview.
 
 For a hosted invitation send one specific strong `If-Match` on acceptance.
 Other clients may opt in by sending the preview ETag. The server checks current
-authority, eligibility or accepted membership, and both proofs before reporting
+authority, eligibility or accepted membership, and the selected evidence before reporting
 a missing required header (428), an invalid header (400), or a stale tag (412).
 If a name or offered label was cleared after allocation, an authorized Pending
 preview or conditional accept with a valid tag syntax returns
@@ -207,8 +222,8 @@ after the operator restores the metadata, up to its original deadline.
 The acceptance transaction creates the membership, performs any first-admin
 activation, records the event and stores the accepted challenge and result.
 For a conditional acceptance it also stores the matched pre-accept ETag.
-If the response is lost, send both proofs again with fresh request DPoP and
-that same ETag. While the original credential, challenge, authority and exact
+If the response is lost, resend the same decision body with fresh request DPoP and
+that same ETag. While the original credential, evidence, authority and exact
 membership remain current, the server returns the original organization ID,
 user ID, membership incarnation and revision with no duplicate effect.
 An accepted invitation cannot be previewed again. A legacy unconditional
@@ -219,7 +234,8 @@ All four endpoints reject query parameters, unsupported content types and
 duplicate or unknown JSON fields. GET and HEAD never accept. The existing
 Organizations request worker, body/deadline, connection ownership, primary
 projection and commit-admission checks apply. Changing the recipient
-credential requires a new challenge. A join never expands existing grants.
+credential requires a new preview bound to that credential and the current
+contact, or a new mailed challenge. A join never expands existing grants.
 
 This profile is an Aegaeon resource-server policy using existing OAuth/DPoP
 mechanisms, not a new OAuth grant or a claim that the invitation API is an IETF
@@ -287,7 +303,7 @@ proof families.
 | ORG-R13, ORG-G04, ORG-P05/P06/P07/P14 | Explicit send, verification and acceptance use the real recipient API. The stored tag and idempotency key survive response loss. See the recipient API tests and the two mailbox journeys for first-admin and delegated membership. |
 | ORG-R14, ORG-G04/G09, ORG-P02/P07/P13/P15 | The registration and recovery templates bind an existing request and browser to the identity transaction. The callback checks fresh authentication and the returned subject. See [identity enrollment](identity-enrollment.md) and its PostgreSQL and browser fixtures. |
 | ORG-R15, ORG-P06/P13 | The BFF persists send and accept intent before the HTTP request. The primary transaction commits membership, receipt and audit together. Scope and membership are rechecked before a conditional replay. See the invitation-recipient replay tests. |
-| ORG-R16, ORG-G13, ORG-P06/P14 | The adapter fragment vectors and Chromium landing checks cover the browser disclosure boundary. Only a verified preview releases scoped organization and role metadata. See [display policy](role-policy.md) and [adapter v2](notification-adapter-v2.md). |
+| ORG-R16, ORG-G13, ORG-P06/P14 | The adapter fragment vectors and Chromium landing checks cover the browser disclosure boundary. A live hosted invitation exposes recipient-facing labels. Only the authenticated preview binds the account and full identifiers to Join. See [display policy](role-policy.md) and [adapter v2](notification-adapter-v2.md). |
 | ORG-R21, ORG-G11, ORG-P06/P14/P15 | The five-allocation budget, root and proof lifetimes, cleanup and bounded store determine what can survive an interruption. PostgreSQL store tests exercise encrypted persistence, separate replica readers and deadline handling. |
 
 The [operator procedure](../../operations/hosted-organization-invitations.md)
@@ -316,8 +332,8 @@ handle. The BFF keeps all OAuth tokens, proof values and the DPoP key server-sid
 | `import`, `resume` | Import the bounded fragment or reopen a matched flow. Opening the original link in a second tab retains the credential, request key and deadlines. |
 | `identityRequest`, `identityComplete` | Bind an explicit registration or recovery request and complete it using the matching child message and password. |
 | `login`, `switch` | Obtain the interactive authorization redirect. Switching closes the preceding grant and clears its challenge and preview. The issuer and BFF have separate sessions. |
-| `status`, `send` | Exchange for the dedicated recipient credential, inspect the remaining budget, then allocate only on confirmation of the displayed cost and deadline. |
-| `preview`, `confirm` | Use both proofs and the allocated credential. Submit the validator corresponding to the exact view the user confirmed. Retry an uncertain acceptance with that same validator. |
+| `status`, `send` | Exchange for the dedicated recipient credential, inspect the remaining budget, then preview an eligible verified contact or allocate mail on confirmation of the displayed cost and deadline. |
+| `preview`, `confirm` | Use the issued invitation, selected contact evidence and recipient credential. Submit the validator corresponding to the exact view the user confirmed. Retry an uncertain acceptance with that same validator. |
 | `cancel`, `return` | Close this flow, or explicitly return after confirmed completion to the still-registered, exact destination captured at import. |
 
 The callback accepts a GET at `/organization-invitations/hosted/callback`.

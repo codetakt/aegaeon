@@ -30,10 +30,22 @@ pub(super) fn recipient_actor(
     Ok(actor)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProofMode {
+    Challenge,
+    VerifiedContact,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ProofRevision {
+    Challenge(i64),
+    Contact(contact::Revision),
+}
+
 pub(super) struct Verified {
     pub org: Organization,
     pub stored: Stored,
-    pub challenge_revision: i64,
+    pub proof_revision: ProofRevision,
     pub expires_at: i64,
 }
 
@@ -41,6 +53,7 @@ pub(super) async fn verified(
     tx: &mut Transaction<'_, Postgres>,
     input: &Acceptance<'_>,
     runtime: Option<&delegated::Runtime<'_>>,
+    mode: ProofMode,
 ) -> Result<Verified, RepositoryError> {
     let stored = load(tx, input.scope, input.invitation_id).await?;
     let org = current_with_runtime(tx, input.scope, &stored, input.now, runtime).await?;
@@ -59,7 +72,16 @@ pub(super) async fn verified(
     {
         return Err(AuthorityError::Forbidden.into());
     }
-    let (challenge_revision, expires_at) = verify_challenge(tx, input, &stored).await?;
+    let (proof_revision, expires_at) = match mode {
+        ProofMode::Challenge => {
+            let (r, until) = verify_challenge(tx, input, &stored).await?;
+            (ProofRevision::Challenge(r), until)
+        }
+        ProofMode::VerifiedContact => {
+            let (r, until) = contact::verify(tx, input, &stored).await?;
+            (ProofRevision::Contact(r), until)
+        }
+    };
     match stored.invitation.state {
         State::Accepted => {
             let receipt = stored.result.as_ref().ok_or(AuthorityError::Forbidden)?;
@@ -82,7 +104,7 @@ pub(super) async fn verified(
     Ok(Verified {
         org,
         stored,
-        challenge_revision,
+        proof_revision,
         expires_at,
     })
 }
@@ -93,12 +115,22 @@ pub(crate) async fn accept_conditional(
     runtime: Option<&delegated::Runtime<'_>>,
     condition: &preview::Condition,
 ) -> Result<(Membership, i64), preview::Error> {
+    accept_with_proof(tx, input, runtime, condition, ProofMode::Challenge).await
+}
+
+pub(crate) async fn accept_with_proof(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &Acceptance<'_>,
+    runtime: Option<&delegated::Runtime<'_>>,
+    condition: &preview::Condition,
+    mode: ProofMode,
+) -> Result<(Membership, i64), preview::Error> {
     let Verified {
         org,
         stored,
-        challenge_revision,
+        proof_revision,
         expires_at,
-    } = verified(tx, input, runtime).await?;
+    } = verified(tx, input, runtime, mode).await?;
     let required = stored.authority.hosted_client_registration_id.is_some();
     if stored.invitation.state == State::Accepted {
         let receipt = stored
@@ -114,15 +146,21 @@ pub(crate) async fn accept_conditional(
     let tag = match condition.tag(required)? {
         None => None,
         Some(presented) => {
-            let (_, current) =
-                preview::validated(tx, input, &org, &stored, challenge_revision).await?;
+            let (_, current) = preview::validated(tx, input, &org, &stored, proof_revision).await?;
             if current.as_bytes() != presented {
                 return Err(RepositoryError::from(AuthorityError::PreconditionFailed).into());
             }
             Some(current)
         }
     };
-    let member = commit(tx, input, org, &stored, tag).await?;
+    let contact_revision = match proof_revision {
+        ProofRevision::Challenge(_) => None,
+        ProofRevision::Contact(revision) => Some(revision),
+    };
+    if let Some(revision) = contact_revision {
+        contact::record(tx, input, &stored, expires_at, revision).await?;
+    }
+    let member = commit(tx, input, org, &stored, tag, contact_revision).await?;
     Ok((member, expires_at))
 }
 
@@ -132,6 +170,7 @@ async fn commit(
     org: Organization,
     stored: &Stored,
     tag: Option<String>,
+    contact_revision: Option<contact::Revision>,
 ) -> Result<Membership, RepositoryError> {
     let actor = recipient_actor(input, stored)?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM aegaeon.organization_memberships WHERE environment_id=$1 AND domain_id=$2 LIMIT $3) bounded").bind(input.scope.environment_id).bind(input.scope.domain_id).bind(super::super::commands::capacity::MAX_MEMBERS).fetch_one(&mut **tx).await?;
@@ -174,9 +213,27 @@ async fn commit(
     };
     sqlx::query("UPDATE aegaeon.organization_invitations SET state='accepted',revision=$2,accepted_challenge_id=$3,result=$4 WHERE id=$1")
         .bind(input.invitation_id).bind(revision).bind(input.challenge_id).bind(result).execute(&mut **tx).await?;
-    repo::event(tx, &active, &actor, "organization.invitation_accepted",
-        serde_json::json!({"invitation_id":input.invitation_id,"revision":revision,"before":{"revision":stored.invitation.revision,"state":stored.invitation.state},"after":{"revision":revision,"state":State::Accepted},
-            "recipient_user_id":member.user_id,"incarnation":member.incarnation,"challenge_id":input.challenge_id})).await?;
+    let mut after = serde_json::json!({"invitation_id":input.invitation_id,"revision":revision,"before":{"revision":stored.invitation.revision,"state":stored.invitation.state},"after":{"revision":revision,"state":State::Accepted},
+            "recipient_user_id":member.user_id,"incarnation":member.incarnation,"challenge_id":input.challenge_id});
+    if let Some(revision) = contact_revision {
+        after["contact_revision"] = match revision {
+            contact::Revision::Profile(v) => serde_json::json!(v),
+            contact::Revision::Contact { id, revision } => {
+                after["contact_id"] = serde_json::json!(id);
+                serde_json::json!(revision)
+            }
+        };
+        after["proof_mode"] = serde_json::json!(contact::MODE);
+        after["identity_revision"] = serde_json::json!(input.recipient.identity_revision);
+    }
+    repo::event(
+        tx,
+        &active,
+        &actor,
+        "organization.invitation_accepted",
+        after,
+    )
+    .await?;
     Ok(member)
 }
 

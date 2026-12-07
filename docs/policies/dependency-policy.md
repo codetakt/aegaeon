@@ -82,6 +82,19 @@ audit backlog. Six exemptions for versions removed from all five lockfiles
 were retired. The sanitizer graph passes its locked check.
 [Release audit](https://github.com/codetakt/aegaeon/issues/220).
 
+## JSON dependency advisory repair — 2026-12-07
+
+The workspace, fuzz targets and sanitizer smoke test require `serde_json 1.0.157`
+for [RUSTSEC-2026-0649](https://github.com/RustSec/advisory-db/blob/a582f54e1832759f5334c62b7fe87d1b04359174/crates/serde_json/RUSTSEC-2026-0649.md).
+Their lockfiles select the compatible floating-point formatter `zmij 1.0.21`.
+The pure and Kani lockfiles do not use either package.
+
+The existing crate-specific publisher policy covers `serde_json 1.0.157`.
+For `zmij`, the existing Mozilla import supplies a full `safe-to-deploy` audit of
+1.0.20 and a reviewed delta to 1.0.21. The retained records cover the selected
+version in the product, fuzz and sanitizer graphs. The human release review
+remains tracked in [#220](https://github.com/codetakt/aegaeon/issues/220).
+
 ## Planned `cargo vet` Rollout
 1. **Bootstrap**
    - Keep `cargo-vet` available in the flake dev shell (`cargo-vet` binary).

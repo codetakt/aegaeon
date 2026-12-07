@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod acceptance;
 mod audit;
 mod challenges;
+pub(crate) mod contact;
 pub(crate) mod delegated;
 mod delivery;
 pub(crate) mod durable;
@@ -22,8 +23,8 @@ pub(in crate::organizations) use history_validation::validate_row as validate_hi
 pub(crate) mod recipient;
 pub(crate) mod transport;
 pub(crate) mod worker;
-pub(crate) use acceptance::accept_conditional;
 pub use acceptance::{accept_first_admin, Acceptance};
+pub(crate) use acceptance::{accept_with_proof, ProofMode};
 pub use challenges::request_challenge;
 pub(crate) use challenges::{challenge_status, request_challenge_current};
 #[cfg(feature = "openapi")]
@@ -108,6 +109,8 @@ impl Recipient {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Authority {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    verified_contact: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     epoch: Option<super::witness::epoch::EpochBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,7 +325,7 @@ pub(crate) async fn hosted_invitation(
     capability: &str,
     now: i64,
     runtime: &delegated::Runtime<'_>,
-) -> Result<i64, RepositoryError> {
+) -> Result<(i64, Option<preview::EntryOffer>), RepositoryError> {
     let stored = load(tx, scope, invitation).await?;
     require(
         stored.authority.delivery_profile_revision.is_some()
@@ -338,8 +341,9 @@ pub(crate) async fn hosted_invitation(
                 capability,
             ),
     )?;
-    current_with_runtime(tx, scope, &stored, now, Some(runtime)).await?;
-    Ok(stored.invitation.expires_at)
+    let org = current_with_runtime(tx, scope, &stored, now, Some(runtime)).await?;
+    let offer = preview::entry_offer(tx, &org, &stored).await?;
+    Ok((stored.invitation.expires_at, offer))
 }
 
 fn matches_secret(

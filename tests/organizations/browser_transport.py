@@ -75,6 +75,7 @@ class Frontend(http.server.ThreadingHTTPServer):
         self.hosted_replay_backend = None
         self.hosted_trace = None
         self.hosted_import_observer = None
+        self.invitation_response_checks = []
         self.observed_oauth_client = None
         self.observed_grant_types = set()
         self.hosted_revocation = None
@@ -190,6 +191,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return True
         return self.drop_hosted_reply(status) or self.record_audit_or_drop(status)
 
+    def check_invitation_response(self, response, data):
+        checks = self.server.invitation_response_checks
+        if self.command != "POST" or not checks:
+            return
+        path, expected, callback = checks[0]
+        if self.path == path:
+            status = response.status
+            if (
+                status == 401
+                and response.getheader("DPoP-Nonce")
+                and json.loads(data).get("error") == "use_dpop_nonce"
+            ):
+                return
+            require(status == expected, f"response at {path}: {status}, expected {expected}")
+            checks.pop(0)
+            callback()
+
     def transfer(self):
         if not self.registered_host():
             return
@@ -228,8 +246,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.server.hosted_trace.append(
                     (self.command, urlsplit(self.path).path, response.status)
                 )
+            self.check_invitation_response(response, data)
             if self.drop_response(response.status, body):
                 return
+            if self.send_downstream(response, data):
+                self.observe_revocation(response.status, body, delivered=True)
+        finally:
+            link.close()
+
+    def send_downstream(self, response, data):
+        try:
             self.send_response(response.status)
             for name, value in response.getheaders():
                 if name.lower() not in {"transfer-encoding", "content-length", "connection"}:
@@ -237,9 +263,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("content-length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
-            self.observe_revocation(response.status, body, delivered=True)
-        finally:
-            link.close()
+        except (BrokenPipeError, ConnectionResetError):
+            # The browser can leave after the upstream response is complete.
+            self.close_connection = True
+            return False
+        return True
 
 
 class Connection(http.client.HTTPSConnection):

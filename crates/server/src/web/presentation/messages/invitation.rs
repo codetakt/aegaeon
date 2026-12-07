@@ -49,8 +49,20 @@ invitation_catalog! {
         "ロールの識別子";
     subject: "Account subject",
         "アカウントの主体識別子";
-    switch_notice: "Signing in replaces the active issuer login in this browser profile. Other applications can see the new account on their next single sign-on request. To keep accounts separate, open the original invitation in a separate browser profile.",
-        "サインインすると、このブラウザープロファイルで認証に使うアカウントが切り替わります。他のアプリでも、次のシングルサインオンから新しいアカウントが使われます。アカウントを分けるには、別のブラウザープロファイルで元の招待を開いてください。";
+    switch_notice: "This browser is signed in to another account. Continuing sign-in can switch accounts. To keep using the current account here, open the invitation in another browser.",
+        "このブラウザーでは別のアカウントを使用中です。別のアカウントでサインインすると、このブラウザーで使うアカウントが切り替わります。今のアカウントを使い続けるには、別のブラウザーで招待を開いてください。";
+    entry_heading: "Would you like to join this organization?", "この組織への参加手続きに進みますか？";
+    continue_join: "Continue to join", "参加手続きに進む";
+    not_now: "Not now", "今は参加しない";
+    choose_account: "How would you like to continue?", "アカウントの手続きを選んでください";
+    first_time: "Create an account", "初めての方";
+    have_account: "I have an account", "アカウントをお持ちの方";
+    invited_by: "Invited by", "招待した人";
+    administrator_inviter: "Organization administrator", "組織の管理者";
+    member_inviter: "Organization member", "組織のメンバー";
+    back: "Back", "戻る";
+    registration_email_help: "We will send a confirmation to the invited email address. After setting a password, use that address to sign in, including on another device.",
+        "招待先のメールアドレスに確認メールを送ります。パスワードを設定すると、次回も別の端末でも、そのアドレスでサインインできます。";
     switch_account: "Switch account",
         "アカウントを切り替える";
     create_account: "Create an account",
@@ -137,10 +149,9 @@ invitation_catalog! {
         "サインインを完了できませんでした。確認メールは送信されていません。もう一度サインインしてください。";
     sign_in_again: "Sign in again",
         "もう一度サインイン";
-    verify_address: "Verify the invited address",
-        "招待先のアドレスを確認";
-    check_budget: "Check how many emails you can still request",
-        "確認メールをあと何回依頼できるか確認";
+    continue_as_account: "Continue as this account",
+        "このアカウントで手続きを続ける";
+    review_offer: "Review participation", "参加内容を確認する";
     check_mail: "Check your email",
         "メールを確認";
     open_identity_mail: "Open the registration or recovery message in the same browser profile.",

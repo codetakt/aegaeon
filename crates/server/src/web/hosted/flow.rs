@@ -40,6 +40,8 @@ pub(super) struct Preparation {
 }
 #[derive(Serialize, Deserialize)]
 pub(super) struct Allocated {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verified_contact: bool,
     pub child: oauth::Recipient,
     pub key: String,
     pub id: Uuid,
@@ -47,6 +49,22 @@ pub(super) struct Allocated {
     pub remaining: i64,
     pub proof: Option<MailLink>,
 }
+impl Allocated {
+    pub(super) fn at_limit(allocation: Option<&mut Self>) -> Step {
+        let Some(allocation) = allocation else {
+            return Exhausted;
+        };
+        allocation.remaining = 0;
+        if allocation.verified_contact {
+            Exhausted
+        } else if allocation.proof.is_some() {
+            ProofReady
+        } else {
+            ChallengeWaiting
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Identity {
     pub request: Uuid,
@@ -56,6 +74,8 @@ pub(super) struct Identity {
 }
 #[derive(Serialize, Deserialize)]
 pub(super) struct Display {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_attempt: Option<Uuid>,
     pub etag: String,
     pub view: Value,
 }
@@ -80,6 +100,8 @@ pub(super) struct Flow {
     pub capability: Option<String>,
     pub return_url: Option<String>,
     pub step: Step,
+    #[serde(skip)]
+    pub offer: Option<crate::organizations::invitations::preview::EntryOffer>,
     pub can_register: bool,
     pub can_recover: bool,
     pub identity_version: u32,
@@ -126,6 +148,7 @@ impl Flow {
             capability: Some(link.capability),
             return_url,
             step: Invitation,
+            offer: None,
             can_register: false,
             can_recover: false,
             identity_version: 0,
@@ -305,6 +328,7 @@ impl Flow {
             return v;
         }
         if matches!(self.step, Invitation) {
+            v["offer"] = json!(self.offer);
             v["signInPending"] = json!(self.authorization.is_some());
             v["canRegister"] = json!(self.allows_identity_request(Purpose::Registration));
             let can_recover = self.allows_identity_request(Purpose::PasswordRecovery);

@@ -165,7 +165,11 @@ mod tests {
             assert_eq!(properties.len(), fields.len());
             assert!(fields.iter().all(|key| properties.contains_key(*key)));
         }
-        for name in ["RecipientChallengeRequest", "AcceptInvitationRequest"] {
+        for name in [
+            "RecipientChallengeRequest",
+            "AcceptInvitationRequest",
+            "VerifiedContactDecision",
+        ] {
             assert_eq!(schemas[name]["additionalProperties"], false);
         }
         assert_eq!(

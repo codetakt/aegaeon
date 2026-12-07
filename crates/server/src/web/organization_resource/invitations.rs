@@ -1,7 +1,7 @@
 //! Recipient-only POST boundary. An invitation link is never a credential.
 use super::*;
 use crate::organizations::http_input::invitations::{
-    AcceptInvitationRequest as Accept, RecipientChallengeRequest as Challenge,
+    InvitationDecisionRequest as Accept, RecipientChallengeRequest as Challenge,
 };
 use crate::organizations::{http_input, invitations as service, Scope};
 use crate::web::accept::{self as negotiation, NegotiationError, Representation};
@@ -65,7 +65,11 @@ async fn action(
     .map_err(|_| invalid(state))?;
     if path == ACCEPT_PATH || path == PREVIEW_PATH {
         let value: Accept = http_input::decode_json(&bytes).map_err(|_| invalid(state))?;
-        if value.challenge_id.is_nil() {
+        let decision_id = match &value {
+            Accept::Challenge(mail) => mail.challenge_id,
+            Accept::Contact(contact) => contact.decision_id,
+        };
+        if decision_id.is_nil() {
             return Err(invalid(state));
         }
         Ok(Action::Confirm(
@@ -269,10 +273,21 @@ async fn transaction(
             }
         }
         Action::Confirm(value, operation) => {
-            input.invitation_capability = &value.invitation_capability;
-            input.challenge_id = value.challenge_id;
-            input.challenge_capability = &value.challenge_capability;
-            let result = confirmation::run(state, &mut tx, &input, &runtime, operation).await?;
+            let mode = match &value {
+                Accept::Challenge(mail) => {
+                    input.invitation_capability = &mail.invitation_capability;
+                    input.challenge_id = mail.challenge_id;
+                    input.challenge_capability = &mail.challenge_capability;
+                    service::ProofMode::Challenge
+                }
+                Accept::Contact(contact) => {
+                    input.invitation_capability = &contact.invitation_capability;
+                    input.challenge_id = contact.decision_id;
+                    service::ProofMode::VerifiedContact
+                }
+            };
+            let result =
+                confirmation::run(state, &mut tx, &input, &runtime, operation, mode).await?;
             etag = result.tag;
             proof_deadline = Some(result.expires_at);
             result.body

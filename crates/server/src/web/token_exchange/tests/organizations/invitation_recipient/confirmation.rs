@@ -25,6 +25,28 @@ async fn confirm(f: &RecipientFixture) -> TestResult {
         }
         f.post_with_headers(&token, Some(&proof), body, req).await
     };
+    // First administrators always prove the address through a fresh challenge.
+    let decision = json!({"invitationCapability":f.capability, "proofMode":"verified_contact_v1", "decisionId":Uuid::new_v4()});
+    assert_eq!(
+        post("preview", &decision, None).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post("accept", &decision, None).await?.0,
+        StatusCode::FORBIDDEN
+    );
+    let mut mixed = decision.clone();
+    mixed["challengeId"] = json!(Uuid::new_v4());
+    assert_eq!(
+        post("preview", &mixed, None).await?.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut unsupported = decision;
+    unsupported["proofMode"] = json!("unknown");
+    assert_eq!(
+        post("preview", &unsupported, None).await?.0,
+        StatusCode::BAD_REQUEST
+    );
     role(None).await?;
     let refused = post(
         "challenges",
