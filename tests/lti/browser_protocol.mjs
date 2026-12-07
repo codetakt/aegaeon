@@ -17,11 +17,8 @@ export class BrowserProtocol {
         const waiter = this.pending.get(value.id);
         // A response may arrive after its command deadline expired.
         if (!waiter) return;
-        if (value.error) waiter.reject(new Error(`CDP ${waiter.method}: protocol error`));
-        else {
-          this.lastCompleted = waiter.method;
-          waiter.resolve(value.result);
-        }
+        if (!value.error) this.lastCompleted = waiter.method;
+        waiter.resolve(value);
       } catch {
         this.fail(new Error('malformed CDP response'));
       }
@@ -65,11 +62,14 @@ export class BrowserProtocol {
     const id = ++this.sequence;
     let timer;
     try {
-      return await new Promise((resolve, reject) => {
+      const response = await new Promise((resolve, reject) => {
         timer = setTimeout(() => reject(new Error(`CDP ${method}: response deadline`)), this.timeoutMs);
         this.pending.set(id, { method, resolve, reject });
         this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
       });
+      // Throw at the awaited command so the stack identifies the test that issued it.
+      if (response.error) throw new Error(`CDP ${method}: protocol error`);
+      return response.result;
     } finally {
       clearTimeout(timer);
       this.pending.delete(id);

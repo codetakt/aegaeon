@@ -69,12 +69,20 @@ for (const event of ['close', 'error']) {
   });
 }
 
-test('protocol errors identify command without echoing remote details', async () => {
+test('protocol errors identify the awaiting caller without echoing parameters or remote details', async () => {
   const socket = new Socket();
   const protocol = new BrowserProtocol(socket, 1000);
-  const command = protocol.send('Invalid.command');
+  async function checkPage() {
+    await protocol.send('Runtime.evaluate', { expression: 'private expression' });
+  }
+  const command = checkPage();
   socket.receive({ id: 1, error: { message: 'private response' } });
-  await assert.rejects(command, error => error.message === 'CDP Invalid.command: protocol error');
+  await assert.rejects(command, error => {
+    assert.equal(error.message, 'CDP Runtime.evaluate: protocol error');
+    assert.match(error.stack, /at async checkPage \(/);
+    assert.doesNotMatch(error.stack, /private expression|private response/);
+    return true;
+  });
   protocol.close();
 });
 
