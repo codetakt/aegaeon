@@ -209,6 +209,86 @@ async fn pg_invitation_contact_uses_current_address_bound_proof() -> TestResult 
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL with the restricted runtime role"]
+async fn pg_invitation_contact_check_serializes_with_withdrawal_in_both_orders() -> TestResult {
+    use crate::organizations::invitations::contact::{current_address, Revision};
+    use std::time::Duration;
+
+    let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
+    let admin = test_admin_pool(&pool).await?;
+    let mut observer =
+        <sqlx::PgConnection as sqlx::Connection>::connect_with(admin.connect_options().as_ref())
+            .await?;
+    let env = setup_test_environment(&pool).await?;
+    for (address, withdrawal_first) in
+        [("first@example.test", true), ("second@example.test", false)]
+    {
+        let user = seed_user(&pool, &env, address).await?;
+        let subject = user.to_string();
+        let id = seed(&admin, &env, user, address).await?;
+        let mut reader = pool.begin().await?;
+        let mut writer = admin.begin().await?;
+        let reader_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *reader)
+            .await?;
+        let writer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *writer)
+            .await?;
+        let mut wait_for_lock = async |waiter: i32, blocker: i32| -> TestResult {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !sqlx::query_scalar::<_, bool>("SELECT $1=ANY(pg_blocking_pids($2))")
+                    .bind(blocker)
+                    .bind(waiter)
+                    .fetch_one(&mut observer)
+                    .await?
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Ok::<_, sqlx::Error>(())
+            })
+            .await??;
+            Ok(())
+        };
+        let check = current_address(
+            &mut reader,
+            env.environment_id,
+            user,
+            &subject,
+            &env.issuer_url,
+        );
+        let withdraw = sqlx::query("UPDATE aegaeon.verified_contacts SET revoked_at=101 WHERE id=$1 AND revoked_at IS NULL")
+            .bind(id).execute(&mut *writer);
+        if withdrawal_first {
+            assert_eq!(withdraw.await?.rows_affected(), 1);
+            let mut check = Box::pin(check);
+            tokio::select! {
+                _ = &mut check => return Err("address check completed before withdrawal committed".into()),
+                result = wait_for_lock(reader_pid, writer_pid) => result?,
+            }
+            writer.commit().await?;
+            assert_eq!(check.await?, None);
+            reader.commit().await?;
+        } else {
+            assert_eq!(
+                check.await?,
+                Some((address.to_owned(), Revision::Contact { id, revision: 1 }))
+            );
+            let mut withdraw = Box::pin(withdraw);
+            tokio::select! {
+                _ = &mut withdraw => return Err("withdrawal completed before the address check committed".into()),
+                result = wait_for_lock(writer_pid, reader_pid) => result?,
+            }
+            reader.commit().await?;
+            assert_eq!(withdraw.await?.rows_affected(), 1);
+            writer.commit().await?;
+        }
+    }
+    admin.close().await;
+    pool.close().await;
+    Ok(())
+}
+
 async fn seed_user(pool: &PgPool, env: &TestEnvironment, email: &str) -> TestResult<Uuid> {
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO aegaeon.end_users(id,environment_id,subject,email,status) VALUES($1,$2,$3,$4,'ACTIVE')")
