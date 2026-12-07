@@ -154,6 +154,7 @@ pub(super) async fn upstream(f: &Fixture) -> TestResult {
 }
 
 async fn confirm_upstream(f: &Fixture, html: bool) -> TestResult {
+    let caller_state = "signed out / + 確認";
     let upstream = crate::web::auth_session::UpstreamLogoutSession {
         issuer: "https://upstream.example".into(),
         end_session_endpoint: Some("https://upstream.example/logout".into()),
@@ -174,7 +175,7 @@ async fn confirm_upstream(f: &Fixture, html: bool) -> TestResult {
             &[
                 ("client_id", CLIENT),
                 ("post_logout_redirect_uri", REDIRECT),
-                ("state", "downstream-state"),
+                ("state", caller_state),
             ],
             Some(&session.id),
         )
@@ -223,15 +224,37 @@ async fn confirm_upstream(f: &Fixture, html: bool) -> TestResult {
         .ok_or("relay state")?
         .1
         .into_owned();
-    let relay = f
-        .state
-        .upstream
-        .logout_relay_store
-        .try_take_async(token)
-        .await?
-        .ok_or("relay persisted")?;
-    assert_eq!(relay.downstream_redirect_uri, REDIRECT);
-    assert_eq!(relay.downstream_state.as_deref(), Some("downstream-state"));
+    assert!(!token.is_empty());
+    assert_ne!(token, caller_state);
+    let callback_uri = target
+        .query_pairs()
+        .find(|(k, _)| k == "post_logout_redirect_uri")
+        .ok_or("upstream return URI")?
+        .1;
+    let mut callback = url::Url::parse(&callback_uri)?;
+    assert_eq!(
+        callback.origin(),
+        url::Url::parse(&f.state.base_url)?.origin()
+    );
+    assert_eq!(callback.path(), "/oauth/upstream/logout/callback");
+    callback.query_pairs_mut().append_pair("state", &token);
+    let returned = send(
+        &f.state,
+        Method::GET,
+        &callback[url::Position::BeforePath..],
+        None,
+        None,
+        "",
+    )
+    .await?;
+    assert_eq!(returned.status, StatusCode::FOUND);
+    let mut location = url::Url::parse(returned.headers[header::LOCATION].to_str()?)?;
+    assert_eq!(
+        location.query_pairs().into_owned().collect::<Vec<_>>(),
+        [("state".to_owned(), caller_state.to_owned())]
+    );
+    location.set_query(None);
+    assert_eq!(location.as_str(), REDIRECT);
     let mut cleared = Vec::new();
     for header in done.headers.get_all(header::SET_COOKIE) {
         let mut parts = header.to_str()?.split(';').map(str::trim);
