@@ -28,17 +28,18 @@ lib.cleanSourceWith {
           { }
           { "action.yml" = "regular"; }
         ];
-      runnerOrNpmInput =
+      excludedRegularFile =
         type == "regular"
         && (
           (builtins.elem (dirOf relative) actionDirectories && baseNameOf relative == "action.yml")
           || builtins.elem relative [
             "package-lock.json"
             "package.json"
+            "tests/organizations/hosted_journey.py"
           ]
         );
     in
     !descriptorOnlyDirectory
-    && !runnerOrNpmInput
+    && !excludedRegularFile
     && !(builtins.any (prefix: relative == prefix || lib.hasPrefix "${prefix}/" relative) excluded);
 }
