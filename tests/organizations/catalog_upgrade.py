@@ -512,6 +512,9 @@ class Fixture:
                         raise TimeoutError(message)
                     time.sleep(0.05)
             migrate.result()
+        self.check_logout_finalization(insert)
+
+    def check_logout_finalization(self, insert):
         # Both formats are admitted during the handoff. Preserve admission
         # charges and absolute expiry for every original and overlapping write.
         sql("upgraded", insert, ("after-expand", "5 minutes"))
@@ -529,10 +532,7 @@ class Fixture:
             "SELECT id,expires_at FROM aegaeon.logout_confirmations "
             "WHERE issuer IN ('test-logout','test-batch') ORDER BY id"
         )
-        original = sql(
-            "upgraded",
-            identities,
-        )
+        original = sql("upgraded", identities)
         assert len(original) == 261
         self.finalize_confirmations("upgraded")
         self.check_scrubbed_confirmations("upgraded")
@@ -545,12 +545,12 @@ class Fixture:
                  AND session_sha256 IS NULL AND subject IS NULL""",
         ) == [(257,)]
         with psycopg.connect(dbname="upgraded", autocommit=True) as database:
+            rejected_by = None
             try:
                 database.execute(insert, ("late-legacy", "5 minutes"))
             except psycopg.errors.CheckViolation as error:
-                assert error.diag.constraint_name == "logout_confirmations_sealed_only"
-            else:
-                raise AssertionError("finalized primary admitted a legacy confirmation")
+                rejected_by = error.diag.constraint_name
+            assert rejected_by == "logout_confirmations_sealed_only"
 
     def finalize_confirmations(self, database):
         self.run(
@@ -574,7 +574,8 @@ class Fixture:
             database,
             """SELECT conname,convalidated FROM pg_constraint
                WHERE conrelid='aegaeon.logout_confirmations'::regclass
-               AND conname IN ('logout_confirmations_representation','logout_confirmations_sealed_only')
+               AND conname IN ('logout_confirmations_representation',
+                               'logout_confirmations_sealed_only')
                ORDER BY conname""",
         ) == [
             ("logout_confirmations_representation", True),
