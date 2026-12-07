@@ -1107,6 +1107,19 @@ async function ordinaryMemberJourney() {
   await waitText('Member');
   await click(controls.accept);
   if (ordinaryMember === 'withdrawn-member') {
+    // Renewing the same address invalidates the first confirmation.
+    await waitText(localized('Review the invitation', '招待を確認'));
+    await click(controls.preview);
+    const confirm = localized('Confirm organization membership', '組織への参加を確認');
+    await waitText(confirm);
+    await click(controls.accept);
+    // The changed address and the legacy invitation each require a new decision.
+    for (let retry = 0; retry < 2; retry++) {
+      await waitText(signedInHeading);
+      await click(controls.budget);
+      await waitText(confirm);
+      await click(controls.accept);
+    }
     await waitText(signedInHeading);
     await openMail('Organization invitation', 2, 'ordinary');
     await waitText(signedInHeading);

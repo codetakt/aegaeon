@@ -25,7 +25,7 @@ from current_database import connect
 from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
-from hosted_contact import check_withdrawal_first, decision_counts, withdraw_contact
+from hosted_contact import check_contact_changes_before_join, decision_counts, withdraw_contact
 from hosted_schema import stored_rows
 from hosted_setup import (
     RETURN_URL,
@@ -604,7 +604,7 @@ def verify_email_membership(f, transport, org, recovered_admin, run_browser):
         contact = None
         revision = None
         if scenario == "verified-member":
-            contact, revision = check_withdrawal_first(
+            contact, revision = check_contact_changes_before_join(
                 f.admin,
                 transport.frontend,
                 partial(run_browser, password),

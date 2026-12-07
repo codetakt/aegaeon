@@ -175,15 +175,26 @@ authenticated manifest available throughout the upgrade.
 
 ### Verified contact for member invitations
 
-Upgrade the components that read stored invitation authority (serving replicas,
-notification workers and snapshot tooling) before enabling issuance with
-`verified_contact`. The reader revision can handle both generations and keeps
-issuing the earlier form. The subsequent issuance revision marks new hosted
-member invitations. Previously issued invitations retain their original proof
-requirements. During rollback use the compatible reader revision while
-retained invitations and snapshots contain the new field. The former strict
-reader rejects those records. The database tables and mail queue keep their
-existing schema.
+Before enabling `verified_contact` issuance, upgrade the serving replicas,
+notification workers and snapshot tools that read invitation authority. An
+invitation issued by the earlier stage still requires the recipient's mailed
+challenge. Both stages use the same database schema for this change.
+
+A rollback must preserve the reader for the **accepted decision** as well as
+the invitation. Keep requests for invitations issued with verified-contact
+proof, including retries after a lost Join response, on a version that checks
+the contact revision and understands the stored receipt. The earlier reader
+(`259e84a7a`) understands the issuance flag, but returns HTTP 403 when asked
+to confirm a revision-bound decision committed by `272690a19`. The hosted
+page reports an unconfirmed outcome. The original membership and acceptance
+event remain recorded once. Reconcile that outcome against the organization
+membership before inviting the recipient again.
+
+If routing cannot distinguish those invitations, keep the current invitation
+handlers serving them during rollback. Resume the earlier handlers only when
+the affected pending invitations and resumable decisions have drained or
+expired. Restoring a snapshot can reintroduce those records. Use a reader
+qualified for the restored schema and receipt format before resuming traffic.
 
 ## Operation
 

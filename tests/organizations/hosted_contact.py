@@ -8,7 +8,7 @@ from current_database import connect
 from delivery_journey import require
 
 
-def seed_current_contact(db, address):
+def seed_current_contact(db, address, *, verified_address=None):
     with db.transaction():
         state = db.execute(
             "INSERT INTO aegaeon.verified_contact_states"
@@ -31,7 +31,7 @@ def seed_current_contact(db, address):
             "g.generation,true,true FROM aegaeon.environments e "
             "CROSS JOIN aegaeon_lifecycle.current g "
             "WHERE e.id=%s RETURNING id",
-            (user, revision, address, environment),
+            (user, revision, verified_address or address, environment),
         ).fetchone()[0]
     return contact, revision
 
@@ -73,15 +73,64 @@ def decision_counts(db, invitation, address):
     ).fetchone()
 
 
-def check_withdrawal_first(admin, frontend, run_browser, invitation, address):
+def check_contact_changes_before_join(admin, frontend, run_browser, invitation, address):
     with connect(admin) as db:
         contact, _ = seed_current_contact(db, address)
-    frontend.after_invitation_preview = (
-        f"/{invitation}/preview",
-        partial(withdraw_contact, admin, contact),
-    )
+        domain = db.execute(
+            "SELECT domain_id FROM aegaeon.organization_invitations WHERE id=%s", (invitation,)
+        ).fetchone()[0]
+    base = f"/organization-invitations/{domain}/{invitation}"
+
+    def pending():
+        with connect(admin) as db:
+            require(
+                decision_counts(db, invitation, address) == ("pending", False, 0, 0, 0, 0),
+                "no receipt, challenge, membership or acceptance after the refused decision",
+            )
+
+    def replace_contact(next_address):
+        nonlocal contact
+        pending()
+        withdraw_contact(admin, contact)
+        with connect(admin) as db:
+            contact, _ = seed_current_contact(db, address, verified_address=next_address)
+
+    def use_legacy_pin():
+        with connect(admin) as db:
+            count = db.execute(
+                "UPDATE aegaeon.organization_invitations "
+                "SET authority=authority-'verified_contact' "
+                "WHERE id=%s AND state='pending' AND (authority->>'verified_contact')::boolean",
+                (invitation,),
+            ).rowcount
+            require(count == 1, "pre-upgrade invitation without a verified-contact pin")
+
+    def restore_pin():
+        pending()
+        with connect(admin) as db:
+            count = db.execute(
+                "UPDATE aegaeon.organization_invitations "
+                "SET authority=authority || jsonb_build_object('verified_contact', true) "
+                "WHERE id=%s AND state='pending' AND NOT (authority ? 'verified_contact')",
+                (invitation,),
+            ).rowcount
+            require(count == 1, "restore the fixture's original issuance pin")
+
+    def withdraw():
+        withdraw_contact(admin, contact)
+
+    frontend.invitation_response_checks = [
+        (base + "/preview", 200, partial(replace_contact, address)),
+        (base + "/accept", 412, pending),
+        (base + "/preview", 200, partial(replace_contact, "other-member@example.test")),
+        (base + "/accept", 403, partial(replace_contact, address)),
+        (base + "/preview", 200, use_legacy_pin),
+        (base + "/accept", 403, restore_pin),
+        (base + "/preview", 200, withdraw),
+        (base + "/accept", 403, pending),
+    ]
     run_browser("withdrawn-member")
-    require(frontend.after_invitation_preview is None, "committed preview barrier reached")
+    require(not frontend.invitation_response_checks, "all preview and Join barriers reached")
     with connect(admin) as db:
         require(
             decision_counts(db, invitation, address) == ("pending", False, 0, 1, 0, 0),
