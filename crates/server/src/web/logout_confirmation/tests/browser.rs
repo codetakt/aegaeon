@@ -113,10 +113,47 @@ pub(super) async fn sessions(f: &Fixture) -> TestResult {
             .status,
         StatusCode::OK
     );
-    f.ended(&foreign).await
+    f.ended(&foreign).await?;
+    registered_unicode_return(f).await
+}
+
+async fn registered_unicode_return(f: &Fixture) -> TestResult {
+    let session = f.session("return-user", None).await?;
+    let tx = f
+        .start(
+            Method::GET,
+            &[
+                ("client_id", CLIENT),
+                ("post_logout_redirect_uri", UNICODE_REDIRECT),
+                ("state", "return +"),
+            ],
+            Some(&session.id),
+        )
+        .await?;
+    assert_eq!(
+        tx.show(&f.state, Some(&session.id)).await?.status,
+        StatusCode::OK
+    );
+    let mut request = tx.choice_request(&f.state, Some(&session.id), "confirm")?;
+    request
+        .headers_mut()
+        .insert(header::ACCEPT, "text/html".parse()?);
+    let done = send_request(&f.state, request).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let destination = crate::util::append_state(UNICODE_REDIRECT, Some("return +"));
+    assert!(done
+        .body
+        .contains(&format!("href=\"{}\"", destination.replace('&', "&amp;"))));
+    assert!(!done.headers.contains_key(header::LOCATION));
+    f.ended(&session).await
 }
 
 pub(super) async fn upstream(f: &Fixture) -> TestResult {
+    confirm_upstream(f, false).await?;
+    confirm_upstream(f, true).await
+}
+
+async fn confirm_upstream(f: &Fixture, html: bool) -> TestResult {
     let upstream = crate::web::auth_session::UpstreamLogoutSession {
         issuer: "https://upstream.example".into(),
         end_session_endpoint: Some("https://upstream.example/logout".into()),
@@ -130,6 +167,7 @@ pub(super) async fn upstream(f: &Fixture) -> TestResult {
         connection_id: None,
     };
     let session = f.session("upstream-user", Some(upstream)).await?;
+    let other_session = f.session("upstream-user", None).await?;
     let tx = f
         .start(
             Method::GET,
@@ -148,13 +186,34 @@ pub(super) async fn upstream(f: &Fixture) -> TestResult {
         .query(&mut conn)?;
     assert!(keys.is_empty(), "no relay before confirmation");
     tx.show(&f.state, Some(&session.id)).await?;
-    let done = tx.choose(&f.state, Some(&session.id), "confirm").await?;
-    assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
-    let target = url::Url::parse(done.headers[header::LOCATION].to_str()?)?;
+    let mut request = tx.choice_request(&f.state, Some(&session.id), "confirm")?;
+    if html {
+        request
+            .headers_mut()
+            .insert(header::ACCEPT, "text/html".parse()?);
+    }
+    let done = send_request(&f.state, request).await?;
+    let target = if html {
+        assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+        assert!(done.headers[header::CONTENT_TYPE]
+            .to_str()?
+            .starts_with("text/html"));
+        assert!(!done.headers.contains_key(header::LOCATION));
+        let (_, link) = done
+            .body
+            .split_once("id=\"aegaeon-continuation\" href=\"")
+            .ok_or("continuation link")?;
+        let (href, _) = link.split_once('"').ok_or("continuation URL")?;
+        url::Url::parse(&href.replace("&amp;", "&"))?
+    } else {
+        assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
+        url::Url::parse(done.headers[header::LOCATION].to_str()?)?
+    };
     assert_eq!(
         target.origin().ascii_serialization(),
         "https://upstream.example"
     );
+    assert_eq!(target.path(), "/logout");
     assert!(target
         .query_pairs()
         .any(|(k, v)| k == "logout_hint" && v == "current-upstream-session"));
@@ -173,8 +232,26 @@ pub(super) async fn upstream(f: &Fixture) -> TestResult {
         .ok_or("relay persisted")?;
     assert_eq!(relay.downstream_redirect_uri, REDIRECT);
     assert_eq!(relay.downstream_state.as_deref(), Some("downstream-state"));
-    assert_eq!(done.headers.get_all(header::SET_COOKIE).iter().count(), 2);
-    f.ended(&session).await
+    let mut cleared = Vec::new();
+    for header in done.headers.get_all(header::SET_COOKIE) {
+        let mut parts = header.to_str()?.split(';').map(str::trim);
+        let (name, value) = parts
+            .next()
+            .and_then(|cookie| cookie.split_once('='))
+            .ok_or("session cookie")?;
+        assert!(value.is_empty() && parts.any(|attribute| attribute == "Max-Age=0"));
+        cleared.push(name);
+    }
+    cleared.sort_unstable();
+    assert_eq!(
+        cleared,
+        [
+            "__Host-aegaeon-logout",
+            crate::web::AUTH_SESSION_COOKIE_NAME
+        ]
+    );
+    f.ended(&session).await?;
+    f.intact(&other_session).await
 }
 
 pub(super) async fn locale(f: &Fixture, replica: &crate::web::AppState) -> TestResult {

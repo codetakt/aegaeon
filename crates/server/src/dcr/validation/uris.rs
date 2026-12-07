@@ -87,20 +87,26 @@ pub fn validate_redirect_uris(uris: &[String]) -> Result<(), String> {
         if !distinct.insert(u) {
             return Err("redirect_uris must not contain duplicates".into());
         }
-        validate_raw_uri(u, "redirect_uri")?;
-        let parsed = url::Url::parse(u).map_err(|_| "invalid redirect_uri".to_string())?;
-        if parsed.fragment().is_some() {
-            return Err("redirect_uri must not include fragment".into());
-        }
-        if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err("redirect_uri must not include userinfo".into());
-        }
-        let scheme = parsed.scheme();
-        if scheme != "https" {
-            let host = parsed.host_str().unwrap_or("");
-            if !(scheme == "http" && crate::util::is_loopback_host(host)) {
-                return Err("redirect_uri must use https (except loopback)".into());
-            }
+        validate_redirect_uri(u)?;
+    }
+    Ok(())
+}
+
+/// Validate one redirect destination using the registration transport policy.
+pub(crate) fn validate_redirect_uri(uri: &str) -> Result<(), String> {
+    validate_raw_uri(uri, "redirect_uri")?;
+    let parsed = url::Url::parse(uri).map_err(|_| "invalid redirect_uri".to_string())?;
+    if parsed.fragment().is_some() {
+        return Err("redirect_uri must not include fragment".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("redirect_uri must not include userinfo".into());
+    }
+    let scheme = parsed.scheme();
+    if scheme != "https" {
+        let host = parsed.host_str().unwrap_or("");
+        if !(scheme == "http" && crate::util::is_loopback_host(host)) {
+            return Err("redirect_uri must use https (except loopback)".into());
         }
     }
     Ok(())

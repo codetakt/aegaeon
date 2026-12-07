@@ -230,7 +230,7 @@ mod tests {
     fn presentation_is_optional_and_validated_before_activation() {
         assert!(validate(&document(None)).is_ok());
         assert!(validate(&document(Some(
-            serde_json::json!({"serviceName": "Example School", "defaultLocale": "ja"})
+            serde_json::json!({"serviceName": "Example School", "defaultLocale": "ja", "hideProviderAttribution": true})
         )))
         .is_ok());
         assert!(validate(&document(Some(
@@ -238,6 +238,7 @@ mod tests {
         )))
         .is_ok());
         for invalid in [
+            serde_json::json!({"hideProviderAttribution": "false"}),
             serde_json::json!({"headingTypeface": "url(https://fonts.example.invalid)"}),
             serde_json::json!({"defaultLocale": "fr"}),
             serde_json::json!({"serviceName": "é".repeat(65)}),

@@ -100,12 +100,14 @@ pub(super) fn local_response(
     }
 }
 
-/// Only call on a trusted authorization result after the consent decision.
+/// Only call on a trusted redirect after the user has confirmed an operation.
 /// Early origin/session/transaction failures must never reach this conversion.
 /// Existing form_post/JSON/error bodies with no Location remain byte-for-byte.
-pub(super) fn authorization_response(
+pub(super) fn external_response(
     presentation: Presentation<'_>,
     response: Response,
+    heading: &str,
+    link: &str,
 ) -> Response {
     if !response.status().is_redirection() {
         return if response.headers().contains_key(header::LOCATION) {
@@ -117,24 +119,39 @@ pub(super) fn authorization_response(
     if !matches!(response.status(), StatusCode::FOUND | StatusCode::SEE_OTHER) {
         return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     }
-    let destination = match util::single_header_str(response.headers(), "location") {
-        Ok(Some(value))
-            if !value.is_empty()
-                && value.trim() == value
-                && !value.contains('\\')
-                && !value.chars().any(char::is_control)
-                && crate::dcr::validate_redirect_uris(&[value.to_string()]).is_ok() =>
-        {
-            value.to_string()
-        }
-        _ => return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR),
+    let Ok(Some(location)) = util::single_header_str(response.headers(), "location") else {
+        return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    // Keep the original Location bytes; validation does not reserialize the URL.
+    let destination = location.to_owned();
+    external_destination(presentation, response, &destination, heading, link)
+}
+
+pub(super) fn external_destination(
+    presentation: Presentation<'_>,
+    response: Response,
+    destination: &str,
+    heading: &str,
+    link: &str,
+) -> Response {
+    if destination.is_empty()
+        || destination.trim() != destination
+        || destination.contains('\\')
+        || destination.chars().any(char::is_control)
+        || crate::dcr::validate_redirect_uri(destination).is_err()
+    {
+        return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    navigate(presentation, response, destination, heading, link)
+}
+
+pub(super) fn authorization_response(
+    presentation: Presentation<'_>,
+    response: Response,
+) -> Response {
     let messages = presentation.messages();
-    navigate(
+    external_response(
         presentation,
         response,
-        &destination,
         messages.returning_to_application,
         messages.return_to_application,
     )

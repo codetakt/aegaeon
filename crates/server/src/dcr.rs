@@ -17,7 +17,7 @@ pub use software_statement::{
     SoftwareStatementVerificationError,
 };
 pub(crate) use validation::{
-    runtime_supported_sender_constrained_method, validate_jwks_uri,
+    runtime_supported_sender_constrained_method, validate_jwks_uri, validate_redirect_uri,
     validate_registration_with_config_detailed, validate_server_callback_uri,
     RegistrationValidationError, RUNTIME_SUPPORTED_DCR_SENDER_METHODS,
 };

@@ -251,11 +251,25 @@ Hosted page presentation (`presentation`, optional; normative):
   consent, organization selection, sign-out, browser continuation and invitation pages. It MUST be
   1 to 64 Unicode scalar values with no leading or trailing whitespace, control characters, or
   bidirectional or invisible format characters. It is rendered as literal text, never as markup. When
-  it is set, the pages identify Aegaeon as the authentication provider in a secondary attribution.
+  it is set, the pages show secondary provider attribution by default.
   When it is absent, the pages show the built-in Aegaeon mark and name.
 - `defaultLocale` (string, optional): the page language used when no language the request prefers,
   such as the browser's `Accept-Language`, matches a bundled catalog. It MUST be a supported catalog
   tag (`en` or `ja`); the default is `en`.
+- Environment operators can set `hideProviderAttribution` to `true` to hide the provider mark
+  and its text in the Web footer. Omitting the field or setting it to `false` restores the default.
+  With the built-in header, the provider appears once in the header. Configured service links
+  are visible with either setting. The setting applies only to the hosted Web footer.
+- The optional `links` object accepts `terms`, `privacy`, `support` and `home`. Each
+  supplied value must be an absolute HTTPS URL with a host and without credentials,
+  whitespace or control characters. Each URL may use at most 2,048 bytes, both as
+  supplied in UTF-8 and after URL serialization (including percent-encoding).
+  Each configured link is shown with a localized label. Following it sends no
+  referrer, including on same-origin navigation.
+  The unavailable invitation landing omits navigation while it clears the mail
+  link fragment and asks the recipient to reopen the message later.
+  These URLs serve only the footer. OAuth and logout redirect registration and issuer
+  discovery metadata are independent.
 - Service names must be NFC text and exclude Unicode default-ignorable and bidirectional control characters.
 - At initial negotiation, all `Accept-Language` field lines share the same byte and preference limits.
   A language range with multiple quality parameters is ignored.

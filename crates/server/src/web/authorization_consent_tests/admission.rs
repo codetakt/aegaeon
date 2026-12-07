@@ -137,3 +137,93 @@ async fn pg_authorization_transactions_lock_deadline_is_recoverable() -> TestRes
     .await;
     finish_test(result, cleanup_test_environment(&pool, &env).await)
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn pg_hosted_footer_links_do_not_register_protocol_destinations() -> TestResult {
+    let pool = test_pg_pool()
+        .await?
+        .ok_or("PostgreSQL test URL required")?;
+    let env = setup_test_environment(&pool).await?;
+    let result = async {
+        let (mut state, sid) = fixture(&pool, &env).await?;
+        update_test_policy(&mut state, |policy| policy.oidc_enable_logout = true).await?;
+        let home = "https://service.example/home";
+        let doc = serde_json::from_value(serde_json::json!({
+            "links": {"home":home, "terms":"https://service.example/terms",
+                      "privacy":"https://service.example/privacy"}
+        }))?;
+        state.presentation = Arc::new(
+            crate::runtime_configuration::PresentationDocument::settings(Some(&doc))
+                .map_err(|e| e.message())?,
+        );
+        let authorize = authorize_uri(&state, Some("consent"))?;
+        let (status, form) = send(&state, &sid, &authorize, None, None).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(form.contains(&format!("href=\"{home}\" referrerpolicy=\"no-referrer\"")));
+
+        let mut url = url::Url::parse(&state.issuer)?.join(&authorize)?;
+        let fields = url.query_pairs().into_owned().collect::<Vec<_>>();
+        url.query_pairs_mut()
+            .clear()
+            .extend_pairs(fields.iter().map(|(key, value)| {
+                (
+                    key.as_str(),
+                    if key == "redirect_uri" {
+                        home
+                    } else {
+                        value.as_str()
+                    },
+                )
+            }));
+        let authorize = &url[url::Position::BeforePath..];
+        let logout = format!(
+            "/logout?{}",
+            serde_urlencoded::to_string([
+                ("client_id", CLIENT),
+                ("post_logout_redirect_uri", home)
+            ])?
+        );
+        let app = crate::web::build_router(state).layer(Extension(ConnectInfo(SocketAddr::from(
+            ([127, 0, 0, 1], 12345),
+        ))));
+        for (uri, error) in [
+            (authorize, "invalid_redirect_uri"),
+            (&logout, "invalid_request"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(uri).body(Body::empty())?)
+                .await?;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+            assert!(!response.headers().contains_key(header::LOCATION));
+            let json: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+            assert_eq!(json["error"], error);
+            if uri == logout {
+                assert_eq!(
+                    json["error_description"],
+                    "post_logout_redirect_uri is not registered"
+                );
+            }
+        }
+        for path in [
+            "/.well-known/openid-configuration",
+            "/.well-known/oauth-authorization-server",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty())?)
+                .await?;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let json: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+            for key in ["op_policy_uri", "op_tos_uri"] {
+                assert!(json.get(key).is_none(), "{path} advertises {key}");
+            }
+        }
+        Ok(())
+    }
+    .await;
+    finish_test(result, cleanup_test_environment(&pool, &env).await)
+}
