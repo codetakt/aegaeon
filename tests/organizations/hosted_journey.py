@@ -60,7 +60,7 @@ def check_browser_result(result, locale, scenario):
     # Report only line numbers from stack frames belonging to this test script.
     script_url = re.escape(Path(result.args[1]).resolve().as_uri())
     frames = re.findall(
-        rf"^ +at (?:[^()\r\n]{{1,160}} \()?{script_url}:([0-9]{{1,5}}):[0-9]{{1,5}}\)?$",
+        rf"^ +at (?:[^()\r\n]{{1,160}} \(|async )?{script_url}:([0-9]{{1,5}}):[0-9]{{1,5}}\)?$",
         result.stdout[-16_384:],
         re.MULTILINE,
     )
