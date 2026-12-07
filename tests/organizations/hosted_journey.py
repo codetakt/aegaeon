@@ -9,6 +9,7 @@ import html
 import http.server
 import importlib.util
 import json
+import re
 import secrets
 import signal
 import ssl
@@ -17,6 +18,7 @@ import threading
 import time
 from collections import Counter
 from email.parser import BytesParser
+from pathlib import Path
 from urllib.parse import parse_qs
 
 from browser_transport import frontend
@@ -49,6 +51,23 @@ from issuer_configuration import (
 from issuer_oidc import provision_key
 from protocol_client import Client
 from protocol_setup import ADMIN, READ
+
+
+def check_browser_result(result, locale, scenario):
+    if result.returncode == 0:
+        return
+    # Node writes error values and stack frames to the same private stream.
+    # Report only line numbers from stack frames belonging to this test script.
+    script_url = re.escape(Path(result.args[1]).resolve().as_uri())
+    frames = re.findall(
+        rf"^ +at (?:[^()\r\n]{{1,160}} \(|async )?{script_url}:([0-9]{{1,5}}):[0-9]{{1,5}}\)?$",
+        result.stdout[-16_384:],
+        re.MULTILINE,
+    )
+    message = f"Chromium mailbox walkthrough ({locale}, {scenario}, exit {result.returncode})"
+    if frames:
+        message += " at hosted_mailbox.mjs lines " + ", ".join(frames[:4])
+    raise RuntimeError(message)
 
 
 class LostRevocationReply:
@@ -737,7 +756,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 (directory / "hosted-endpoints.json").write_text(
                     json.dumps(transport.frontend.hosted_trace)
                 )
-                require(result.returncode == 0, "Chromium mailbox walkthrough")
+                check_browser_result(result, locale, scenario)
 
             def journey(worker):
                 require(worker.poll() is None, "running worker")
