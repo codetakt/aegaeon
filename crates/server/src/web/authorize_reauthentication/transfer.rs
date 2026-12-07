@@ -65,6 +65,7 @@ pub(in crate::web) struct PreviousConsent<'a> {
     pub(in crate::web) subject: &'a str,
     pub(in crate::web) sid: &'a str,
     pub(in crate::web) snapshot: &'a Value,
+    pub(in crate::web) token_digest: &'a str,
 }
 
 impl PreviousConsent<'_> {
@@ -76,7 +77,7 @@ impl PreviousConsent<'_> {
         let count = sqlx::query(
             "UPDATE aegaeon.authorization_consents SET decision='deny',decided_at=now()
             WHERE id=$1 AND environment_id=$2 AND issuer=$3 AND subject=$4 AND session_sha256=$5
-            AND request_snapshot=$6 AND decision IS NULL AND expires_at>clock_timestamp()",
+            AND request_snapshot=$6 AND token_sha256=$7 AND decision IS NULL AND expires_at>clock_timestamp()",
         )
         .bind(self.id)
         .bind(state.environment_id)
@@ -84,6 +85,7 @@ impl PreviousConsent<'_> {
         .bind(self.subject)
         .bind(digest(self.sid))
         .bind(self.snapshot)
+        .bind(self.token_digest)
         .execute(&mut **tx)
         .await
         .map_err(|_| unavailable())?
@@ -117,4 +119,43 @@ pub(in crate::web) async fn start(
         storage::create(state, ctx, &token, &browser, consent, upstream).await?;
     }
     Ok(login_handles(&token, &browser))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::organizations::repository_tests::Fixture;
+    use crate::web::test_support::{test_app_state, TestResult};
+
+    #[tokio::test]
+    #[ignore = "requires isolated PostgreSQL"]
+    async fn pg_retiring_consent_requires_the_current_form_token() -> TestResult {
+        let fixture = Fixture::new().await?;
+        let state = test_app_state(fixture.pool.clone(), &fixture.env).await?;
+        let result = async {
+            let mut tx = fixture.pool.begin().await?;
+            let snapshot = serde_json::json!({"form": "repeated"});
+            let old = digest("old-form");
+            let current = digest("replacement-form");
+            let sid = "test-session";
+            let id = sqlx::query_scalar("INSERT INTO aegaeon.authorization_consents
+                (environment_id,issuer,subject,session_sha256,token_sha256,authorize_uri,request_snapshot,created_at,expires_at)
+                VALUES ($1,$2,'subject',$3,$4,'/authorize',$5,now(),now()+interval '5 minutes') RETURNING id")
+                .bind(state.environment_id).bind(state.issuer.as_str()).bind(digest(sid)).bind(&current)
+                .bind(&snapshot).fetch_one(&mut *tx).await?;
+            let previous = PreviousConsent { id, subject: "subject", sid, snapshot: &snapshot, token_digest: &old };
+            assert!(previous.retire(&mut tx, &state).await.is_err());
+            let decision: Option<String> = sqlx::query_scalar("SELECT decision FROM aegaeon.authorization_consents WHERE id=$1")
+                .bind(id).fetch_one(&mut *tx).await?;
+            assert!(decision.is_none());
+            let replacement = PreviousConsent { token_digest: &current, ..previous };
+            replacement.retire(&mut tx, &state).await.map_err(|_| "current form could not retire")?;
+            let decision: String = sqlx::query_scalar("SELECT decision FROM aegaeon.authorization_consents WHERE id=$1")
+                .bind(id).fetch_one(&mut *tx).await?;
+            assert_eq!(decision, "deny");
+            tx.rollback().await?;
+            Ok(())
+        }.await;
+        fixture.cleanup(result).await
+    }
 }

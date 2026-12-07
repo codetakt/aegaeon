@@ -144,20 +144,21 @@ async fn process(
                 .await;
         }
     }
-    if choice == "approve" {
-        if let Some(envelope) = &organization {
+    match (choice, organization.as_ref()) {
+        ("approve", Some(envelope)) => {
             let result =
-                super::organizations::recheck(state, &ctx, &session, envelope, &pending).await;
+                super::organizations::approve(state, &ctx, &session, envelope, &pending).await;
             if let Some(form) =
                 super::freshness::after_submission(result, state, &ctx, &session, &pending).await?
             {
                 return Ok(form);
             }
-        } else if ctx.req.authorization_details.is_some() {
+        }
+        ("approve", None) if ctx.req.authorization_details.is_some() => {
             return Err(storage::rejected("organization_consent_snapshot_missing"));
         }
+        _ => storage::decide(state, &session, &pending, choice).await?,
     }
-    storage::decide(state, &session, &pending, choice).await?;
     ctx.organization_approval = organization.map(|envelope| envelope.organization);
     let response = if choice == "deny" {
         super::error(

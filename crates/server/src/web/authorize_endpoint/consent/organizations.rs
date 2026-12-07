@@ -83,6 +83,14 @@ pub(super) async fn capture(
     session: &AuthorizeSessionState,
     captured_at: i64,
 ) -> Result<CapturedConsent, Failure> {
+    let request = parse_request(state, ctx)?;
+    capture_request(state, ctx, session, captured_at, &request).await
+}
+
+fn parse_request(
+    state: &AppState,
+    ctx: &AuthorizeRequestContext,
+) -> Result<GrantRequest, Response> {
     let denied = || {
         error(
             state,
@@ -92,8 +100,7 @@ pub(super) async fn capture(
         )
     };
     let details = ctx.req.authorization_details.as_ref().ok_or_else(denied)?;
-    let request = GrantRequest::parse(details).map_err(|_| denied())?;
-    capture_request(state, ctx, session, captured_at, &request).await
+    GrantRequest::parse(details).map_err(|_| denied())
 }
 
 pub(super) async fn capture_request(
@@ -103,6 +110,19 @@ pub(super) async fn capture_request(
     captured_at: i64,
     request: &GrantRequest,
 ) -> Result<CapturedConsent, Failure> {
+    capture_form(state, ctx, session, captured_at, request, None)
+        .await
+        .map(|(consent, _)| consent)
+}
+
+async fn capture_form(
+    state: &AppState,
+    ctx: &AuthorizeRequestContext,
+    session: &AuthorizeSessionState,
+    captured_at: i64,
+    request: &GrantRequest,
+    submission: Option<(&Envelope, &storage::Pending)>,
+) -> Result<(CapturedConsent, Option<String>), Failure> {
     let denied = || {
         error(
             state,
@@ -155,16 +175,32 @@ pub(super) async fn capture_request(
             .load_organization_names(&mut tx)
             .await
             .map_err(|_| storage::unavailable())?;
+        let mut replacement = None;
+        if let Some((envelope, pending)) = submission {
+            if value.approval != envelope.organization {
+                return Err(storage::rejected("organization_consent_authority_changed").into());
+            }
+            // The captured organization rows remain locked through the consent write.
+            if envelope.name_digest.as_ref() == Some(&name_digest(&value)?) {
+                storage::decide_on(&mut tx, state, session, pending, "approve").await?;
+            } else {
+                let snapshot = pack(envelope.authorization.clone(), &value)?;
+                replacement =
+                    Some(storage::redisplay_on(&mut tx, state, session, pending, &snapshot).await?);
+            }
+            crate::organizations::request_work::async_store::admit_current_commit()
+                .map_err(|_| storage::unavailable())?;
+        }
         tx.commit().await.map_err(|_| storage::unavailable())?;
         connection.release().await;
-        Ok(value)
+        Ok((value, replacement))
     })
     .await
     .map_err(|_| storage::unavailable())?;
     result
 }
 
-pub(super) async fn recheck(
+pub(super) async fn approve(
     state: &AppState,
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
@@ -185,7 +221,7 @@ pub(super) async fn recheck(
             return Err(storage::rejected("organization_support_authentication_expired").into());
         }
     }
-    let current = if let Some(details) = ctx
+    let request = if let Some(details) = ctx
         .req
         .authorization_details
         .as_ref()
@@ -200,18 +236,22 @@ pub(super) async fn recheck(
         }
         // Discovery permission is independently revocable after selection.
         super::picker::page(state, ctx, session, None, None).await?;
-        capture_request(state, ctx, session, saved.captured_at, &saved.request).await?
+        saved.request.clone()
     } else {
-        capture(state, ctx, session, saved.captured_at).await?
+        parse_request(state, ctx)?
     };
-    if current.approval != *saved {
-        return Err(storage::rejected("organization_consent_authority_changed").into());
-    }
-    if envelope.name_digest.as_ref() == Some(&name_digest(&current)?) {
+    let (current, replacement) = capture_form(
+        state,
+        ctx,
+        session,
+        saved.captured_at,
+        &request,
+        Some((envelope, pending)),
+    )
+    .await?;
+    let Some(token) = replacement else {
         return Ok(None);
-    }
-    let snapshot = pack(envelope.authorization.clone(), &current)?;
-    let token = storage::redisplay(state, session, pending, &snapshot).await?;
+    };
     Ok(Some(super::rendering::form(
         ctx.presentation(state),
         ctx,

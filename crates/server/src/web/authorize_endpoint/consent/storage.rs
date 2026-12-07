@@ -53,7 +53,7 @@ pub(super) struct Pending {
     pub(super) id: Uuid,
     pub(super) uri: String,
     pub(super) snapshot: Value,
-    token_digest: String,
+    pub(super) token_digest: String,
 }
 
 fn form_token() -> Result<String, Response> {
@@ -140,13 +140,32 @@ pub(super) async fn decide(
         crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
             .await
             .map_err(|_| unavailable())?;
+    decide_on(
+        connection.as_mut().map_err(|_| unavailable())?,
+        state,
+        session,
+        pending,
+        decision,
+    )
+    .await?;
+    connection.release().await;
+    Ok(())
+}
+
+pub(super) async fn decide_on(
+    connection: &mut sqlx::PgConnection,
+    state: &AppState,
+    session: &AuthorizeSessionState,
+    pending: &Pending,
+    decision: &str,
+) -> Result<(), Response> {
     let sid = session.session_id.as_deref().ok_or_else(invalid)?;
     crate::organizations::request_work::async_store::admit_current_commit()
         .map_err(|_| unavailable())?;
     let count = sqlx::query(
         "UPDATE aegaeon.authorization_consents SET decision=$1,decided_at=now()
         WHERE id=$2 AND environment_id=$3 AND issuer=$4 AND subject=$5 AND session_sha256=$6
-        AND request_snapshot=$7 AND token_sha256=$8 AND decision IS NULL AND expires_at > now()",
+        AND request_snapshot=$7 AND token_sha256=$8 AND decision IS NULL AND expires_at > statement_timestamp()",
     )
     .bind(decision)
     .bind(pending.id)
@@ -156,19 +175,19 @@ pub(super) async fn decide(
     .bind(digest(sid))
     .bind(&pending.snapshot)
     .bind(&pending.token_digest)
-    .execute(connection.as_mut().map_err(|_| unavailable())?)
+    .execute(connection)
     .await
     .map_err(|_| unavailable())?
     .rows_affected();
     if count != 1 {
         return Err(rejected("consent_changed_before_decision"));
     }
-    connection.release().await;
     Ok(())
 }
 
 /// Replace the pending form in place, retaining its original binding and expiry.
-pub(super) async fn redisplay(
+pub(super) async fn redisplay_on(
+    connection: &mut sqlx::PgConnection,
     state: &AppState,
     session: &AuthorizeSessionState,
     pending: &Pending,
@@ -177,16 +196,12 @@ pub(super) async fn redisplay(
     crate::web::authorization_transactions::validate_input(&pending.uri, snapshot)?;
     let sid = session.session_id.as_deref().ok_or_else(invalid)?;
     let token = form_token()?;
-    let mut connection =
-        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
-            .await
-            .map_err(|_| unavailable())?;
     crate::organizations::request_work::async_store::admit_current_commit()
         .map_err(|_| unavailable())?;
     let changed = sqlx::query(
         "UPDATE aegaeon.authorization_consents SET token_sha256=$1, request_snapshot=$2
          WHERE id=$3 AND environment_id=$4 AND issuer=$5 AND subject=$6 AND session_sha256=$7
-           AND token_sha256=$8 AND request_snapshot=$9 AND decision IS NULL AND expires_at > now()",
+           AND token_sha256=$8 AND request_snapshot=$9 AND decision IS NULL AND expires_at > statement_timestamp()",
     )
     .bind(digest(&token))
     .bind(snapshot)
@@ -197,10 +212,9 @@ pub(super) async fn redisplay(
     .bind(digest(sid))
     .bind(&pending.token_digest)
     .bind(&pending.snapshot)
-    .execute(connection.as_mut().map_err(|_| unavailable())?)
+    .execute(connection)
     .await
     .map_err(|_| unavailable())?;
-    connection.release().await;
     if changed.rows_affected() != 1 {
         return Err(rejected("consent_changed_before_redisplay"));
     }

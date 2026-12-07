@@ -119,6 +119,21 @@ async fn exercise(
                 _ = &mut response => Err("HTTP completed before actual PostgreSQL wait".into()),
                 result = gate.reached(f, boundary) => result,
             };
+            if reached.is_ok() && boundary == "approval" {
+                // The approval is waiting on the consent row. A rename must still
+                // wait on the selected organization until that decision finishes.
+                let mut rename = f.pool.begin().await?;
+                sqlx::query("SET LOCAL lock_timeout = '100ms'").execute(&mut *rename).await?;
+                let result = sqlx::query("UPDATE aegaeon.application_organizations SET display_name='Renamed' WHERE environment_id=$1 AND domain_id=$2 AND id=$3")
+                    .bind(f.organization.scope.environment_id)
+                    .bind(f.organization.scope.domain_id)
+                    .bind(f.organization.id)
+                    .execute(&mut *rename).await;
+                rename.rollback().await?;
+                if !matches!(result, Err(sqlx::Error::Database(ref error)) if error.code().as_deref() == Some("55P03")) {
+                    return Err("organization rename did not wait for the consent decision".into());
+                }
+            }
             // Drop only the response future; keep the durable request owner alive.
             drop(response);
             reached

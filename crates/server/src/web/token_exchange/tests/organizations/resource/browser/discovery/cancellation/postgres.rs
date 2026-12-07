@@ -24,7 +24,7 @@ impl PgGate {
         // pending HTTP future does not establish that the store worker started.
         let expected_query = match boundary {
             "picker" => "SELECT enabled FROM aegaeon.authorization_domains WHERE environment_id=$1 AND id=$2 AND import_operation_id IS NULL FOR SHARE",
-            "selection" | "approval" => "UPDATE aegaeon.authorization_consents SET decision=$1,decided_at=now() WHERE id=$2 AND environment_id=$3 AND issuer=$4 AND subject=$5 AND session_sha256=$6 AND request_snapshot=$7 AND token_sha256=$8 AND decision IS NULL AND expires_at > now()",
+            "selection" | "approval" => "UPDATE aegaeon.authorization_consents SET decision=$1,decided_at=now() WHERE id=$2 AND environment_id=$3 AND issuer=$4 AND subject=$5 AND session_sha256=$6 AND request_snapshot=$7 AND token_sha256=$8 AND decision IS NULL AND expires_at > statement_timestamp()",
             _ => return Err("unexpected PostgreSQL cancellation boundary".into()),
         };
         let runtime_options = state.db_pool.connect_options();
