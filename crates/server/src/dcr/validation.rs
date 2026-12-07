@@ -20,6 +20,7 @@ pub use config::{DcrValidationConfig, SoftwareStatementValidationConfig};
 pub(crate) use sender_methods::{
     runtime_supported_sender_constrained_method, RUNTIME_SUPPORTED_DCR_SENDER_METHODS,
 };
+pub(crate) use uris::validate_redirect_uri;
 pub use uris::validate_redirect_uris;
 pub(crate) use uris::{validate_jwks_uri, validate_server_callback_uri};
 
