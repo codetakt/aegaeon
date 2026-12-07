@@ -90,9 +90,29 @@ async fn concurrent_verified_contact_confirmation_revokes_the_first_attempt_clai
         anyhow::bail!("first verified confirmation must claim the decision");
     };
     assert_eq!(flow.display.as_ref().unwrap().first_attempt, Some(owner));
+    for (status, error) in [(403, "insufficient_scope"), (409, "invalid_request")] {
+        let mut refused: Flow = serde_json::from_value(serde_json::to_value(&flow)?)?;
+        assert!(refused.resume_after_contact_refusal(status, Some(error), Some(owner)));
+        assert_eq!(refused.view(&store, now)["step"], "signedIn");
+        assert!(refused.grant.is_some() && refused.capability == flow.capability);
+        assert!(refused.display.is_none() && refused.challenge.is_none());
+    }
+    let mut mailed: Flow = serde_json::from_value(serde_json::to_value(&flow)?)?;
+    mailed.challenge.as_mut().unwrap().verified_contact = false;
+    assert!(!mailed.resume_after_contact_refusal(409, Some("invalid_request"), Some(owner)));
+    assert_eq!(mailed.view(&store, now)["step"], "acceptPending");
+    assert!(!flow.resume_after_contact_refusal(409, Some("invalid_request"), None));
+    assert!(!flow.resume_after_contact_refusal(409, Some("invalid_request"), Some(Uuid::new_v4())));
+    assert!(!flow.resume_after_contact_refusal(
+        409,
+        Some("display_metadata_unavailable"),
+        Some(owner)
+    ));
     let mut persisted: Flow = serde_json::from_value(serde_json::to_value(&flow)?)?;
     assert!(record_intent(&store, &mut persisted, &mut retry, now).unwrap());
     assert_eq!(persisted.display.as_ref().unwrap().first_attempt, None);
+    assert!(!persisted.resume_after_contact_refusal(409, Some("invalid_request"), Some(owner)));
+    assert_eq!(persisted.view(&store, now)["step"], "acceptPending");
     assert!(matches!(
         retry,
         Action::Confirm {

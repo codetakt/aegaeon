@@ -261,23 +261,11 @@ pub(super) async fn verify(
             f.display = None;
             f.step = ProofReady
         }
-        Ok(r)
-            if r.status == 403
-                && r.body["error"] == "insufficient_scope"
-                && c.verified_contact
-                && confirmation
-                    .and_then(|(_, attempt)| attempt)
-                    .is_some_and(|attempt| {
-                        f.display
-                            .as_ref()
-                            .is_some_and(|d| d.first_attempt == Some(attempt))
-                    }) =>
-        {
-            f.display = None;
-            f.challenge = None;
-            f.step = SignedIn;
-        }
         Ok(r) if (400..500).contains(&r.status) => {
+            let first_attempt = confirmation.and_then(|(_, attempt)| attempt);
+            if f.resume_after_contact_refusal(r.status, r.body["error"].as_str(), first_attempt) {
+                return Ok(());
+            }
             f.display = None;
             if confirmation.is_some() {
                 f.retire(store, tx).await?;
@@ -290,4 +278,29 @@ pub(super) async fn verify(
         _ => return Err(Error::Unavailable),
     }
     Ok(())
+}
+
+impl Flow {
+    pub(in crate::web::hosted) fn resume_after_contact_refusal(
+        &mut self,
+        status: u16,
+        error: Option<&str>,
+        first_attempt: Option<Uuid>,
+    ) -> bool {
+        let Some(owner) = first_attempt else {
+            return false;
+        };
+        if !matches!(
+            (status, error),
+            (403, Some("insufficient_scope")) | (409, Some("invalid_request"))
+        ) || !self.challenge.as_ref().is_some_and(|c| c.verified_contact)
+            || self.display.as_ref().and_then(|d| d.first_attempt) != Some(owner)
+        {
+            return false;
+        }
+        self.display = None;
+        self.challenge = None;
+        self.step = SignedIn;
+        true
+    }
 }
