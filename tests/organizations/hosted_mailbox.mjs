@@ -604,6 +604,30 @@ async function signInAtCutoff(identifier) {
     await protocol.send('Network.disable', {}, session);
   }
 }
+// Wait for the top-level application document before reading its DOM across origins.
+async function openApplicationPage(expected, navigate) {
+  let frameId;
+  let loaded = false;
+  const observe = ({data}) => {
+    const event = JSON.parse(data);
+    if (event.sessionId !== session) return;
+    if (event.method === 'Page.frameNavigated' && !event.params.frame.parentId) {
+      const frame = event.params.frame;
+      const url = new URL(frame.url || 'about:blank');
+      frameId = url.origin === expected.origin && url.pathname === expected.pathname ? frame.id : undefined;
+      loaded = false;
+    } else if (event.method === 'Page.frameStoppedLoading' && frameId && event.params.frameId === frameId) {
+      loaded = true;
+    }
+  };
+  protocol.socket.addEventListener('message', observe);
+  try {
+    await navigate();
+    await until(() => loaded, 'application document to finish loading');
+  } finally {
+    protocol.socket.removeEventListener('message', observe);
+  }
+}
 async function checkSignOutLanguage() {
   const other = locale === 'ja' ? 'en' : 'ja';
   const heading = localized('Sign out of this browser?', 'このブラウザからサインアウトしますか？');
@@ -632,12 +656,12 @@ async function checkSignOutLanguage() {
   }
   const appSignOut = new URL('/sign-out/' + locale, returnUrl);
   const state = 'signed out / + done';
-  await protocol.send('Page.navigate', {url: appSignOut.href}, session);
+  await openApplicationPage(appSignOut, () => protocol.send('Page.navigate', {url: appSignOut.href}, session));
   await waitText('Sign out of the application');
   await click(['form button', 'Sign out of the application']);
   await waitText(heading);
   await waitText(localized('account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
-  await click(confirm);
+  await openApplicationPage(new URL(returnUrl), () => click(confirm));
   await waitText('Back at the application after sign-out');
   const landed = new URL(await evaluate('location.href'));
   assert.equal(landed.origin + landed.pathname, returnUrl);
