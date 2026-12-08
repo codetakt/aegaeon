@@ -181,7 +181,7 @@ impl<'a> Page<'a> {
         let placeholder = if self.before_assets.is_empty() {
             ""
         } else {
-            r#"<link rel="icon" href="data:,">"#
+            r#"<link rel="icon" href="data:," data-empty-icon>"#
         };
         let nonce = self.style_nonce.map_or_else(String::new, |nonce| {
             format!(r#" nonce="{}""#, escape(nonce))

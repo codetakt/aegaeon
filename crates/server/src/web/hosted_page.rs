@@ -13,7 +13,9 @@ pub(super) use fragment::{parse_fragment, MailLink};
 const SCRIPT: &str = include_str!("hosted_page/landing.js");
 const SCREENS: &str = include_str!("hosted_page/screens.js");
 const SHOW_ASSETS: &str = r#"for (const node of document.querySelectorAll("template[data-brand-asset]")) {
+    const icon = node.content.querySelector('link[rel="icon"]');
     node.replaceWith(node.content);
+    if (icon) document.querySelector("link[data-empty-icon]")?.remove();
 }"#;
 
 pub(super) fn landing(
