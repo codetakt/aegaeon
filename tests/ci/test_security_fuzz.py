@@ -535,20 +535,6 @@ class SecurityFuzzTests(SecurityFuzzFixture):
             self.assertEqual(row["build"]["status"], "passed")
             self.assertEqual(row["run"]["completed_runs"], 100)
             self.assertEqual(row["run"]["executable_sha256"], row["build"]["executable_sha256"])
-        calls = [call for call in self.calls() if call[:2] == ["fuzz", "run"]]
-        self.assertEqual(len(calls), len(TARGETS))
-        for target, call in zip(TARGETS, calls, strict=True):
-            inputs = call[call.index(target) + 1 : call.index("--")]
-            if target == "fuzz_hosted_brand_png":
-                self.assertEqual(
-                    inputs,
-                    [
-                        "fuzz/corpus/fuzz_hosted_brand_png",
-                        "fuzz/fuzz_targets/hosted_brand_png_seeds",
-                    ],
-                )
-            else:
-                self.assertEqual(inputs, [])
 
     def test_failed_target_with_current_collection_retains_raw_evidence(self):
         marker_path, _ = self.seed_stale_collection()
@@ -640,6 +626,7 @@ class SecurityFuzzTests(SecurityFuzzFixture):
         execution = self.summary()["execution"]
         self.assertEqual(execution["status"], "passed")
         self.assertEqual(execution["selected_targets"], list(TARGETS))
+        self.assertEqual([row["name"] for row in execution["targets"]], list(TARGETS))
         self.assertEqual((execution["internal_seconds"], execution["watchdog_seconds"]), (30, 60))
         commands = []
         for row in execution["targets"]:
@@ -654,7 +641,13 @@ class SecurityFuzzTests(SecurityFuzzFixture):
             ]
             commands.append(command)
             self.assertEqual(row["build"]["argv"], ["cargo", *command])
-            command = [*command[:1], "run", *command[2:], "--", "-max_total_time=30"]
+            inputs = []
+            if row["name"] == "fuzz_hosted_brand_png":
+                inputs = [
+                    "fuzz/corpus/fuzz_hosted_brand_png",
+                    "fuzz/fuzz_targets/hosted_brand_png_seeds",
+                ]
+            command = ["fuzz", "run", *command[2:], *inputs, "--", "-max_total_time=30"]
             commands.append(command)
             self.assertEqual(
                 row["run"]["argv"], ["timeout", "--kill-after=10s", "60s", "cargo", *command]
