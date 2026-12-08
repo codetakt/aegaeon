@@ -6,6 +6,9 @@ fn prepare(f: &QueueFixture, purpose: &str) -> Result<Prepared, RepositoryError>
     context.message_id = Uuid::new_v4();
     context.purpose = purpose.to_owned();
     context.template = purpose.to_owned();
+    if matches!(purpose, "public_registration" | "password_recovery") {
+        context.adapter_wire_version = Some(4);
+    }
     Prepared::seal(
         context,
         Object {

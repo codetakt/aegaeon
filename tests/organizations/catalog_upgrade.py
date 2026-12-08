@@ -89,8 +89,10 @@ MINIMAL_LOGOUT = "20261204020000_minimal_logout_confirmations.sql"
 REMEMBERED = "20261208010000_remembered_consents.sql"
 OFFLINE_CONSENT = "20261208020000_offline_consent_policies.sql"
 PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
-FINAL = "20261208040000_hosted_brand_assets.sql"
+BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
+FINAL = "20261208050000_notification_wire_formats.sql"
 CORRUPTIONS = [
+    "ALTER TABLE aegaeon.notification_messages DROP CONSTRAINT notification_messages_wire_contract",
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
     "ALTER TABLE aegaeon.application_organizations DROP COLUMN display_revision",
@@ -197,10 +199,10 @@ def sql(database, statement, parameters=None):
 
 
 def check_contact_and_logout_revisions(database, previous):
-    expected_tail = sql("fresh", REVISIONS)[-6:]
+    expected_tail = sql("fresh", REVISIONS)[-7:]
     assert [version for version, _ in expected_tail] == [
         migration.split("_", 1)[0]
-        for migration in (CONTACT, MINIMAL_LOGOUT, REMEMBERED, OFFLINE_CONSENT, PALETTE, FINAL)
+        for migration in (CONTACT, MINIMAL_LOGOUT, REMEMBERED, OFFLINE_CONSENT, PALETTE, BRAND_ASSETS, FINAL)
     ]
     assert sql(database, REVISIONS) == [*previous, *expected_tail]
 
@@ -406,6 +408,7 @@ class Fixture:
             REMEMBERED,
             OFFLINE_CONSENT,
             PALETTE,
+            BRAND_ASSETS,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -663,6 +666,7 @@ class Fixture:
             REMEMBERED,
             OFFLINE_CONSENT,
             PALETTE,
+            BRAND_ASSETS,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -797,6 +801,7 @@ class Fixture:
             REMEMBERED.split("_", 1)[0],
             OFFLINE_CONSENT.split("_", 1)[0],
             PALETTE.split("_", 1)[0],
+            BRAND_ASSETS.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -913,6 +918,51 @@ class Fixture:
         self.withdrawn_address_upgrade(database, directory)
         assert sql(database, inventory) == messages
         assert sql(database, occupancy) == [(3, 5, 1, 2)]
+        self.notification_wire_upgrade(database, directory, inventory, occupancy)
+
+    def notification_wire_upgrade(self, database, directory, inventory, occupancy):
+        # The preceding capacity fixture includes two synthetic public messages
+        # for which no legacy producer contract exists.
+        revisions = sql(database, REVISIONS)
+        original = sql(database, inventory)
+        counts = sql(database, occupancy)
+        shutil.copyfile(self.args.migrations / FINAL, directory / FINAL)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        failure = self.migrate(database, directory, succeeds=False)
+        assert "unclassified notification wire format" in failure
+        assert sql(database, REVISIONS) == revisions
+        assert sql(database, inventory) == original
+        assert sql(database, occupancy) == counts
+
+        # Exercise a classifiable inventory on this disposable test database.
+        # Keep every byte of each known message and its original delivery state.
+        sql(
+            database,
+            """WITH removed AS (
+                 DELETE FROM aegaeon.notification_messages
+                 WHERE purpose IN ('public_registration','password_recovery')
+                 RETURNING environment_id,state
+               ), totals AS (
+                 SELECT environment_id,count(*) AS retained,
+                        count(*) FILTER (WHERE state <> 'terminal') AS active
+                 FROM removed GROUP BY environment_id
+               ) UPDATE aegaeon.notification_queue_capacity c
+                    SET active_messages=active_messages-totals.active,
+                        retained_messages=retained_messages-totals.retained,
+                        public_active_messages=public_active_messages-totals.active,
+                        public_retained_messages=public_retained_messages-totals.retained
+                   FROM totals WHERE c.environment_id=totals.environment_id""",
+        )
+        preserved = "SELECT to_jsonb(m)-'wire_version' FROM aegaeon.notification_messages m ORDER BY id"
+        known = sql(database, preserved)
+        counts = sql(database, occupancy)
+        assert len(known) == 3 and counts == [(2, 3, 0, 0)]
+        self.migrate(database, directory)
+        assert sql(database, preserved) == known
+        assert sql(database, occupancy) == counts
+        assert sql(database, REVISIONS)[:-1] == revisions
+        versions = "SELECT wire_version,count(*) FROM aegaeon.notification_messages GROUP BY 1 ORDER BY 1"
+        assert sql(database, versions) == [(2, 1), (3, 2)]
 
     def withdrawn_address_upgrade(self, database, directory):
         shutil.copyfile(self.args.migrations / WITHDRAWAL, directory / WITHDRAWAL)
@@ -934,7 +984,7 @@ class Fixture:
             REMEMBERED,
             OFFLINE_CONSENT,
             PALETTE,
-            FINAL,
+            BRAND_ASSETS,
         ):
             predecessor = sql(database, REVISIONS)
             shutil.copyfile(self.args.migrations / migration, directory / migration)

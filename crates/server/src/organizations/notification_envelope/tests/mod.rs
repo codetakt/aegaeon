@@ -28,6 +28,7 @@ fn context() -> MessageContext {
         purpose: "invitation".into(),
         template: "first_admin".into(),
         template_version: 1,
+        adapter_wire_version: None,
         expires_at: 180,
         authority_revision: Revision::Value(0),
         contact_revision: Revision::NotApplicable,
@@ -195,7 +196,7 @@ fn every_expected_message_binding_is_authenticated_including_absent_vs_zero_revi
     let original = context();
     let (producer, worker) = pair(version("key_1"), &private, &public, pin);
     let wire = producer.seal(&original, PAYLOAD, NOW).unwrap();
-    for field in 0..18 {
+    for field in 0..19 {
         let mut other = original.clone();
         match field {
             0 => other.message_id = id(99),
@@ -233,6 +234,7 @@ fn every_expected_message_binding_is_authenticated_including_absent_vs_zero_revi
             14 => other.authority_binding[0] ^= 1,
             15 => other.destination_binding[0] ^= 1,
             16 => other.payload_digest[0] ^= 1,
+            17 => other.adapter_wire_version = Some(4),
             _ => {
                 other.scope = Scope::Environment {
                     environment_id: id(4),

@@ -27,10 +27,11 @@ pub(crate) async fn seed_public_backlog(
             SELECT gen_random_uuid() AS id, n<=$2 AS pending FROM generate_series(1,$3) n
          ) INSERT INTO aegaeon.notification_messages
            (id,environment_id,object_id,deployment_id,runtime_generation,purpose,key_version,
-            context,encrypted_payload,created_at,expires_at,available_at,state,terminal_at,terminal_reason)
-         SELECT id,$1,id,$4,$5,'password_recovery','fixture',
+            wire_version,context,encrypted_payload,created_at,expires_at,available_at,state,terminal_at,terminal_reason)
+         SELECT id,$1,id,$4,$5,'password_recovery','fixture',4,
             jsonb_build_object('message_id',id,'deployment_id',$4::uuid,
                 'runtime_generation',$5::uuid,'purpose','password_recovery','expires_at',$6::bigint,
+                'template','password_recovery','template_version',1,'adapter_wire_version',4,
                 'scope',jsonb_build_object('kind','environment','environment_id',$1::uuid)),
             CASE WHEN pending THEN 'opaque fixture' END,100,$6,100,
             CASE WHEN pending THEN 'pending' ELSE 'terminal' END,

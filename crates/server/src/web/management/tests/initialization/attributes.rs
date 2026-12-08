@@ -247,7 +247,7 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
                 Some("unexpected or duplicate Atlas revision"),
             ),
             (
-                crate::organization_schema::component!("hosted_brand_asset_catalog"),
+                crate::organization_schema::component!("notification_wire_catalog"),
                 None,
             ),
         ] {
