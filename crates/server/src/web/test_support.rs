@@ -10,7 +10,7 @@ use crate::{
 };
 pub(crate) use authorization::{
     derive_test_authorization_runtime, reload_authorization_runtime, seed_oidc_configuration,
-    seed_request_object_encryption_key, update_test_policy,
+    seed_request_object_encryption_key, update_test_policy, with_oidc_fixture_key,
 };
 pub(crate) use postgres_grants::use_postgres_grants;
 pub(crate) use projections::seed_test_projection;

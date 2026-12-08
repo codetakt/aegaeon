@@ -91,19 +91,27 @@ pub(crate) async fn derive_test_authorization_runtime(
     loaded: DatabaseRuntimeConfiguration,
     baseline: ServerConfig,
 ) -> TestResult<AuthorizationRuntime> {
+    Ok(
+        with_oidc_fixture_key(async move { loaded.derive_authorization_runtime(baseline).await })
+            .await??,
+    )
+}
+
+pub(crate) async fn with_oidc_fixture_key<F>(operation: F) -> anyhow::Result<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
     // Existing key tests use this same lock. Keep the lock off the async worker
     // so concurrent fixtures cannot block a runtime needed by its current owner.
-    Ok(
-        tokio::task::spawn_blocking(move || -> anyhow::Result<AuthorizationRuntime> {
-            let _guard = crate::util::KEY_ENCRYPTION_KEY_ENV_GUARD
-                .lock()
-                .map_err(|error| io::Error::other(error.to_string()))?;
-            let _env = KeyEnvironment::install();
-            tokio::runtime::Handle::current()
-                .block_on(loaded.derive_authorization_runtime(baseline))
-        })
-        .await??,
-    )
+    tokio::task::spawn_blocking(move || {
+        let _guard = crate::util::KEY_ENCRYPTION_KEY_ENV_GUARD
+            .lock()
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let _env = KeyEnvironment::install();
+        Ok(tokio::runtime::Handle::current().block_on(operation))
+    })
+    .await?
 }
 
 pub(crate) async fn reload_authorization_runtime(state: &mut AppState) -> TestResult {

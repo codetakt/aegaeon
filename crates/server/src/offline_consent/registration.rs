@@ -1,7 +1,7 @@
 use super::{web_callback, GrantKind, Registration, Target};
 use crate::management::types::{PolicyDocument, PolicySenderConstraint};
 use crate::organizations::operators::mutations::delivery::registration::HOSTED_CLIENT_PREFIX;
-use crate::runtime_configuration::parse_runtime_configuration_document;
+use crate::runtime_configuration::parse_reviewed_configuration_document;
 use serde_json::Value;
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeSet;
@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 const READ_CLIENT: &str = r#"SELECT c.id AS registration_id, c.client_identifier, c.redirect_uris, c.allowed_scopes,
        rt.environment_id, rt.configuration_version_id, rt.issuer_host, rt.issuer_url,
-       rt.configuration_document, c.offline_consent_revision AS client_revision,
+       rt.configuration_document, rt.accepted_palette_fingerprint, c.offline_consent_revision AS client_revision,
        p.id AS profile_id, p.offline_consent_revision AS profile_revision,
        ep.offline_consent_revision AS environment_revision,
        cv.offline_consent_revision AS configuration_revision, e.offline_consent_revision AS selection_revision
@@ -111,8 +111,12 @@ pub(crate) async fn current(
     let issuer: String = row.try_get("issuer_url")?;
     let host: String = row.try_get("issuer_host")?;
     let document: Value = row.try_get("configuration_document")?;
-    let runtime = parse_runtime_configuration_document(&document, &host, &issuer)
-        .map_err(|_| sqlx::Error::Protocol("offline consent runtime policy unavailable".into()))?;
+    let accepted: Option<String> = row.try_get("accepted_palette_fingerprint")?;
+    let runtime =
+        parse_reviewed_configuration_document(&document, &host, &issuer, accepted.as_deref())
+            .map_err(|_| {
+                sqlx::Error::Protocol("offline consent runtime policy unavailable".into())
+            })?;
     let policy = runtime.policy;
     if !matches!(policy.sender_constraint, PolicySenderConstraint::Dpop)
         || !policy.enforce_refresh_sender_binding

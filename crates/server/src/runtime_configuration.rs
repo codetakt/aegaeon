@@ -7,8 +7,8 @@ mod revision;
 
 pub(crate) use self::document::{
     parse_configuration_document_v1, parse_federation_document_value,
-    serialize_canonical_configuration_document_v1, validate_identity_policy_owners,
-    ConfigurationDocumentV1, PresentationDocument,
+    parse_reviewed_configuration_document, serialize_canonical_configuration_document_v1,
+    validate_identity_policy_owners, ConfigurationDocumentV1, PresentationDocument,
 };
 pub use self::document::{
     parse_runtime_configuration_document, RuntimeConfigurationState, RuntimeKeyStoreConfiguration,

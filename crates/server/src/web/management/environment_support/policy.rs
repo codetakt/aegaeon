@@ -7,8 +7,7 @@ use uuid::Uuid;
 use crate::management::types::PolicyDocument;
 
 use super::super::configuration_documents::{
-    require_configuration_owner, require_configuration_policy_for_request,
-    validate_configuration_document_for_environment,
+    require_configuration_owner, require_configuration_policy_for_request, validate_with_palette,
 };
 use super::super::{error_response, management_internal_error, parse_uuid_param};
 use super::types::ManagementEnvironmentRecord;
@@ -53,7 +52,8 @@ async fn load_configuration_policy(
         pool,
         sqlx::query(
             r"
-SELECT status::text AS status, configuration_document
+SELECT status::text AS status, configuration_document,
+       palette_acknowledgment->>'fingerprint' AS accepted_palette_fingerprint
 FROM aegaeon.configuration_versions
 WHERE id = $1
   AND environment_id = $2
@@ -94,12 +94,16 @@ WHERE id = $1
             management_internal_error(request_id, "Failed to read configuration document")
         })?;
     require_configuration_owner(&configuration_document, environment_id, request_id)?;
-    validate_configuration_document_for_environment(
+    let accepted: Option<String> = row.try_get("accepted_palette_fingerprint").map_err(|_| {
+        management_internal_error(request_id, "Failed to read the palette acknowledgment")
+    })?;
+    validate_with_palette(
         &configuration_document,
         issuer_host,
         issuer_url,
         request_id,
         "configurationDocument issuer fields did not match the environment",
+        accepted.as_deref(),
     )?;
 
     require_configuration_policy_for_request(&configuration_document, request_id)

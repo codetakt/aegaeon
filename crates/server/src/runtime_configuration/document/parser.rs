@@ -14,7 +14,7 @@ pub fn parse_runtime_configuration_document(
     parse_reviewed_configuration_document(document, issuer_host, issuer_url, None)
 }
 
-pub(in crate::runtime_configuration) fn parse_reviewed_configuration_document(
+pub(crate) fn parse_reviewed_configuration_document(
     document: &serde_json::Value,
     issuer_host: &str,
     issuer_url: &str,

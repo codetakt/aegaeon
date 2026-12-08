@@ -4,13 +4,15 @@ use axum::http::{
     HeaderValue,
 };
 use serde_json::{json, Value};
+mod readers;
 
 async fn send(
     app: &axum::Router,
     req: Request<Body>,
     expected: StatusCode,
 ) -> Result<(Value, Option<HeaderValue>), Box<dyn std::error::Error>> {
-    let response = app.clone().oneshot(req).await?;
+    let response =
+        crate::web::test_support::with_oidc_fixture_key(app.clone().oneshot(req)).await??;
     let status = response.status();
     let tag = response.headers().get(ETAG).cloned();
     let content = body::to_bytes(response.into_body(), 1024 * 1024).await?;
@@ -70,6 +72,21 @@ async fn scenario(pool: &PgPool) -> ManagementTestResult {
     .fetch_one(pool)
     .await?;
     let mut colors = crate::web::presentation::fixture_palette();
+    document["policy"]["oidcEnabled"] = json!(true);
+    document["scopeAllowlist"] = json!(["openid", "offline_access"]);
+    crate::web::test_support::seed_oidc_configuration(
+        pool,
+        &crate::web::test_support::TestEnvironment {
+            team_id: init.team_id,
+            tenant_id: init.tenant_id,
+            environment_id: init.environment_id,
+            issuer_host: init.issuer_host.clone(),
+            issuer_url: format!("https://{}", init.issuer_host),
+        },
+        serde_json::from_value(document["policy"].clone())?,
+        "palette-test",
+    )
+    .await?;
     colors["light"]["primary"] = json!("#5CA6B6");
     document["presentation"] = json!({"serviceName":"Example", "colors":colors});
     let mut draft = json!({"baseConfigurationVersionId":init.configuration_version_id, "configurationDocument":document});
@@ -159,5 +176,15 @@ async fn scenario(pool: &PgPool) -> ManagementTestResult {
     assert_eq!(accepted["environmentId"], init.environment_id.to_string());
     assert_eq!(accepted["configurationVersionId"], first["id"]);
     assert!(accepted["acceptedAt"].is_string());
+    readers::check(
+        &fresh_app,
+        &fresh_cookie,
+        pool,
+        init.team_id,
+        init.environment_id,
+        first["id"].as_str().ok_or("active id")?,
+        &init.issuer_host,
+    )
+    .await?;
     Ok(())
 }

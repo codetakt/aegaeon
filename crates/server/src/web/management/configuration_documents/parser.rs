@@ -52,7 +52,7 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
     )
 }
 
-fn validate_with_palette(
+pub(in crate::web::management) fn validate_with_palette(
     configuration_document: &serde_json::Value,
     issuer_host: &str,
     issuer_url: &str,
