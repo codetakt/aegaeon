@@ -24,11 +24,10 @@ from urllib.parse import parse_qs
 
 from browser_transport import frontend
 from current_database import connect
-from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
 from hosted_brand_images import check_replicas
-from hosted_brand_retention import verify_retention
+from hosted_brand_retention import HostedAssetFixture, verify_retention
 from hosted_contact import (
     check_contact_changes_before_join,
     check_unclaimed_invitation,
@@ -832,7 +831,7 @@ def check_delivered_messages(spool):
 def exercise(directory, package, connection, helpers, browser_settings):  # noqa: PLR0915 — ordered, real browser and worker lifecycle.
     chromium, locale, clock_environment = browser_settings
     issuer_clock = clock_environment.get("FAKETIME_TIMESTAMP_FILE")
-    f = Fixture(directory, package, connection, helpers, retain_operator_session=True)
+    f = HostedAssetFixture(directory, package, connection, helpers, retain_operator_session=True)
     issuer = f.receipt["issuer"]
     for usage in ["OIDC_ID_TOKEN_SIGNING", "JWT_ACCESS_TOKEN_SIGNING"]:
         f.serve(usage.lower(), lambda api, u=usage: provision_key(api, f.root, u), restarts=True)

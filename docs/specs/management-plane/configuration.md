@@ -370,6 +370,14 @@ on the primary clock. Later sweeps can omit the drain assertion. Active and roll
 references survive the sweep. Drafts keep their staged bytes. After restoring into a new
 generation, confirm the serving fleet again to start a fresh retention period.
 
+On a standard primary with no lifecycle generation, pass `empty_lifecycle=true`,
+`environment_id` and the current `configuration_version_id`. Omit `deployment_id`
+and `generation`. This sweep reclaims staged uploads aged at least 86,400 seconds
+that have no web pin and no reference in any configuration version. It preserves
+previously rendered images and rejects a renderer-drain assertion. Review the dry
+run before passing `commit=true`. The first lifecycle activation and this sweep
+exclude one another. Use the generation-bound procedure above for retired web pins.
+
 The approved limits for branded mail in #391 are five seconds total to fetch a sealed
 logo and three seconds total to read an adapter capability response, with a maximum body
 of 16,384 bytes. Cap probe backoff at 60 seconds. Successful observations expire after
