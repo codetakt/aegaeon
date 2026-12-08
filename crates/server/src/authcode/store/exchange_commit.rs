@@ -87,6 +87,7 @@ pub(super) fn validate_exchange_commit(
     }
     if subject.client_id != output.client_id
         || subject.user_id != output.user_id
+        || subject.offline_dependency != output.offline_dependency
         || (output.refresh_parent.is_some() && subject.refresh_parent != output.refresh_parent)
     {
         return Err("exchange subject and output identity must match");
@@ -100,7 +101,8 @@ pub(super) fn validate_exchange_commit(
         return Err("exchange cannot weaken the subject sender binding");
     }
     if let Some(parent) = parent {
-        if parent.rotated
+        if subject.offline_dependency != parent.offline_dependency
+            || parent.rotated
             || now >= parent.expires_at
             || parent.client_id != output.client_id
             || parent.user_id != output.user_id

@@ -87,6 +87,10 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON
   aegaeon.team_memberships,
   aegaeon.teams,
   aegaeon.tenants TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE (enabled,revision,configuration_version_id,configuration_revision,
+    selection_revision,client_revision,profile_id,profile_revision,environment_revision,condition_reference,
+    condition_description,allowed_scopes,allowed_privileges,lifetime_seconds)
+  ON aegaeon.offline_consent_policies TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE (environment_id) ON aegaeon.remembered_consent_admission TO :"runtime_role";
 -- A saved approval's scope and authority are immutable. A new decision gets a new ID.
 GRANT SELECT, INSERT, DELETE, UPDATE (revoked_at) ON aegaeon.remembered_consents TO :"runtime_role";

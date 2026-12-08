@@ -282,7 +282,9 @@ impl TokenStore {
     ) -> Result<(String, Option<String>), String> {
         #[cfg(not(kani))]
         if let TokenStoreBackend::Postgres(backend) = &self.backend {
-            return backend.redeem(commit).await;
+            // Native redemption owns the code and both token records through SQL commit.
+            // Keep that future off the caller's stack through the nested HTTP grant path.
+            return Box::pin(backend.redeem(commit)).await;
         }
         let store = self.clone();
         crate::organizations::request_work::async_store::blocking(move || {

@@ -214,14 +214,27 @@ impl AuthorizationRuntime {
                 source.issuer_host.clone(),
             ));
         }
+        let offline_registration = match client.as_ref() {
+            Some(client) if client.client.dpop_bound_access_tokens => {
+                crate::offline_consent::registration::participating(
+                    &mut tx,
+                    environment,
+                    client.registration_id,
+                )
+                .await
+                .map_err(RuntimeConfigurationError::DatabaseQuery)?
+            }
+            _ => None,
+        };
         tx.commit()
             .await
             .map_err(RuntimeConfigurationError::DatabaseQuery)?;
         // The RR transaction ends before remote JWKS or PAR/Redis execution.
         let selected_clients = Arc::new(
-            clients.for_authorization_observation(client.as_ref().map(|c| c.client.clone())),
+            clients.for_authorization_observation(client.map(|c| (c.client, c.secret_credentials))),
         );
         Ok(AuthorizationObservation {
+            offline_registration,
             profile: profile.map(|profile| profile.effective),
             selected_clients,
         })
@@ -229,6 +242,7 @@ impl AuthorizationRuntime {
 }
 
 pub(crate) struct AuthorizationObservation {
+    pub(crate) offline_registration: Option<crate::offline_consent::Registration>,
     pub(crate) profile: Option<ResolvedProfile>,
     pub(crate) selected_clients: Arc<ClientRegistry>,
 }

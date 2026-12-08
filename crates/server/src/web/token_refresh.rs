@@ -13,7 +13,7 @@ use super::{
 };
 
 struct ValidatedRefreshGrant {
-    _application_guard: Option<crate::application_authorization::store::PublicationGuard>,
+    application_guard: Option<crate::application_authorization::store::PublicationGuard>,
     previous_refresh_token: String,
     refresh: RefreshToken,
 }
@@ -80,15 +80,24 @@ async fn load_refresh_token_for_client(
             Some(reason),
         ));
     }
-    let application_guard = super::application_authorization::require_current(
+    let mut application_guard = super::application_authorization::require_current(
         state,
         refresh.application_grant.as_ref(),
         &ctx.client_id,
         &refresh.user_id,
     )
     .await?;
+    super::offline_permission::token_publication(
+        state,
+        &state.tokens.issuer.token_store,
+        refresh.offline_dependency.as_deref(),
+        &ctx.client_id,
+        &refresh.user_id,
+        &mut application_guard,
+    )
+    .await?;
     Ok(ValidatedRefreshGrant {
-        _application_guard: application_guard,
+        application_guard,
         previous_refresh_token: refresh_token,
         refresh,
     })
@@ -133,18 +142,26 @@ pub(super) async fn handle_token_refresh_grant(
             scope,
             id_token,
             authorization_details,
-        }) => token_json_response(
-            StatusCode::OK,
-            token_success_body(
-                &access_token,
-                &token_type,
-                expires_in,
-                refresh_token,
-                scope,
-                id_token,
-                authorization_details,
-            ),
-        ),
+        }) => {
+            if let Err(response) =
+                super::offline_permission::finish_publication(prepared_refresh.application_guard)
+                    .await
+            {
+                return response;
+            }
+            token_json_response(
+                StatusCode::OK,
+                token_success_body(
+                    &access_token,
+                    &token_type,
+                    expires_in,
+                    refresh_token,
+                    scope,
+                    id_token,
+                    authorization_details,
+                ),
+            )
+        }
         Ok(IssuerTokenResp::Error {
             error,
             error_description,

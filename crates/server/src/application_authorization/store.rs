@@ -18,6 +18,77 @@ pub struct PublicationGuard {
 }
 
 impl PublicationGuard {
+    pub(crate) async fn for_environment(
+        pool: &PgPool,
+        environment: Uuid,
+    ) -> Result<Self, sqlx::Error> {
+        async_store::ensure_environment_if_scoped(environment)?;
+        let mut guard = Self {
+            connection: Some(AdmittedConnection::acquire(pool).await?),
+            environment,
+            owner: async_store::task_owner()?,
+        };
+        guard.begin(None).await?;
+        Ok(guard)
+    }
+
+    /// A released savepoint retains its locks in the outer publication transaction.
+    pub(crate) async fn offline_current(
+        &mut self,
+        dependency: &crate::offline_consent::Dependency,
+        client: &str,
+        subject: &str,
+    ) -> sqlx::Result<bool> {
+        use sqlx::Connection;
+        let environment = self.environment;
+        self.ensure_open()?;
+        let mut tx = self.connection()?.begin().await?;
+        sqlx::query("SET LOCAL statement_timeout = '2s'")
+            .execute(&mut *tx)
+            .await?;
+        let permitted = dependency
+            .live(&mut tx, environment, client, subject)
+            .await?;
+        #[cfg(test)]
+        if permitted {
+            crate::offline_consent::publication_probe::locked(
+                crate::offline_consent::publication_probe::Phase::Publication,
+                &mut tx,
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        self.ensure_open()?;
+        Ok(permitted)
+    }
+
+    pub(crate) async fn offline_browser(
+        &mut self,
+        browser: crate::web::OfflineBrowser<'_>,
+        dependency: &crate::offline_consent::Dependency,
+        sid: Option<&str>,
+        client: &str,
+        subject: &str,
+    ) -> Result<bool, axum::http::StatusCode> {
+        use sqlx::Connection;
+        let unavailable = |_| axum::http::StatusCode::SERVICE_UNAVAILABLE;
+        let mut tx = self
+            .connection()
+            .map_err(unavailable)?
+            .begin()
+            .await
+            .map_err(unavailable)?;
+        sqlx::query("SET LOCAL statement_timeout = '2s'")
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let permitted =
+            Box::pin(browser.permits(&mut tx, dependency, sid, client, subject)).await?;
+        tx.commit().await.map_err(unavailable)?;
+        self.ensure_open().map_err(unavailable)?;
+        Ok(permitted)
+    }
+
     fn ensure_open(&self) -> Result<(), sqlx::Error> {
         if let Some(owner) = &self.owner {
             owner.ensure_open()?;
@@ -75,6 +146,12 @@ impl PublicationGuard {
     /// Returns a transaction or admission error. This does not publish a token.
     pub async fn commit(mut self) -> Result<(), sqlx::Error> {
         self.ensure_open()?;
+        #[cfg(test)]
+        crate::offline_consent::publication_probe::locked(
+            crate::offline_consent::publication_probe::Phase::BeforeExternalReply,
+            self.connection()?,
+        )
+        .await?;
         if let Some(owner) = &self.owner {
             owner.admit_commit()?;
         } else {
@@ -99,12 +176,7 @@ pub async fn lock_current(
     async_store::ensure_environment_if_scoped(environment)?;
     // Construct before awaiting BEGIN. Dropping the retained admitted connection
     // always rolls back, including a BEGIN reply that SQLx has not observed.
-    let mut guard = PublicationGuard {
-        connection: Some(AdmittedConnection::acquire(pool).await?),
-        environment,
-        owner: async_store::task_owner()?,
-    };
-    guard.begin(None).await?;
+    let mut guard = PublicationGuard::for_environment(pool, environment).await?;
     if lock_current_on_connection(guard.connection()?, environment, issuer, grant).await? {
         Ok(Some(guard))
     } else {

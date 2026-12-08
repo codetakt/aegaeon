@@ -22,9 +22,35 @@ pub(super) struct GrantIssueContext<'a> {
     pub(super) auth_session_id: Option<&'a str>,
     pub(super) local_profile: Option<&'a OidcProfileClaims>,
     pub(super) exchange_grant: Option<&'a crate::policy::token_exchange::ExchangeGrant>,
+    pub(super) offline_dependency: Option<&'a crate::offline_consent::Dependency>,
     pub(super) application_grant: Option<&'a crate::application_authorization::grant::Grant>,
     pub(super) claim_release_policy: Option<&'a UpstreamClaimReleasePolicy>,
     pub(super) nonce: Option<&'a str>,
+}
+
+impl<'a> GrantIssueContext<'a> {
+    pub(super) fn from_code(
+        code: &'a crate::authcode::types::AuthorizationCode,
+        selected_resource: Option<&'a str>,
+    ) -> Self {
+        Self {
+            client_id: &code.client_id,
+            user_id: &code.user_id,
+            scope: code.scope.as_deref(),
+            selected_resource,
+            authorization_details: code.authorization_details.as_ref(),
+            auth_time_epoch_secs: code.auth_time_epoch_secs,
+            acr: code.acr.as_deref(),
+            local_authentication: code.local_authentication.as_ref(),
+            auth_session_id: code.auth_session_id.as_deref(),
+            local_profile: code.local_profile.as_ref(),
+            exchange_grant: code.exchange_grant.as_ref(),
+            offline_dependency: code.offline_dependency.as_deref(),
+            application_grant: code.application_grant.as_ref(),
+            claim_release_policy: code.claim_release_policy.as_ref(),
+            nonce: code.nonce.as_deref(),
+        }
+    }
 }
 
 impl TokenIssuer {
@@ -54,6 +80,10 @@ impl TokenIssuer {
             self.refresh_token_ttl_secs,
         );
         refresh.exchange_grant = ctx.exchange_grant.cloned();
+        refresh.offline_dependency = ctx.offline_dependency.cloned().map(Box::new);
+        if let Some(dep) = ctx.offline_dependency {
+            refresh.expires_at = refresh.expires_at.min(dep.deadline()?);
+        }
         refresh.application_grant = ctx.application_grant.cloned();
         if let Some(root) = ctx.exchange_grant.and_then(|grant| grant.root()) {
             refresh.expires_at = refresh.expires_at.min(root.expires_at);
@@ -236,6 +266,7 @@ pub(super) fn bearer_meta_for_authorization_code_grant(
         expires_at,
         refresh_parent,
     });
+    meta.offline_dependency = ctx.offline_dependency.cloned().map(Box::new);
     meta.application_grant = ctx.application_grant.cloned();
     meta.exchange_grant = ctx
         .exchange_grant

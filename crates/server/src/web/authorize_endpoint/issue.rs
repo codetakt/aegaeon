@@ -356,6 +356,14 @@ async fn issue_authorize_code_response(
             }
         }
     };
+    if ctx.offline_consent.is_some() != ctx.offline_dependency.is_some()
+        || ctx
+            .offline_dependency
+            .as_ref()
+            .is_some_and(|dep| Some(&dep.binding) != ctx.offline_consent.as_ref())
+    {
+        return authority_error("access_denied");
+    }
     let pkce_required = ctx.pkce_required;
     let profile_pkce_required = ctx.profile_pkce_required;
     let exchange_scope_ceiling = match state.clients.try_get(&ctx.req.client_id) {
@@ -375,11 +383,30 @@ async fn issue_authorize_code_response(
             );
         }
     };
+    let offline_guard = match super::super::offline_permission::browser_publication(
+        state,
+        ctx.offline_dependency.as_deref(),
+        session.session_id.as_deref(),
+        &ctx.req.client_id,
+        &session.user_id,
+    )
+    .await
+    {
+        Ok(guard) => guard,
+        Err(status) => {
+            return authority_error(if status.is_server_error() {
+                "temporarily_unavailable"
+            } else {
+                "access_denied"
+            })
+        }
+    };
     match state
         .tokens
         .issuer
         .issue_authorization_code_with_local_profile_and_one_time_inputs_async(
             AuthorizationCodeIssueInput {
+                offline_dependency: ctx.offline_dependency,
                 organization_approval: ctx.organization_approval,
                 acr: session.session_acr.clone(),
                 local_authentication: session.local_authentication.clone(),
@@ -397,10 +424,17 @@ async fn issue_authorize_code_response(
                 )
             },
             one_time_inputs,
+            crate::web::OfflineBrowser(state),
         )
         .await
     {
         Ok((code, Some(redirect_uri))) => {
+            if super::super::offline_permission::finish_publication(offline_guard)
+                .await
+                .is_err()
+            {
+                return authority_error("temporarily_unavailable");
+            }
             let mut response = authorize_success_response(state, context, &code, &redirect_uri);
             apply_set_cookie_header(&mut response, session.set_cookie.as_deref());
             response
@@ -413,6 +447,10 @@ async fn issue_authorize_code_response(
         Err(error) => {
             // Stable classification only: no state, nonce, code, JWT or storage payload.
             let reason = match &error {
+                AuthorizationCodeIssueError::OfflineAuthorityUnavailable => {
+                    "offline_authority_unavailable"
+                }
+                AuthorizationCodeIssueError::OfflineApprovalInactive => "offline_approval_inactive",
                 AuthorizationCodeIssueError::InvalidDiscoveryScope => "invalid_discovery_scope",
                 AuthorizationCodeIssueError::InvalidOrganizationApproval => {
                     "organization_approval_invalid"
@@ -435,6 +473,11 @@ async fn issue_authorize_code_response(
             };
             tracing::warn!(reason, request_id = %ctx.request_id, "authorization code issuance refused");
             let (error_code, error_description, record_pkce_rejection) = match error {
+                AuthorizationCodeIssueError::OfflineAuthorityUnavailable => (
+                    "temporarily_unavailable",
+                    "offline consent is unavailable",
+                    false,
+                ),
                 AuthorizationCodeIssueError::InvalidDiscoveryScope => (
                     "invalid_scope",
                     "discovery scope may only be combined with openid",
@@ -481,6 +524,7 @@ async fn issue_authorize_code_response(
                 | AuthorizationCodeIssueError::StateUsed
                 | AuthorizationCodeIssueError::NonceUsed
                 | AuthorizationCodeIssueError::CodeCollision
+                | AuthorizationCodeIssueError::OfflineApprovalInactive
                 | AuthorizationCodeIssueError::CodeExpired => (
                     "access_denied",
                     "authorization denied or verification failed",

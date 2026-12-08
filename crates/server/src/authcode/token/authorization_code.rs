@@ -13,6 +13,7 @@ use thiserror::Error;
 pub struct AuthorizationCodeIssueInput {
     pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub(crate) organization_approval: Option<crate::organizations::consent::Consent>,
+    pub(crate) offline_dependency: Option<Box<crate::offline_consent::Dependency>>,
     pub application_grant: Option<crate::application_authorization::grant::Grant>,
     pub req: AuthorizationRequest,
     pub user_id: String,
@@ -48,6 +49,7 @@ impl AuthorizationCodeIssueInput {
             auth_session_id: None,
             local_profile: None,
             claim_release_policy: None,
+            offline_dependency: None,
             application_grant: None,
             exchange_scope_ceiling: Vec::new(),
             hosted_invitation_deadline: None,
@@ -57,6 +59,11 @@ impl AuthorizationCodeIssueInput {
 
 #[derive(Debug, Error)]
 pub enum AuthorizationCodeIssueError {
+    #[error("offline approval is no longer current")]
+    OfflineApprovalInactive,
+    #[error("offline consent authority unavailable")]
+    OfflineAuthorityUnavailable,
+
     #[error("invalid discovery scope combination")]
     InvalidDiscoveryScope,
     #[error("invalid organization authorization approval")]
@@ -112,6 +119,8 @@ pub enum AuthorizationCodeIssueError {
 impl AuthorizationCodeIssueError {
     fn from_store(error: StoreCodeError) -> Self {
         match error {
+            StoreCodeError::OfflineAuthorityUnavailable => Self::OfflineAuthorityUnavailable,
+            StoreCodeError::OfflineApprovalInactive => Self::OfflineApprovalInactive,
             StoreCodeError::CodeCollision => Self::CodeCollision,
             StoreCodeError::Expired => Self::CodeExpired,
             StoreCodeError::PushedAuthorizationRequestMissing => {
@@ -135,6 +144,7 @@ fn validate_discovery_input(
         && (req.authorization_details.is_some()
             || input.organization_approval.is_some()
             || input.application_grant.is_some()
+            || input.offline_dependency.is_some()
             || req.resource.is_none()
             || req.dpop_jkt.is_none()
             || req.code_challenge.is_none())
@@ -233,11 +243,12 @@ impl TokenIssuer {
         &self,
         input: AuthorizationCodeIssueInput,
         one_time_inputs: AuthorizationCodeOneTimeInputCommit,
+        browser: crate::web::OfflineBrowser<'_>,
     ) -> Result<(String, Option<String>), AuthorizationCodeIssueError> {
         let (code, redirect_uri) = self.prepare_authorization_code_issue(input)?;
         let code_str = self
             .code_store
-            .store_code_with_one_time_inputs_typed_async(code, one_time_inputs)
+            .store_code_with_one_time_inputs_typed_async(code, one_time_inputs, browser)
             .await
             .map_err(AuthorizationCodeIssueError::from_store)?;
 
@@ -261,6 +272,7 @@ impl TokenIssuer {
             local_profile,
             claim_release_policy,
             application_grant,
+            offline_dependency,
             exchange_scope_ceiling,
             hosted_invitation_deadline,
         } = input;
@@ -344,6 +356,9 @@ impl TokenIssuer {
             code.expires_at = code.expires_at.min(deadline);
         }
         attach_organization_approval(&mut code, organization_approval.as_ref())?;
+        if let Some(dep) = offline_dependency {
+            attach_offline_approval(&mut code, dep, &audience)?;
+        }
         code.application_grant = application_grant;
         let redirect_uri = code.redirect_uri.clone();
         Ok((code, redirect_uri))
@@ -415,6 +430,31 @@ fn validate_pkce(
         // Missing one PKCE parameter would default to the forbidden plain method.
         _ => Err(AuthorizationCodeIssueError::PkceRequired),
     }
+}
+
+fn attach_offline_approval(
+    code: &mut AuthorizationCode,
+    dep: Box<crate::offline_consent::Dependency>,
+    audience: &str,
+) -> Result<(), AuthorizationCodeIssueError> {
+    if code.dpop_jkt.as_ref() != Some(&dep.sender)
+        || code.client_id != dep.client_id
+        || code.user_id != dep.subject
+        || code.code_challenge_method.as_deref() != Some("S256")
+        || code.code_challenge.is_none()
+        || !scope_contains(code.scope.as_deref(), "offline_access")
+        || audience != dep.binding.target.resource
+    {
+        return Err(AuthorizationCodeIssueError::InvalidOrganizationApproval);
+    }
+    let deadline = dep
+        .deadline()
+        .filter(|d| *d > SystemTime::now())
+        .ok_or(AuthorizationCodeIssueError::CodeExpired)?;
+    code.expires_at = code.expires_at.min(deadline);
+    code.storage_version = 4;
+    code.offline_dependency = Some(dep);
+    Ok(())
 }
 
 fn attach_organization_approval(

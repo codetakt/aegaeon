@@ -52,7 +52,7 @@ pub(crate) fn storage_version<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<u8, D::Error> {
     let version = u8::deserialize(deserializer)?;
-    if version != 3 {
+    if !matches!(version, 3 | 4) {
         return Err(serde::de::Error::custom(
             "obsolete authorization binding storage version",
         ));

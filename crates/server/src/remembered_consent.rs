@@ -89,7 +89,7 @@ impl Ceiling {
 }
 
 impl Authority {
-    fn valid(&self, ceiling: &Ceiling) -> bool {
+    pub(crate) fn valid(&self, ceiling: &Ceiling) -> bool {
         let (_, organization, sender) = self.grant.parts();
         let bounded =
             |s: &str| !s.is_empty() && s.len() <= 2048 && !s.chars().any(char::is_control);

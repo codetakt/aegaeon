@@ -37,8 +37,8 @@ pub(crate) async fn capture(
     };
     crate::organizations::selected::lock_primary_scope(tx, scope).await?;
     repo::lock_domain(tx, scope).await?;
-    let (domain_revision, management): (i64, bool) = sqlx::query_as(
-        r#"SELECT d.revision, t.management
+    let (domain_revision, management, domain_incarnation): (i64, bool, Uuid) = sqlx::query_as(
+        r#"SELECT d.revision, t.management, d.authority_incarnation
            FROM aegaeon.authorization_domains d
            JOIN aegaeon.authorization_domain_targets t
              ON t.environment_id=d.environment_id AND t.domain_id=d.id
@@ -106,6 +106,7 @@ pub(crate) async fn capture(
             .ok_or(AuthorityError::Exhausted)?,
     )?;
     Ok(CapturedConsent {
+        domain_incarnation,
         approval: consent,
         issuer_management_target: management
             && *audience == crate::resource_audience::organizations(context.issuer),

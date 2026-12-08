@@ -20,6 +20,7 @@ mod authentication_tests;
 mod binding;
 mod client_auth;
 mod form;
+mod offline;
 mod resolution;
 #[cfg(test)]
 pub(in crate::web) mod snapshot_test_hook;
@@ -277,7 +278,13 @@ pub(super) async fn par(
             Ok(key) => key,
             Err(response) => return response,
         };
+    let offline_consent =
+        match offline::bind(&client_context, &resolved, proved_key.is_some()).await {
+            Ok(binding) => binding,
+            Err(response) => return response,
+        };
     let par_request = crate::par::ParRequest {
+        offline_consent,
         dpop_jkt: resolved.dpop_jkt.or_else(|| proved_key.clone()),
         authenticated_dpop_jkt: proved_key.filter(|_| client_context.client_authenticated),
         client_id: client_context.client_id,

@@ -2,6 +2,7 @@ use super::AppState;
 use axum::{routing::get, Router};
 
 mod mutation;
+mod offline_consent;
 mod policy_boundary;
 mod preparation;
 mod read;
@@ -15,6 +16,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/teams/:teamId/environments/:environmentId/clients",
             get(list_clients).post(create_client),
+        )
+        .route(
+            "/teams/:teamId/environments/:environmentId/clients/:clientId/offline-consent-policies",
+            get(offline_consent::get).put(offline_consent::put),
         )
         .route(
             "/teams/:teamId/environments/:environmentId/clients/:clientId",

@@ -1,5 +1,6 @@
 //! Explicit per-request consent. Issuer APIs continue to accept already-authorized grants.
 mod freshness;
+mod offline;
 mod organizations;
 mod picker;
 mod rendering;
@@ -52,11 +53,11 @@ pub(super) async fn prepare(
     }
 }
 
-async fn prepare_interaction(
+async fn hosted_account(
     state: &AppState,
-    ctx: &mut AuthorizeRequestContext,
+    ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
-) -> Result<Option<Response>, Failure> {
+) -> Result<Option<(String, i64)>, Failure> {
     let hosted = super::hosted::authorization(state, ctx, session)
         .await
         .map_err(|e| {
@@ -71,7 +72,7 @@ async fn prepare_interaction(
                 )
             }
         })?;
-    let hosted_display = if let Some(flow) = hosted {
+    Ok(if let Some(flow) = hosted {
         let (_, account) = crate::web::hosted_oauth::account(state, &session.user_id)
             .await
             .map_err(|_| storage::unavailable())?;
@@ -81,7 +82,28 @@ async fn prepare_interaction(
         Some((account, flow.deadline.saturating_sub(now)))
     } else {
         None
-    };
+    })
+}
+
+fn omit_offline_scope(ctx: &mut AuthorizeRequestContext) {
+    if let Some(scope) = &ctx.req.scope {
+        ctx.req.scope = Some(
+            scope
+                .split(' ')
+                .filter(|s| *s != "offline_access")
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
+}
+
+async fn prepare_interaction(
+    state: &AppState,
+    ctx: &mut AuthorizeRequestContext,
+    session: &AuthorizeSessionState,
+) -> Result<Option<Response>, Failure> {
+    ctx.offline_terms = offline::terms(state, ctx, session).await?;
+    let hosted_display = hosted_account(state, ctx, session).await?;
     if ctx
         .req
         .authorization_details
@@ -108,10 +130,11 @@ async fn prepare_interaction(
         }
         return picker::prepare(state, ctx, session).await.map(Some);
     }
-    // OIDC Core section 11: no established alternative offline-consent contract.
+    // Requests outside the opted-in profile retain the explicit consent flow.
     // Requested scopes and an authenticated browser session are not consent.
     if ctx.req.authorization_details.is_some()
-        && (!has_prompt(ctx, "consent") || ctx.req.response_type != "code")
+        && ((!has_prompt(ctx, "consent") && ctx.offline_consent.is_none())
+            || ctx.req.response_type != "code")
     {
         return Err(error(
             state,
@@ -121,21 +144,45 @@ async fn prepare_interaction(
         )
         .into());
     }
-    if !has_prompt(ctx, "consent") || ctx.req.response_type != "code" {
-        if let Some(scope) = &ctx.req.scope {
-            ctx.req.scope = Some(
-                scope
-                    .split(' ')
-                    .filter(|s| *s != "offline_access")
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
-        }
+    if (!has_prompt(ctx, "consent") && ctx.offline_consent.is_none())
+        || ctx.req.response_type != "code"
+    {
+        omit_offline_scope(ctx);
         freshness::consume_login(state, ctx).await?;
         return Ok(None);
     }
     let snapshot = snapshot(ctx).map_err(|_| storage::unavailable())?;
     let (snapshot, organization) = organizations::prepare(state, ctx, session, snapshot).await?;
+    if ctx.offline_consent.is_some() && !has_prompt(ctx, "consent") {
+        match offline::evaluate(
+            state,
+            ctx,
+            session,
+            organization.as_ref(),
+            offline::Action::Find,
+            None,
+        )
+        .await?
+        {
+            offline::Outcome::Ready(dep) => {
+                ctx.offline_dependency = Some(dep);
+                ctx.organization_approval = organization.map(|o| o.approval);
+                freshness::consume_login(state, ctx).await?;
+                return Ok(None);
+            }
+            offline::Outcome::Missing if has_prompt(ctx, "none") => {
+                return Err(error(
+                    state,
+                    ctx,
+                    "consent_required",
+                    "offline permission requires consent",
+                )
+                .into())
+            }
+            offline::Outcome::Missing => {}
+            offline::Outcome::AtCapacity => return Err(storage::unavailable().into()),
+        }
+    }
     freshness::consume_login(state, ctx).await?;
     let token = storage::create(state, session, "/authorize", &snapshot).await?;
     Ok(Some(rendering::form(

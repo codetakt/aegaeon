@@ -1,6 +1,7 @@
 //! Shared database-backed HTTP test fixtures. No production request checks are bypassed.
 mod authorization;
 pub(crate) mod log_capture;
+mod postgres_grants;
 mod projections;
 use super::AppState;
 use crate::{
@@ -11,6 +12,7 @@ pub(crate) use authorization::{
     derive_test_authorization_runtime, reload_authorization_runtime, seed_oidc_configuration,
     seed_request_object_encryption_key, update_test_policy,
 };
+pub(crate) use postgres_grants::use_postgres_grants;
 pub(crate) use projections::seed_test_projection;
 use serde_json::json;
 use sqlx::PgPool;

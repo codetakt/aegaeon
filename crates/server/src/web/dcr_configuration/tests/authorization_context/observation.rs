@@ -353,6 +353,7 @@ async fn source_scenario(pool: &PgPool, env: &TestDcrEnvironment) -> TestResult 
     );
     let request_uri = crate::par::ParStore::generate_request_uri();
     let request = ParRequest {
+        offline_consent: None,
         authenticated_dpop_jkt: None,
         dpop_jkt: None,
         client_id: client.client_id.clone(),

@@ -10,7 +10,7 @@ mod redis_backend;
 mod redis_state;
 mod types;
 mod upstream_owner;
-pub(in crate::web) use upstream_owner::UpstreamOwner;
+pub(in crate::web) use crate::organizations::authentication::UpstreamOwner;
 
 #[cfg(test)]
 use process_local::ProcessLocalAuthSessionBackend;

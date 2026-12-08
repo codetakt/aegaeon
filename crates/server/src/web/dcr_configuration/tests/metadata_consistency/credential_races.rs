@@ -86,18 +86,43 @@ async fn barrier(pool: &PgPool, env: &TestDcrEnvironment, kind: &str) -> TestRes
             sqlx::query("UPDATE aegaeon.client_secrets SET status='REVOKED',revoked_at=statement_timestamp() WHERE client_id=$1").bind(row.database_client_id).execute(&mut *tx).await?;
         }
         "expiry" => {
-            // Set expiry only after PostgreSQL has observed the blocked update.
-            // Transaction-start now() would still admit this credential later.
-            sqlx::query("UPDATE aegaeon.client_secrets SET expires_at=statement_timestamp()+interval '100 milliseconds' WHERE client_id=$1").bind(row.database_client_id).execute(pool).await?;
-            let started_before_expiry:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN aegaeon.client_secrets s ON s.client_id=$2 WHERE $1=ANY(pg_blocking_pids(a.pid)) AND a.query LIKE '%FROM aegaeon.environments%FOR NO KEY UPDATE%' AND a.xact_start<s.expires_at)").bind(blocker).bind(row.database_client_id).fetch_one(pool).await?;
+            // A secret change updates its client revision. Use the transaction that
+            // holds the client row and keep the owner waiting until the database
+            // clock passes the newly written expiry.
+            sqlx::query(
+                "UPDATE aegaeon.client_secrets SET expires_at=statement_timestamp()
+                 + interval '100 milliseconds' WHERE client_id=$1",
+            )
+            .bind(row.database_client_id)
+            .execute(&mut *tx)
+            .await?;
+            let started_before_expiry: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN aegaeon.client_secrets s
+                 ON s.client_id=$2 WHERE $1=ANY(pg_blocking_pids(a.pid))
+                 AND a.query LIKE '%FROM aegaeon.environments%FOR NO KEY UPDATE%'
+                 AND a.xact_start<s.expires_at)",
+            )
+            .bind(blocker)
+            .bind(row.database_client_id)
+            .fetch_one(&mut *tx)
+            .await?;
             assert!(started_before_expiry);
-            tokio::time::timeout(Duration::from_secs(10),async {
+            tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
-                    let expired:bool=sqlx::query_scalar("SELECT bool_and(expires_at<=statement_timestamp()) FROM aegaeon.client_secrets WHERE client_id=$1").bind(row.database_client_id).fetch_one(pool).await?;
-                    if expired {return Ok::<_,sqlx::Error>(());}
+                    let expired: bool = sqlx::query_scalar(
+                        "SELECT bool_and(expires_at<=statement_timestamp())
+                         FROM aegaeon.client_secrets WHERE client_id=$1",
+                    )
+                    .bind(row.database_client_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if expired {
+                        return Ok::<_, sqlx::Error>(());
+                    }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-            }).await??;
+            })
+            .await??;
         }
         "configuration" => {
             let next = uuid::Uuid::new_v4();

@@ -19,6 +19,10 @@ use super::prompt::Prompt;
 use super::AppState;
 
 pub(super) struct AuthorizeRequestContext {
+    pub(super) offline_terms: Option<crate::offline_consent::policy::Conditions>,
+    pub(super) offline_capacity_reached: bool,
+    pub(super) offline_dependency: Option<Box<crate::offline_consent::Dependency>>,
+    pub(super) offline_consent: Option<crate::offline_consent::Binding>,
     pub(super) organization_approval: Option<crate::organizations::consent::Consent>,
     pub(super) input: AdmittedAuthorizationInput,
     pub(super) observation: crate::runtime_configuration::AuthorizationObservation,
@@ -137,6 +141,7 @@ async fn authorize_parse_request_context(
     (
         crate::runtime_configuration::AuthorizationObservation,
         AuthzReq,
+        Option<crate::offline_consent::Binding>,
         Prompt,
         Locale,
         crate::form_post::ResponseMode,
@@ -201,6 +206,7 @@ async fn authorize_parse_request_context(
     Ok((
         observation,
         req,
+        parsed.offline_consent,
         prompt,
         locale,
         response_mode,
@@ -321,19 +327,36 @@ pub(super) async fn build_authorize_input_context(
     request_id: String,
     fallback_locale: Locale,
 ) -> Result<AuthorizeRequestContext, Response> {
-    let (observation, req, prompt, locale, response_mode, par_authorize_continuation) =
-        authorize_parse_request_context(
-            state,
-            &input,
-            par_continuation.as_deref(),
-            issuer_base,
-            fallback_locale,
-        )
-        .await?;
+    let (
+        observation,
+        req,
+        offline_consent,
+        prompt,
+        locale,
+        response_mode,
+        par_authorize_continuation,
+    ) = authorize_parse_request_context(
+        state,
+        &input,
+        par_continuation.as_deref(),
+        issuer_base,
+        fallback_locale,
+    )
+    .await?;
     let selected_state = state_for_authorization_observation(state, &observation);
     let state = &selected_state;
     let context =
         AuthorizeErrorContext::for_request(state, &req, response_mode, issuer_base, locale);
+    if offline_consent
+        .as_ref()
+        .is_some_and(|b| observation.offline_registration.as_ref() != Some(&b.registration))
+    {
+        return Err(authorize_error_response(
+            context,
+            "access_denied",
+            Some("offline permission registration changed"),
+        ));
+    }
     let profile = authorize_resolve_profile(context, &observation)?;
     authorize_enforce_profile_issuer(context, &profile)?;
     let policy = authorize_validate_policy(state, context, &profile)?;
@@ -347,6 +370,10 @@ pub(super) async fn build_authorize_input_context(
         barriers.resume.wait().await;
     }
     Ok(AuthorizeRequestContext {
+        offline_terms: None,
+        offline_capacity_reached: false,
+        offline_dependency: None,
+        offline_consent,
         organization_approval: None,
         input,
         observation,
@@ -377,7 +404,7 @@ pub(super) fn state_for_authorization_observation(
     selected
 }
 
-async fn observe_authorization(
+pub(super) async fn observe_authorization(
     state: &AppState,
     client_id: &str,
     issuer: &str,

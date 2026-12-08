@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 mod access_token;
 mod authorization_code;
+mod credential_authority;
 pub(crate) mod dpop_key;
 mod refresh_grant;
 mod refresh_token;

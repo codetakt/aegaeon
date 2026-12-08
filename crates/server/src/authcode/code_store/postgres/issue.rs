@@ -53,10 +53,46 @@ impl PostgresAuthCodeBackend {
         })
     }
 
+    async fn check_browser(
+        &self,
+        tx: &mut sqlx::PgTransaction<'_>,
+        code: &AuthorizationCode,
+        browser: Option<&crate::web::OfflineBrowser<'_>>,
+    ) -> Result<(), StoreCodeError> {
+        let Some(dep) = code.offline_dependency.as_deref() else {
+            return Ok(());
+        };
+        let browser = browser.ok_or(StoreCodeError::OfflineApprovalInactive)?;
+        if self.database.environment == Some(dep.authority.environment_id)
+            && Box::pin(browser.permits(
+                tx,
+                dep,
+                code.auth_session_id.as_deref(),
+                &code.client_id,
+                &code.user_id,
+            ))
+            .await
+            .map_err(|_| StoreCodeError::OfflineAuthorityUnavailable)?
+        {
+            Ok(())
+        } else {
+            Err(StoreCodeError::OfflineApprovalInactive)
+        }
+    }
+
     pub(in crate::authcode) async fn issue(
         &self,
         code: AuthorizationCode,
         inputs: AuthorizationCodeOneTimeInputCommit,
+    ) -> Result<String, StoreCodeError> {
+        self.issue_with_browser(code, inputs, None).await
+    }
+
+    pub(in crate::authcode) async fn issue_with_browser(
+        &self,
+        code: AuthorizationCode,
+        inputs: AuthorizationCodeOneTimeInputCommit,
+        browser: Option<crate::web::OfflineBrowser<'_>>,
     ) -> Result<String, StoreCodeError> {
         let inputs = self.inputs(&inputs, &code.client_id)?;
         if code.used || code.is_expired() {
@@ -85,17 +121,23 @@ impl PostgresAuthCodeBackend {
             let mut tx = connection.begin().await.map_err(|_| unavailable())?;
             if let Some(authority) = &code.local_authentication {
                 if !authority.current_on(&mut tx, &code.user_id, true).await.map_err(|_| unavailable())? {
-                    return Err(unavailable());
+                    return Err(unavailable().into());
                 }
             }
+            // Lock authority first. The SQL publisher then checks all one-time input deadlines.
+            self.check_browser(&mut tx, &code, browser.as_ref()).await?;
             let outcome = sqlx::query_scalar::<_, i32>("SELECT aegaeon.issue_runtime_authorization_code($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
                 .bind(self.database.namespace.as_ref()).bind(digest.as_slice()).bind(client.as_slice()).bind(payload).bind(expiry)
                 .bind(state.as_ref().map(|value| value.as_slice())).bind(nonce.as_ref().map(|value| value.as_slice())).bind(self.observation_ms)
                 .bind(inputs.par).bind(inputs.continuation).bind(inputs.jti).bind(inputs.jti_ms)
                 .fetch_one(&mut *tx).await.map_err(|_| unavailable())?;
+            if outcome == 0 && code.offline_dependency.is_some() {
+                // A wait for a PAR, code or nonce row can cross a browser or approval deadline.
+                self.check_browser(&mut tx, &code, browser.as_ref()).await?;
+            }
             tx.commit().await.map_err(|_| unavailable())?;
             Ok(outcome)
-        }).await.map_err(|_| unavailable()).and_then(|result| result);
+        }).await.map_err(|_| StoreCodeError::from(unavailable())).and_then(|result| result);
         connection.release().await;
         match result? {
             0 => Ok(code.code),

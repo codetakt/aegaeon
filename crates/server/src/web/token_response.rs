@@ -85,6 +85,9 @@ pub(super) fn token_issuer_error_response(
     error: &str,
     error_description: Option<&str>,
 ) -> Response {
+    if error == "temporarily_unavailable" {
+        return super::token_error_response(StatusCode::SERVICE_UNAVAILABLE, error, None);
+    }
     if error == "server_error" {
         return token_internal_error_response("token_issuer", error_description);
     }

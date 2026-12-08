@@ -14,6 +14,7 @@ use crate::util;
 use super::json_error_with_iss;
 
 pub(super) struct ParAuthorizeRequest {
+    pub(super) offline_consent: Option<crate::offline_consent::Binding>,
     pub(super) request: AuthzReq,
     pub(super) prompt: Option<String>,
     pub(super) ui_locales: Option<String>,
@@ -241,12 +242,24 @@ fn finish_par_request(
             ));
         }
     }
+    if par_req.offline_consent.is_some()
+        && (par_req.authenticated_dpop_jkt.is_none()
+            || par_req.code_challenge_method.as_deref() != Some("S256")
+            || par_req.code_challenge.is_none())
+    {
+        return Err(super::invalid_authorize_request_response(
+            issuer_base,
+            "missing authenticated offline permission evidence",
+        ));
+    }
+    let offline_consent = par_req.offline_consent.clone();
     let response_mode = par_req.response_mode.clone();
     let prompt = par_req.prompt.clone();
     let ui_locales = par_req.ui_locales.clone();
     let request = authz_req_from_par_request(request_uri, iss, par_req)
         .map_err(|err| par_authorize_error_response(issuer_base, &err))?;
     Ok(ParAuthorizeRequest {
+        offline_consent,
         request,
         prompt,
         ui_locales,

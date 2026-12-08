@@ -20,6 +20,9 @@ impl PostgresTokenStoreBackend {
                 .map_err(|_| unavailable())?;
             let mut tx = connection.begin().await.map_err(|_| unavailable())?;
             self.publish_initial(&mut tx, &grant).await?;
+            if !self.offline_current(&mut tx, &grant.meta).await? {
+                return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into());
+            }
             self.check_initial_deadline(&mut tx, &grant).await?;
             tx.commit().await.map_err(|_| unavailable())?;
             Ok(grant.result())
@@ -63,13 +66,14 @@ impl PostgresTokenStoreBackend {
             if !crate::util::constant_time_eq(row.0.as_bytes(),commit.expected_authorization_code_payload.as_bytes()) {return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into());}
             let stored=crate::authcode::code_store::StoredAuthorizationCode::decode(&commit.code,row.0).map_err(|_|unavailable())?.ok_or_else(||AUTHORIZATION_CODE_GRANT_CODE_MISSING.to_owned())?;
             if stored.code().client_id!=grant.access.client_id||stored.code().user_id!=grant.access.user_id||micros(stored.code().expires_at)?!=row.2||row.1!=sha256_digest(grant.access.client_id.as_bytes()) {return Err(unavailable());}
-            if stored.code().local_authentication != grant.meta.local_authentication { return Err(unavailable()); }
+            if stored.code().offline_dependency != grant.meta.offline_dependency || stored.code().local_authentication != grant.meta.local_authentication { return Err(unavailable()); }
             if let Some(oidc)=&commit.oidc_session {
                 let oidc=oidc.postgres_commit().ok_or_else(unavailable)?;
                 if stored.code().auth_session_id.as_ref().is_none_or(|sid|sha256_digest(sid.as_bytes())!=oidc.auth_digest) {return Err(unavailable());}
             }
             self.publish_initial(&mut tx,&grant).await?;
             if let Some(oidc)=&commit.oidc_session {oidc.postgres_commit().ok_or_else(unavailable)?.bind_on(&mut tx,true).await?;}
+            if !self.offline_current(&mut tx, &grant.meta).await? { return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into()); }
             let now=self.check_initial_deadline(&mut tx,&grant).await?;
             if now>=row.2 {return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into());}
             sqlx::query("DELETE FROM aegaeon.runtime_authorization_codes WHERE namespace=$1 AND token_digest=$2").bind(self.database.namespace.as_ref()).bind(digest.as_slice()).execute(&mut *tx).await.map_err(|_|unavailable())?;

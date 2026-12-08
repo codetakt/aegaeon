@@ -63,6 +63,42 @@ fn encode(value: &impl serde::Serialize) -> Result<String, String> {
 }
 
 impl PostgresTokenStoreBackend {
+    /// Validate policy-bound publication after all capability locks and writes.
+    /// A refusal rolls back those writes together with consumption of the parent.
+    async fn offline_current(
+        &self,
+        tx: &mut sqlx::PgTransaction<'_>,
+        meta: &BearerTokenMeta,
+    ) -> Result<bool, String> {
+        let Some(dep) = meta.offline_dependency.as_deref() else {
+            return Ok(true);
+        };
+        let Some(environment) = self.database.environment else {
+            return Ok(false);
+        };
+        crate::organizations::request_work::async_store::ensure_environment_if_scoped(environment)
+            .map_err(|_| unavailable())?;
+        let permitted = Box::pin(dep.live_with_projection(
+            tx,
+            environment,
+            &meta.client_id,
+            &meta.user_id,
+            meta.application_grant.as_ref(),
+        ))
+        .await
+        .map_err(|_| crate::offline_consent::PUBLICATION_UNAVAILABLE.to_owned())?;
+        #[cfg(test)]
+        if permitted {
+            crate::offline_consent::publication_probe::locked(
+                crate::offline_consent::publication_probe::Phase::Publication,
+                tx,
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        }
+        Ok(permitted)
+    }
+
     pub(super) fn new(database: PostgresGrantDatabase) -> Self {
         Self { database }
     }

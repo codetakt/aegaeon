@@ -10,6 +10,39 @@ use crate::authcode::types::{
 use serde_json::Value;
 use std::time::SystemTime;
 
+fn refreshed_access_lifetime(
+    refresh: &RefreshToken,
+    sender_binding: Option<&SenderBinding>,
+    now: SystemTime,
+    configured: u64,
+) -> Result<u64, RefreshGrantError> {
+    let expires_in = if let Some(grant) = &refresh.exchange_grant {
+        let root = grant
+            .root()
+            .ok_or_else(|| invalid_grant("missing exchange lineage"))?;
+        root.expires_at
+            .duration_since(now)
+            .ok()
+            .map(|duration| duration.as_secs())
+            .filter(|seconds| *seconds > 0)
+            .ok_or_else(|| invalid_grant("exchange lineage expired"))?
+            .min(configured)
+    } else {
+        configured
+    };
+    let expires_in = if let Some(dep) = &refresh.offline_dependency {
+        if !matches!(sender_binding, Some(SenderBinding::DPoP{jkt}) if jkt == dep.sender.as_str()) {
+            return Err(invalid_grant("offline grant sender changed"));
+        }
+        dep.remaining_seconds(now)
+            .ok_or_else(|| invalid_grant("offline grant expired"))?
+            .min(expires_in)
+    } else {
+        expires_in
+    };
+    Ok(expires_in)
+}
+
 struct PreparedRefreshGrant {
     refresh: RefreshToken,
     selected_resource: Option<String>,
@@ -327,20 +360,8 @@ impl TokenIssuer {
         sender_binding: Option<&SenderBinding>,
     ) -> Result<IssuedRefreshGrant, RefreshGrantError> {
         let now = SystemTime::now();
-        let expires_in = if let Some(grant) = &refresh.exchange_grant {
-            let root = grant
-                .root()
-                .ok_or_else(|| invalid_grant("missing exchange lineage"))?;
-            root.expires_at
-                .duration_since(now)
-                .ok()
-                .map(|duration| duration.as_secs())
-                .filter(|seconds| *seconds > 0)
-                .ok_or_else(|| invalid_grant("exchange lineage expired"))?
-                .min(self.access_token_ttl_secs)
-        } else {
-            self.access_token_ttl_secs
-        };
+        let expires_in =
+            refreshed_access_lifetime(refresh, sender_binding, now, self.access_token_ttl_secs)?;
         let expires_at = match access_token_expires_at(now, expires_in) {
             Ok(expires_at) => expires_at,
             Err(()) => {
@@ -418,6 +439,7 @@ impl TokenIssuer {
             .map(|grant| grant.attenuate(&meta.granted_scopes));
         meta.local_authentication = refresh.local_authentication.clone();
         meta.claim_release_policy = refresh.claim_release_policy.clone();
+        meta.offline_dependency = refresh.offline_dependency.clone();
         meta.application_grant = refresh.application_grant.clone();
 
         Ok(IssuedRefreshGrant {
@@ -479,6 +501,7 @@ impl TokenIssuer {
         let token_type = issued.access_token.token_type.clone();
         let expires_in = issued.expires_in;
         let authorization_details = issued.authorization_details;
+        let policy_bound = issued.meta.offline_dependency.is_some();
         let (access_token_str, refresh_token) = match self
             .token_store
             .store_refreshed_grant_async(
@@ -499,6 +522,12 @@ impl TokenIssuer {
             }
             Err(RefreshRotationError::InconsistentGrant) => {
                 return Err(server_error("inconsistent refresh grant state"));
+            }
+            Err(RefreshRotationError::BackendUnavailable) if policy_bound => {
+                return Err(RefreshGrantError::Response {
+                    error: "temporarily_unavailable",
+                    description: crate::offline_consent::PUBLICATION_UNAVAILABLE.to_owned(),
+                });
             }
             Err(RefreshRotationError::BackendUnavailable) => {
                 return Err(server_error("token store backend unavailable"));

@@ -11,6 +11,7 @@ use std::sync::Arc;
 pub struct PostgresGrantDatabase {
     pub(crate) pool: PgPool,
     pub(crate) namespace: Arc<str>,
+    pub(crate) environment: Option<uuid::Uuid>,
     identity: Arc<()>,
 }
 
@@ -20,6 +21,7 @@ impl PostgresGrantDatabase {
         Self {
             pool,
             namespace: namespace.flow_namespace("oauth", "grant").into(),
+            environment: namespace.environment,
             identity: Arc::new(()),
         }
     }

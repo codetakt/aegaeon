@@ -76,7 +76,7 @@ pub(super) fn request(ctx: &AuthorizeRequestContext) -> Result<SelectionRequest,
         || ctx.req.code_challenge_method.as_deref() != Some("S256")
         || ctx.req.dpop_jkt.is_none()
         || ctx.req.response_type != "code"
-        || !super::has_prompt(ctx, "consent")
+        || (!super::has_prompt(ctx, "consent") && ctx.offline_consent.is_none())
         || !ctx
             .req
             .scope
@@ -245,6 +245,14 @@ pub(super) fn valid_action(choice: &str) -> bool {
             .is_some_and(|v| !v.is_empty() && v.len() <= 2 && v.bytes().all(|b| b.is_ascii_digit()))
 }
 
+pub(super) enum Selection {
+    Page(Response),
+    Authorized(
+        Box<crate::offline_consent::Dependency>,
+        Box<crate::organizations::consent::Consent>,
+    ),
+}
+
 pub(super) async fn select(
     state: &AppState,
     ctx: &AuthorizeRequestContext,
@@ -252,7 +260,7 @@ pub(super) async fn select(
     stored: &storage::Pending,
     pending: Pending,
     choice: &str,
-) -> Result<Response, Failure> {
+) -> Result<Selection, Failure> {
     let mut names = BTreeMap::new();
     let current = page(
         state,
@@ -272,7 +280,9 @@ pub(super) async fn select(
             name_digest: current_digest,
             ..pending
         };
-        return Ok(display(state, ctx, session, &refreshed, &names).await?);
+        return Ok(Selection::Page(
+            display(state, ctx, session, &refreshed, &names).await?,
+        ));
     }
     if choice == "next" {
         let cursor = pending
@@ -283,21 +293,23 @@ pub(super) async fn select(
         let mut names = BTreeMap::new();
         let next = page(state, ctx, session, Some(cursor), Some(&mut names)).await?;
         storage::decide(state, session, stored, "deny").await?;
-        return Ok(display(
-            state,
-            ctx,
-            session,
-            &Pending {
-                version: 1,
-                authorization: pending.authorization,
-                created_at: pending.created_at,
-                cursor: Some(cursor.to_owned()),
-                page: next,
-                name_digest: name_digest(&names)?,
-            },
-            &names,
-        )
-        .await?);
+        return Ok(Selection::Page(
+            display(
+                state,
+                ctx,
+                session,
+                &Pending {
+                    version: 1,
+                    authorization: pending.authorization,
+                    created_at: pending.created_at,
+                    cursor: Some(cursor.to_owned()),
+                    page: next,
+                    name_digest: name_digest(&names)?,
+                },
+                &names,
+            )
+            .await?,
+        ));
     }
     let index: usize = choice
         .strip_prefix("select:")
@@ -321,14 +333,32 @@ pub(super) async fn select(
     // Consume this picker before creating a distinct approval. A storage failure
     // can require restart but cannot replay selection or silently approve a grant.
     storage::decide(state, session, stored, "deny").await?;
-    let value = organizations::pack(pending.authorization, &consent)?;
+    if ctx.offline_consent.is_some() && !super::has_prompt(ctx, "consent") {
+        if let super::offline::Outcome::Ready(dep) = super::offline::evaluate(
+            state,
+            ctx,
+            session,
+            Some(&consent),
+            super::offline::Action::Find,
+            None,
+        )
+        .await?
+        {
+            return Ok(Selection::Authorized(dep, Box::new(consent.approval)));
+        }
+    }
+    let value = organizations::pack(
+        pending.authorization,
+        &consent,
+        ctx.offline_consent.is_some(),
+    )?;
     let token = storage::create(state, session, "/authorize", &value).await?;
-    Ok(rendering::form(
+    Ok(Selection::Page(rendering::form(
         ctx.presentation(state),
         ctx,
         &token,
         &state.issuer,
         Some(&consent),
         None,
-    ))
+    )))
 }

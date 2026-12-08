@@ -328,6 +328,7 @@ impl TokenStore {
                         state.version = state.version.saturating_add(1);
                         (Err(RefreshRotationError::Expired), None)
                     } else if previous.refresh_grant != new_refresh.refresh_grant
+                        || previous.offline_dependency != new_refresh.offline_dependency
                         || previous.application_grant != new_refresh.application_grant
                         || previous.exchange_grant != new_refresh.exchange_grant
                         || scope_set(previous.scope.as_deref())

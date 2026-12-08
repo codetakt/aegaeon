@@ -23,12 +23,50 @@ fn code_access_token_ttl(
     }
 }
 
+fn validate_offline_code(
+    code: &crate::authcode::types::AuthorizationCode,
+    sender_binding: Option<&SenderBinding>,
+    issue_refresh_tokens: bool,
+) -> Result<(), TokenGrantError> {
+    if let Some(dep) = &code.offline_dependency {
+        if code.storage_version != 4
+            || code.dpop_jkt.as_ref() != Some(&dep.sender)
+            || !issue_refresh_tokens
+            || !matches!(sender_binding, Some(SenderBinding::DPoP{jkt}) if jkt == dep.sender.as_str())
+        {
+            return Err(TokenGrantError::described(
+                TokenGrantErrorCode::InvalidGrant,
+                "offline grant binding changed",
+            ));
+        }
+    } else if code.storage_version != 3 {
+        return Err(TokenGrantError::described(
+            TokenGrantErrorCode::InvalidGrant,
+            "missing offline grant binding",
+        ));
+    }
+    Ok(())
+}
+
 fn code_access_token_lifetime(
     exchange_grant: Option<&crate::policy::token_exchange::ExchangeGrant>,
     configured_ttl: u64,
+    offline: Option<&crate::offline_consent::Dependency>,
 ) -> Result<(SystemTime, u64, SystemTime), TokenGrantError> {
     let now = SystemTime::now();
-    let expires_in = code_access_token_ttl(exchange_grant, now, configured_ttl)?;
+    let ttl = match offline {
+        Some(dep) => dep
+            .remaining_seconds(now)
+            .ok_or_else(|| {
+                TokenGrantError::described(
+                    TokenGrantErrorCode::InvalidGrant,
+                    "offline grant expired",
+                )
+            })?
+            .min(configured_ttl),
+        None => configured_ttl,
+    };
+    let expires_in = code_access_token_ttl(exchange_grant, now, ttl)?;
     let expires_at = access_token_expires_at(now, expires_in).map_err(|()| {
         TokenGrantError::server("access token expiry is outside representable time")
     })?;
@@ -120,26 +158,12 @@ impl TokenIssuer {
         let (code, authorization_code_commit_payload) = code.into_parts();
         super::sender::validate_code_sender(&code, cnf, sender_binding)?;
         let ttl = discovery_access_token_ttl(&code, self.access_token_ttl_secs)?;
+        validate_offline_code(&code, sender_binding, issue_refresh_tokens)?;
         require_organization_lineage(&code, issue_refresh_tokens)?;
 
         let audience = self.authorization_code_audience(&code, selected_resource.as_deref())?;
-        let issue_context = issuance::GrantIssueContext {
-            client_id: &code.client_id,
-            user_id: &code.user_id,
-            scope: code.scope.as_deref(),
-            selected_resource: selected_resource.as_deref(),
-            authorization_details: code.authorization_details.as_ref(),
-            auth_time_epoch_secs: code.auth_time_epoch_secs,
-            acr: code.acr.as_deref(),
-            local_authentication: code.local_authentication.as_ref(),
-            auth_session_id: code.auth_session_id.as_deref(),
-            local_profile: code.local_profile.as_ref(),
-            exchange_grant: code.exchange_grant.as_ref(),
-            application_grant: code.application_grant.as_ref(),
-            claim_release_policy: code.claim_release_policy.as_ref(),
-            nonce: code.nonce.as_deref(),
-        };
-
+        let issue_context =
+            issuance::GrantIssueContext::from_code(&code, selected_resource.as_deref());
         let refresh_token_record = self.refresh_token_for_authorization_code_grant(
             &issue_context,
             &audience,
@@ -157,8 +181,11 @@ impl TokenIssuer {
             .as_ref()
             .and_then(|refresh| refresh.exchange_grant.clone());
 
-        let (now, expires_in, expires_at) =
-            code_access_token_lifetime(exchange_grant.as_ref(), ttl)?;
+        let (now, expires_in, expires_at) = code_access_token_lifetime(
+            exchange_grant.as_ref(),
+            ttl,
+            code.offline_dependency.as_deref(),
+        )?;
         let access_token_str = self
             .issue_access_token_with_details(
                 BearerAccessTokenMint {
@@ -207,6 +234,7 @@ impl TokenIssuer {
             auth_session_id: code.auth_session_id,
             local_profile: code.local_profile,
             exchange_grant,
+            offline_dependency: code.offline_dependency,
             application_grant: code.application_grant,
             claim_release_policy: code.claim_release_policy,
             nonce: code.nonce,

@@ -9,6 +9,8 @@ use serde_json::Value;
 #[serde(deny_unknown_fields)]
 pub(super) struct AuthorizationSnapshot {
     version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_consent: Option<crate::offline_consent::Binding>,
     pub(super) input: AdmittedAuthorizationInput,
     request: Value,
     prompt: String,
@@ -38,7 +40,14 @@ impl AuthorizationSnapshot {
 
     fn capture(ctx: &AuthorizeRequestContext) -> Result<Self, serde_json::Error> {
         Ok(Self {
-            version: if ctx.locale.is_some() { 4 } else { 3 },
+            version: if ctx.offline_consent.is_some() {
+                5
+            } else if ctx.locale.is_some() {
+                4
+            } else {
+                3
+            },
+            offline_consent: ctx.offline_consent.clone(),
             input: ctx.input.clone(),
             request: serde_json::to_value(&ctx.req)?,
             prompt: ctx.prompt.to_string(),
@@ -57,8 +66,12 @@ impl AuthorizationSnapshot {
     pub(super) fn decode(value: &Value) -> Result<Self, ()> {
         let snapshot: Self = serde_json::from_value(value.clone()).map_err(|_| ())?;
         if !matches!(
-            (snapshot.version, snapshot.locale),
-            (3, None) | (4, Some(_))
+            (
+                snapshot.version,
+                snapshot.locale,
+                snapshot.offline_consent.is_some()
+            ),
+            (3, None, false) | (4, Some(_), false) | (5, Some(_), true)
         ) || snapshot.reauthenticated != snapshot.authentication_session.is_some()
         {
             return Err(());

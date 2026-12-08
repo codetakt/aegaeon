@@ -26,15 +26,23 @@ impl ClientRegistry {
     }
 
     /// Keep one request's selected client while sharing the existing JWKS/replay stores.
-    pub(crate) fn for_authorization_observation(&self, client: Option<RegisteredClient>) -> Self {
+    pub(crate) fn for_authorization_observation(
+        &self,
+        entry: Option<(RegisteredClient, Vec<ClientSecretCredential>)>,
+    ) -> Self {
+        let (clients, credentials) = match entry {
+            Some((client, credentials)) => {
+                let id = client.client_id.clone();
+                (
+                    HashMap::from([(id.clone(), client)]),
+                    HashMap::from([(id, credentials)]),
+                )
+            }
+            None => (HashMap::new(), HashMap::new()),
+        };
         let mut selected = self.clone();
-        selected.clients = Arc::new(RwLock::new(
-            client
-                .into_iter()
-                .map(|c| (c.client_id.clone(), c))
-                .collect(),
-        ));
-        selected.client_secret_credentials = Arc::new(RwLock::new(HashMap::new()));
+        selected.clients = Arc::new(RwLock::new(clients));
+        selected.client_secret_credentials = Arc::new(RwLock::new(credentials));
         selected.runtime_snapshot_fingerprint = Arc::new(RwLock::new(None));
         selected
     }

@@ -1,4 +1,7 @@
 //! Private facts from an already validated OIDC callback, never request authority.
+mod upstream_owner;
+pub(crate) use upstream_owner::UpstreamOwner;
+
 use super::{model::require, AuthorityError};
 use crate::upstream::UpstreamConnectionContext;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};

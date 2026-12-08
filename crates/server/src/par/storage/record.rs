@@ -5,11 +5,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct StoredParRequestRecord {
-    #[serde(deserialize_with = "crate::authcode::types::dpop_key::storage_version")]
+    #[serde(deserialize_with = "read_version")]
     version: u8,
     request: ParRequest,
     expires_at_epoch_secs: u64,
     client_id: String,
+}
+
+fn read_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let version = u8::deserialize(d)?;
+    match version {
+        3 | 4 => Ok(version),
+        _ => Err(serde::de::Error::custom(
+            "obsolete pushed authorization format",
+        )),
+    }
 }
 
 impl TryFrom<StoredParRequest> for StoredParRequestRecord {
@@ -18,7 +28,11 @@ impl TryFrom<StoredParRequest> for StoredParRequestRecord {
     fn try_from(mut stored: StoredParRequest) -> Result<Self, Self::Error> {
         stored.request.client_secret = None;
         Ok(Self {
-            version: 3,
+            version: if stored.request.offline_consent.is_some() {
+                4
+            } else {
+                3
+            },
             request: stored.request,
             expires_at_epoch_secs: system_time_to_epoch_secs(stored.expires_at)?,
             client_id: stored.client_id,
@@ -30,6 +44,11 @@ impl TryFrom<StoredParRequestRecord> for StoredParRequest {
     type Error = ParStorageError;
 
     fn try_from(record: StoredParRequestRecord) -> Result<Self, Self::Error> {
+        if (record.version == 4) != record.request.offline_consent.is_some() {
+            return Err(ParStorageError::Serialize(
+                "inconsistent offline permission binding".into(),
+            ));
+        }
         Ok(Self {
             request: record.request,
             expires_at: epoch_secs_to_system_time(record.expires_at_epoch_secs)?,
@@ -58,6 +77,7 @@ mod tests {
     fn sample_stored_request() -> StoredParRequest {
         StoredParRequest {
             request: ParRequest {
+                offline_consent: None,
                 authenticated_dpop_jkt: None,
                 dpop_jkt: None,
                 client_id: "client".to_string(),
@@ -85,6 +105,27 @@ mod tests {
             client_id: "client".to_string(),
             authorize_continuation: Some("local".to_string()),
         }
+    }
+
+    #[test]
+    fn legacy_offline_request_has_no_operator_policy_binding(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut stored = sample_stored_request();
+        stored.request.client_authenticated = true;
+        stored.request.scope = Some("openid offline_access".to_owned());
+        let mut wire = serde_json::to_value(StoredParRequestRecord::try_from(stored)?)?;
+        assert_eq!(wire["version"], 3);
+        assert!(wire["request"].get("offline_consent").is_none());
+        let legacy: StoredParRequestRecord = serde_json::from_value(wire.clone())?;
+        assert!(StoredParRequest::try_from(legacy)?
+            .request
+            .offline_consent
+            .is_none());
+
+        wire["version"] = 4.into();
+        let incomplete: StoredParRequestRecord = serde_json::from_value(wire)?;
+        assert!(StoredParRequest::try_from(incomplete).is_err());
+        Ok(())
     }
 
     #[test]

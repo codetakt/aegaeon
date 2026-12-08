@@ -158,6 +158,13 @@ pub(super) fn refresh_token_covers_access_token(
     {
         return Err("access token must preserve the refresh lineage and deadline");
     }
+    if meta.offline_dependency != refresh_token.offline_dependency
+        || meta.offline_dependency.as_deref().is_some_and(|d| {
+            d.deadline().is_none_or(|end| meta.expires_at > end || refresh_token.expires_at > end)
+                || !matches!(&meta.sender_binding, Some(crate::authcode::types::SenderBinding::DPoP{jkt}) if jkt == d.sender.as_str())
+        }) {
+        return Err("offline permission differs from the refresh family");
+    }
     if !crate::application_authorization::is_restriction(
         meta.application_grant.as_ref(),
         refresh_token.application_grant.as_ref(),

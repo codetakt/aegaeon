@@ -212,6 +212,7 @@ mod tests {
     fn sample_stored_request() -> StoredParRequest {
         StoredParRequest {
             request: ParRequest {
+                offline_consent: None,
                 authenticated_dpop_jkt: None,
                 dpop_jkt: None,
                 client_id: "client".to_string(),

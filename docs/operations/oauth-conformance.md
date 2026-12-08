@@ -945,3 +945,83 @@ recovery, restore the decisions with the database and follow the ordinary
 runtime-generation recovery procedure for sessions and issued credentials.
 Check the supported catalog revision of any rollback binary before restarting
 it. Installing the shared store does not enable offline approval reuse for a client.
+
+### Remembering offline access for a managed web application
+
+A team administrator can enable remembered offline consent for one registered
+confidential web client and one exact resource. Ordinary OIDC UserInfo and
+single-organization access have separate policies. For Organizations, specify
+both the token resource and the registered audience in the authorization
+details. The operator must own and trust the server-side application. The
+feature is disabled for every new or existing registration until enabled.
+
+Use the managed client's `offline-consent-policies` endpoint. Read the resource
+with `GET` and the parameters `grantKind`, `resource` and, for Organizations,
+`audience`. The response includes the current registration revisions, policy
+and whether it is effective. Submit a `PUT` on the same client with
+`baseConfigurationVersionId`, `target`, `expectedPolicyRevision` (zero on
+creation) and `change`. To enable, send `action=enable`, `firstParty=true`,
+the exact `expectedRegistration` returned by the read and the `conditions`.
+Record a reference and description of the basis for processing offline,
+the allowed scopes and privileges, and the lifetime in seconds. Use at most
+2,592,000 seconds (30 days). Read again after a revision conflict. Withdrawing
+uses `action=withdraw` with the current policy ID and expected revision.
+
+The client must authenticate at PAR, supply a DPoP proof for that endpoint
+and submit a new S256 PKCE challenge. Redeem the code with the same client,
+redirect URI, PKCE verifier and proof from that authorization's key. Each new
+sign-in can use a fresh key. An existing code, refresh family or access token
+continues to require its original key. Register HTTPS web redirect URIs and
+enable DPoP, refresh sender binding and retained refresh lineage before opting
+in. Dynamic registrations, hosted invitation clients, delegated privileges,
+support access and multi-organization requests use their existing flow.
+
+The first interactive request shows the resource and permissions. The user can
+decline, approve this request, or explicitly select the checkbox to remember
+approval. A later authorization can reuse one approval for the same account,
+registration and resource when it covers every requested scope and privilege.
+An explicit `prompt=consent` always shows the form. The organization picker
+still requires an explicit selection when the request did not supply one.
+Users can review, replace and withdraw saved authorizations. Withdrawal stops
+the dependent refresh families and the issuer's online use of their tokens.
+A one-time approval under the policy survives withdrawal of a separate saved
+approval. Withdrawing the operator policy also stops those one-time families.
+
+Apply the database migration and deploy every reader and writer before enabling
+a policy. Keep older instances out of service, including automated restarts.
+Policy-bound codes, access-token metadata and refresh tokens use a versioned
+authority field. Pre-policy readers reject that field. Ordinary credentials keep
+their existing representation. The upstream identity provider's refresh endpoint
+is outside the managed offline profile. A federated grant requires its original
+account link and active connection on every dependent use.
+
+**Rollback.** Stop new policy grants, withdraw the enabled policies, and drain
+the serving generation. Withdrawal leaves stored credential records in both
+token backends. Before admitting any older binary, invalidate the issuing
+runtime generation if policy-bound credentials can still be live or if their
+absence cannot be established. Include unredeemed codes, refresh families, access
+tokens and exchange descendants. An empty policy or approval list is insufficient.
+Keep traffic stopped until the activation receipt identifies the new generation,
+SQL rejects connections configured for the predecessor, and the replacement tasks
+use the new generation's browser, code and token namespaces on every backend.
+Use a binary compatible with the recorded Atlas migration history. An older
+database backup requires the restore procedure below.
+
+**Restore.** Fence traffic and writers, restore the primary and select a fresh
+runtime generation. Compare the restored policy IDs and revisions and the saved
+approval IDs with independently retained records of withdrawals and replacements
+after the backup. Use the control-plane policy audit events and a retained
+post-backup source for user decisions. The approval row records the user's
+withdrawal timestamp. A backup taken earlier cannot supply that later decision.
+Reapply those withdrawals on the restored primary before
+admitting traffic. If the records are incomplete, withdraw every affected policy
+and revoke its affected saved approvals before reopening. Require a fresh operator
+opt-in and explicit user approval to resume reuse. Verify the restored policy
+revision and the rejection of a previously withdrawn approval. Record the restore
+point, reconciliation interval, generation receipt and results in the recovery
+record. A generation change invalidates issued credentials while saved approvals
+remain at the database restore point.
+
+External resource servers that validate a JWT locally can observe revocation
+through online introspection. Local signature validation alone can continue to
+accept the JWT until expiry.

@@ -8,7 +8,8 @@ pub(super) use policy::{
     load_management_configuration_policy, resolve_management_configuration_version,
 };
 pub(super) use record::{
-    load_management_environment_record, load_management_environment_record_for_update,
+    load_environment_in_transaction, load_management_environment_record,
+    load_management_environment_record_for_update,
 };
 pub(super) use response::{
     environment_from_locked_context, environment_from_management_record,

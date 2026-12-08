@@ -84,6 +84,19 @@ pub(super) async fn handle_token_exchange_grant(
             Ok(selection) => selection,
             Err(response) => return response,
         };
+    if subject_meta
+        .offline_dependency
+        .as_deref()
+        .is_some_and(|dep| {
+            !dep.permits_exchange(
+                &resolved.audience,
+                resolved.scope.as_deref(),
+                selection.is_some(),
+            )
+        })
+    {
+        return token_error_response(StatusCode::BAD_REQUEST, "invalid_target", None);
+    }
     // Record the request before holding the projection's publication transaction.
     // Both operations use the same pool, which may have only one connection.
     if let Err(response) =
@@ -116,6 +129,18 @@ pub(super) async fn handle_token_exchange_grant(
         {
             return response;
         }
+    }
+    if let Err(response) = super::offline_permission::token_publication(
+        state,
+        &state.tokens.store,
+        subject_meta.offline_dependency.as_deref(),
+        &ctx.client_id,
+        &subject_meta.user_id,
+        &mut application_guard,
+    )
+    .await
+    {
+        return response;
     }
     let audience = resolved.audience;
     let scope = resolved.scope;
@@ -235,7 +260,9 @@ pub(super) async fn handle_token_exchange_grant(
     {
         return response::token_exchange_commit_error(error);
     }
-    drop(application_guard);
+    if let Err(response) = super::offline_permission::finish_publication(application_guard).await {
+        return response;
+    }
     if selection.is_some() {
         if let Err(response) = organizations::published(state, &token).await {
             return response;

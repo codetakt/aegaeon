@@ -84,6 +84,18 @@ pub(in crate::web) async fn authenticate_upstream_refresh_caller(
             challenge_scheme,
         ));
     }
+    // An issuer offline consent for UserInfo or an Organizations resource
+    // cannot delegate a refresh of the user's upstream identity-provider grant.
+    if meta.offline_dependency.is_some() {
+        return Err(upstream_refresh_policy_error(
+            &TokenPolicyError::Validation(BearerTokenValidationError::Invalid(
+                "offline permission does not cover upstream refresh".into(),
+            )),
+            issuer_base,
+            challenge_scheme,
+        ));
+    }
+
     let resource_audience = crate::resource_audience::upstream_refresh(issuer_base);
     if let Err(err) = state
         .tokens
