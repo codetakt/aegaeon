@@ -30,6 +30,7 @@ from email.policy import SMTP
 from email.utils import formatdate
 from pathlib import Path
 
+MAX_CAPABILITY_BYTES = 16_384
 MAX_BODY = 8192
 MAX_LIFETIME = 86400
 REQUEST_SECONDS = 3
@@ -452,17 +453,73 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def check_route_credential(self):
+        values = self.headers.get_all("authorization", [])
+        if len(values) != 1:
+            raise RefusedError
+        expected = ("Bearer " + self.server.credential).encode("ascii")
+        if not hmac.compare_digest(values[0].encode("ascii"), expected):
+            raise RefusedError(401)
+
+    def read_capabilities(self):
+        if (
+            self.path != "/capabilities"
+            or self.headers.get_all("transfer-encoding")
+            or self.headers.get_all("content-length", []) not in ([], ["0"])
+        ):
+            raise RefusedError
+        self.check_route_credential()
+        if self.server.spool.environment_id is None:
+            scope, wire, purposes = "organization", 2, SUBJECTS
+        else:
+            scope, wire, purposes = "environment", 3, CONTACT_SUBJECTS
+        # Only installed renderers are advertised. Legacy mail can deliver
+        # even when its worker has never queried this endpoint.
+        capability = {
+            "version": 1,
+            "scope": scope,
+            "formats": [
+                {
+                    "wireVersion": wire,
+                    "purposes": sorted(purposes),
+                    "templateVersions": [] if wire == 2 else [1],
+                    "locales": ["en"],
+                    "templateSetDigests": [],
+                }
+            ],
+        }
+        data = json.dumps(capability, separators=(",", ":")).encode("utf-8")
+        if len(data) > MAX_CAPABILITY_BYTES:
+            raise RefusedError(503)
+        return data
+
+    def do_GET(self):
+        status, data = 200, b""
+        try:
+            data = self.read_capabilities()
+        except RefusedError as error:
+            status, data = error.status, b""
+        except UnicodeError:
+            status = 400
+        self.send_response(status)
+        self.send_header("Cache-Control", "no-store")
+        if status == 200:
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.close_connection = True
+        if data:
+            self.wfile.write(data)
+
     def accept_request(self):
         if self.path != "/envelopes" or self.headers.get_all("transfer-encoding"):
             raise RefusedError
-        for name in ["content-length", "authorization", "content-type", "idempotency-key"]:
+        for name in ["content-length", "content-type", "idempotency-key"]:
             if len(self.headers.get_all(name, [])) != 1:
                 raise RefusedError
         if self.headers["content-type"] != "application/json":
             raise RefusedError
-        expected = ("Bearer " + self.server.credential).encode("ascii")
-        if not hmac.compare_digest(self.headers["authorization"].encode("ascii"), expected):
-            raise RefusedError(401)
+        self.check_route_credential()
         size = int(self.headers["content-length"])
         if not 0 < size <= MAX_BODY:
             raise RefusedError

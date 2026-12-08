@@ -65,6 +65,20 @@ change. The `contact_changed` security notice contains no code. Both use the
 existing durable message-ID receipt and original expiry. The producer and worker
 own the contact authorization checks.
 
+## Checking an adapter route
+
+The notification worker can send an authenticated `GET /capabilities` to the same
+verified HTTPS origin used for delivery. Use the route's transport credential.
+The request has an empty body. A successful response is a JSON object of at most
+16,384 bytes. It identifies the route scope and the formats, purposes, template
+versions, locales and immutable template sets that the route can render.
+
+A Domain adapter currently reports the four invitation purposes at wire version
+2, which has no explicit template-version field. An Environment adapter reports
+the two contact purposes at wire version 3 and template version 1. Both legacy
+renderers use English. Their empty template-set lists leave branded mail disabled.
+The read leaves the mail spool and deduplication receipts intact.
+
 ## Storage and retention
 
 The `accepted` table contains message UUID, digest of the exact request bytes,
