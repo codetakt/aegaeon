@@ -261,6 +261,57 @@ async fn shared_redis_authorization_locale_survives_sign_in_and_consent() -> Tes
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn pg_consent_identifies_the_client_once_and_keeps_the_resource_visible() -> TestResult {
+    let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
+    let env = setup_test_environment(&pool).await?;
+    let result = async {
+        let (state, sid) = fixture(&pool, &env).await?;
+        for (language, same_client) in [
+            ("en", "Same identifier as the application above"),
+            ("ja", "上に表示したアプリケーションのクライアント ID と同じ"),
+        ] {
+            let mut browser = Browser {
+                language: Some(language),
+                ..Browser::default()
+            };
+            browser
+                .cookies
+                .insert("aegaeon_auth_session".into(), sid.clone());
+            for (scope, expected) in [
+                ("email", same_client.to_owned()),
+                (
+                    "openid email",
+                    crate::resource_audience::userinfo(state.issuer.as_str()),
+                ),
+            ] {
+                let uri = authorize_uri(&state, Some("consent"))?;
+                let (_, query) = uri.split_once('?').ok_or("authorization query")?;
+                let mut pairs: Vec<(String, String)> = serde_urlencoded::from_str(query)?;
+                pairs.retain(|(key, _)| {
+                    key != "scope" && (scope.starts_with("openid") || key != "nonce")
+                });
+                pairs.push(("scope".into(), scope.into()));
+                let uri = format!("/authorize?{}", serde_urlencoded::to_string(pairs)?);
+                let page = browser.request(&state, &uri, None).await?;
+                assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+                assert_eq!(
+                    page.body.matches(&format!("<bdi>{CLIENT}</bdi>")).count(),
+                    1
+                );
+                assert!(page
+                    .body
+                    .contains(&format!("<dd><bdi>{expected}</bdi></dd>")));
+                transaction(&page.body)?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+    finish_test(result, cleanup_test_environment(&pool, &env).await)
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn pg_hosted_password_errors_preserve_status_and_message_id_in_both_languages() -> TestResult
 {
     let pool = test_pg_pool()

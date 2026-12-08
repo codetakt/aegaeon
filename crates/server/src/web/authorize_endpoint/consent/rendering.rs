@@ -77,7 +77,11 @@ pub(super) fn form(
         allow = text(messages.allow_access),
         deny = text(messages.deny_access),
         client = escape(&ctx.req.client_id),
-        target = escape(target),
+        target = if target == ctx.req.client_id {
+            text(messages.resource_same_client_id)
+        } else {
+            escape(target)
+        },
         transaction = escape(transaction)
     );
     let mut response = local_auth_response(
