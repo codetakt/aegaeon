@@ -86,6 +86,7 @@ def logo_server(blob):
 
     with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_3
         tls.load_cert_chain(
             CERTIFICATE, ROOT / "crates/server/tests/fixtures/rsa2048-private.pk8.pem"
         )
