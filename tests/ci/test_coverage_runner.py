@@ -87,11 +87,19 @@ else: raise AssertionError(name)
             executable.chmod(0o755)
         (self.root / "scripts/tests/run_server_container_integration.sh").write_text(
             r"""set -euo pipefail
-test "$1" = all
 test "$CARGO_LLVM_COV" = 1
 test "$AEGAEON_SERVER_CONTAINER_SKIP_UP" = 1
 test "$AEGAEON_SERVER_CONTAINER_DOWN" = 0
 test -f "$CARGO_TARGET_DIR/unit.profraw"
+if [ "$1" = --no-run ]; then
+    test ! -e suppliers
+    if [ "${BUILD_FAIL:-0}" = 1 ]; then exit 31; fi
+    touch "$CARGO_TARGET_DIR/database-executables"
+    exit 0
+fi
+test "$1" = all
+test -f suppliers
+test -f "$CARGO_TARGET_DIR/database-executables"
 test "$DATABASE_URL" = "$AEGAEON_DATABASE_URL"
 test "$AEGAEON_TEST_ADMIN_DATABASE_URL" = "$AEGAEON_DATABASE_URL"
 test "$AEGAEON_TEST_REDIS_URL" = redis://127.0.0.1:15432/0
@@ -136,6 +144,14 @@ printf 'fresh database result\n' > "$LLVM_PROFILE_FILE"
         self.assertEqual(
             calls[-1]["args"], ["llvm-cov", "report", "--lcov", "--output-path", "lcov.info"]
         )
+
+    def test_database_build_failure_preserves_partial_report_without_starting_suppliers(self):
+        result = self.run_fixture(BUILD_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("returned non-zero exit status 31", result.stderr)
+        calls = [json.loads(line) for line in (self.root / "calls.jsonl").read_text().splitlines()]
+        self.assertFalse(any(row["name"] == "docker" for row in calls))
+        self.assertEqual((self.root / "lcov.info").read_text(), "LF:100\nLH:37\n")
 
     def test_database_failure_retains_partial_report_but_rejects_attempt(self):
         stale = Path(self.environment["CARGO_TARGET_DIR"]) / "llvm-cov-target/database.profraw"
