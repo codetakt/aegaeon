@@ -151,6 +151,8 @@ impl TokenIssuer {
 fn map_authorization_code_grant_commit_error(error: String) -> TokenGrantError {
     if error == AUTHORIZATION_CODE_GRANT_CODE_MISSING {
         TokenGrantError::described(TokenGrantErrorCode::InvalidGrant, "Invalid or expired code")
+    } else if error == crate::offline_consent::PUBLICATION_UNAVAILABLE {
+        TokenGrantError::without_description(TokenGrantErrorCode::TemporarilyUnavailable)
     } else {
         TokenGrantError::server(error)
     }

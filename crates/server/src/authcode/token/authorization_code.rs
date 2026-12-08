@@ -59,6 +59,11 @@ impl AuthorizationCodeIssueInput {
 
 #[derive(Debug, Error)]
 pub enum AuthorizationCodeIssueError {
+    #[error("offline approval is no longer current")]
+    OfflineApprovalInactive,
+    #[error("offline consent authority unavailable")]
+    OfflineAuthorityUnavailable,
+
     #[error("invalid discovery scope combination")]
     InvalidDiscoveryScope,
     #[error("invalid organization authorization approval")]
@@ -114,6 +119,8 @@ pub enum AuthorizationCodeIssueError {
 impl AuthorizationCodeIssueError {
     fn from_store(error: StoreCodeError) -> Self {
         match error {
+            StoreCodeError::OfflineAuthorityUnavailable => Self::OfflineAuthorityUnavailable,
+            StoreCodeError::OfflineApprovalInactive => Self::OfflineApprovalInactive,
             StoreCodeError::CodeCollision => Self::CodeCollision,
             StoreCodeError::Expired => Self::CodeExpired,
             StoreCodeError::PushedAuthorizationRequestMissing => {
@@ -236,11 +243,12 @@ impl TokenIssuer {
         &self,
         input: AuthorizationCodeIssueInput,
         one_time_inputs: AuthorizationCodeOneTimeInputCommit,
+        browser: crate::web::OfflineBrowser<'_>,
     ) -> Result<(String, Option<String>), AuthorizationCodeIssueError> {
         let (code, redirect_uri) = self.prepare_authorization_code_issue(input)?;
         let code_str = self
             .code_store
-            .store_code_with_one_time_inputs_typed_async(code, one_time_inputs)
+            .store_code_with_one_time_inputs_typed_async(code, one_time_inputs, browser)
             .await
             .map_err(AuthorizationCodeIssueError::from_store)?;
 

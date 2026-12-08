@@ -2,6 +2,7 @@
 use super::*;
 mod boundaries;
 mod lifecycle;
+mod postgres;
 use crate::offline_consent::{policy, registration, GrantKind, Target};
 use crate::web::authorization_consent_tests::reauthentication::{Browser, Page};
 use crate::web::test_support::native_dpop::proof;

@@ -424,6 +424,7 @@ async fn issue_authorize_code_response(
                 )
             },
             one_time_inputs,
+            crate::web::OfflineBrowser(state),
         )
         .await
     {
@@ -440,6 +441,10 @@ async fn issue_authorize_code_response(
         Err(error) => {
             // Stable classification only: no state, nonce, code, JWT or storage payload.
             let reason = match &error {
+                AuthorizationCodeIssueError::OfflineAuthorityUnavailable => {
+                    "offline_authority_unavailable"
+                }
+                AuthorizationCodeIssueError::OfflineApprovalInactive => "offline_approval_inactive",
                 AuthorizationCodeIssueError::InvalidDiscoveryScope => "invalid_discovery_scope",
                 AuthorizationCodeIssueError::InvalidOrganizationApproval => {
                     "organization_approval_invalid"
@@ -462,6 +467,11 @@ async fn issue_authorize_code_response(
             };
             tracing::warn!(reason, request_id = %ctx.request_id, "authorization code issuance refused");
             let (error_code, error_description, record_pkce_rejection) = match error {
+                AuthorizationCodeIssueError::OfflineAuthorityUnavailable => (
+                    "temporarily_unavailable",
+                    "offline consent is unavailable",
+                    false,
+                ),
                 AuthorizationCodeIssueError::InvalidDiscoveryScope => (
                     "invalid_scope",
                     "discovery scope may only be combined with openid",
@@ -508,6 +518,7 @@ async fn issue_authorize_code_response(
                 | AuthorizationCodeIssueError::StateUsed
                 | AuthorizationCodeIssueError::NonceUsed
                 | AuthorizationCodeIssueError::CodeCollision
+                | AuthorizationCodeIssueError::OfflineApprovalInactive
                 | AuthorizationCodeIssueError::CodeExpired => (
                     "access_denied",
                     "authorization denied or verification failed",

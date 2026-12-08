@@ -69,7 +69,7 @@ impl Change {
     }
 }
 
-async fn withdraw_while_refresh_waits(
+pub(super) async fn withdraw_while_refresh_waits(
     f: &Fixture,
     state: &AppState,
     key: &Ed25519KeyData,

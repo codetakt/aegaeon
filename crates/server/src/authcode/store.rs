@@ -121,6 +121,14 @@ pub struct TokenStore {
 }
 
 impl TokenStore {
+    pub(crate) fn is_postgres(&self) -> bool {
+        match &self.backend {
+            #[cfg(not(kani))]
+            TokenStoreBackend::Postgres(_) => true,
+            _ => false,
+        }
+    }
+
     #[cfg(not(kani))]
     #[must_use]
     pub fn from_postgres(database: PostgresGrantDatabase) -> Self {

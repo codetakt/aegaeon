@@ -40,6 +40,15 @@ pub(super) fn token_exchange_commit_error(
                 Some("subject_token is no longer acceptable"),
             )
         }
+        crate::authcode::store::ExchangeCommitError::Storage(error)
+            if error == crate::offline_consent::PUBLICATION_UNAVAILABLE =>
+        {
+            super::super::token_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                None,
+            )
+        }
         crate::authcode::store::ExchangeCommitError::Storage(error) => {
             super::super::token_internal_error_response(
                 "token_exchange_access_token_store",

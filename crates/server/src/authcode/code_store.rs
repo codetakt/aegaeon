@@ -53,6 +53,11 @@ pub(in crate::authcode) enum AuthCodeStorageError {
 
 #[derive(Debug, Error)]
 pub(in crate::authcode) enum StoreCodeError {
+    #[error("offline approval is no longer current")]
+    OfflineApprovalInactive,
+    #[error("offline consent authority unavailable")]
+    OfflineAuthorityUnavailable,
+
     #[error("Authorization code already exists")]
     CodeCollision,
 

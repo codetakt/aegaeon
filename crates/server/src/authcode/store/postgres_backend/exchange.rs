@@ -32,6 +32,9 @@ impl PostgresTokenStoreBackend {
             self.extend_family(&mut tx, &access, &meta, None).await?;
             self.insert_access(&mut tx, &access, &meta, observed.row.subject_generation)
                 .await?;
+            if !self.offline_current(&mut tx, &meta).await? {
+                return Err("offline consent is no longer current".into());
+            }
             self.check_descendant(&mut tx, &access, &meta, Some(&current))
                 .await?;
             tx.commit().await.map_err(|_| unavailable())?;
@@ -122,6 +125,10 @@ impl PostgresTokenStoreBackend {
             self.extend_family(&mut tx, &access, &output, None).await?;
             self.insert_access(&mut tx, &access, &output, generation)
                 .await?;
+            // The subject projection is the authority from which the output was narrowed.
+            if !self.offline_current(&mut tx, &subject).await? {
+                return Err(Error::from("offline consent is no longer current"));
+            }
             self.check_descendant(&mut tx, &access, &output, parent.as_ref())
                 .await?;
             if self

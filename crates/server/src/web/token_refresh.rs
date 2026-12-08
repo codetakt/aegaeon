@@ -87,8 +87,9 @@ async fn load_refresh_token_for_client(
         &refresh.user_id,
     )
     .await?;
-    super::offline_permission::hold(
+    super::offline_permission::token_publication(
         state,
+        &state.tokens.issuer.token_store,
         refresh.offline_dependency.as_deref(),
         &ctx.client_id,
         &refresh.user_id,

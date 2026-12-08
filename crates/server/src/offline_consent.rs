@@ -64,3 +64,6 @@ pub(crate) struct Request {
     pub(crate) scopes: BTreeSet<String>,
     pub(crate) privileges: BTreeSet<String>,
 }
+
+/// Stable storage-to-protocol classification for a failed authority read.
+pub(crate) const PUBLICATION_UNAVAILABLE: &str = "offline consent authority unavailable";

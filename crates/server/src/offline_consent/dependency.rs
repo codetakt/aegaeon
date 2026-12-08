@@ -91,6 +91,17 @@ impl Dependency {
         client_id: &str,
         subject: &str,
     ) -> sqlx::Result<bool> {
+        Box::pin(self.live_with_projection(tx, environment, client_id, subject, None)).await
+    }
+
+    pub(crate) async fn live_with_projection(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        environment: Uuid,
+        client_id: &str,
+        subject: &str,
+        projection: Option<&crate::application_authorization::grant::Grant>,
+    ) -> sqlx::Result<bool> {
         let authority = &self.authority;
         if self.client_id != client_id
             || self.subject != subject
@@ -108,6 +119,20 @@ impl Dependency {
         };
         if current.client_id != client_id || current.binding != *registration {
             return Ok(false);
+        }
+        if let Some(projection) = projection {
+            if projection.client_id != client_id
+                || projection.subject != subject
+                || !crate::application_authorization::store::lock_current_in_tx(
+                    tx,
+                    environment,
+                    &current.issuer,
+                    projection,
+                )
+                .await?
+            {
+                return Ok(false);
+            }
         }
         let request = Request {
             target: self.binding.target.clone(),

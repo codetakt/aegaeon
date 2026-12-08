@@ -41,6 +41,10 @@ pub struct AuthCodeStore {
 }
 
 impl AuthCodeStore {
+    pub(crate) fn is_postgres(&self) -> bool {
+        self.backend.postgres().is_some()
+    }
+
     pub async fn observation_counts_async(&self) -> Result<(usize, usize), String> {
         if let Some(backend) = self.backend.postgres() {
             return backend
@@ -259,9 +263,12 @@ impl AuthCodeStore {
         &self,
         code: AuthorizationCode,
         one_time_inputs: AuthorizationCodeOneTimeInputCommit,
+        browser: crate::web::OfflineBrowser<'_>,
     ) -> Result<String, StoreCodeError> {
         if let Some(backend) = self.backend.postgres() {
-            return backend.issue(code, one_time_inputs).await;
+            return backend
+                .issue_with_browser(code, one_time_inputs, Some(browser))
+                .await;
         }
         let store = self.clone();
         crate::organizations::request_work::async_store::blocking(move || {

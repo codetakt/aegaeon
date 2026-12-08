@@ -4,6 +4,7 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeStateNamespace {
     environment_id: Arc<str>,
+    pub(crate) environment: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,7 @@ impl RuntimeStateNamespace {
     pub(crate) fn from_generation(environment_id: Uuid, generation: Uuid) -> Self {
         Self {
             environment_id: format!("{environment_id}:generation:{generation}").into(),
+            environment: Some(environment_id),
         }
     }
 
@@ -33,6 +35,7 @@ impl RuntimeStateNamespace {
     pub fn from_environment_id(environment_id: Uuid) -> Self {
         Self {
             environment_id: Arc::from(environment_id.to_string().into_boxed_str()),
+            environment: Some(environment_id),
         }
     }
 
@@ -41,6 +44,7 @@ impl RuntimeStateNamespace {
     pub fn for_tests(value: impl Into<Arc<str>>) -> Self {
         Self {
             environment_id: value.into(),
+            environment: None,
         }
     }
 

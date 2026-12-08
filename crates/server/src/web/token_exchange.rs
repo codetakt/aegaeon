@@ -84,13 +84,17 @@ pub(super) async fn handle_token_exchange_grant(
             Ok(selection) => selection,
             Err(response) => return response,
         };
-    if subject_meta.offline_dependency.as_deref().is_some_and(|dep| {
-        !dep.permits_exchange(
-            &resolved.audience,
-            resolved.scope.as_deref(),
-            selection.is_some(),
-        )
-    }) {
+    if subject_meta
+        .offline_dependency
+        .as_deref()
+        .is_some_and(|dep| {
+            !dep.permits_exchange(
+                &resolved.audience,
+                resolved.scope.as_deref(),
+                selection.is_some(),
+            )
+        })
+    {
         return token_error_response(StatusCode::BAD_REQUEST, "invalid_target", None);
     }
     // Record the request before holding the projection's publication transaction.
@@ -126,8 +130,9 @@ pub(super) async fn handle_token_exchange_grant(
             return response;
         }
     }
-    if let Err(response) = super::offline_permission::hold(
+    if let Err(response) = super::offline_permission::token_publication(
         state,
+        &state.tokens.store,
         subject_meta.offline_dependency.as_deref(),
         &ctx.client_id,
         &subject_meta.user_id,

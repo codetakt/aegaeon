@@ -43,8 +43,9 @@ async fn publication_guard(
         &code.user_id,
     )
     .await?;
-    super::offline_permission::hold(
+    super::offline_permission::token_publication(
         state,
+        &state.tokens.issuer.token_store,
         code.offline_dependency.as_deref(),
         &ctx.client_id,
         &code.user_id,

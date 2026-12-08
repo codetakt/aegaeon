@@ -47,6 +47,66 @@ pub(super) async fn hold(
     }
 }
 
+pub(super) async fn token_publication(
+    state: &AppState,
+    store: &crate::authcode::TokenStore,
+    dep: Option<&Dependency>,
+    client: &str,
+    subject: &str,
+    guard: &mut Option<PublicationGuard>,
+) -> Result<(), Response> {
+    let Some(dep) = dep else { return Ok(()) };
+    if store.is_postgres() {
+        if dep.authority.environment_id != state.environment_id {
+            return Err(token_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_grant",
+                None,
+            ));
+        }
+        // The native writer reacquires the projection and consent locks together.
+        // Its earlier lookups must be able to use this connection, too.
+        if let Some(preflight) = guard.take() {
+            preflight.rollback().await.map_err(|_| {
+                token_error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "temporarily_unavailable",
+                    None,
+                )
+            })?;
+        }
+        return Ok(());
+    }
+    hold(state, Some(dep), client, subject, guard).await
+}
+
+pub(crate) struct OfflineBrowser<'a>(pub(in crate::web) &'a AppState);
+
+impl OfflineBrowser<'_> {
+    pub(crate) async fn permits(
+        &self,
+        tx: &mut sqlx::PgTransaction<'_>,
+        dep: &Dependency,
+        sid: Option<&str>,
+        client: &str,
+        subject: &str,
+    ) -> Result<bool, StatusCode> {
+        let Some(sid) = sid else { return Ok(false) };
+        if !dep
+            .live(tx, self.0.environment_id, client, subject)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        {
+            return Ok(false);
+        }
+        match super::saved_permissions::browser_owner(self.0, tx, sid).await {
+            Ok(owner) => Ok(owner == dep.authority.end_user_id),
+            Err(status) if status.is_client_error() => Ok(false),
+            Err(status) => Err(status),
+        }
+    }
+}
+
 /// Keep the authoritative browser session, policy and saved approval locked through
 /// code publication. Recheck session time after any wait for an approval lock.
 pub(super) async fn browser_publication(
@@ -59,7 +119,9 @@ pub(super) async fn browser_publication(
     let Some(dep) = dependency else {
         return Ok(None);
     };
-    let sid = sid.ok_or(StatusCode::UNAUTHORIZED)?;
+    if state.tokens.issuer.code_store.is_postgres() {
+        return Ok(None);
+    }
     let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
     let mut connection =
         crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
@@ -67,13 +129,7 @@ pub(super) async fn browser_publication(
             .map_err(unavailable)?;
     connection.begin_raw(None).await.map_err(unavailable)?;
     let mut tx = connection.begin().await.map_err(unavailable)?;
-    if !dep
-        .live(&mut tx, state.environment_id, client, subject)
-        .await
-        .map_err(unavailable)?
-        || super::saved_permissions::browser_owner(state, &mut tx, sid).await?
-            != dep.authority.end_user_id
-    {
+    if !Box::pin(OfflineBrowser(state).permits(&mut tx, dep, sid, client, subject)).await? {
         return Err(StatusCode::UNAUTHORIZED);
     }
     crate::organizations::request_work::async_store::admit_current_commit().map_err(unavailable)?;

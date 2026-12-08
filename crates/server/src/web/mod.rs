@@ -52,6 +52,7 @@ mod notification_delivery;
 mod notification_reissue;
 mod offline_permission;
 pub use notification_reissue::{NotificationReissueRequest, NotificationReissueResult};
+pub(crate) use offline_permission::OfflineBrowser;
 mod oauth_audit;
 #[cfg(test)]
 mod oauth_error_encoding_tests;

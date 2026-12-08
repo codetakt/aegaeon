@@ -501,6 +501,7 @@ impl TokenIssuer {
         let token_type = issued.access_token.token_type.clone();
         let expires_in = issued.expires_in;
         let authorization_details = issued.authorization_details;
+        let policy_bound = issued.meta.offline_dependency.is_some();
         let (access_token_str, refresh_token) = match self
             .token_store
             .store_refreshed_grant_async(
@@ -521,6 +522,12 @@ impl TokenIssuer {
             }
             Err(RefreshRotationError::InconsistentGrant) => {
                 return Err(server_error("inconsistent refresh grant state"));
+            }
+            Err(RefreshRotationError::BackendUnavailable) if policy_bound => {
+                return Err(RefreshGrantError::Response {
+                    error: "temporarily_unavailable",
+                    description: crate::offline_consent::PUBLICATION_UNAVAILABLE.to_owned(),
+                });
             }
             Err(RefreshRotationError::BackendUnavailable) => {
                 return Err(server_error("token store backend unavailable"));
