@@ -12,6 +12,7 @@ fn plain_code_query() -> Result<RawAuthzQuery, String> {
 
 fn stored_par_request() -> StoredParRequest {
     let request = ParRequest {
+        authenticated_dpop_jkt: None,
         dpop_jkt: None,
         client_id: "test-client".to_string(),
         redirect_uri: "https://example.com/callback".to_string(),

@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 mod dummy_verification;
 mod postgres_storage;
+mod proof_binding;
 
 const SECRET: &str = "par-storage-sentinel-secret";
 const METHODS: [&str; 4] = [
@@ -105,6 +106,16 @@ async fn send(
     auth: Option<&str>,
     extra: &[(&str, &str)],
 ) -> TestResult<(StatusCode, Value)> {
+    send_with_proof(state, client, auth, extra, None).await
+}
+
+async fn send_with_proof(
+    state: &AppState,
+    client: &str,
+    auth: Option<&str>,
+    extra: &[(&str, &str)],
+    proof: Option<&str>,
+) -> TestResult<(StatusCode, Value)> {
     let mut fields = vec![
         ("client_id", client),
         ("response_type", "code"),
@@ -123,6 +134,9 @@ async fn send(
         Request::post("/par").header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     if let Some(auth) = auth {
         request = request.header(header::AUTHORIZATION, auth);
+    }
+    if let Some(proof) = proof {
+        request = request.header("DPoP", proof);
     }
     let app = super::super::router::build_router(state.clone()).layer(Extension(ConnectInfo(
         SocketAddr::from(([127, 0, 0, 1], 12345)),
