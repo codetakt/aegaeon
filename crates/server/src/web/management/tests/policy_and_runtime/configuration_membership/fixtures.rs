@@ -177,8 +177,16 @@ fn expected_configuration_membership(
             "connections" => row["status"] == "ACTIVE" || row["status"] == "DISABLED",
             _ => false,
         };
-        if live && row["configuration_version_id"] == previous.to_string() {
+        if live && previous != next && row["configuration_version_id"] == previous.to_string() {
             row["configuration_version_id"] = next.to_string().into();
+            // Moving a registration or profile to a new configuration changes
+            // its offline-consent binding even when its credentials stay the same.
+            if matches!(table.as_str(), "clients" | "oauth_profiles") {
+                let revision = row["offline_consent_revision"]
+                    .as_i64()
+                    .expect("stored revision");
+                row["offline_consent_revision"] = (revision + 1).into();
+            }
         }
     }
     expected
