@@ -219,6 +219,6 @@ pub(crate) async fn is_current(
         return Ok(false);
     }
     client
-        .permits_target(tx, &request.target, &request.privileges)
+        .permits_target(tx, &request.target, &request.privileges, true)
         .await
 }

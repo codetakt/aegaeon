@@ -22,6 +22,53 @@ def run(*args):
     return result
 
 
+def seed_offline_policy(source):
+    source.execute("""
+        UPDATE aegaeon.environments e SET active_configuration_version_id=v.id
+        FROM aegaeon.configuration_versions v WHERE v.environment_id=e.id;
+        INSERT INTO aegaeon.environment_policies(
+            environment_id,configuration_version_id,pkce_required,dcr_enabled,
+            allowed_signing_algorithms,allowed_grant_types,access_token_time_to_live_seconds,
+            refresh_token_time_to_live_seconds,authorization_code_time_to_live_seconds,
+            id_token_time_to_live_seconds,sender_constrained,enforce_refresh_sender_binding,
+            retain_refresh_chain,oidc_enabled)
+        SELECT environment_id,id,true,false,ARRAY['RS256'],
+            ARRAY['authorization_code','refresh_token'],
+            300,1800,60,300,'DPOP',true,true,true FROM aegaeon.configuration_versions;
+        INSERT INTO aegaeon.oauth_profiles(
+            environment_id,configuration_version_id,name,profile_type,is_default,
+            allowed_grant_types,token_endpoint_auth_methods_allowed)
+        SELECT environment_id,id,'Web','DOWNSTREAM',true,
+            ARRAY['authorization_code','refresh_token'],
+            ARRAY['client_secret_basic'] FROM aegaeon.configuration_versions;
+        INSERT INTO aegaeon.clients(
+            environment_id,configuration_version_id,client_identifier,name,client_type,
+            redirect_uris,allowed_grant_types,allowed_scopes,token_endpoint_authentication_method,
+            oauth_profile_id,dpop_bound_access_tokens)
+        SELECT environment_id,configuration_version_id,'offline-web','Web','CONFIDENTIAL',
+            ARRAY['https://client.example/callback'],ARRAY['authorization_code','refresh_token'],
+            ARRAY['offline_access','openid'],'client_secret_basic',id,true
+        FROM aegaeon.oauth_profiles;
+    """)
+    return source.execute("""
+        INSERT INTO aegaeon.offline_consent_policies(
+            environment_id,configuration_version_id,configuration_revision,selection_revision,
+            client_registration_id,client_revision,profile_id,profile_revision,environment_revision,
+            grant_kind,token_resource,resource_hash,condition_reference,condition_description,
+            allowed_scopes,allowed_privileges,lifetime_seconds,enabled)
+        SELECT c.environment_id,c.configuration_version_id,v.offline_consent_revision,
+            e.offline_consent_revision,c.id,c.offline_consent_revision,p.id,p.offline_consent_revision,
+            ep.offline_consent_revision,'oidc_offline','https://issuer.example/userinfo',
+            sha256(convert_to('https://issuer.example/userinfo','UTF8')),'restore-fixture',
+            'Offline UserInfo access',c.allowed_scopes,ARRAY[]::text[],3600,true
+        FROM aegaeon.clients c JOIN aegaeon.oauth_profiles p ON p.id=c.oauth_profile_id
+        JOIN aegaeon.configuration_versions v ON v.id=c.configuration_version_id
+        JOIN aegaeon.environments e ON e.id=c.environment_id
+        JOIN aegaeon.environment_policies ep ON ep.environment_id=e.id
+        WHERE c.client_identifier='offline-web' RETURNING id
+    """).fetchone()[0]
+
+
 def main():  # noqa: PLR0915 — finite backup and mutation acceptance
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--schema", type=Path, required=True)
@@ -46,6 +93,7 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
     with psycopg.connect(dbname="restore_source", autocommit=True) as source:
         source.execute(SEED)
         seed_lti("restore_source")
+        policy_id = seed_offline_policy(source)
         grant_id = source.execute(
             """
             INSERT INTO aegaeon.remembered_consents (
@@ -55,14 +103,15 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             )
             SELECT c.environment_id, u.id, c.id, 'oidc_offline', 'https://issuer.example/userinfo',
                 u.organization_identity_revision, c.offline_consent_revision, 1,
-                gen_random_uuid(), 1,
+                %s, 1,
                 ARRAY['openid','offline_access'], ARRAY[]::text[], now(), now()+interval '1 hour',
                 sha256(convert_to('https://issuer.example/userinfo','UTF8'))
             FROM aegaeon.clients c JOIN aegaeon.end_users u ON u.environment_id=c.environment_id
-            WHERE c.id='00000000-0000-0000-0000-000000000011'
+            WHERE c.client_identifier='offline-web'
               AND u.id='00000000-0000-0000-0000-000000000004'
             RETURNING id
-            """
+            """,
+            (policy_id,),
         ).fetchone()[0]
         source.execute("""
           CREATE SEQUENCE public.retained_sequence;
@@ -89,6 +138,11 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
         source.execute(
             "UPDATE aegaeon.remembered_consents SET revoked_at=clock_timestamp() WHERE id=%s",
             (grant_id,),
+        )
+        source.execute(
+            "UPDATE aegaeon.offline_consent_policies SET revision=revision+1,enabled=false "
+            "WHERE id=%s",
+            (policy_id,),
         )
         source.execute("""
           UPDATE aegaeon.organization_memberships
@@ -123,6 +177,13 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             assert older[0]
             assert not current[0]
             assert older[1:] == current[1:]
+            policy_state = (
+                "SELECT p.enabled,p.revision,a.policy_revision "
+                "FROM aegaeon.offline_consent_policies p "
+                "JOIN aegaeon.remembered_consents a ON a.policy_id=p.id WHERE p.id=%s AND a.id=%s"
+            )
+            assert stale.execute(policy_state, (policy_id, grant_id)).fetchone() == (True, 1, 1)
+            assert target.execute(policy_state, (policy_id, grant_id)).fetchone() == (False, 2, 1)
             assert "private-fixture-hash" not in json.dumps(result)
             assert (
                 source.execute(
@@ -155,9 +216,28 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             conditions = [
                 "final full backup equality",
                 "saved approval and subsequent withdrawal match their respective restore points",
+                "enabled policy and later withdrawal restored with matching approval provenance",
                 "old revoked membership/password backup refused",
                 "same mismatch assertion detects removed comparison",
             ]
+            # This manifest is from the later source. Reconcile only the restored
+            # IDs and revisions, before the isolated target can serve requests.
+            with stale.transaction():
+                policies = stale.execute(
+                    "UPDATE aegaeon.offline_consent_policies SET enabled=false,revision=revision+1 "
+                    "WHERE id=%s AND revision=1 AND enabled",
+                    (policy_id,),
+                )
+                approvals = stale.execute(
+                    "UPDATE aegaeon.remembered_consents SET revoked_at=clock_timestamp() "
+                    "WHERE id=%s AND policy_id=%s AND revoked_at IS NULL",
+                    (grant_id, policy_id),
+                )
+                assert policies.rowcount == 1
+                assert approvals.rowcount == 1
+            assert stale.execute(policy_state, (policy_id, grant_id)).fetchone() == (False, 2, 1)
+            assert stale.execute(decision, (grant_id,)).fetchone() == current
+            conditions.append("withdrawn policy and approval reconciled before reopening")
             cases = [
                 (
                     "UPDATE aegaeon.user_attribute_sources SET attribute_values='{}'",

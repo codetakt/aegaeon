@@ -45,49 +45,43 @@ pub enum CnfClaim {
     X5tS256(String),
 }
 
-/// Metadata tracked for bearer token enforcement
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BearerTokenMeta {
-    /// Private credential dependency; never a public JWT claim.
-    #[serde(
-        deserialize_with = "crate::local_credentials::LocalCredentialAuthority::deserialize_dependency"
-    )]
-    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
-    /// Private selected authority; absent legacy metadata never infers a grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) selected_organization: Option<crate::organizations::selected::SelectedAuthority>,
-    /// Internal online refresh-grant decision; never a public JWT claim.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refresh_grant: Option<super::RefreshGrantRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_credentials_grant: Option<crate::policy::client_credentials::ClientCredentialsGrant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offline_dependency: Option<Box<crate::offline_consent::Dependency>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub application_grant: Option<crate::application_authorization::grant::Grant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
-    pub token_id: String,
-    pub client_id: String,
-    pub user_id: String,
-    pub granted_scopes: Vec<String>,
-    pub audience: String,
-    pub sender_binding: Option<SenderBinding>,
-    /// RFC 9396 Rich Authorization Requests (`authorization_details`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub authorization_details: Option<Value>,
-    /// OIDC `auth_time` (seconds since Unix epoch) for the authorization.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_time_epoch_secs: Option<i64>,
-    /// Authentication Context Class Reference satisfied for this token.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub acr: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
-    pub issued_at: SystemTime,
-    pub expires_at: SystemTime,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub refresh_parent: Option<String>,
+super::credential_authority::credential_record! {
+    /// Metadata tracked for bearer token enforcement
+    pub struct BearerTokenMeta {
+        /// Private selected authority; absent legacy metadata never infers a grant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(crate) selected_organization: Option<crate::organizations::selected::SelectedAuthority>,
+        /// Internal online refresh-grant decision; never a public JWT claim.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub refresh_grant: Option<super::RefreshGrantRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub client_credentials_grant: Option<crate::policy::client_credentials::ClientCredentialsGrant>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub application_grant: Option<crate::application_authorization::grant::Grant>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
+        pub token_id: String,
+        pub client_id: String,
+        pub user_id: String,
+        pub granted_scopes: Vec<String>,
+        pub audience: String,
+        pub sender_binding: Option<SenderBinding>,
+        /// RFC 9396 Rich Authorization Requests (`authorization_details`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub authorization_details: Option<Value>,
+        /// OIDC `auth_time` (seconds since Unix epoch) for the authorization.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub auth_time_epoch_secs: Option<i64>,
+        /// Authentication Context Class Reference satisfied for this token.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub acr: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
+        pub issued_at: SystemTime,
+        pub expires_at: SystemTime,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub refresh_parent: Option<String>,
+    }
 }
 
 #[derive(Debug, Clone)]

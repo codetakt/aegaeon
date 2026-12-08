@@ -80,6 +80,21 @@ pub(super) async fn token_publication(
     hold(state, Some(dep), client, subject, guard).await
 }
 
+/// Confirm that the database transaction still owns its locks after external
+/// publication and before a code or token is handed to the caller.
+pub(super) async fn finish_publication(guard: Option<PublicationGuard>) -> Result<(), Response> {
+    if let Some(guard) = guard {
+        guard.commit().await.map_err(|_| {
+            token_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                None,
+            )
+        })?;
+    }
+    Ok(())
+}
+
 pub(crate) struct OfflineBrowser<'a>(pub(in crate::web) &'a AppState);
 
 impl OfflineBrowser<'_> {
@@ -115,7 +130,7 @@ pub(super) async fn browser_publication(
     sid: Option<&str>,
     client: &str,
     subject: &str,
-) -> Result<Option<crate::dcr_persistence::admitted_connection::AdmittedConnection>, StatusCode> {
+) -> Result<Option<PublicationGuard>, StatusCode> {
     let Some(dep) = dependency else {
         return Ok(None);
     };
@@ -123,18 +138,16 @@ pub(super) async fn browser_publication(
         return Ok(None);
     }
     let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
-    let mut connection =
-        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
-            .await
-            .map_err(unavailable)?;
-    connection.begin_raw(None).await.map_err(unavailable)?;
-    let mut tx = connection.begin().await.map_err(unavailable)?;
-    if !Box::pin(OfflineBrowser(state).permits(&mut tx, dep, sid, client, subject)).await? {
+    let mut guard = PublicationGuard::for_environment(&state.db_pool, state.environment_id)
+        .await
+        .map_err(unavailable)?;
+    if !guard
+        .offline_browser(OfflineBrowser(state), dep, sid, client, subject)
+        .await?
+    {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    crate::organizations::request_work::async_store::admit_current_commit().map_err(unavailable)?;
-    tx.commit().await.map_err(unavailable)?;
-    Ok(Some(connection))
+    Ok(Some(guard))
 }
 
 pub(super) async fn current(

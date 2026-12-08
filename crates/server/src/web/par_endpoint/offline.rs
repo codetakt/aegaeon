@@ -57,7 +57,19 @@ pub(super) async fn bind(
             "offline permission policy unavailable",
         )
     };
-    let mut tx = state.db_pool.begin().await.map_err(unavailable)?;
+    let mut connection =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
+            .await
+            .map_err(unavailable)?;
+    let mut tx = connection.begin().await.map_err(unavailable)?;
+    sqlx::query("SET LOCAL lock_timeout = '2s'")
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+    sqlx::query("SET LOCAL statement_timeout = '2s'")
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?;
     let current = registration::current(
         &mut tx,
         observed.environment_id,
@@ -75,34 +87,41 @@ pub(super) async fn bind(
     )
     .await
     .map_err(unavailable)?;
-    let Some(policy) = policy.filter(|p| p.enabled && p.binding.registration == *observed) else {
-        tx.commit().await.map_err(unavailable)?;
-        return Ok(None);
-    };
-    let Some(current) = current else {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "client no longer qualifies for offline permission",
-        ));
-    };
-    if !policy::is_current(&mut tx, &current, &policy, &request)
-        .await
-        .map_err(unavailable)?
-    {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "offline permission policy or registration changed",
-        ));
-    }
-    if !verified_proof || !client.client_authenticated || resolved.code_challenge_method != "S256" {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "offline permission requires authenticated PAR, DPoP and S256 PKCE",
-        ));
-    }
+    let binding =
+        if let Some(policy) = policy.filter(|p| p.enabled && p.binding.registration == *observed) {
+            let Some(current) = current else {
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "client no longer qualifies for offline permission",
+                ));
+            };
+            if !policy::is_current(&mut tx, &current, &policy, &request)
+                .await
+                .map_err(unavailable)?
+            {
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "offline permission policy or registration changed",
+                ));
+            }
+            if !verified_proof
+                || !client.client_authenticated
+                || resolved.code_challenge_method != "S256"
+            {
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "offline permission requires authenticated PAR, DPoP and S256 PKCE",
+                ));
+            }
+            Some(policy.binding)
+        } else {
+            None
+        };
+    crate::organizations::request_work::async_store::admit_current_commit().map_err(unavailable)?;
     tx.commit().await.map_err(unavailable)?;
-    Ok(Some(policy.binding))
+    connection.release().await;
+    Ok(binding)
 }

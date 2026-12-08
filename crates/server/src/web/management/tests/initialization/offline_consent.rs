@@ -60,6 +60,19 @@ async fn pg_offline_consent_policy_enforces_operator_revision_and_explicit_reena
         let (status, active) = write(first.clone()).await?;
         assert_eq!(status,StatusCode::OK,"{active}");
         assert_eq!(active["effective"],true);
+        let mut writer = pool.begin().await?;
+        sqlx::query("SELECT id FROM aegaeon.environments WHERE id=$1 FOR UPDATE")
+            .bind(env).fetch_one(&mut *writer).await?;
+        sqlx::query("SELECT id FROM aegaeon.clients WHERE id=$1 FOR UPDATE")
+            .bind(client).fetch_one(&mut *writer).await?;
+        sqlx::query("SELECT id FROM aegaeon.offline_consent_policies WHERE client_registration_id=$1 FOR UPDATE")
+            .bind(client).fetch_one(&mut *writer).await?;
+        let while_locked = tokio::time::timeout(std::time::Duration::from_secs(3), read()).await;
+        writer.rollback().await?;
+        let (status, snapshot) = while_locked??;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(snapshot["effective"], true);
+
         assert_eq!(write(first).await?.0,StatusCode::CONFLICT);
         for value in [false,true] {
             sqlx::query("UPDATE aegaeon.clients SET dpop_bound_access_tokens=$2 WHERE id=$1").bind(client).bind(value).execute(&pool).await?;

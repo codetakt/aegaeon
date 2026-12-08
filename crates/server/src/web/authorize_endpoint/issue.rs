@@ -383,7 +383,7 @@ async fn issue_authorize_code_response(
             );
         }
     };
-    let _offline_guard = match super::super::offline_permission::browser_publication(
+    let offline_guard = match super::super::offline_permission::browser_publication(
         state,
         ctx.offline_dependency.as_deref(),
         session.session_id.as_deref(),
@@ -429,6 +429,12 @@ async fn issue_authorize_code_response(
         .await
     {
         Ok((code, Some(redirect_uri))) => {
+            if super::super::offline_permission::finish_publication(offline_guard)
+                .await
+                .is_err()
+            {
+                return authority_error("temporarily_unavailable");
+            }
             let mut response = authorize_success_response(state, context, &code, &redirect_uri);
             apply_set_cookie_header(&mut response, session.set_cookie.as_deref());
             response

@@ -289,6 +289,16 @@ async fn check_saved_permission_owner(signed_auth_time: bool) -> TestResult {
         )
     };
     assert_eq!(list().await?, StatusCode::OK);
+    sqlx::query("UPDATE aegaeon.connections SET status='DISABLED' WHERE id=$1")
+        .bind(f.request.context.connection_id)
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(list().await?, StatusCode::UNAUTHORIZED);
+    sqlx::query("UPDATE aegaeon.connections SET status='ACTIVE' WHERE id=$1")
+        .bind(f.request.context.connection_id)
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(list().await?, StatusCode::OK);
     sqlx::query("DELETE FROM aegaeon.account_links WHERE id=$1")
         .bind(link)
         .execute(&f.pool)

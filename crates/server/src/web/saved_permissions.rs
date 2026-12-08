@@ -13,6 +13,18 @@ pub(super) async fn browser_owner(
     .await
 }
 
+pub(super) async fn browser_authority(
+    state: &AppState,
+    tx: &mut sqlx::PgTransaction<'_>,
+    sid: &str,
+) -> Result<(Uuid, crate::offline_consent::Origin), StatusCode> {
+    identity::Browser {
+        sid: sid.to_owned(),
+    }
+    .authority(state, tx)
+    .await
+}
+
 mod rendering;
 #[cfg(test)]
 mod tests;
@@ -222,6 +234,13 @@ async fn fetch(
                 {
                     return Err(StatusCode::NOT_FOUND);
                 }
+                #[cfg(test)]
+                crate::offline_consent::publication_probe::locked(
+                    crate::offline_consent::publication_probe::Phase::Withdrawal,
+                    &mut tx,
+                )
+                .await
+                .map_err(|_| DOWN)?;
                 Action::Revoked
             }
             Some(id) => {

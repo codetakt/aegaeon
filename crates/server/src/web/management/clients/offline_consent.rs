@@ -1,9 +1,8 @@
 use crate::offline_consent::{policy, registration, GrantKind, Registration, Target};
 use crate::web::management::{
     begin_management_transaction, commit_management_transaction, ensure_base_configuration_matches,
-    error_response, load_management_environment_record_for_update, management_db_pool,
-    require_management_session_async, require_team_lifecycle_role,
-    require_team_lifecycle_role_in_transaction, transactions,
+    error_response, management_db_pool, require_management_session_async,
+    require_team_lifecycle_role, require_team_lifecycle_role_in_transaction, transactions,
     write_management_control_plane_audit_event, ManagementControlPlaneAuditEvent, RequestContext,
     TeamEnvironmentClientPath,
 };
@@ -150,13 +149,19 @@ async fn finish(
     let mut connection = transactions::connection(pool, id).await?;
     let mut tx = begin_management_transaction(&mut connection, id).await?;
     let result = async {
-        require_team_lifecycle_role_in_transaction(&mut tx, team, &session, id, message).await?;
-        let env = load_management_environment_record_for_update(&mut tx, team, environment, id).await?;
+        if mutation.is_some() {
+            require_team_lifecycle_role_in_transaction(&mut tx, team, &session, id, message).await?;
+        } else {
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .execute(&mut *tx).await.map_err(|_| unavailable(id))?;
+            super::super::scope::require_team_lifecycle_role_for_read_in_transaction(&mut tx, team, &session, id, message).await?;
+        }
+        let env = super::super::environment_support::load_environment_in_transaction(&mut tx, team, environment, id, mutation.is_some()).await?;
         if let Some(change) = mutation {
             ensure_base_configuration_matches(change.base_configuration_version_id, &env, id)?;
         }
         let registration: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM aegaeon.clients WHERE environment_id=$1 AND id=$2 AND configuration_version_id=$3 FOR UPDATE"
+            "SELECT id FROM aegaeon.clients WHERE environment_id=$1 AND id=$2 AND configuration_version_id=$3"
         )
         .bind(environment)
         .bind(client)
@@ -167,7 +172,7 @@ async fn finish(
         if registration.is_none() {
             return Err(super::super::client_store::client_not_found(id));
         }
-        let current = registration::current(&mut tx, environment, client, true)
+        let current = registration::current(&mut tx, environment, client, mutation.is_some())
             .await.map_err(|_| unavailable(id))?;
         if let Some(change) = mutation {
             let (policy_id, revision) = apply(&mut tx, environment, client, current.as_ref(), change, id).await?;
@@ -187,7 +192,7 @@ async fn finish(
         let policy = policy::read(&mut tx, environment, client, target, false).await.map_err(|_| unavailable(id))?;
         let effective = match (current.as_ref(), policy.as_ref()) {
             (Some(c), Some(p)) if p.enabled && p.binding.registration == c.binding && p.conditions.valid_for(c, target) =>
-                c.permits_target(&mut tx, target, &p.conditions.privileges).await.map_err(|_| unavailable(id))?,
+                c.permits_target(&mut tx, target, &p.conditions.privileges, mutation.is_some()).await.map_err(|_| unavailable(id))?,
             _ => false,
         };
         commit_management_transaction(tx, id).await?;
@@ -224,7 +229,7 @@ async fn apply(
             if !first_party
                 || !conditions.valid_for(current, &mutation.target)
                 || !current
-                    .permits_target(tx, &mutation.target, &conditions.privileges)
+                    .permits_target(tx, &mutation.target, &conditions.privileges, true)
                     .await
                     .map_err(|_| unavailable(id))?
             {
@@ -258,6 +263,13 @@ async fn apply(
             .await
             .map_err(|_| unavailable(id))?
             .ok_or_else(|| conflict(id))?;
+            #[cfg(test)]
+            crate::offline_consent::publication_probe::locked(
+                crate::offline_consent::publication_probe::Phase::Withdrawal,
+                tx,
+            )
+            .await
+            .map_err(|_| unavailable(id))?;
             Ok((*policy_id, rev))
         }
     }

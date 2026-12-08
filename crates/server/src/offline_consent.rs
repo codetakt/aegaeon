@@ -6,8 +6,11 @@ use uuid::Uuid;
 
 mod dependency;
 pub use dependency::Dependency;
+pub(crate) use dependency::Origin;
 mod eligibility;
 pub(crate) mod policy;
+#[cfg(test)]
+pub(crate) mod publication_probe;
 pub(crate) mod registration;
 pub(crate) use eligibility::{qualifying_request, web_callback};
 

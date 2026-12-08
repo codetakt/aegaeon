@@ -9,11 +9,19 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Origin {
+    Local,
+    Upstream(Box<crate::organizations::authentication::UpstreamOwner>),
+}
+
 /// Private issuer metadata carried from code publication through each descendant.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dependency {
     pub(crate) binding: Binding,
+    pub(crate) origin: Origin,
     pub(crate) authority: Authority,
     pub(crate) ceiling: Ceiling,
     pub(crate) client_id: String,
@@ -82,6 +90,44 @@ impl Dependency {
                 }
                 _ => false,
             }
+    }
+
+    async fn subject_current(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        issuer: &str,
+    ) -> sqlx::Result<bool> {
+        let authority = &self.authority;
+        let environment = authority.environment_id;
+        let subject = self.subject.as_str();
+        let owner: Option<Uuid> = sqlx::query_scalar(
+            r#"SELECT id FROM aegaeon.end_users
+            WHERE environment_id=$1 AND id=$2 AND subject=$3 COLLATE "C" AND status='ACTIVE'
+              AND organization_identity_revision=$4 AND organization_reauthentication_after<$5
+              AND $6 > floor(extract(epoch FROM clock_timestamp()))::bigint FOR SHARE"#,
+        )
+        .bind(environment)
+        .bind(authority.end_user_id)
+        .bind(subject)
+        .bind(authority.identity_revision)
+        .bind(self.auth_time)
+        .bind(self.expires_at)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if owner.is_none() {
+            return Ok(false);
+        }
+        if let Origin::Upstream(facts) = &self.origin {
+            if facts.context.environment_id != environment
+                || facts.subject != subject
+                || facts.identity_revision != authority.identity_revision
+                || facts.current_owner(tx, issuer, self.auth_time).await?
+                    != Some(authority.end_user_id)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(crate) async fn live(
@@ -155,21 +201,7 @@ impl Dependency {
         {
             return Ok(false);
         }
-        let owner: Option<Uuid> = sqlx::query_scalar(
-            r#"SELECT id FROM aegaeon.end_users
-            WHERE environment_id=$1 AND id=$2 AND subject=$3 COLLATE "C" AND status='ACTIVE'
-              AND organization_identity_revision=$4 AND organization_reauthentication_after<$5
-              AND $6 > floor(extract(epoch FROM clock_timestamp()))::bigint FOR SHARE"#,
-        )
-        .bind(environment)
-        .bind(authority.end_user_id)
-        .bind(subject)
-        .bind(authority.identity_revision)
-        .bind(self.auth_time)
-        .bind(self.expires_at)
-        .fetch_optional(&mut **tx)
-        .await?;
-        if owner.is_none() {
+        if !self.subject_current(tx, &current.issuer).await? {
             return Ok(false);
         }
         if let Grant::OrganizationOffline { organization } = &authority.grant {

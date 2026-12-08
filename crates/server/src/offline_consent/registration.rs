@@ -64,6 +64,28 @@ pub(crate) async fn current(
     client: Uuid,
     lock: bool,
 ) -> sqlx::Result<Option<CurrentClient>> {
+    if lock {
+        // Management mutations take the environment, then the registration. Acquire
+        // both before the projection join can choose a plan touching other rows.
+        let environment_row =
+            sqlx::query("SELECT id FROM aegaeon.environments WHERE id=$1 FOR SHARE")
+                .bind(environment)
+                .fetch_optional(&mut **tx)
+                .await?;
+        if environment_row.is_none() {
+            return Ok(None);
+        }
+        let client_row = sqlx::query(
+            "SELECT id FROM aegaeon.clients WHERE environment_id=$1 AND id=$2 FOR SHARE",
+        )
+        .bind(environment)
+        .bind(client)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if client_row.is_none() {
+            return Ok(None);
+        }
+    }
     let sql = READ_CLIENT;
     let locked;
     let query = if lock {
@@ -126,7 +148,12 @@ impl CurrentClient {
         tx: &mut PgTransaction<'_>,
         target: &Target,
         privileges: &BTreeSet<String>,
+        lock: bool,
     ) -> sqlx::Result<bool> {
+        let upstream = crate::resource_audience::upstream_refresh(&self.issuer);
+        if target.resource == upstream || target.audience.as_deref() == Some(upstream.as_str()) {
+            return Ok(false);
+        }
         match (&target.kind, &target.audience) {
             (GrantKind::OidcOffline, None) => Ok(self.policy.oidc_enabled
                 && self.policy.oidc_enable_userinfo
@@ -144,14 +171,24 @@ impl CurrentClient {
                 {
                     return Ok(false);
                 }
-                let registered:Option<Value> = sqlx::query_scalar(
-                    "SELECT b.targets FROM aegaeon.organization_client_bindings b
+                let read = "SELECT b.targets FROM aegaeon.organization_client_bindings b
                      JOIN aegaeon.authorization_domain_targets t ON t.environment_id=b.environment_id AND t.domain_id=b.domain_id
                      JOIN aegaeon.authorization_domains d ON d.environment_id=b.environment_id AND d.id=b.domain_id
                      WHERE b.environment_id=$1 AND b.client_registration_id=$2 AND b.active
-                       AND d.enabled AND d.import_operation_id IS NULL AND t.audience=$3 FOR SHARE OF b,d,t"
-                ).bind(self.binding.environment_id).bind(self.binding.registration_id).bind(audience)
-                  .fetch_optional(&mut **tx).await?;
+                       AND d.enabled AND d.import_operation_id IS NULL AND t.audience=$3";
+                let locked;
+                let query = if lock {
+                    locked = format!("{read} FOR SHARE OF b,d,t");
+                    &locked
+                } else {
+                    read
+                };
+                let registered: Option<Value> = sqlx::query_scalar(query)
+                    .bind(self.binding.environment_id)
+                    .bind(self.binding.registration_id)
+                    .bind(audience)
+                    .fetch_optional(&mut **tx)
+                    .await?;
                 let Some(registered) = registered else {
                     return Ok(false);
                 };

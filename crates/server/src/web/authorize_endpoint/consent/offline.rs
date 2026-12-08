@@ -159,12 +159,13 @@ async fn signed_in_owner(
     state: &AppState,
     session: &AuthorizeSessionState,
     sid: &str,
-) -> Result<Option<(uuid::Uuid, i64, i64)>, Response> {
-    let owner = match crate::web::saved_permissions::browser_owner(state, tx, sid).await {
-        Ok(owner) => owner,
-        Err(StatusCode::UNAUTHORIZED) => return Ok(None),
-        Err(_) => return Err(storage::unavailable()),
-    };
+) -> Result<Option<(uuid::Uuid, crate::offline_consent::Origin, i64, i64)>, Response> {
+    let (owner, origin) =
+        match crate::web::saved_permissions::browser_authority(state, tx, sid).await {
+            Ok(owner) => owner,
+            Err(StatusCode::UNAUTHORIZED) => return Ok(None),
+            Err(_) => return Err(storage::unavailable()),
+        };
     let identity: Option<(i64,i64)> = sqlx::query_as(
         r#"SELECT organization_identity_revision, floor(extract(epoch FROM clock_timestamp()))::bigint FROM aegaeon.end_users
         WHERE environment_id=$1 AND id=$2 AND subject=$3 COLLATE "C" AND status='ACTIVE'
@@ -177,7 +178,7 @@ async fn signed_in_owner(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| storage::unavailable())?;
-    Ok(identity.map(|(revision, clock)| (owner, revision, clock)))
+    Ok(identity.map(|(revision, clock)| (owner, origin, revision, clock)))
 }
 
 pub(super) async fn evaluate_on(
@@ -194,7 +195,7 @@ pub(super) async fn evaluate_on(
         .session_id
         .as_deref()
         .ok_or_else(|| changed(state, ctx))?;
-    let (owner, revision, clock) = signed_in_owner(tx, state, session, sid)
+    let (owner, origin, revision, clock) = signed_in_owner(tx, state, session, sid)
         .await?
         .ok_or_else(|| changed(state, ctx))?;
     let mut expires_at = clock
@@ -231,6 +232,7 @@ pub(super) async fn evaluate_on(
         privileges,
     };
     let dep = Dependency {
+        origin,
         binding: binding.clone(),
         authority,
         ceiling,

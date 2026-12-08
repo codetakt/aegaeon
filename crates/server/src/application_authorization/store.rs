@@ -49,8 +49,43 @@ impl PublicationGuard {
         let permitted = dependency
             .live(&mut tx, environment, client, subject)
             .await?;
+        #[cfg(test)]
+        if permitted {
+            crate::offline_consent::publication_probe::locked(
+                crate::offline_consent::publication_probe::Phase::Publication,
+                &mut tx,
+            )
+            .await?;
+        }
         tx.commit().await?;
         self.ensure_open()?;
+        Ok(permitted)
+    }
+
+    pub(crate) async fn offline_browser(
+        &mut self,
+        browser: crate::web::OfflineBrowser<'_>,
+        dependency: &crate::offline_consent::Dependency,
+        sid: Option<&str>,
+        client: &str,
+        subject: &str,
+    ) -> Result<bool, axum::http::StatusCode> {
+        use sqlx::Connection;
+        let unavailable = |_| axum::http::StatusCode::SERVICE_UNAVAILABLE;
+        let mut tx = self
+            .connection()
+            .map_err(unavailable)?
+            .begin()
+            .await
+            .map_err(unavailable)?;
+        sqlx::query("SET LOCAL statement_timeout = '2s'")
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let permitted =
+            Box::pin(browser.permits(&mut tx, dependency, sid, client, subject)).await?;
+        tx.commit().await.map_err(unavailable)?;
+        self.ensure_open().map_err(unavailable)?;
         Ok(permitted)
     }
 
@@ -111,6 +146,12 @@ impl PublicationGuard {
     /// Returns a transaction or admission error. This does not publish a token.
     pub async fn commit(mut self) -> Result<(), sqlx::Error> {
         self.ensure_open()?;
+        #[cfg(test)]
+        crate::offline_consent::publication_probe::locked(
+            crate::offline_consent::publication_probe::Phase::BeforeExternalReply,
+            self.connection()?,
+        )
+        .await?;
         if let Some(owner) = &self.owner {
             owner.admit_commit()?;
         } else {

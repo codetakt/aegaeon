@@ -78,7 +78,7 @@ impl PostgresTokenStoreBackend {
         };
         crate::organizations::request_work::async_store::ensure_environment_if_scoped(environment)
             .map_err(|_| unavailable())?;
-        Box::pin(dep.live_with_projection(
+        let permitted = Box::pin(dep.live_with_projection(
             tx,
             environment,
             &meta.client_id,
@@ -86,7 +86,17 @@ impl PostgresTokenStoreBackend {
             meta.application_grant.as_ref(),
         ))
         .await
-        .map_err(|_| crate::offline_consent::PUBLICATION_UNAVAILABLE.to_owned())
+        .map_err(|_| crate::offline_consent::PUBLICATION_UNAVAILABLE.to_owned())?;
+        #[cfg(test)]
+        if permitted {
+            crate::offline_consent::publication_probe::locked(
+                crate::offline_consent::publication_probe::Phase::Publication,
+                tx,
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        }
+        Ok(permitted)
     }
 
     pub(super) fn new(database: PostgresGrantDatabase) -> Self {

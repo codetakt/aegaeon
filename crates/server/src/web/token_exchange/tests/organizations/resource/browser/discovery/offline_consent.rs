@@ -3,6 +3,7 @@ use super::*;
 mod boundaries;
 mod lifecycle;
 mod postgres;
+mod publication;
 use crate::offline_consent::{policy, registration, GrantKind, Target};
 use crate::web::authorization_consent_tests::reauthentication::{Browser, Page};
 use crate::web::test_support::native_dpop::proof;
@@ -113,7 +114,7 @@ async fn prepare(f: &Fixture, kind: GrantKind, lifetime_seconds: i32) -> TestRes
     assert!(terms.valid_for(&client, &target));
     assert!(
         client
-            .permits_target(&mut tx, &target, &terms.privileges)
+            .permits_target(&mut tx, &target, &terms.privileges, true)
             .await?
     );
     policy::enable(&mut tx, &client.binding, &target, &terms, 0)
@@ -311,15 +312,25 @@ async fn userinfo(
     token: &str,
     method: Method,
 ) -> TestResult<(StatusCode, Value)> {
+    issuer_resource(state, key, token, method, "/userinfo").await
+}
+
+async fn issuer_resource(
+    state: &AppState,
+    key: &Ed25519KeyData,
+    token: &str,
+    method: Method,
+    path: &str,
+) -> TestResult<(StatusCode, Value)> {
     let signed = proof(
         state,
         key,
-        json!({"htu":format!("{}/userinfo",state.issuer),"htm":method.as_str(),
+        json!({"htu":format!("{}{path}",state.issuer),"htm":method.as_str(),
         "ath":URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))}),
     )?;
     let mut req = Request::builder()
         .method(method)
-        .uri("/userinfo")
+        .uri(path)
         .header(header::AUTHORIZATION, format!("DPoP {token}"))
         .header("DPoP", signed)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")

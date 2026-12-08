@@ -66,7 +66,7 @@ pub(super) async fn handle_token_authorization_code_grant(
     if let Err(response) = require_token_issue_audit(state, issuer_base, ctx, None).await {
         return response;
     }
-    let _application_guard = match publication_guard(state, ctx).await {
+    let application_guard = match publication_guard(state, ctx).await {
         Ok(guard) => guard,
         Err(response) => return response,
     };
@@ -90,18 +90,25 @@ pub(super) async fn handle_token_authorization_code_grant(
             scope,
             id_token,
             authorization_details,
-        }) => token_json_response(
-            StatusCode::OK,
-            token_success_body(
-                &access_token,
-                &token_type,
-                expires_in,
-                refresh_token,
-                scope,
-                id_token,
-                authorization_details,
-            ),
-        ),
+        }) => {
+            if let Err(response) =
+                super::offline_permission::finish_publication(application_guard).await
+            {
+                return response;
+            }
+            token_json_response(
+                StatusCode::OK,
+                token_success_body(
+                    &access_token,
+                    &token_type,
+                    expires_in,
+                    refresh_token,
+                    scope,
+                    id_token,
+                    authorization_details,
+                ),
+            )
+        }
         Ok(IssuerTokenResp::Error {
             error,
             error_description,

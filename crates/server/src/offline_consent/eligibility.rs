@@ -51,6 +51,10 @@ pub(crate) fn qualifying_request(
     let userinfo = crate::resource_audience::userinfo(issuer);
     let default_resource = scopes.contains("openid").then_some(userinfo.as_str());
     let resource = resource.or(default_resource)?.to_owned();
+    let upstream = crate::resource_audience::upstream_refresh(issuer);
+    if resource == upstream {
+        return None;
+    }
     let (kind, audience, privileges) = match details {
         None if scopes.contains("openid") && resource == userinfo => {
             (GrantKind::OidcOffline, None, BTreeSet::new())
@@ -72,6 +76,9 @@ pub(crate) fn qualifying_request(
             let [audience] = locations.as_slice() else {
                 return None;
             };
+            if audience == &upstream {
+                return None;
+            }
             if privileges.iter().any(|p| {
                 p == "organization.members.manage" || p == "organization.invitations.issue"
             }) {
@@ -147,9 +154,21 @@ mod tests {
         .is_none());
         let mut rar = json!([{"type":crate::organizations::consent::GRANT_TYPE,"locations":["example-api"],
             "organizations":[{"identifier":"first","privileges":["read"]}]}]);
+        assert!(qualifying_request(
+            issuer,
+            "code",
+            Some("openid offline_access"),
+            Some(&crate::resource_audience::upstream_refresh(issuer)),
+            Some(&rar)
+        )
+        .is_none());
         let org = request(Some(&rar)).expect("single membership");
         assert_eq!(org.target.audience.as_deref(), Some("example-api"));
         assert_eq!(org.scopes.len(), 2);
+        let mut upstream_target = rar.clone();
+        upstream_target[0]["locations"] =
+            json!([crate::resource_audience::upstream_refresh(issuer)]);
+        assert!(request(Some(&upstream_target)).is_none());
         let one = rar[0]["organizations"][0].clone();
         rar[0]["organizations"] = json!([one, {"identifier":"second","privileges":["read"]}]);
         assert!(request(Some(&rar)).is_none());

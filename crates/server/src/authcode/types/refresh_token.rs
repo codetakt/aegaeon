@@ -16,42 +16,37 @@ pub struct RefreshTargetContext {
     pub oidc_issuer: Option<String>,
 }
 
-/// Refresh Token with rotation tracking (RFC 9700)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RefreshToken {
-    #[serde(
-        deserialize_with = "crate::local_credentials::LocalCredentialAuthority::deserialize_dependency"
-    )]
-    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refresh_grant: Option<super::RefreshGrantRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offline_dependency: Option<Box<crate::offline_consent::Dependency>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub application_grant: Option<crate::application_authorization::grant::Grant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
-    pub token: String,
-    pub client_id: String,
-    pub user_id: String,
-    pub scope: Option<String>,
-    /// RFC 8707 Resource Indicators: the resource(s) associated with the grant (single value).
-    pub resource: Option<String>,
-    /// Resolved target, separate from the optional requested resource.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_context: Option<RefreshTargetContext>,
-    /// Sender binding (DPoP/mTLS) captured at issuance time.
-    pub sender_binding: Option<SenderBinding>,
-    /// RFC 9396 Rich Authorization Requests (`authorization_details`).
-    pub authorization_details: Option<Value>,
-    /// OIDC `auth_time` (seconds since Unix epoch) for the grant.
-    pub auth_time_epoch_secs: i64,
-    /// Authentication Context Class Reference satisfied for this grant.
-    pub acr: Option<String>,
-    pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
-    pub expires_at: SystemTime,
-    pub rotated: bool,
-    pub rotation_count: u32,
+super::credential_authority::credential_record! {
+    /// Refresh Token with rotation tracking (RFC 9700)
+    pub struct RefreshToken {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub refresh_grant: Option<super::RefreshGrantRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub application_grant: Option<crate::application_authorization::grant::Grant>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
+        pub token: String,
+        pub client_id: String,
+        pub user_id: String,
+        pub scope: Option<String>,
+        /// RFC 8707 Resource Indicators: the resource(s) associated with the grant (single value).
+        pub resource: Option<String>,
+        /// Resolved target, separate from the optional requested resource.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub target_context: Option<RefreshTargetContext>,
+        /// Sender binding (DPoP/mTLS) captured at issuance time.
+        pub sender_binding: Option<SenderBinding>,
+        /// RFC 9396 Rich Authorization Requests (`authorization_details`).
+        pub authorization_details: Option<Value>,
+        /// OIDC `auth_time` (seconds since Unix epoch) for the grant.
+        pub auth_time_epoch_secs: i64,
+        /// Authentication Context Class Reference satisfied for this grant.
+        pub acr: Option<String>,
+        pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
+        pub expires_at: SystemTime,
+        pub rotated: bool,
+        pub rotation_count: u32,
+    }
 }
 
 #[derive(Debug, Clone)]

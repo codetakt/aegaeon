@@ -987,13 +987,41 @@ the dependent refresh families and the issuer's online use of their tokens.
 A one-time approval under the policy survives withdrawal of a separate saved
 approval. Withdrawing the operator policy also stops those one-time families.
 
-Apply the database migration and deploy all serving readers and writers before
-enabling a policy. On rollback, withdraw the affected policies while compatible
-servers are serving. Keep compatible readers for previously issued policy-bound
-credentials or invalidate their runtime generation before serving older binaries.
-Reapplying an earlier registration configuration cannot revive an old policy.
-Restoring a database requires the established generation change for browser
-sessions, continuations and issued credentials. Before reopening, review the
-policy and saved approvals at the restored point. External resource servers
-that validate a JWT locally can observe revocation through online introspection.
-Local signature validation alone can continue to accept the JWT until expiry.
+Apply the database migration and deploy every reader and writer before enabling
+a policy. Keep older instances out of service, including automated restarts.
+Policy-bound codes, access-token metadata and refresh tokens use a versioned
+authority field. Pre-policy readers reject that field. Ordinary credentials keep
+their existing representation. The upstream identity provider's refresh endpoint
+is outside the managed offline profile. A federated grant requires its original
+account link and active connection on every dependent use.
+
+**Rollback.** Stop new policy grants, withdraw the enabled policies, and drain
+the serving generation. Withdrawal leaves stored credential records in both
+token backends. Before admitting any older binary, invalidate the issuing
+runtime generation if policy-bound credentials can still be live or if their
+absence cannot be established. Include unredeemed codes, refresh families, access
+tokens and exchange descendants. An empty policy or approval list is insufficient.
+Keep traffic stopped until the activation receipt identifies the new generation,
+SQL rejects connections configured for the predecessor, and the replacement tasks
+use the new generation's browser, code and token namespaces on every backend.
+Use a binary compatible with the recorded Atlas migration history. An older
+database backup requires the restore procedure below.
+
+**Restore.** Fence traffic and writers, restore the primary and select a fresh
+runtime generation. Compare the restored policy IDs and revisions and the saved
+approval IDs with independently retained records of withdrawals and replacements
+after the backup. Use the control-plane policy audit events and a retained
+post-backup source for user decisions. The approval row records the user's
+withdrawal timestamp. A backup taken earlier cannot supply that later decision.
+Reapply those withdrawals on the restored primary before
+admitting traffic. If the records are incomplete, withdraw every affected policy
+and revoke its affected saved approvals before reopening. Require a fresh operator
+opt-in and explicit user approval to resume reuse. Verify the restored policy
+revision and the rejection of a previously withdrawn approval. Record the restore
+point, reconciliation interval, generation receipt and results in the recovery
+record. A generation change invalidates issued credentials while saved approvals
+remain at the database restore point.
+
+External resource servers that validate a JWT locally can observe revocation
+through online introspection. Local signature validation alone can continue to
+accept the JWT until expiry.

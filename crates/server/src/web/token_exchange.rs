@@ -260,7 +260,9 @@ pub(super) async fn handle_token_exchange_grant(
     {
         return response::token_exchange_commit_error(error);
     }
-    drop(application_guard);
+    if let Err(response) = super::offline_permission::finish_publication(application_guard).await {
+        return response;
+    }
     if selection.is_some() {
         if let Err(response) = organizations::published(state, &token).await {
             return response;
