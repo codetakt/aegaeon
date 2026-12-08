@@ -134,6 +134,7 @@ fuzz_target!(|data: &[u8]| {
         response_type: "code".to_string(),
         response_mode: None,
         dpop_jkt: None,
+        authenticated_dpop_jkt: None,
         iss: None,
         resource: None,
         state: Some("state-123".to_string()),
