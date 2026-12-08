@@ -352,6 +352,9 @@ sRGB image by its SHA-256 digest. Uploading the same image again returns the sam
 Untagged PNG images are interpreted as sRGB. For tagged sources, export to sRGB with an
 `sRGB` chunk before upload. Its standard companion gamma and chromaticity values are
 accepted. Embedded ICC profiles, other color spaces and HDR metadata are rejected.
+Each server process normalizes up to two authorized uploads at a time across all Environments.
+If both slots are occupied, the upload returns HTTP 429 immediately. Retry after a slot is free.
+A disconnected upload holds its slot until its normalization worker finishes.
 An Environment can retain up to 64 distinct images and 8 MiB of canonical bytes.
 
 Use the digests in `presentation.assets.lightLogo`, `darkLogo` and `favicon` on a configuration

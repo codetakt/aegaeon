@@ -19,7 +19,8 @@ use crate::openapi::types::*;
         (status = 401, description = "Current human management session required", body = ErrorResponse),
         (status = 403, description = "Insufficient authority", body = ErrorResponse),
         (status = 409, description = "Environment asset quota reached", body = ErrorResponse),
-        (status = 413, description = "Management request body limit exceeded")
+        (status = 413, description = "Management request body limit exceeded"),
+        (status = 429, description = "Image processing capacity is busy", body = ErrorResponse)
     )
 )]
 pub(in crate::openapi::management) fn upload_brand_asset() {}

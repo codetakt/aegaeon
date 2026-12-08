@@ -190,14 +190,16 @@ impl<'a> Page<'a> {
             .presentation
             .assets
             .and_then(BrandAssets::logo)
-            .map(defer_image)
-            .unwrap_or_else(|| {
-                if self.presentation.service_name.is_some() {
-                    String::new()
-                } else {
-                    mark()
-                }
-            });
+            .map_or_else(
+                || {
+                    if self.presentation.service_name.is_some() {
+                        String::new()
+                    } else {
+                        mark()
+                    }
+                },
+                defer_image,
+            );
         let header = format!(
             r#"{logo}<span class="brand-name">{}</span>"#,
             escape(self.presentation.service())
