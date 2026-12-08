@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import http.client
@@ -161,7 +162,7 @@ class BrandedMailTests(unittest.TestCase):
                     assert "Example &lt;&amp;&gt;" in html
                     assert "src=" not in html
                     if purpose in adapter.SUBJECTS:
-                        assert branded_mail.action_link(value, spool.recipient_ui) in plain
+                        assert adapter.invitation_link(value, spool.recipient_ui) in plain
                         assert "#aegaeon=" in html
                     elif purpose == "contact_verification":
                         assert value["proof"] in plain
@@ -171,6 +172,25 @@ class BrandedMailTests(unittest.TestCase):
                         assert "1970-01-01" in plain
                         assert "<a " not in html
                         assert "Expires" not in plain
+
+    def test_multibyte_issuer_round_trips_in_a_bounded_invitation_link(self):
+        spool = self.spool(domain=True)
+        spool.issuer += "/" + "é" * 1500
+        value = self.envelope("organization_invitation")
+        value["issuer"] = spool.issuer
+        raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+        assert len(raw) < adapter.MAX_BODY
+        assert spool.accept(raw, value["messageId"], 100) == 204
+
+        mail = BytesParser(policy=policy.default).parsebytes(rows(spool)[0][2])
+        plain = mail.get_body(preferencelist=("plain",)).get_content()
+        link = next(line for line in plain.splitlines() if line.startswith(spool.recipient_ui))
+        fragment = link.removeprefix(spool.recipient_ui + "#aegaeon=")
+        assert 0 < len(fragment) <= 10_923
+        decoded = base64.urlsafe_b64decode(fragment + "=" * (-len(fragment) % 4))
+        assert len(decoded) <= adapter.MAX_BODY
+        assert json.loads(decoded)["issuer"] == spool.issuer
+        assert link in mail.get_body(preferencelist=("html",)).get_content()
 
     def test_closed_schema_exact_scope_and_set(self):
         spool = self.spool()

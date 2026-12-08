@@ -222,10 +222,8 @@ def valid_address(value):
     return value
 
 
-def render(value, recipient_ui, sender, now):
-    if value["version"] == 3:
-        return render_contact(value, sender, now)
-    # Fixed UI configuration; no request supplies a URL, HTML or a template path.
+def invitation_link(value, recipient_ui):
+    # Preserve the v2 representation. V4 writes Unicode as UTF-8 in the fragment.
     fragment = {
         key: value[key]
         for key in [
@@ -240,10 +238,19 @@ def render(value, recipient_ui, sender, now):
             "expiresAt",
         ]
     }
-    raw_fragment = json.dumps(fragment, separators=(",", ":")).encode("utf-8")
+    raw_fragment = json.dumps(
+        fragment, separators=(",", ":"), ensure_ascii=value["version"] == 2
+    ).encode("utf-8")
     if len(raw_fragment) > MAX_BODY:
         raise RefusedError
     encoded = base64.urlsafe_b64encode(raw_fragment).decode().rstrip("=")
+    return recipient_ui + "#aegaeon=" + encoded
+
+
+def render(value, recipient_ui, sender, now):
+    if value["version"] == 3:
+        return render_contact(value, sender, now)
+    link = invitation_link(value, recipient_ui)
     mail = EmailMessage(policy=SMTP)
     mail["From"] = sender
     mail["To"] = value["recipient"]
@@ -252,9 +259,7 @@ def render(value, recipient_ui, sender, now):
     mail["Date"] = formatdate(now, usegmt=True)
     mail.set_content(
         "Open this link to continue. Opening the link does not accept an invitation.\n\n"
-        + recipient_ui
-        + "#aegaeon="
-        + encoded
+        + link
         + "\n\nThis action expires at Unix time "
         + str(value["expiresAt"])
         + ".\n"
@@ -383,6 +388,9 @@ class Spool:
         copy = self.template_sets.get(presentation["templateSetDigest"])
         if copy is None:
             raise RefusedError(503)
+        link = (
+            invitation_link(value, self.recipient_ui) if value["scope"] == "organization" else None
+        )
         png = None
         if presentation["logoDigest"] is not None:
             try:
@@ -394,7 +402,7 @@ class Spool:
             except self.logo_reader.InvalidLogoError as error:
                 raise RefusedError(422) from error
         mail = self.brand_renderer.message_headers(value, self.sender, now)
-        return self.brand_renderer.render(value, self.recipient_ui, mail, png, copy)
+        return self.brand_renderer.render(value, link, mail, png, copy)
 
     def validate_branded(self, value, key, now):
         if self.branded_environment_id is None:

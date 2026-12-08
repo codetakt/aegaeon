@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import html
 import json
@@ -157,31 +156,11 @@ def utc_time(timestamp):
     return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def action_link(value, recipient_ui):
-    fragment = {
-        k: value[k]
-        for k in (
-            "issuer",
-            "environmentId",
-            "domainId",
-            "invitationId",
-            "objectId",
-            "template",
-            "deliveryRevision",
-            "capability",
-            "expiresAt",
-        )
-    }
-    raw = json.dumps(fragment, separators=(",", ":")).encode("utf-8")
-    return recipient_ui + "#aegaeon=" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def message_content(value, recipient_ui, copy):
+def message_content(value, copy):
     locale = value["presentation"]["locale"]
     purpose = value["template"]
     english = locale == "en"
     paragraphs = []
-    link = None
     if purpose == "contact_changed":
         changed = utc_time(value["changedAt"])
         paragraphs = [
@@ -203,10 +182,9 @@ def message_content(value, recipient_ui, copy):
             ]
         else:
             paragraphs = [copy["actions"][locale][purpose]]
-            link = action_link(value, recipient_ui)
         deadline = utc_time(value["expiresAt"])
         paragraphs.append(f"Expires at {deadline}." if english else f"有効期限は {deadline} です。")
-    return paragraphs, link
+    return paragraphs
 
 
 def html_part(presentation, title, paragraphs, link, cid):
@@ -236,11 +214,11 @@ def message_headers(value, sender, now):
     return mail
 
 
-def render(value, recipient_ui, mail, png, copy):
+def render(value, link, mail, png, copy):
     presentation = value["presentation"]
     locale, name = presentation["locale"], presentation["serviceName"]
     title = copy["titles"][locale][value["template"]]
-    paragraphs, link = message_content(value, recipient_ui, copy)
+    paragraphs = message_content(value, copy)
     mail["Subject"] = f"{name} — {title}"
     text = [name, title, *paragraphs]
     if link:
