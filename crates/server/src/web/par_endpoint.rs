@@ -243,7 +243,7 @@ pub(super) async fn par(
         Err(resp) => return resp,
     };
     let state = &client_context.state;
-    let mut resolved =
+    let resolved =
         match resolve_par_parameters(state, &form, &client_context.client_id, issuer_base).await {
             Ok(resolved) => resolved,
             Err(resp) => return resp,
@@ -272,13 +272,14 @@ pub(super) async fn par(
         return resp;
     }
 
-    resolved.dpop_jkt =
-        match binding::resolve_par_dpop(state, &uri, &headers, resolved.dpop_jkt.as_ref()).await {
+    let proved_key =
+        match binding::verify_par_dpop(state, &uri, &headers, resolved.dpop_jkt.as_ref()).await {
             Ok(key) => key,
             Err(response) => return response,
         };
     let par_request = crate::par::ParRequest {
-        dpop_jkt: resolved.dpop_jkt,
+        dpop_jkt: resolved.dpop_jkt.or_else(|| proved_key.clone()),
+        authenticated_dpop_jkt: proved_key.filter(|_| client_context.client_authenticated),
         client_id: client_context.client_id,
         redirect_uri: resolved.redirect_uri,
         response_type: resolved.response_type,

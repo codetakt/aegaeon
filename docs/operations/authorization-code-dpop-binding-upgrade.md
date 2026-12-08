@@ -35,6 +35,12 @@ key and original Request Object bytes. An outer parameter cannot replace the
 stored key or supply one to an unbound stored request. A direct `/authorize`
 DPoP header remains ignored.
 
+The PAR record also retains the verified proof thumbprint when the same
+pushed request authenticated its client and presented the matching DPoP proof.
+A thumbprint parameter alone, a proof from an unauthenticated client, and a
+record written before this evidence was retained all lack that indication.
+Reservation and resumption preserve the distinction.
+
 PAR captures the selected client registration and authentication material once
 and uses that snapshot for authentication, client-associated JAR keys, scopes,
 redirects and grants. Private-JWT client selection alone is not authentication.

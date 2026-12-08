@@ -149,3 +149,36 @@ async fn async_par_parser_rejects_outer_discriminators_before_reservation(
     assert_eq!(resumed.request.state.as_deref(), Some("retained-state"));
     Ok(())
 }
+
+#[test]
+fn stored_par_proof_requires_its_original_client_authentication_and_code_key(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let key = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [1u8; 32]);
+    let other =
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [2u8; 32]);
+    let mut stored = json!({"client_id":"client", "redirect_uri":"https://client.example/callback",
+        "response_type":"code", "dpop_jkt":key, "client_authenticated":true});
+    let accepts = |value| -> Result<bool, serde_json::Error> {
+        Ok(finish_par_request(
+            "urn:example:request",
+            None,
+            "client",
+            serde_json::from_value(value)?,
+            "continuation".into(),
+            "https://issuer.example",
+        )
+        .is_ok())
+    };
+    // Older records may bind a code without recording proof at PAR.
+    assert!(accepts(stored.clone())?);
+    stored["authenticated_dpop_jkt"] = json!(key);
+    assert!(accepts(stored.clone())?);
+    stored["client_authenticated"] = json!(false);
+    assert!(!accepts(stored.clone())?);
+    stored["client_authenticated"] = json!(true);
+    stored["dpop_jkt"] = json!(other);
+    assert!(!accepts(stored.clone())?);
+    stored["dpop_jkt"] = serde_json::Value::Null;
+    assert!(!accepts(stored)?);
+    Ok(())
+}
