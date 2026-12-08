@@ -9,16 +9,7 @@ fn prepare(f: &QueueFixture, purpose: &str) -> Result<Prepared, RepositoryError>
     if matches!(purpose, "public_registration" | "password_recovery") {
         context.adapter_wire_version = Some(4);
     }
-    Prepared::seal(
-        context,
-        Object {
-            id: Uuid::new_v4(),
-            parent: None,
-        },
-        &f.public_key,
-        Zeroizing::new(b"one fixed secret proof".to_vec()),
-        100,
-    )
+    f.prepare_environment_message(context, Uuid::new_v4())
 }
 
 async fn counters(f: &QueueFixture) -> Result<(i32, i32, i32, i32), sqlx::Error> {

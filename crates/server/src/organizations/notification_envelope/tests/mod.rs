@@ -1,4 +1,5 @@
 use super::*;
+mod wire_payload;
 use aws_lc_rs::{
     encoding::AsDer,
     rsa::{
@@ -155,8 +156,23 @@ fn standard_jwe_segments_interoperate_with_direct_provider_operations() {
         PAYLOAD
     );
 
-    // Independently seal with the standard provider, using the admitted profile
-    // header bytes and a fresh CEK/IV, without calling the application seal.
+    let independent = seal_with_provider(&public_oaep, s[0], PAYLOAD);
+    assert_eq!(
+        worker
+            .open("key_1", &context, &independent, NOW)
+            .unwrap()
+            .as_slice(),
+        PAYLOAD
+    );
+}
+
+// Construct a fixture with the standard provider independently of application admission.
+fn seal_with_provider(
+    public_oaep: &OaepPublicEncryptingKey,
+    header: &str,
+    payload: &[u8],
+) -> String {
+    use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
     let fresh = random_secret_bytes(32);
     let mut iv = [0; 12];
     fill_random(&mut iv).unwrap();
@@ -165,29 +181,22 @@ fn standard_jwe_segments_interoperate_with_direct_provider_operations() {
         .encrypt(&OAEP_SHA256_MGF1SHA256, fresh.as_ref(), &mut wrapped, None)
         .unwrap();
     let aes = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, fresh.as_ref()).unwrap());
-    let mut body = Zeroizing::new(PAYLOAD.to_vec());
+    let mut body = Zeroizing::new(payload.to_vec());
     aes.seal_in_place_append_tag(
         Nonce::assume_unique_for_key(iv),
-        Aad::from(s[0].as_bytes()),
+        Aad::from(header.as_bytes()),
         &mut *body,
     )
     .unwrap();
     let cut = body.len() - 16;
-    let independent = format!(
+    format!(
         "{}.{}.{}.{}.{}",
-        s[0],
+        header,
         URL_SAFE_NO_PAD.encode(wrapped),
         URL_SAFE_NO_PAD.encode(iv),
         URL_SAFE_NO_PAD.encode(&body[..cut]),
         URL_SAFE_NO_PAD.encode(&body[cut..])
-    );
-    assert_eq!(
-        worker
-            .open("key_1", &context, &independent, NOW)
-            .unwrap()
-            .as_slice(),
-        PAYLOAD
-    );
+    )
 }
 
 #[test]
