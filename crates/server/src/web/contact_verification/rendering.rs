@@ -11,7 +11,10 @@ pub(super) fn result(
     restricted_html_response(
         status,
         super::super::render_local_result_page(
-            presentation,
+            Presentation {
+                assets: None,
+                ..presentation
+            },
             LocalMessage::ContactTitle,
             message,
             None,

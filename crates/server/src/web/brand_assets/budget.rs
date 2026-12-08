@@ -1,24 +1,27 @@
-use std::{sync::Mutex, time::Instant};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const TOKEN: u128 = 1_000_000_000;
 const BURST: u128 = 64 * TOKEN;
 
 pub(super) struct Budget {
-    reads: Semaphore,
+    reads: Arc<Semaphore>,
     bucket: Mutex<(Instant, u128)>,
 }
 
 impl Budget {
     pub(super) fn new(now: Instant) -> Self {
         Self {
-            reads: Semaphore::new(4),
+            reads: Arc::new(Semaphore::new(4)),
             bucket: Mutex::new((now, BURST)),
         }
     }
 
-    pub(super) fn acquire(&self, now: Instant) -> Option<SemaphorePermit<'_>> {
-        let slot = self.reads.try_acquire().ok()?;
+    pub(super) fn acquire(&self, now: Instant) -> Option<OwnedSemaphorePermit> {
+        let slot = self.reads.clone().try_acquire_owned().ok()?;
         let mut bucket = self.bucket.lock().ok()?;
         let (previous, credit) = *bucket;
         let refill = 32 * now.saturating_duration_since(previous).as_nanos();

@@ -8,7 +8,7 @@ use axum::{
     Extension,
 };
 use std::{
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
@@ -21,13 +21,9 @@ pub(super) const ROUTE: &str = "/assets/branding/:file";
 static BUDGET: LazyLock<budget::Budget> = LazyLock::new(|| budget::Budget::new(Instant::now()));
 
 #[derive(Clone)]
-pub(super) struct AssetRead(String);
-
-pub(super) fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+pub(super) struct AssetRead {
+    digest: String,
+    permit: Arc<tokio::sync::OwnedSemaphorePermit>,
 }
 
 fn refusal(status: StatusCode) -> Response {
@@ -58,7 +54,10 @@ async fn admit_at(
     let Some(file) = req.uri().path().strip_prefix(PREFIX) else {
         return next.run(req).await;
     };
-    let Some(hash) = file.strip_suffix(".png").filter(|s| digest(s)) else {
+    let Some(hash) = file
+        .strip_suffix(".png")
+        .filter(|s| super::presentation::BrandAssets::valid_digest(s))
+    else {
         return refusal(StatusCode::NOT_FOUND);
     };
     if req.method() != Method::GET {
@@ -67,10 +66,13 @@ async fn admit_at(
     if req.uri().query().is_some() {
         return refusal(StatusCode::NOT_FOUND);
     }
-    let Some(_permit) = budget.acquire(now) else {
+    let Some(permit) = budget.acquire(now) else {
         return refusal(StatusCode::TOO_MANY_REQUESTS);
     };
-    let read = AssetRead(hash.to_owned());
+    let read = AssetRead {
+        digest: hash.to_owned(),
+        permit: Arc::new(permit),
+    };
     req.extensions_mut().insert(read);
     next.run(req).await
 }
@@ -87,7 +89,7 @@ pub(super) fn permits_restart(state: &AppState) -> bool {
             RuntimeCriticalMutation {
                 mutation: "configuration_version_activate"
             } | RuntimeAuthorityDrift {
-                surface: "runtime_authority_database"
+                surface: "runtime_authority_database" | "runtime_config_monitor"
             }
         )
     })
@@ -95,16 +97,16 @@ pub(super) fn permits_restart(state: &AppState) -> bool {
 
 pub(super) async fn read(
     State(state): State<AppState>,
-    Extension(AssetRead(hash)): Extension<AssetRead>,
+    Extension(read): Extension<AssetRead>,
     headers: HeaderMap,
 ) -> Response {
-    let result = tokio::time::timeout(Duration::from_secs(2), lookup(&state, &hash)).await;
+    let result = tokio::time::timeout(Duration::from_secs(2), lookup(&state, &read)).await;
     let png = match result {
         Ok(Ok(Some(png))) => png,
         Ok(Ok(None)) => return refusal(StatusCode::NOT_FOUND),
         _ => return refusal(StatusCode::SERVICE_UNAVAILABLE),
     };
-    let tag = format!("\"{hash}\"");
+    let tag = format!("\"{}\"", read.digest);
     let matches = headers
         .get_all(header::IF_NONE_MATCH)
         .iter()
@@ -161,8 +163,7 @@ static LOOKUP: LazyLock<String> = LazyLock::new(|| {
 )
 });
 
-async fn lookup(state: &AppState, digest: &str) -> Result<Option<Vec<u8>>, sqlx::Error> {
-    use crate::dcr_persistence::admitted_connection::AdmittedConnection;
+async fn lookup(state: &AppState, read: &AssetRead) -> Result<Option<Vec<u8>>, sqlx::Error> {
     let unavailable = || sqlx::Error::Protocol("asset authority unavailable".into());
     let owner =
         crate::organizations::request_work::async_store::current_epoch_owner(state.environment_id)?;
@@ -174,12 +175,14 @@ async fn lookup(state: &AppState, digest: &str) -> Result<Option<Vec<u8>>, sqlx:
         .runtime_authority
         .revision()
         .map_err(|_| unavailable())?;
-    let mut connection = AdmittedConnection::acquire(&state.db_pool).await?;
+    let mut connection = owner
+        .connection_retaining(&state.db_pool, Some(Arc::clone(&read.permit)))
+        .await?;
     // A missing authority row must fail closed even if the digest is unknown.
     // A present authority with no live web pin returns one NULL result.
     let result = sqlx::query_scalar(&LOOKUP)
         .bind(state.runtime_authority.issuer_host())
-        .bind(digest)
+        .bind(&read.digest)
         .bind(state.environment_id)
         .bind(state.issuer.as_str())
         .bind(loaded.active_configuration_version_id())

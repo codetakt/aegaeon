@@ -9,7 +9,7 @@ fn deserialize_digest<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
     let hash = String::deserialize(deserializer)?;
-    if crate::web::brand_assets::digest(&hash) {
+    if BrandAssets::valid_digest(&hash) {
         Ok(hash)
     } else {
         Err(serde::de::Error::custom(
@@ -36,6 +36,13 @@ impl AssetDigest {
 }
 
 impl BrandAssets {
+    pub(crate) fn valid_digest(value: &str) -> bool {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+    }
+
     pub(crate) fn digests(&self) -> Vec<String> {
         [&self.light_logo, &self.dark_logo, &self.favicon]
             .into_iter()

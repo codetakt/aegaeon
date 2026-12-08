@@ -103,10 +103,12 @@ async fn pg_organizations_cancelled_checkout_keeps_lease_until_pool_finishes() -
     let mut held = pool.acquire().await?;
     let limit = Arc::new(Semaphore::new(1));
     let lease = Admission::from_limit(&limit)?;
+    let slots = Arc::new(Semaphore::new(1));
+    let permit = Arc::new(slots.clone().try_acquire_owned()?);
     let waiting_pool = pool.clone();
     let (started, observe) = oneshot::channel();
     let caller = tokio::spawn(async move {
-        let mut acquisition = Box::pin(lease.connection(&waiting_pool));
+        let mut acquisition = Box::pin(lease.connection_retaining(&waiting_pool, Some(permit)));
         tokio::select! {
             biased;
             result = &mut acquisition => result,
@@ -119,6 +121,7 @@ async fn pg_organizations_cancelled_checkout_keeps_lease_until_pool_finishes() -
     observe.await?;
     caller.abort();
     assert!(caller.await.is_err());
+    assert_eq!(slots.available_permits(), 0);
     assert!(Admission::from_limit(&limit).is_err());
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -129,6 +132,8 @@ async fn pg_organizations_cancelled_checkout_keeps_lease_until_pool_finishes() -
         }
     })
     .await?;
+    let returned_slot = tokio::time::timeout(Duration::from_secs(3), slots.acquire()).await??;
+    drop(returned_slot);
     assert_eq!(pool.size(), 1);
     assert_eq!(pool.num_idle(), 0);
     held.return_to_pool().await;
@@ -210,7 +215,9 @@ async fn pg_organizations_cancelled_transaction_rolls_back_before_releasing_leas
     .await?;
     let limit = Arc::new(Semaphore::new(1));
     let lease = Admission::from_limit(&limit)?;
-    let mut connection = lease.connection(&pool).await?;
+    let slots = Arc::new(Semaphore::new(1));
+    let permit = Arc::new(slots.clone().try_acquire_owned()?);
+    let mut connection = lease.connection_retaining(&pool, Some(permit)).await?;
     drop(lease);
     let mut tx = connection.begin().await?;
     // The actual open transaction holds an advisory lock. Dropping it must
@@ -222,6 +229,7 @@ async fn pg_organizations_cancelled_transaction_rolls_back_before_releasing_leas
     drop(connection);
     tokio::time::timeout(Duration::from_secs(3), observed).await??;
     let retained = Admission::from_limit(&limit).is_err();
+    assert_eq!(slots.available_permits(), 0);
     release.send(()).map_err(|_| "cleanup gate lost")?;
     let recovered = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -232,6 +240,8 @@ async fn pg_organizations_cancelled_transaction_rolls_back_before_releasing_leas
         }
     })
     .await?;
+    let returned_slot = tokio::time::timeout(Duration::from_secs(3), slots.acquire()).await??;
+    drop(returned_slot);
     let mut returned = pool.acquire().await?;
     let in_transaction: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory')",

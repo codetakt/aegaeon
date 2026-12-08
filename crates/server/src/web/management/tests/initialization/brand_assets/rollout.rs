@@ -45,6 +45,9 @@ async fn exercise(
     let old_state = test_app_state_from_owned_pool(runtime.pool().clone(), env).await?;
     let signalled = old_state.runtime_restart.clone();
     let dispatch = Dispatcher::current(runtime.clone());
+    let peer_state = test_app_state_from_owned_pool(runtime.pool().clone(), env).await?;
+    let monitor = peer_state.runtime_restart.clone();
+    let peer = build_observed_router(peer_state, dispatch.clone());
     let old = build_observed_router(old_state, dispatch.clone());
     check(&old, &a, 200).await?;
     check(&old, &b, 404).await?;
@@ -59,7 +62,14 @@ async fn exercise(
         env.issuer_host.as_str(),
         "configuration_version_activate",
     ));
+    monitor.request_restart(RuntimeRestartRequest::runtime_authority_drift(
+        "presentation",
+        env.issuer_host.as_str(),
+        "runtime_config_monitor",
+    ));
     check_both(&old, &new, [&a, &b]).await?;
+    check_both(&peer, &new, [&a, &b]).await?;
+    check(&peer, &c, 404).await?;
     select_image(primary, env, &a, 4).await?;
     returning.request_restart(RuntimeRestartRequest::runtime_authority_drift(
         "downgrade",
@@ -71,6 +81,7 @@ async fn exercise(
     runtime.pool().close().await;
     check(&old, &a, 503).await?;
     check(&new, &b, 503).await?;
+    check(&peer, &a, 503).await?;
     Ok(())
 }
 

@@ -80,16 +80,26 @@ async fn contact_forms_and_results_use_the_selected_language_and_service() -> Te
             Some("Sample <School>"),
             Some(locale.tag()),
         )?;
-        let presentation = settings.for_request(None, None);
+        let digest = "a".repeat(64);
+        let assets =
+            serde_json::from_value(serde_json::json!({"lightLogo":digest, "favicon":digest}))?;
+        let presentation = Presentation {
+            assets: Some(&assets),
+            ..settings.for_request(None, None)
+        };
         let form = rendering::form(presentation, Action::Verify, None, &"a".repeat(43))
             .map_err(|_| "form")?;
         let result = invalid().render(presentation);
         for (response, expected) in [(form, heading), (result, message)] {
+            assert!(response.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()?
+                .contains("img-src 'none'"));
             let body = String::from_utf8(
                 axum::body::to_bytes(response.into_body(), 64 * 1024)
                     .await?
                     .to_vec(),
             )?;
+            assert!(!body.contains("/assets/branding/"));
             assert!(body.contains(&format!(r#"<html lang="{}">"#, locale.tag())));
             assert!(body.contains("Sample &lt;School&gt;") && body.contains(expected));
             if expected == heading {

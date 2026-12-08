@@ -13,12 +13,10 @@ async fn asset_admission_rejects_before_dispatch_for_every_digest() {
     let reads = Arc::new(AtomicUsize::new(0));
     let dispatch = Arc::clone(&reads);
     let router = Router::new()
-        .fallback(get(
-            move |Extension(AssetRead(_)): Extension<AssetRead>| async move {
-                dispatch.fetch_add(1, Ordering::Relaxed);
-                refusal(StatusCode::NOT_FOUND)
-            },
-        ))
+        .fallback(get(move |_read: Extension<AssetRead>| async move {
+            dispatch.fetch_add(1, Ordering::Relaxed);
+            refusal(StatusCode::NOT_FOUND)
+        }))
         .layer(middleware::from_fn(move |req, next| {
             let budget = Arc::clone(&budget);
             async move { admit_at(&budget, now, req, next).await }
