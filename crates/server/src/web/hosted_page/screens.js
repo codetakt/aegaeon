@@ -57,6 +57,7 @@ function field(form, text, type, name, limits) {
 }
 function form(text, action, collect, parent = view) {
     const block = element("form", null, parent);
+    block.className = "local-login";
     block.method = "post";
     block.noValidate = true;
     const values = collect(block);
