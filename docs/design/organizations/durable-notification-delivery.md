@@ -105,6 +105,14 @@ retained slot in the transaction that changes the message. The migration checks
 physical occupancy against stored messages and initializes the public counts
 while producers and workers are stopped.
 
+Before upgrading the notification wire format, run the
+[legacy wire-format inventory](../../../scripts/operations/inventory-notification-wire-formats.sql)
+with `psql -X -f` on each selected primary after draining its writers. It counts
+Organization invitation v2 and Environment contact v3 rows across all queue
+states. An unclassified row stops the inventory with a nonzero exit. Investigate
+its original producer and template contract before migrating. The report contains
+counts only.
+
 Drain and stop all affected servers and workers for the migration and runtime
 grants. Resume them after the catalog and grant checks succeed. Additive
 migrations preserve populated installations. Existing hash-only
