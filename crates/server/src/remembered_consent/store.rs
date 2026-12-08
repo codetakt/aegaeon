@@ -171,16 +171,20 @@ pub async fn lock_live(
         return Ok(None);
     }
     let (kind, org, online_key) = authority.grant.parts();
+    // The first clock check skips already-expired rows. The outer check runs
+    // after acquiring the share lock, including when its previous holder rolled back.
     let row = sqlx::query(&format!(
-        "SELECT id,floor(extract(epoch from expires_at))::bigint AS expiry,scopes,privileges
-        FROM aegaeon.remembered_consents WHERE {BINDING}
+        "WITH locked AS MATERIALIZED (
+        SELECT id,expires_at,scopes,privileges FROM aegaeon.remembered_consents WHERE {BINDING}
         AND expires_at>clock_timestamp() AND ($8::uuid IS NULL OR id=$8)
         AND identity_revision=$9 AND client_revision=$10 AND profile_revision=$11 AND policy_id=$12 AND policy_revision=$13
         AND domain_id IS NOT DISTINCT FROM $14 AND domain_incarnation IS NOT DISTINCT FROM $15 AND domain_revision IS NOT DISTINCT FROM $16
         AND client_binding_id IS NOT DISTINCT FROM $17 AND client_binding_revision IS NOT DISTINCT FROM $18
         AND organization_generation IS NOT DISTINCT FROM $19 AND membership_incarnation IS NOT DISTINCT FROM $20
         AND membership_generation IS NOT DISTINCT FROM $21 AND role_versions IS NOT DISTINCT FROM $22
-        AND online_sender_key IS NOT DISTINCT FROM $23 FOR SHARE"))
+        AND online_sender_key IS NOT DISTINCT FROM $23 FOR SHARE)
+        SELECT id,floor(extract(epoch from expires_at))::bigint AS expiry,scopes,privileges
+        FROM locked WHERE expires_at>clock_timestamp()"))
     .bind(authority.environment_id)
     .bind(authority.end_user_id)
     .bind(authority.client_registration_id)
