@@ -142,7 +142,7 @@ pub(in crate::web::management) fn validate_with_palette(
 pub(in crate::web::management) fn palette_review(
     document: &serde_json::Value,
     request_id: &str,
-) -> Result<Option<crate::web::PaletteReview>, Response> {
+) -> Result<Option<crate::web::presentation::PaletteReview>, Response> {
     let parsed = parse_configuration_document_shape(document, request_id)?;
     Ok(parsed
         .presentation

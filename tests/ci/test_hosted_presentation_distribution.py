@@ -208,8 +208,13 @@ def compile_from_docker_inputs(
                 staged = context / path.relative_to(CRATE)
                 staged.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / path, staged)
+        # Compile the same fingerprint implementation as the shipped server.
+        hash_module = Path("crates/crypto/src/hash.rs")
+        if shipped(hash_module, inputs, patterns):
+            shutil.copyfile(ROOT / hash_module, context / "src/hash.rs")
         (context / "src/lib.rs").write_text(
-            "#![allow(dead_code)]\nmod web { mod presentation; }\n"
+            "#![allow(dead_code)]\nextern crate self as aegaeon_crypto;\nmod hash;\n"
+            "mod web { mod presentation; }\n"
             "mod util { mod visible_text; pub(crate) use visible_text::is_visible_nfc_text; }\n"
         )
         # The producer lock supplies both direct and transitive versions. Cargo can prune the
@@ -223,6 +228,8 @@ def compile_from_docker_inputs(
             'edition="2021"',
             "[dependencies]",
         ]
+        crypto = tomllib.loads((ROOT / "crates/crypto/Cargo.toml").read_text())
+        manifest.append(f'sha2="{crypto["dependencies"]["sha2"]}"')
         for name in (
             "axum",
             "icu_properties",
