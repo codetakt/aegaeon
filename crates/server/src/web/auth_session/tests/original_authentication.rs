@@ -45,6 +45,7 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
         origin: Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
             connection_id: facts.context.connection_id,
         }),
+        upstream_owner: None,
         original_authentication: Some(facts.clone()),
         local_authentication: None,
     };

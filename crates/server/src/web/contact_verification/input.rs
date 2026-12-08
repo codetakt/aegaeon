@@ -3,23 +3,7 @@ use axum::body::to_bytes;
 use zeroize::Zeroizing;
 
 pub(super) fn cookie(headers: &HeaderMap, name: &str) -> Result<Option<String>, ContactError> {
-    let header = crate::util::single_header_str(headers, "cookie").map_err(|_| invalid())?;
-    let mut found = None;
-    for part in header
-        .unwrap_or("")
-        .split(';')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let (key, value) = part.split_once('=').ok_or_else(invalid)?;
-        if key.trim() == name {
-            if found.is_some() || value.is_empty() || value.trim() != value {
-                return Err(invalid());
-            }
-            found = Some(value.to_owned());
-        }
-    }
-    Ok(found)
+    crate::web::form_helpers::unique_cookie(headers, name).map_err(|_| invalid())
 }
 
 pub(super) fn same_origin(state: &AppState, headers: &HeaderMap) -> Result<(), ContactError> {

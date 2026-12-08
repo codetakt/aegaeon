@@ -9,6 +9,8 @@ mod process_local;
 mod redis_backend;
 mod redis_state;
 mod types;
+mod upstream_owner;
+pub(in crate::web) use upstream_owner::UpstreamOwner;
 
 #[cfg(test)]
 use process_local::ProcessLocalAuthSessionBackend;
@@ -65,6 +67,20 @@ fn log_auth_session_storage_error(error: &AuthSessionStorageError, operation: &s
 }
 
 impl AuthSessionStore {
+    /// Hold the browser row through a self-service authority decision. Local
+    /// credentials or the upstream link are rechecked in this same transaction.
+    pub(in crate::web) async fn lock_browser_session(
+        &self,
+        tx: &mut sqlx::PgTransaction<'_>,
+        sid: &str,
+    ) -> Result<Option<AuthSession>, String> {
+        match &self.backend {
+            AuthSessionBackend::Postgres(store) => store.read_session_on(tx, sid, true).await,
+            #[cfg(test)]
+            _ => Err("durable browser session required".into()),
+        }
+    }
+
     pub(in crate::web) fn contact_binding(
         &self,
         pool: &sqlx::PgPool,
@@ -293,6 +309,7 @@ impl AuthSessionStore {
                 acr,
                 claim_release_policy,
                 upstream_logout,
+                upstream_owner: None,
                 original: None,
             },
         )
@@ -346,6 +363,13 @@ impl AuthSessionStore {
         times: AuthSessionTimes,
         authentication: SessionAuthentication,
     ) -> Result<Option<AuthSession>, String> {
+        if authentication.upstream_owner.as_ref().is_some_and(|owner| {
+            authentication.original.is_some()
+                || authentication.local.is_some()
+                || !owner.matches_session(Some(authentication.origin), user_id)
+        }) {
+            return Ok(None);
+        }
         if authentication.local.as_ref().is_some_and(|local| {
             authentication.origin != AuthenticationOrigin::Local
                 || authentication.original.is_some()
@@ -378,6 +402,7 @@ impl AuthSessionStore {
             acr: authentication.acr,
             claim_release_policy: authentication.claim_release_policy,
             upstream_logout: authentication.upstream_logout,
+            upstream_owner: authentication.upstream_owner,
             original_authentication: authentication.original,
             local_authentication: authentication.local,
         }))
@@ -428,6 +453,7 @@ impl AuthSessionStore {
                 acr,
                 claim_release_policy,
                 upstream_logout,
+                upstream_owner: None,
                 original: None,
             },
         )

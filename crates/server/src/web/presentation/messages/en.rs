@@ -5,6 +5,22 @@
 use super::Messages;
 
 pub(super) const MESSAGES: Messages = Messages {
+    saved_title: "Saved permissions",
+    saved_empty: "You have no saved permissions.",
+    saved_permissions: "Permissions you granted",
+    saved_expires: "Valid until (UTC)",
+    saved_revoke: "Revoke permission",
+    saved_confirm: "Revoke this permission?",
+    saved_effect: "Access granted by this saved permission will end.",
+    saved_revoked: "Permission revoked",
+    saved_back: "Back to saved permissions",
+    saved_next: "Next page",
+    saved_missing: "This permission is no longer available.",
+    saved_sign_in: "Sign in to view your saved permissions.",
+    saved_audience: "Organization resource",
+    saved_organization: "Organization",
+    saved_online: "While you are signed in",
+    saved_offline: "Including access after sign-out",
     attribution: "Sign-in powered by Aegaeon",
     footer_navigation: "Service links",
     footer_terms: "Terms of service",

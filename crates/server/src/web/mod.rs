@@ -75,6 +75,7 @@ mod request_id;
 mod resource_endpoint;
 mod router;
 mod runtime_authority_guard;
+mod saved_permissions;
 mod shared;
 mod state;
 #[cfg(test)]

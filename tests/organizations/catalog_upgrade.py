@@ -85,7 +85,8 @@ CAPACITY = "20261126100000_public_notification_capacity.sql"
 WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
 HOSTED = "20261130100000_hosted_catalog_convergence.sql"
 CONTACT = "20261204010000_verified_contact_recovery.sql"
-FINAL = "20261204020000_minimal_logout_confirmations.sql"
+MINIMAL_LOGOUT = "20261204020000_minimal_logout_confirmations.sql"
+FINAL = "20261208010000_remembered_consents.sql"
 CORRUPTIONS = [
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
@@ -193,9 +194,9 @@ def sql(database, statement, parameters=None):
 
 
 def check_contact_and_logout_revisions(database, previous):
-    expected_tail = sql("fresh", REVISIONS)[-2:]
+    expected_tail = sql("fresh", REVISIONS)[-3:]
     assert [version for version, _ in expected_tail] == [
-        migration.split("_", 1)[0] for migration in (CONTACT, FINAL)
+        migration.split("_", 1)[0] for migration in (CONTACT, MINIMAL_LOGOUT, FINAL)
     ]
     assert sql(database, REVISIONS) == [*previous, *expected_tail]
 
@@ -397,6 +398,7 @@ class Fixture:
             WITHDRAWAL,
             HOSTED,
             CONTACT,
+            MINIMAL_LOGOUT,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -476,7 +478,7 @@ class Fixture:
         previous = Path(os.environ["TMPDIR"]) / "previous-logout-migrations"
         previous.mkdir()
         for migration in self.args.migrations.glob("*.sql"):
-            if migration.name != FINAL:
+            if migration.name < MINIMAL_LOGOUT:
                 shutil.copyfile(migration, previous / migration.name)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{previous}"])
         self.migrate("upgraded", previous)
@@ -650,6 +652,7 @@ class Fixture:
             WITHDRAWAL,
             HOSTED,
             CONTACT,
+            MINIMAL_LOGOUT,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -780,6 +783,7 @@ class Fixture:
             WITHDRAWAL.split("_", 1)[0],
             HOSTED.split("_", 1)[0],
             CONTACT.split("_", 1)[0],
+            MINIMAL_LOGOUT.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -875,7 +879,7 @@ class Fixture:
         ledger = "SELECT * FROM aegaeon.end_user_registration_generations ORDER BY environment_id"
         released = sql(database, ledger)
         assert len(released) == 1
-        for migration in (HOSTED, CONTACT, FINAL):
+        for migration in (HOSTED, CONTACT, MINIMAL_LOGOUT, FINAL):
             predecessor = sql(database, REVISIONS)
             shutil.copyfile(self.args.migrations / migration, directory / migration)
             self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])

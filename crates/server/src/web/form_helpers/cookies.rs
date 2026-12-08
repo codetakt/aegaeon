@@ -10,6 +10,31 @@ use std::sync::Arc;
 use super::super::{AUTH_SESSION_COOKIE_NAME, CSRF_COOKIE_MAX_AGE_SECS};
 use super::fields::form_field;
 
+/// A confirmation action requires exactly one cookie with the selected name.
+pub(in crate::web) fn unique_cookie(
+    headers: &HeaderMap,
+    name: &str,
+) -> Result<Option<String>, &'static str> {
+    let header =
+        crate::util::single_header_str(headers, "cookie").map_err(|_| "invalid Cookie header")?;
+    let mut found = None;
+    for part in header
+        .unwrap_or("")
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let (key, value) = part.split_once('=').ok_or("invalid cookie pair")?;
+        if key.trim() == name {
+            if found.is_some() || value.is_empty() || value.trim() != value {
+                return Err("ambiguous cookie");
+            }
+            found = Some(value.to_string());
+        }
+    }
+    Ok(found)
+}
+
 pub(in crate::web) fn cookie_value(header: &str, name: &str) -> Option<String> {
     for part in header.split(';') {
         let part = part.trim();

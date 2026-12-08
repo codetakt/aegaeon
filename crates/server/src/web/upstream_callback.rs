@@ -41,13 +41,54 @@ struct CallbackBrowser<'a> {
     request_id: &'a str,
 }
 
+async fn upstream_session_times(
+    state: &AppState,
+    request: &UpstreamAuthRequest,
+    user: &UpstreamCallbackUserResolution,
+    request_id: &str,
+) -> Result<AuthSessionTimes, Response> {
+    let created_at_epoch_secs = match now_epoch_secs() {
+        Ok(now) => now,
+        Err(_) => {
+            record_upstream_callback_session_failure_audit(
+                &state.db_pool,
+                request,
+                &user.user_id,
+                request_id,
+                "server_clock_unavailable",
+            )
+            .await;
+            return Err(clock_error_response(state.issuer.as_str()));
+        }
+    };
+    let Some(session_times) =
+        AuthSessionTimes::from_upstream(created_at_epoch_secs, user.auth_time)
+    else {
+        record_upstream_callback_session_failure_audit(
+            &state.db_pool,
+            request,
+            &user.user_id,
+            request_id,
+            "upstream_auth_time_invalid",
+        )
+        .await;
+        return Err(json_error_with_iss(
+            StatusCode::BAD_GATEWAY,
+            "invalid_grant",
+            Some("upstream id_token auth_time is invalid"),
+            state.issuer.as_str(),
+        ));
+    };
+    Ok(session_times)
+}
+
 async fn finalize_upstream_callback_response(
     state: &AppState,
     request: &UpstreamAuthRequest,
     discovery: &OidcDiscovery,
     id_token: &IdToken,
     user: &UpstreamCallbackUserResolution,
-    original: Option<crate::organizations::authentication::OriginalAuthentication>,
+    original: authentication::Captured,
     browser: CallbackBrowser<'_>,
 ) -> Response {
     let request_id = browser.request_id;
@@ -65,37 +106,9 @@ async fn finalize_upstream_callback_response(
         request,
         state.cfg.upstream().outbound_allowed_domains(),
     );
-    let created_at_epoch_secs = match now_epoch_secs() {
-        Ok(now) => now,
-        Err(_) => {
-            record_upstream_callback_session_failure_audit(
-                &state.db_pool,
-                request,
-                &user.user_id,
-                request_id,
-                "server_clock_unavailable",
-            )
-            .await;
-            return clock_error_response(state.issuer.as_str());
-        }
-    };
-    let Some(session_times) =
-        AuthSessionTimes::from_upstream(created_at_epoch_secs, user.auth_time)
-    else {
-        record_upstream_callback_session_failure_audit(
-            &state.db_pool,
-            request,
-            &user.user_id,
-            request_id,
-            "upstream_auth_time_invalid",
-        )
-        .await;
-        return json_error_with_iss(
-            StatusCode::BAD_GATEWAY,
-            "invalid_grant",
-            Some("upstream id_token auth_time is invalid"),
-            state.issuer.as_str(),
-        );
+    let session_times = match upstream_session_times(state, request, user, request_id).await {
+        Ok(times) => times,
+        Err(response) => return response,
     };
     let sid = match create_bound_auth_session_or_error_response_async(
         &state.browser_auth.auth_sessions,
@@ -110,7 +123,8 @@ async fn finalize_upstream_callback_response(
             acr,
             claim_release_policy: request.claim_release_policy.clone(),
             upstream_logout,
-            original,
+            original: original.authentication,
+            upstream_owner: original.owner,
         },
     )
     .await
@@ -338,13 +352,7 @@ async fn persist_callback_records(
     exchange: &super::upstream_callback_exchange::UpstreamCallbackExchange,
     issuer_base: &str,
     request_id: &str,
-) -> Result<
-    (
-        UpstreamCallbackUserResolution,
-        Option<crate::organizations::authentication::OriginalAuthentication>,
-    ),
-    Response,
-> {
+) -> Result<(UpstreamCallbackUserResolution, authentication::Captured), Response> {
     let mut tx = connection.begin().await.map_err(|_| {
         json_error_with_iss(
             StatusCode::BAD_GATEWAY,
@@ -376,7 +384,7 @@ async fn persist_callback_effects(
     user: &UpstreamCallbackUserResolution,
     issuer_base: &str,
     request_id: &str,
-) -> Result<Option<crate::organizations::authentication::OriginalAuthentication>, Response> {
+) -> Result<authentication::Captured, Response> {
     record_upstream_callback_audit(tx, request, &user.user_id, issuer_base, request_id).await?;
     persist_upstream_callback_refresh_token(tx, request, exchange, issuer_base).await?;
     sync_upstream_callback_projection(

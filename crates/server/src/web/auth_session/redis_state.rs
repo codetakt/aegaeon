@@ -26,6 +26,8 @@ pub(super) struct StoredAuthSession {
     pub(super) expires_at_epoch_secs: u64,
     pub(super) acr: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) upstream_owner: Option<super::UpstreamOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) original_authentication:
         Option<crate::organizations::authentication::OriginalAuthentication>,
     #[serde(
@@ -161,6 +163,7 @@ impl StoredAuthSession {
             expires_at_epoch_secs: session.expires_at_epoch_secs,
             acr: session.acr.clone(),
             origin: session.origin,
+            upstream_owner: session.upstream_owner.clone(),
             original_authentication: session.original_authentication.clone(),
             local_authentication: session.local_authentication.clone(),
             claim_release_policy: session.claim_release_policy.clone(),
@@ -172,6 +175,13 @@ impl StoredAuthSession {
     }
 
     pub(super) fn to_session(&self) -> Option<AuthSession> {
+        if self.upstream_owner.as_ref().is_some_and(|owner| {
+            self.original_authentication.is_some()
+                || self.local_authentication.is_some()
+                || !owner.matches_session(self.origin, &self.user_id)
+        }) {
+            return None;
+        }
         if self.local_authentication.as_ref().is_some_and(|local| {
             self.origin != Some(super::AuthenticationOrigin::Local)
                 || self.original_authentication.is_some()
@@ -201,6 +211,7 @@ impl StoredAuthSession {
             expires_at_epoch_secs: self.expires_at_epoch_secs,
             acr: self.acr.clone(),
             origin: self.origin,
+            upstream_owner: self.upstream_owner.clone(),
             original_authentication: self.original_authentication.clone(),
             local_authentication: self.local_authentication.clone(),
             claim_release_policy: self.claim_release_policy.clone(),

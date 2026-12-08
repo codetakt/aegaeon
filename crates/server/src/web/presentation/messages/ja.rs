@@ -3,6 +3,22 @@
 use super::Messages;
 
 pub(super) const MESSAGES: Messages = Messages {
+    saved_title: "保存したアクセス許可",
+    saved_empty: "保存したアクセス許可はありません。",
+    saved_permissions: "許可した操作",
+    saved_expires: "有効期限（UTC）",
+    saved_revoke: "許可を取り消す",
+    saved_confirm: "この許可を取り消しますか？",
+    saved_effect: "取り消すと、アプリはこの許可に基づくアクセスができなくなります。",
+    saved_revoked: "許可を取り消しました",
+    saved_back: "アクセス許可の一覧に戻る",
+    saved_next: "次のページ",
+    saved_missing: "このアクセス許可は現在利用できません。",
+    saved_sign_in: "保存したアクセス許可を見るには、サインインしてください。",
+    saved_audience: "組織のリソース",
+    saved_organization: "組織",
+    saved_online: "サインイン中のアクセス",
+    saved_offline: "サインアウト後もアクセスを許可",
     attribution: "認証基盤: Aegaeon",
     footer_navigation: "サービス情報",
     footer_terms: "利用規約",

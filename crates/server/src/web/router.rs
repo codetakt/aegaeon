@@ -135,6 +135,7 @@ fn local_identity_routes() -> Router<AppState> {
         )
         .route("/auth/logout", post(local_auth::local_logout_post))
         .merge(super::contact_verification::routes())
+        .merge(super::saved_permissions::routes())
 }
 
 fn organization_routes() -> Router<AppState> {

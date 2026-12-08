@@ -45,23 +45,7 @@ pub(super) async fn parameters(
 // Reject duplicate cookie names as well as duplicate Cookie headers. Do not use
 // the first-value helper at a confirmation boundary.
 fn cookie(headers: &HeaderMap, name: &str) -> Result<Option<String>, Response> {
-    let header = crate::util::single_header_str(headers, "cookie").map_err(|_| invalid())?;
-    let mut found = None;
-    for part in header
-        .unwrap_or("")
-        .split(';')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let (key, value) = part.split_once('=').ok_or_else(invalid)?;
-        if key.trim() == name {
-            if found.is_some() || value.is_empty() || value.trim() != value {
-                return Err(invalid());
-            }
-            found = Some(value.to_string());
-        }
-    }
-    Ok(found)
+    crate::web::form_helpers::unique_cookie(headers, name).map_err(|_| invalid())
 }
 
 // A single cookie slot bounds browser storage even across repeated starts.

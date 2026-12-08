@@ -6,7 +6,6 @@ use super::super::upstream_callback_users::{
 };
 use super::*;
 use crate::organizations::{
-    authentication::OriginalAuthentication,
     request_work::Admission,
     witness::creation::{primary, Receipt},
 };
@@ -14,10 +13,7 @@ use crate::runtime_configuration::RuntimeAuthorityRevision;
 use sqlx::{Postgres, Transaction};
 mod binding;
 mod current;
-type Output = (
-    UpstreamCallbackUserResolution,
-    Option<OriginalAuthentication>,
-);
+type Output = (UpstreamCallbackUserResolution, authentication::Captured);
 
 pub(super) fn unavailable(state: &AppState) -> Response {
     json_error_with_iss(

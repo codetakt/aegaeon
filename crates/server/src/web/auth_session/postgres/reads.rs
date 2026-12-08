@@ -29,29 +29,64 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Row {
 }
 
 impl PostgresAuthSessions {
+    pub(in crate::web::auth_session) async fn read_session_on(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        sid: &str,
+        lock: bool,
+    ) -> Result<Option<AuthSession>, String> {
+        let lock = if lock { " FOR SHARE" } else { "" };
+        let sql = format!(
+            "SELECT token_digest, subject_digest, session_envelope, payload, created_at_epoch_secs,
+                    extract(epoch from expires_at)::bigint AS expiry
+             FROM aegaeon.runtime_browser_sessions
+             WHERE namespace=$1 AND token_digest=$2 AND expires_at>clock_timestamp(){lock}"
+        );
+        let row = sqlx::query_as::<_, Row>(&sql)
+            .bind(&self.namespace)
+            .bind(sha256_digest(sid.as_bytes()).as_slice())
+            .fetch_optional(connection)
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(row
+            .map(|row| self.decode(&row))
+            .transpose()?
+            .flatten()
+            .map(|(_, session)| session))
+    }
+
     pub(in crate::web::auth_session) async fn get(
         &self,
         sid: &str,
     ) -> Result<Option<AuthSession>, String> {
-        let digest = sha256_digest(sid.as_bytes());
         let mut connection = AdmittedConnection::acquire(&self.pool)
             .await
             .map_err(|_| unavailable())?;
         let result = tokio::time::timeout(Duration::from_secs(5), async {
-            let row = sqlx::query_as::<_, Row>("SELECT token_digest,subject_digest,session_envelope,payload,created_at_epoch_secs,extract(epoch from expires_at)::bigint AS expiry FROM aegaeon.runtime_browser_sessions WHERE namespace=$1 AND token_digest=$2 AND expires_at>statement_timestamp()")
-                .bind(&self.namespace).bind(digest.as_slice()).fetch_optional(connection.as_mut().map_err(|_| unavailable())?)
-                .await.map_err(|_| unavailable())?;
-            let Some((_, session)) = row.map(|row| self.decode(&row)).transpose()?.flatten() else {
+            let Some(session) = self
+                .read_session_on(connection.as_mut().map_err(|_| unavailable())?, sid, false)
+                .await?
+            else {
                 return Ok(None);
             };
             if let Some(local) = &session.local_authentication {
-                if !local.current_on(connection.as_mut().map_err(|_| unavailable())?, &session.user_id, false)
-                    .await.map_err(|_| unavailable())? {
+                if !local
+                    .current_on(
+                        connection.as_mut().map_err(|_| unavailable())?,
+                        &session.user_id,
+                        false,
+                    )
+                    .await
+                    .map_err(|_| unavailable())?
+                {
                     return Ok(None);
                 }
             }
             Ok(Some(session))
-        }).await.map_err(|_| unavailable()).and_then(|result| result);
+        })
+        .await
+        .map_err(|_| unavailable())
+        .and_then(|result| result);
         connection.release().await;
         result
     }

@@ -87,6 +87,9 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON
   aegaeon.team_memberships,
   aegaeon.teams,
   aegaeon.tenants TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE (environment_id) ON aegaeon.remembered_consent_admission TO :"runtime_role";
+-- A saved approval's scope and authority are immutable. A new decision gets a new ID.
+GRANT SELECT, INSERT, DELETE, UPDATE (revoked_at) ON aegaeon.remembered_consents TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE (generation) ON aegaeon.end_user_registration_generations TO :"runtime_role";
 -- Withdrawal releases only the subject's verified address and outstanding mail.
 -- A separately provisioned management writer does not need enqueue or claim authority.
