@@ -18,12 +18,13 @@ mapfile -t NAMESPACE_TEST_SKIPS <<<"$SKIP_ARGUMENTS"
 
 usage() {
 	cat <<'USAGE'
-usage: run_server_container_integration.sh [all|redis|postgres|mixed]
+usage: run_server_container_integration.sh [all|redis|postgres|mixed|--no-run]
 
 Runs ignored aegaeon-server Redis/Postgres integration tests against the
 repository Docker Compose services. The positional scope overrides
 AEGAEON_SERVER_CONTAINER_TEST_SCOPE when both are set.
 Tests marked shared_redis_ require both services and run in all or mixed scope.
+Use --no-run to compile the two test executables without starting services.
 USAGE
 }
 
@@ -33,6 +34,14 @@ if [[ $# -gt 1 || $SCOPE == "-h" || $SCOPE == "--help" ]]; then
 		exit 2
 	fi
 	exit 0
+fi
+
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+export CC_x86_64_unknown_linux_gnu="${CC_x86_64_unknown_linux_gnu:-clang}"
+export CXX_x86_64_unknown_linux_gnu="${CXX_x86_64_unknown_linux_gnu:-clang++}"
+
+if [[ ${1:-} == "--no-run" ]]; then
+	exec cargo test -p aegaeon-server --lib --test dcr_database_test --no-run
 fi
 
 case "$SCOPE" in
@@ -54,9 +63,6 @@ export AEGAEON_TEST_REDIS_URL
 export AEGAEON_BACKCHANNEL_LOGOUT_ALLOW_HTTP_LOOPBACK_FOR_TESTS=true
 # Synthetic fixture key matches the owned upstream acceptance fixture.
 export AEGAEON_KEY_ENCRYPTION_KEY="V1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1c"
-export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
-export CC_x86_64_unknown_linux_gnu="${CC_x86_64_unknown_linux_gnu:-clang}"
-export CXX_x86_64_unknown_linux_gnu="${CXX_x86_64_unknown_linux_gnu:-clang++}"
 
 compose() {
 	if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then

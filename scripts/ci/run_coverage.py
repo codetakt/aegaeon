@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DB_COMMAND = """set -euo pipefail
 coverage_environment=$(cargo llvm-cov show-env --export-prefix)
 eval "$coverage_environment"
-bash scripts/tests/run_server_container_integration.sh all
+exec bash scripts/tests/run_server_container_integration.sh "$1"
 """
 
 
@@ -155,6 +155,10 @@ def database(env: dict[str, str], cancelled: threading.Event) -> None:
         # `cargo llvm-cov` command uses its llvm-cov-target child.
         "CARGO_TARGET_DIR": str(Path(env["CARGO_TARGET_DIR"]) / "llvm-cov-target"),
     }
+    # Compile with the same instrumentation, target directory and compiler
+    # settings as the ignored tests. Their execution gets the full hour.
+    covered_database = ["bash", "-c", DB_COMMAND, "coverage-database"]
+    command([*covered_database, "--no-run"], env, cancelled, 3600)
     compose = ["docker", "compose", "--project-name", project, "-f", str(config)]
     try:
         command([*compose, "up", "-d"], env, cancelled, 300)
@@ -171,7 +175,7 @@ def database(env: dict[str, str], cancelled: threading.Event) -> None:
             AEGAEON_TEST_ADMIN_DATABASE_URL=database_url,
             AEGAEON_TEST_REDIS_URL=f"redis://{addresses['redis']}/0",
         )
-        command(["bash", "-c", DB_COMMAND], env, cancelled, 3600)
+        command([*covered_database, "all"], env, cancelled, 3600)
     finally:
         # A failed or cancelled test must still tear down only its own suppliers.
         command(
