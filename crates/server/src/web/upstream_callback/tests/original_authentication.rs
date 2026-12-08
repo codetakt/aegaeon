@@ -219,3 +219,59 @@ async fn pg_organizations_federated_retry_requires_new_signed_authentication_tim
     );
     f.cleanup().await
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; the saved-permission owner is bound to the live upstream link"]
+async fn pg_saved_permissions_rechecks_upstream_link_before_showing_approvals() -> TestResult {
+    use axum::{body::Body, extract::ConnectInfo, http::Request};
+    use tower::ServiceExt;
+
+    let mut f = Fixture::new().await?;
+    let namespace =
+        crate::config::RuntimeStateNamespace::from_generation(f.env.environment_id, Uuid::new_v4());
+    f.state.browser_auth.auth_sessions = std::sync::Arc::new(
+        crate::web::AuthSessionStore::postgres_for_contact_tests(f.pool.clone(), &namespace),
+    );
+    let now = now_epoch_secs()?;
+    let exchange = f.signed_exchange(&f.request, claims(&f, "permissions-owner", now))?;
+    let callback =
+        persist_bound_upstream_callback(&f.state, &f.request, &exchange, "permissions").await;
+    let cookie = callback
+        .headers()
+        .get(header::SET_COOKIE)
+        .ok_or("session cookie")?
+        .to_str()?
+        .split(';')
+        .next()
+        .ok_or("cookie pair")?
+        .to_owned();
+    let browser = f.success_session(callback).await?;
+    let fact = browser
+        .original_authentication
+        .ok_or("verified callback evidence")?;
+    let list = || async {
+        let mut request = Request::builder()
+            .uri("/auth/permissions")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())?;
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                443,
+            ))));
+        TestResult::Ok(
+            crate::web::router::build_router(f.state.clone())
+                .oneshot(request)
+                .await?
+                .status(),
+        )
+    };
+    assert_eq!(list().await?, StatusCode::OK);
+    sqlx::query("DELETE FROM aegaeon.account_links WHERE id=$1")
+        .bind(fact.account_link_id)
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(list().await?, StatusCode::UNAUTHORIZED);
+    f.cleanup().await
+}

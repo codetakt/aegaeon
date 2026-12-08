@@ -911,3 +911,32 @@ resource-server authorization. It still refuses client-credentials records;
 use the authenticated HTTP endpoint for current-policy evaluation. This scoped
 field correction does not establish complete response privacy or protocol
 assurance.
+
+## Saved permissions
+
+At `/auth/permissions`, a signed-in user can review an application's identifier,
+resource, scopes, privileges and expiration time. Organization approvals also
+identify the organization and registered audience. Selecting a permission opens
+a confirmation page. Confirming the withdrawal invalidates that approval ID.
+It leaves independent grants alone. Both pages support English and Japanese.
+
+The issuer stores each explicit decision in PostgreSQL. A new approval for
+the same subject, registration, grant kind, resource, audience and organization
+replaces the previous decision. Its scopes and privileges form one ceiling.
+Expiry is absolute and can be at most 30 days after approval. There can be
+64 live approvals per user and registration, and 100,000 retained decisions per
+Environment. Admission is serialized in the issuance transaction. A caller that
+reaches capacity must ask the user to confirm a one-time grant before issuing it.
+
+Expired approvals are collected in batches of up to 128 on admission. Offline
+grant consumers must cap their own lifetime at the approval deadline. For online
+Organizations approvals the issuer also retains the decision through the longest
+possible pending invitation issued before expiry. Replacing or withdrawing a
+decision never transfers its authority to a new ID.
+
+Apply the Atlas migration and provision runtime permissions before starting the
+updated server. A process restart preserves saved decisions. For point-in-time
+recovery, restore the decisions with the database and follow the ordinary
+runtime-generation recovery procedure for sessions and issued credentials.
+Check the supported catalog revision of any rollback binary before restarting
+it. Installing the shared store does not enable offline approval reuse for a client.

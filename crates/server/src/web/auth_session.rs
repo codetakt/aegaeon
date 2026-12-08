@@ -65,6 +65,20 @@ fn log_auth_session_storage_error(error: &AuthSessionStorageError, operation: &s
 }
 
 impl AuthSessionStore {
+    /// Hold the browser row through a self-service authority decision. Local
+    /// credentials or the upstream link are rechecked in this same transaction.
+    pub(in crate::web) async fn lock_browser_session(
+        &self,
+        tx: &mut sqlx::PgTransaction<'_>,
+        sid: &str,
+    ) -> Result<Option<AuthSession>, String> {
+        match &self.backend {
+            AuthSessionBackend::Postgres(store) => store.read_session_on(tx, sid, true).await,
+            #[cfg(test)]
+            _ => Err("durable browser session required".into()),
+        }
+    }
+
     pub(in crate::web) fn contact_binding(
         &self,
         pool: &sqlx::PgPool,

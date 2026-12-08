@@ -37,6 +37,7 @@ pub use access::{
     AccessAuthority, AccessDecision, AccessInput, AccessRequest, AuthorizationCeiling, Binding,
     MembershipCeiling,
 };
+pub(crate) use model::{valid_key, MAX_PRIVILEGES};
 pub use model::{
     AuthorityError, Membership, MembershipState, Organization, OrganizationState, RoleDefinition,
     Scope, MAX_ROLES, ORGANIZATION_ACCESS_TYPE,

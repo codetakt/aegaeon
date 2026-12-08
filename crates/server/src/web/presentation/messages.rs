@@ -35,6 +35,22 @@ macro_rules! catalog {
 }
 
 catalog! {
+    saved_title,
+    saved_empty,
+    saved_permissions,
+    saved_expires,
+    saved_revoke,
+    saved_confirm,
+    saved_effect,
+    saved_revoked,
+    saved_back,
+    saved_next,
+    saved_missing,
+    saved_sign_in,
+    saved_audience,
+    saved_organization,
+    saved_online,
+    saved_offline,
     attribution,
     footer_navigation,
     footer_terms,

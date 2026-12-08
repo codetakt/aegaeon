@@ -36,6 +36,7 @@ pub mod outbound_http;
 pub mod par;
 pub mod password_recovery;
 pub(crate) mod redis_io;
+pub mod remembered_consent;
 pub mod request_object;
 pub mod request_object_store;
 pub mod resource_audience;

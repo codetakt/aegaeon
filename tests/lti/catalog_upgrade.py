@@ -48,7 +48,8 @@ CAPACITY = "20261126100000_public_notification_capacity.sql"
 WITHDRAWAL = "20261126110000_registration_after_withdrawal.sql"
 HOSTED = "20261130100000_hosted_catalog_convergence.sql"
 CONTACT = "20261204010000_verified_contact_recovery.sql"
-FINAL = "20261204020000_minimal_logout_confirmations.sql"
+MINIMAL_LOGOUT = "20261204020000_minimal_logout_confirmations.sql"
+FINAL = "20261208010000_remembered_consents.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -211,6 +212,7 @@ class Fixture:
             WITHDRAWAL,
             HOSTED,
             CONTACT,
+            MINIMAL_LOGOUT,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()

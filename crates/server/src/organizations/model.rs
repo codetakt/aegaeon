@@ -5,7 +5,7 @@ use uuid::Uuid;
 pub const ORGANIZATION_ACCESS_TYPE: &str =
     "https://github.com/codetakt/aegaeon/spec/organization-access/v1";
 pub const MAX_ROLES: usize = 64;
-pub(super) const MAX_PRIVILEGES: usize = 256;
+pub(crate) const MAX_PRIVILEGES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AuthorityError {
@@ -262,7 +262,7 @@ pub(super) fn valid_external_id(value: &str) -> bool {
     (1..=256).contains(&value.len()) && !value.chars().any(char::is_control)
 }
 
-pub(super) fn valid_key(value: &str) -> bool {
+pub(crate) fn valid_key(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()
