@@ -84,6 +84,32 @@ def rows(spool):
         return connection.execute("SELECT id, digest, mail FROM accepted ORDER BY id").fetchall()
 
 
+def probe_receipts(spool):
+    with contextlib.closing(spool.connect()) as connection:
+        return connection.execute(
+            "SELECT id, digest, expires, retained_until, mail FROM accepted ORDER BY id"
+        ).fetchall()
+
+
+def seed_probe_receipts(spool):
+    now = int(time.time())
+    for age in (0, 3600, spool.retention + 3600):
+        issued = now - age
+        if spool.environment_id is None:
+            value, raw = message(expiresAt=issued + 100)
+        else:
+            value = contact_message("contact_verification", issued, spool.environment_id)
+            raw = json.dumps(value, separators=(",", ":")).encode()
+        assert spool.accept(raw, value["messageId"], issued) == 204
+    before = probe_receipts(spool)
+    assert sorted((expires > now, retained > now) for _, _, expires, retained, _ in before) == [
+        (False, False),
+        (False, True),
+        (True, True),
+    ]
+    return before
+
+
 def stored_mail(raw, originated_at):
     assert b"\n" not in raw.replace(b"\r\n", b"")
     mail = BytesParser(policy=policy.default).parsebytes(raw)
@@ -366,6 +392,49 @@ class NotificationAdapterTests(unittest.TestCase):
                 sender=spool.sender,
                 retention=adapter.MAX_LIFETIME - 1,
             )
+
+    def test_authenticated_capabilities_are_read_only_and_route_specific(self):
+        contact = open_spool(self.spool.path.with_name("contact.sqlite"), str(uuid.uuid4()))
+        for spool, scope, wire, supported in [
+            (self.spool, "organization", 2, adapter.SUBJECTS),
+            (contact, "environment", 3, adapter.CONTACT_SUBJECTS),
+        ]:
+            with self.subTest(scope=scope), https_server(spool) as (port, credential):
+                before = seed_probe_receipts(spool)
+                for supplied, path, status in [
+                    ("other", "/capabilities", 401),
+                    (credential, "/capabilities?locale=ja", 400),
+                    (credential, "/capabilities", 200),
+                ]:
+                    conn = http.client.HTTPSConnection(
+                        "localhost", port, timeout=5, context=client_tls_context()
+                    )
+                    try:
+                        conn.request("GET", path, headers={"Authorization": "Bearer " + supplied})
+                        response = conn.getresponse()
+                        body = response.read()
+                        assert response.status == status
+                        assert response.getheader("Cache-Control") == "no-store"
+                        if status == 200:
+                            assert response.getheader("Content-Type") == "application/json"
+                            assert 0 < len(body) <= adapter.MAX_CAPABILITY_BYTES
+                            capabilities = json.loads(body)
+                            assert capabilities["scope"] == scope
+                            assert capabilities["version"] == 1
+                            assert capabilities["formats"] == [
+                                {
+                                    "wireVersion": wire,
+                                    "purposes": sorted(supported),
+                                    "templateVersions": [] if wire == 2 else [1],
+                                    "locales": ["en"],
+                                    "templateSetDigests": [],
+                                }
+                            ]
+                        else:
+                            assert body == b""
+                    finally:
+                        conn.close()
+                    assert probe_receipts(spool) == before
 
     def test_actual_https_acceptance_deduplicates_across_server_restart(self):
         spool = self.spool
