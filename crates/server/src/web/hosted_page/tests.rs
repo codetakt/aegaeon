@@ -77,7 +77,17 @@ async fn browser_journey(locale: crate::web::Locale) {
     );
     let mut page = browser_page(response).await;
     page["locale"] = locale.tag().into();
-    page["accountPages"] = reviewed_account_pages(locale).await;
+    let reviewed_settings = reviewed_account_settings();
+    let reviewed = reviewed_settings.for_request(Some(locale.tag()), None);
+    page["accountPages"] = reviewed_account_pages(reviewed).await;
+    page["reviewedLanding"] = browser_page(landing(
+        reviewed,
+        issuer,
+        environment,
+        "synthetic-landing-csrf",
+        1_800_000_000,
+    ))
+    .await;
     let mut login_response = ().into_response();
     crate::util::apply_auth_html_security_headers(&mut login_response);
     let login_headers: std::collections::BTreeMap<_, _> = login_response
@@ -135,8 +145,7 @@ async fn browser_journey(locale: crate::web::Locale) {
         .unwrap();
 }
 
-async fn reviewed_account_pages(locale: crate::web::Locale) -> serde_json::Value {
-    use crate::web::form_helpers::{render_local_password_form, LocalPasswordForm};
+fn reviewed_account_settings() -> crate::web::PresentationSettings {
     use crate::web::{BrandColors, HeadingTypeface, PresentationSettings};
 
     let theme = |color: &str| {
@@ -150,14 +159,17 @@ async fn reviewed_account_pages(locale: crate::web::Locale) -> serde_json::Value
     }))
     .unwrap();
     let review = colors.review().unwrap();
-    let settings = PresentationSettings::default()
+    PresentationSettings::default()
         .with_theme(
             Some(&colors),
             HeadingTypeface::Sans,
             Some(&review.fingerprint),
         )
-        .unwrap();
-    let presentation = settings.for_request(Some(locale.tag()), None);
+        .unwrap()
+}
+
+async fn reviewed_account_pages(presentation: Presentation<'_>) -> serde_json::Value {
+    use crate::web::form_helpers::{render_local_password_form, LocalPasswordForm};
     let messages = presentation.messages();
     let mut pages = serde_json::Map::new();
     for (action, title) in [
@@ -177,7 +189,8 @@ async fn reviewed_account_pages(locale: crate::web::Locale) -> serde_json::Value
         });
         pages.insert(action.into(), page.into());
     }
-    let disclosure = crate::web::authorize_endpoint::offline_disclosure(locale, 86_400, false);
+    let disclosure =
+        crate::web::authorize_endpoint::offline_disclosure(presentation.locale, 86_400, false);
     let page =
         crate::web::presentation::Page::new(presentation, messages.consent_heading, &disclosure);
     pages.insert("/auth/consent".into(), page.render_decision().into());
