@@ -12,17 +12,18 @@ from delivery_journey import require
 from issuer_bootstrap import HOST
 
 
-def image(shade):
+def image(shade, width, height):
     def chunk(kind, data):
         return (
             struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
         )
 
-    header = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    row = b"\x00" + bytes([shade]) * width
     return base64.b64encode(
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress(bytes((0, shade))))
+        + chunk(b"IDAT", zlib.compress(row * height))
         + chunk(b"IEND", b"")
     ).decode("ascii")
 
@@ -60,8 +61,8 @@ def check_image(port, digest, status, *, conditional=False):
 
 def stage_images(api):
     refs = {}
-    for role, shade in (("lightLogo", 19), ("darkLogo", 233)):
-        image_body = {"png": image(shade)}
+    for role, shade, width, height in (("lightLogo", 19, 16, 8), ("darkLogo", 233, 8, 16)):
+        image_body = {"png": image(shade, width, height)}
         stored, _ = api.call("POST", api.base + "/brandAssets", image_body, expected=201)
         duplicate, _ = api.call("POST", api.base + "/brandAssets", image_body)
         require(duplicate == stored, "canonical PNG upload must deduplicate")
