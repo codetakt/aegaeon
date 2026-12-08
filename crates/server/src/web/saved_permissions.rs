@@ -228,6 +228,11 @@ async fn fetch(
                     .map_err(|_| DOWN)?,
             ),
         };
+        // A row lock prevents session deletion, but the clock can cross the
+        // session deadline while the approval row is locked by another request.
+        if browser.owner(state, &mut tx).await? != owner {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
         crate::organizations::request_work::async_store::admit_current_commit()
             .map_err(|_| DOWN)?;
         tx.commit().await.map_err(|_| DOWN)?;

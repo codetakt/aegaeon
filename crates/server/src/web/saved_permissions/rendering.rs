@@ -41,10 +41,10 @@ fn details(p: Presentation<'_>, r: &approvals::Overview) -> String {
         m.saved_offline
     };
     let mut html = format!("<p>{}</p><dl>", escape(coverage));
-    let expiration = time::OffsetDateTime::from_unix_timestamp(r.expires_at)
-        .ok()
-        .map(|date| format!("{} {:02}:{:02}", date.date(), date.hour(), date.minute()))
-        .unwrap_or_default();
+    let expiration = time::OffsetDateTime::from_unix_timestamp(r.expires_at).map_or_else(
+        |_| format!("Unix {}", r.expires_at),
+        |date| format!("{} {:02}:{:02}", date.date(), date.hour(), date.minute()),
+    );
     let permissions = r
         .scopes
         .iter()

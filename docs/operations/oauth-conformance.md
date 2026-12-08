@@ -919,6 +919,11 @@ resource, scopes, privileges and expiration time. Organization approvals also
 identify the organization and registered audience. Selecting a permission opens
 a confirmation page. Confirming the withdrawal invalidates that approval ID.
 It leaves independent grants alone. Both pages support English and Japanese.
+The issuer checks that the browser session is still active when it applies a
+withdrawal. For a federated sign-in it also checks the original account link
+and its revision. A provider may omit the optional authentication time. A user
+whose older session contains neither that evidence nor a captured account link
+must sign in again to manage their permissions.
 
 The issuer stores each explicit decision in PostgreSQL. A new approval for
 the same subject, registration, grant kind, resource, audience and organization

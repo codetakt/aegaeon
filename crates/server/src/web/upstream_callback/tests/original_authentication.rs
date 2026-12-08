@@ -223,6 +223,11 @@ async fn pg_organizations_federated_retry_requires_new_signed_authentication_tim
 #[tokio::test]
 #[ignore = "requires PostgreSQL; the saved-permission owner is bound to the live upstream link"]
 async fn pg_saved_permissions_rechecks_upstream_link_before_showing_approvals() -> TestResult {
+    check_saved_permission_owner(true).await?;
+    check_saved_permission_owner(false).await
+}
+
+async fn check_saved_permission_owner(signed_auth_time: bool) -> TestResult {
     use axum::{body::Body, extract::ConnectInfo, http::Request};
     use tower::ServiceExt;
 
@@ -233,7 +238,14 @@ async fn pg_saved_permissions_rechecks_upstream_link_before_showing_approvals() 
         crate::web::AuthSessionStore::postgres_for_contact_tests(f.pool.clone(), &namespace),
     );
     let now = now_epoch_secs()?;
-    let exchange = f.signed_exchange(&f.request, claims(&f, "permissions-owner", now))?;
+    let mut token_claims = claims(&f, "permissions-owner", now);
+    if !signed_auth_time {
+        token_claims
+            .as_object_mut()
+            .ok_or("claims")?
+            .remove("auth_time");
+    }
+    let exchange = f.signed_exchange(&f.request, token_claims)?;
     let callback =
         persist_bound_upstream_callback(&f.state, &f.request, &exchange, "permissions").await;
     let cookie = callback
@@ -246,9 +258,18 @@ async fn pg_saved_permissions_rechecks_upstream_link_before_showing_approvals() 
         .ok_or("cookie pair")?
         .to_owned();
     let browser = f.success_session(callback).await?;
-    let fact = browser
-        .original_authentication
-        .ok_or("verified callback evidence")?;
+    assert_eq!(browser.original_authentication.is_some(), signed_auth_time);
+    let link = if signed_auth_time {
+        browser
+            .original_authentication
+            .ok_or("signed facts")?
+            .account_link_id
+    } else {
+        browser
+            .upstream_owner
+            .ok_or("verified account link")?
+            .account_link_id
+    };
     let list = || async {
         let mut request = Request::builder()
             .uri("/auth/permissions")
@@ -269,7 +290,7 @@ async fn pg_saved_permissions_rechecks_upstream_link_before_showing_approvals() 
     };
     assert_eq!(list().await?, StatusCode::OK);
     sqlx::query("DELETE FROM aegaeon.account_links WHERE id=$1")
-        .bind(fact.account_link_id)
+        .bind(link)
         .execute(&f.pool)
         .await?;
     assert_eq!(list().await?, StatusCode::UNAUTHORIZED);

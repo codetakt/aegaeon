@@ -173,6 +173,7 @@ fn session(now: u64, subject: &str) -> AuthSession {
         expires_at_epoch_secs: now + 60,
         acr: Some("urn:example:acr".into()),
         origin: Some(crate::web::auth_session::AuthenticationOrigin::Local),
+        upstream_owner: None,
         original_authentication: None,
         local_authentication: None,
         claim_release_policy: None,

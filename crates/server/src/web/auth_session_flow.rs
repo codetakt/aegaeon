@@ -87,6 +87,7 @@ pub(super) async fn create_local_auth_session_or_error_response_async(
             acr,
             claim_release_policy: None,
             upstream_logout: None,
+            upstream_owner: None,
             original: None,
             local: Some(authority),
         },

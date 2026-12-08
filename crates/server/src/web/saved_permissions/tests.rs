@@ -11,6 +11,10 @@ use axum::response::Response;
 use tower::ServiceExt;
 
 async fn account(state: &AppState) -> TestResult<(Uuid, String, i64)> {
+    account_with_age(state, 0).await
+}
+
+async fn account_with_age(state: &AppState, age: u64) -> TestResult<(Uuid, String, i64)> {
     let user = Uuid::new_v4();
     let subject = user.to_string();
     let password = Uuid::new_v4().to_string();
@@ -35,7 +39,11 @@ async fn account(state: &AppState) -> TestResult<(Uuid, String, i64)> {
         .auth_sessions
         .try_create_bound_async(
             subject,
-            AuthSessionTimes::local(crate::util::now_unix_epoch_secs()?),
+            AuthSessionTimes::local(
+                crate::util::now_unix_epoch_secs()?
+                    .checked_sub(age)
+                    .ok_or("test session age")?,
+            ),
             SessionAuthentication {
                 local: Some(auth),
                 ..Default::default()
@@ -189,5 +197,75 @@ async fn pg_saved_permissions_list_and_revoke_only_the_current_users_approval() 
             .await?
             .is_none()
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL to hold the approval lock across real browser session expiry"]
+async fn pg_saved_permissions_revoke_rolls_back_if_the_session_expires_during_a_lock_wait(
+) -> TestResult {
+    let pool = test_pg_pool().await?.ok_or("test database required")?;
+    let admin = crate::web::test_support::test_admin_pool(&pool).await?;
+    let env = setup_test_environment(&pool).await?;
+    let mut state = test_app_state(pool.clone(), &env).await?;
+    let namespace =
+        crate::config::RuntimeStateNamespace::from_generation(env.environment_id, Uuid::new_v4());
+    state.browser_auth.auth_sessions = std::sync::Arc::new(
+        crate::web::AuthSessionStore::postgres_for_contact_tests(pool.clone(), &namespace),
+    );
+    let age = state
+        .browser_auth
+        .auth_sessions
+        .cookie_ttl_secs()
+        .checked_sub(3)
+        .ok_or("session ttl")?;
+    let (user, sid, revision) = account_with_age(&state, age).await?;
+    let mut authority = register(&pool, env.environment_id, user).await?;
+    authority.identity_revision = revision;
+    let mut create = pool.begin().await?;
+    let approvals::Decision::Remembered(id) =
+        approvals::remember(&mut create, &authority, &ceiling(), 3600).await?
+    else {
+        return Err("expected saved approval".into());
+    };
+    create.commit().await?;
+    let mut reader = pool.begin().await?;
+    assert!(
+        approvals::lock_live(&mut reader, &authority, Some(id), &ceiling())
+            .await?
+            .is_some()
+    );
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *reader)
+        .await?;
+    let browser = identity::Browser { sid: sid.clone() };
+    let token_digest = aegaeon_crypto::hash::sha256_digest(sid.as_bytes());
+    let (status, observed) = tokio::join!(
+        fetch(&state, &browser, Some(id), None, Method::POST),
+        async {
+            tokio::time::timeout(std::time::Duration::from_secs(2),async {
+                loop {
+                    let blocked:bool=sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query ILIKE '%UPDATE aegaeon.remembered_consents%')"
+                    ).bind(holder).fetch_one(&admin).await?;
+                    if blocked { return Ok::<_,sqlx::Error>(()); }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }).await??;
+            sqlx::query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM expires_at-clock_timestamp()))+0.02) FROM aegaeon.runtime_browser_sessions WHERE token_digest=$1")
+                .bind(token_digest.as_slice()).execute(&admin).await?;
+            reader.commit().await?;
+            TestResult::Ok(())
+        }
+    );
+    observed?;
+    assert!(matches!(status, Err(StatusCode::UNAUTHORIZED)));
+    let mut read = pool.begin().await?;
+    assert!(
+        approvals::lock_live(&mut read, &authority, Some(id), &ceiling())
+            .await?
+            .is_some()
+    );
+    read.rollback().await?;
     Ok(())
 }
