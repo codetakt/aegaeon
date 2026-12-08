@@ -12,7 +12,7 @@ import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { locale, headers, html, outages, formPost, passwordForms = {}, loginPages = {}, loginHeaders, confirmations = {} } = JSON.parse(Buffer.concat(chunks).toString());
+const { locale, headers, html, outages, formPost, accountPages = {}, loginPages = {}, loginHeaders, confirmations = {} } = JSON.parse(Buffer.concat(chunks).toString());
 if (!outages) assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
@@ -99,9 +99,9 @@ async function route(req, res) {
   }
   if (path === '/favicon.ico') { res.writeHead(404); res.end(); return; }
   assert.equal(req.headers.host, 'issuer.example.test');
-  if (Object.hasOwn(passwordForms, path) && req.method === 'GET') {
+  if (Object.hasOwn(accountPages, path) && req.method === 'GET') {
     res.writeHead(200, loginHeaders);
-    res.end(passwordForms[path]); return;
+    res.end(accountPages[path]); return;
   }
   if (Object.hasOwn(loginPages, path) && req.method === 'GET') {
     res.writeHead(200, loginHeaders);
@@ -141,11 +141,21 @@ async function route(req, res) {
   assert(!pending);
   pending = { body: JSON.parse(Buffer.concat(raw).toString()), csrf: req.headers['x-csrf-token'], res };
 }
-async function checkPasswordFormColors() {
-  for (const path of ['/auth/activate', '/auth/password/reset']) {
+async function checkAccountPageColors() {
+  const passwords = ['token', 'password', 'password_confirmation'];
+  const approvalPath = Object.keys(accountPages).find(path => path.startsWith('/auth/permissions/'));
+  assert(approvalPath);
+  const routes = [
+    ['/auth/activate', passwords], ['/auth/password/reset', passwords],
+    ['/auth/contact', ['operation', 'address', 'password']],
+    ['/auth/contact/verify', ['operation', 'proof', 'password']],
+    ['/auth/contact/status', ['operation', 'password']],
+    ['/auth/permissions', []], [approvalPath, []],
+  ];
+  for (const [path, fields] of routes) {
     await protocol.send('Page.navigate', {url: issuer + path}, session);
     await until(() => evaluate('location.pathname === ' + JSON.stringify(path) +
-      ' && document.readyState === "complete" && Boolean(document.querySelector("#password_confirmation"))'), path);
+      ' && document.readyState === "complete" && Boolean(document.querySelector("main"))'), path);
     for (const [scheme, surface, ink] of [
       ['light', 'rgb(245, 245, 245)', 'rgb(0, 0, 0)'],
       ['dark', 'rgb(34, 34, 34)', 'rgb(255, 255, 255)'],
@@ -153,7 +163,7 @@ async function checkPasswordFormColors() {
       await protocol.send('Emulation.setEmulatedMedia', {
         features: [{name: 'prefers-color-scheme', value: scheme}],
       }, session);
-      for (const id of ['token', 'password', 'password_confirmation']) {
+      for (const id of fields) {
         await evaluate(`document.getElementById('${id}').focus()`);
         await protocol.send('Input.insertText', {text: 'sample'}, session);
         const colors = await evaluate(`(() => {
@@ -164,8 +174,26 @@ async function checkPasswordFormColors() {
             field.matches(':focus-visible') && style.outlineStyle !== 'none',
             field.value.length > 0, style.webkitTextSecurity];
         })()`);
-        assert.deepEqual(colors, [ink, ink, surface, ink, ink, true, true, id === 'token' ? 'none' : 'disc'],
+        assert.deepEqual(colors, [ink, ink, surface, ink, ink, true, true, id.startsWith('password') ? 'disc' : 'none'],
           path + ' ' + locale + ' ' + scheme + ' ' + id);
+      }
+      if (path.startsWith('/auth/contact') || path.startsWith('/auth/permissions')) {
+        const measured = await evaluate(`(() => {
+          const card = document.querySelector('main.card');
+          const links = Array.from(card.querySelectorAll('a[href]'));
+          const details = Array.from(card.querySelectorAll('p, dt, dd, dd bdi, dd li'));
+          return {
+            details: details.map(node => getComputedStyle(node).color),
+            links: links.map(node => {
+              node.focus();
+              const style = getComputedStyle(node);
+              return [style.color, style.outlineColor, style.outlineStyle !== 'none' && node.matches(':focus-visible')];
+            }),
+          };
+        })()`);
+        assert(measured.details.length > 0 && measured.links.length > 0, path);
+        for (const color of measured.details) assert.equal(color, ink, path + ' ' + locale + ' ' + scheme);
+        for (const link of measured.links) assert.deepEqual(link, [ink, ink, true], path + ' link ' + locale + ' ' + scheme);
       }
     }
   }
@@ -766,7 +794,7 @@ async function walkthrough() {
       await until(() => hits() === before + 1, 'footer destination');
     }
   }
-  await checkPasswordFormColors();
+  await checkAccountPageColors();
   await checkFormPost();
   if (fatal) throw fatal;
   console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');

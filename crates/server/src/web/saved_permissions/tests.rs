@@ -10,6 +10,30 @@ use crate::{
 use axum::response::Response;
 use tower::ServiceExt;
 
+pub(in crate::web) fn reviewed_pages(presentation: Presentation<'_>) -> Vec<(String, Response)> {
+    let id = Uuid::from_u128(41);
+    let approval = approvals::Overview {
+        id,
+        client_identifier: "calendar".into(),
+        grant_kind: "organization_offline".into(),
+        token_resource: "https://resource.example.test".into(),
+        rar_audience: Some("https://resource.example.test".into()),
+        organization_id: Some(Uuid::from_u128(42)),
+        scopes: vec!["openid".into()],
+        privileges: vec!["calendar.read".into()],
+        expires_at: 1_800_000_000,
+    };
+    let confirm = rendering::confirm(presentation, &approval, "fixture", "fixture");
+    let list = rendering::list(
+        presentation,
+        &approvals::ApprovalPage {
+            items: vec![approval],
+            next_after: Some(id),
+        },
+    );
+    vec![(PATH.into(), list), (format!("{PATH}/{id}"), confirm)]
+}
+
 async fn account(state: &AppState) -> TestResult<(Uuid, String, i64)> {
     account_with_age(state, 0).await
 }

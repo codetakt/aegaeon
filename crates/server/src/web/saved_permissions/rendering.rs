@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 pub(super) fn page(p: Presentation<'_>, status: StatusCode, body: &str) -> Response {
     let mut response = super::super::local_auth_support::local_auth_response(
         status,
-        Page::new(p, p.messages().saved_title, body).render(),
+        Page::new(p, p.messages().saved_title, body).render_decision(),
     );
     response.headers_mut().insert(
         header::REFERRER_POLICY,
