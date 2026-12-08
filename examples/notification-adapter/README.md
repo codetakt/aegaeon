@@ -76,7 +76,7 @@ versions, locales and immutable template sets that the route can render.
 A Domain adapter currently reports the four invitation purposes at wire version
 2, which has no explicit template-version field. An Environment adapter reports
 the two contact purposes at wire version 3 and template version 1. Both legacy
-renderers use English. Their empty template-set lists leave branded mail disabled.
+renderers use English. Their template-set lists are empty.
 The read leaves the mail spool and deduplication receipts intact.
 
 ## Storage and retention
@@ -154,3 +154,48 @@ The verification mail contains a code for the authenticated account contact-chan
 operation, without an automatic action link. The security notice contains no code.
 Both use the same durable message-ID deduplication and bounded spool. These payloads
 do not implement a browser contact/recovery UI or independently authorize a recipient.
+
+### Localized mail with wire version 4
+
+Install the three Python files from this directory together in an immutable
+release. Set `--branded-environment-id` on every replica of an adapter route to
+enable that Environment's bilingual renderer. The UUID must match
+`--environment-id` on a contact route. Domain and contact routes retain their
+own credentials, scopes and legacy formats. An operator can supply the public
+issuer trust bundle with `--issuer-ca`. The default uses system trust roots.
+
+An enabled route advertises the installed SHA-256 template-set digest and the
+English and Japanese locales in its authenticated capability response. The
+digest binds the fixed v1 renderer bytes and the canonical bilingual copy.
+Install additional reviewed copy on each replica with repeatable
+`--template-set-file` options. Each local JSON file has the same two maps,
+`titles` and `actions`, and the same locales and purpose keys as the built-in
+copy. Entries are plain NFC text, up to 240 characters. The file limit is
+16 KiB. The running adapter retains the validated sets in memory. Keep every
+live pinned set installed during replacement. Retain the matching renderer
+for its lifetime when changing the rendering implementation. Verify all
+replicas behind the route have the same installed sets before qualification.
+
+A v4 envelope preserves the purpose-specific v2 invitation or v3 contact
+fields. Set `version` to 4 and `templateVersion` to 1. Set `scope` to
+`organization` or `environment` for the corresponding route. Its required
+`presentation` object contains a canonical UUID `revisionId`, an Environment
+selected `locale` (`en` or `ja`), `serviceName`, `templateSetDigest`,
+`logoDigest` (a lowercase SHA-256 digest or null), and a `colors` object
+containing exactly three six-digit sRGB values for `background`, `text`
+and `link`. Both foreground
+colors must reach 4.5:1 against the selected background. The producer must
+select and seal a qualified palette or qualified defaults before enqueue.
+
+The spool stores plain text and HTML. An optional inline PNG comes from
+`/assets/branding/{digest}.png` on the configured issuer. A single five-second
+deadline covers resolution, TLS and the complete transfer. The adapter checks
+the size, canonical PNG format and digest before acceptance. It sends no route
+credential in the image request. A missing set or unavailable asset yields
+HTTP 503. An accepted duplicate returns the recorded result even if the asset
+subsequently becomes unavailable. The header, locale, colors, images and
+expiry in an accepted message stay fixed.
+
+This adapter supports the four Domain invitation purposes and the two
+Environment contact purposes. Selecting v4 at enqueue and qualifying each
+route in the notification worker are tracked in #391.

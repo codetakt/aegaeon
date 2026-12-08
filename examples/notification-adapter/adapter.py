@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import hmac
 import http.server
+import importlib
 import io
 import json
 import os
@@ -140,6 +141,13 @@ def read_envelope(raw, issuer, environment_id):
         raise RefusedError
     if value.get("issuer") != issuer:
         raise RefusedError
+    if value["version"] == 4:
+        scope = "organization" if environment_id is None else "environment"
+        if value.get("scope") != scope or (
+            environment_id is not None and value.get("environmentId") != environment_id
+        ):
+            raise RefusedError
+        return value
     if environment_id is None:
         if value["version"] != 2:
             raise RefusedError
@@ -214,10 +222,8 @@ def valid_address(value):
     return value
 
 
-def render(value, recipient_ui, sender, now):
-    if value["version"] == 3:
-        return render_contact(value, sender, now)
-    # Fixed UI configuration; no request supplies a URL, HTML or a template path.
+def invitation_link(value, recipient_ui):
+    # Preserve the v2 representation. V4 writes Unicode as UTF-8 in the fragment.
     fragment = {
         key: value[key]
         for key in [
@@ -232,10 +238,19 @@ def render(value, recipient_ui, sender, now):
             "expiresAt",
         ]
     }
-    raw_fragment = json.dumps(fragment, separators=(",", ":")).encode("utf-8")
+    raw_fragment = json.dumps(
+        fragment, separators=(",", ":"), ensure_ascii=value["version"] == 2
+    ).encode("utf-8")
     if len(raw_fragment) > MAX_BODY:
         raise RefusedError
     encoded = base64.urlsafe_b64encode(raw_fragment).decode().rstrip("=")
+    return recipient_ui + "#aegaeon=" + encoded
+
+
+def render(value, recipient_ui, sender, now):
+    if value["version"] == 3:
+        return render_contact(value, sender, now)
+    link = invitation_link(value, recipient_ui)
     mail = EmailMessage(policy=SMTP)
     mail["From"] = sender
     mail["To"] = value["recipient"]
@@ -244,9 +259,7 @@ def render(value, recipient_ui, sender, now):
     mail["Date"] = formatdate(now, usegmt=True)
     mail.set_content(
         "Open this link to continue. Opening the link does not accept an invitation.\n\n"
-        + recipient_ui
-        + "#aegaeon="
-        + encoded
+        + link
         + "\n\nThis action expires at Unix time "
         + str(value["expiresAt"])
         + ".\n"
@@ -291,6 +304,12 @@ class Spool:
     recipient_ui: str | None = None
     environment_id: str | None = None
     retention: int = MAX_LIFETIME
+    branded_environment_id: str | None = None
+    issuer_ca: Path | None = None
+    template_set_files: tuple[Path, ...] = ()
+    template_sets: dict = field(default_factory=dict, init=False)
+    brand_renderer: object = field(default=None, init=False)
+    logo_reader: object = field(default=None, init=False)
 
     def __post_init__(self):
         self.path = Path(self.path)
@@ -324,6 +343,7 @@ class Spool:
         else:
             https_url(self.recipient_ui)
         valid_address(self.sender)
+        self.qualify_brand_scope()
         # The account's private directory prevents path replacement by outsiders.
         fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         os.close(fd)
@@ -335,6 +355,25 @@ class Spool:
                 retained_until INTEGER NOT NULL, mail BLOB NOT NULL)""")
             connection.commit()
 
+    def qualify_brand_scope(self):
+        if self.branded_environment_id is None:
+            if self.template_set_files:
+                raise RefusedError
+            return
+        canonical_uuid(self.branded_environment_id)
+        if self.environment_id is not None and self.branded_environment_id != self.environment_id:
+            raise RefusedError
+        try:
+            self.brand_renderer = importlib.import_module("branded_mail")
+            self.logo_reader = importlib.import_module("issuer_logo")
+        except ModuleNotFoundError as error:
+            raise RefusedError from error
+        default_copy = self.brand_renderer.builtin_copy()
+        self.template_sets[self.brand_renderer.template_digest(default_copy)] = default_copy
+        for path in self.template_set_files:
+            copy = self.brand_renderer.load_copy(path)
+            self.template_sets[self.brand_renderer.template_digest(copy)] = copy
+
     def connect(self):
         connection = sqlite3.connect(self.path, timeout=2)
         connection.execute("PRAGMA synchronous=FULL")
@@ -343,26 +382,85 @@ class Spool:
             raise RefusedError
         return connection
 
-    def accept(self, raw, key, now):
+    def render_branded(self, value, key, now):
+        self.validate_branded(value, key, now)
+        presentation = value["presentation"]
+        copy = self.template_sets.get(presentation["templateSetDigest"])
+        if copy is None:
+            raise RefusedError(503)
+        link = (
+            invitation_link(value, self.recipient_ui) if value["scope"] == "organization" else None
+        )
+        png = None
+        if presentation["logoDigest"] is not None:
+            try:
+                png = self.logo_reader.fetch(
+                    self.issuer, presentation["logoDigest"], self.issuer_ca
+                )
+            except self.logo_reader.LogoUnavailableError as error:
+                raise RefusedError(503) from error
+            except self.logo_reader.InvalidLogoError as error:
+                raise RefusedError(422) from error
+        mail = self.brand_renderer.message_headers(value, self.sender, now)
+        return self.brand_renderer.render(value, link, mail, png, copy)
+
+    def validate_branded(self, value, key, now):
+        if self.branded_environment_id is None:
+            raise RefusedError(503)
+        if value.get("environmentId") != self.branded_environment_id:
+            raise RefusedError
+        if type(value.get("templateVersion")) is not int or value["templateVersion"] != 1:
+            raise RefusedError
+        presentation = value.get("presentation")
+        try:
+            self.brand_renderer.read_presentation(presentation)
+        except ValueError as error:
+            raise RefusedError from error
+        canonical_uuid(presentation["revisionId"])
+        legacy = {k: v for k, v in value.items() if k not in {"presentation", "scope"}}
+        if self.environment_id is None:
+            legacy.pop("templateVersion")
+            legacy["version"] = 2
+            decode_invitation(legacy, key, now)
+        else:
+            legacy["version"] = 3
+            decode_contact(legacy, key, now)
+
+    def render_available(self, connection, value, key, now, current_time):
+        branded = value["version"] == 4
+        if not branded:
+            decoder = decode_invitation if self.environment_id is None else decode_contact
+            decoder(value, key, now)
+        if connection.execute("SELECT count(*) FROM accepted").fetchone()[0] >= 10000:
+            raise RefusedError(503)
+        if not branded:
+            return render(value, self.recipient_ui, self.sender, now)
+        mail = self.render_branded(value, key, now)
+        if current_time is not None and current_time() >= value["expiresAt"]:
+            raise RefusedError(410)
+        return mail
+
+    def accept(self, raw, key, now, *, current_time=None, purge_expired=False):
         if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BODY:
             raise RefusedError
         canonical_uuid(key)
         digest = hashlib.sha256(raw).digest()
         with contextlib.closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            if purge_expired:
+                self.purge_in_transaction(connection, now)
             prior = connection.execute("SELECT digest FROM accepted WHERE id=?", (key,)).fetchone()
             if prior is not None and not hmac.compare_digest(prior[0], digest):
                 raise RefusedError(409)
             value = read_envelope(raw, self.issuer, self.environment_id)
+            if value["version"] == 4 and self.branded_environment_id not in (
+                None,
+                value.get("environmentId"),
+            ):
+                raise RefusedError
             if prior is not None:
                 return 204
-            if self.environment_id is None:
-                decode_invitation(value, key, now)
-            else:
-                decode_contact(value, key, now)
-            if connection.execute("SELECT count(*) FROM accepted").fetchone()[0] >= 10000:
-                raise RefusedError(503)
-            mail = render(value, self.recipient_ui, self.sender, now)
+            mail = self.render_available(connection, value, key, now, current_time)
             connection.execute(
                 "INSERT INTO accepted VALUES(?,?,?,?,?)",
                 (
@@ -375,15 +473,19 @@ class Spool:
             )
         return 204
 
+    @staticmethod
+    def purge_in_transaction(connection, now):
+        connection.execute(
+            "DELETE FROM accepted WHERE id IN "
+            "(SELECT id FROM accepted WHERE retained_until<=? "
+            "ORDER BY retained_until LIMIT 32)",
+            (now,),
+        )
+
     def purge(self, now):
         # Bounded logical cleanup; encrypted storage/backups have their own erasure policy.
         with contextlib.closing(self.connect()) as connection, connection:
-            connection.execute(
-                "DELETE FROM accepted WHERE id IN "
-                "(SELECT id FROM accepted WHERE retained_until<=? "
-                "ORDER BY retained_until LIMIT 32)",
-                (now,),
-            )
+            self.purge_in_transaction(connection, now)
 
 
 def private_credential(path):
@@ -488,6 +590,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 }
             ],
         }
+        if self.server.spool.template_sets:
+            capability["formats"].append(
+                {
+                    "wireVersion": 4,
+                    "purposes": sorted(purposes),
+                    "templateVersions": [1],
+                    "locales": ["en", "ja"],
+                    "templateSetDigests": sorted(self.server.spool.template_sets),
+                }
+            )
         data = json.dumps(capability, separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_CAPABILITY_BYTES:
             raise RefusedError(503)
@@ -527,8 +639,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(raw) != size:
             raise RefusedError
         now = int(time.time())
-        self.server.spool.purge(now)
-        return self.server.spool.accept(raw, self.headers["idempotency-key"], now)
+        return self.server.spool.accept(
+            raw, self.headers["idempotency-key"], now, current_time=time.time, purge_expired=True
+        )
 
     def do_POST(self):
         status = 400
@@ -556,6 +669,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--recipient-ui")
     mode.add_argument("--environment-id")
+    parser.add_argument("--branded-environment-id")
+    parser.add_argument("--issuer-ca", type=Path)
+    parser.add_argument("--template-set-file", type=Path, action="append", default=[])
     parser.add_argument("--port", type=int, default=443)
     args = parser.parse_args()
     os.umask(0o077)
@@ -566,6 +682,9 @@ def main():
             recipient_ui=args.recipient_ui,
             environment_id=args.environment_id,
             sender=args.sender,
+            branded_environment_id=args.branded_environment_id,
+            issuer_ca=args.issuer_ca,
+            template_set_files=tuple(args.template_set_file),
         )
         credential = private_credential(args.credential_file)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
