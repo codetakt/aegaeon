@@ -369,6 +369,11 @@ mod tests {
         raw["light"]["primaryHover"] = "#ffffff".into();
         let palette: BrandColors = serde_json::from_value(raw.clone()).unwrap();
         let receipt = palette.review().unwrap();
+        // This recorded v1 acknowledgment must load on every replica.
+        assert_eq!(
+            receipt.fingerprint,
+            "3b5d011e1f3f21dcc11ebdf68a8c963da2058fe7cdc4099afb340d8bd84cc369"
+        );
         assert_eq!(
             palette.reviewed_stylesheet(None).unwrap_err(),
             receipt.diagnostics
