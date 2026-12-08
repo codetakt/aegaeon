@@ -12,14 +12,17 @@ EXISTS (
     AND cs.expires_at > statement_timestamp()
 )";
 
-// Keep the same complete-row inventory for preload and protected reread. Only
-// bookkeeping timestamps are excluded. Semantic timestamps use exact epoch text
-// independent of connection TimeZone. Preserve PostgreSQL's JSONB text rather
-// than decoding numbers through floating point in serde_json::Value.
+// Use the same registration fields for preload and protected reread. Dynamic
+// registrations cannot use managed offline consent. Its derived counters also
+// change on the addition of an overlapping secret. The live secret-presence
+// decision below and the locked credential check govern that change here.
+// Semantic timestamps use exact epoch text independent of connection TimeZone.
+// Keep PostgreSQL's JSONB text to preserve exact numeric values.
 pub(super) fn snapshot_sql() -> String {
     format!(
         r"jsonb_build_array(
-          (to_jsonb(c) - 'created_at' - 'updated_at' - 'deleted_at') ||
+          (to_jsonb(c) - 'created_at' - 'updated_at' - 'deleted_at'
+            - 'offline_consent_revision' - 'offline_credentials_revision') ||
             jsonb_build_object('deleted_at', EXTRACT(EPOCH FROM c.deleted_at)::text),
           (to_jsonb(dcr) - 'created_at' - 'updated_at' - 'client_id_issued_at') ||
             jsonb_build_object('client_id_issued_at', EXTRACT(EPOCH FROM dcr.client_id_issued_at)::text),
