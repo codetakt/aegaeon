@@ -52,6 +52,7 @@ fn store_request_rejects_unrepresentable_expiry() -> TestResult {
     });
 
     let request = ParRequest {
+        authenticated_dpop_jkt: None,
         dpop_jkt: None,
         client_id: "test_client".to_string(),
         redirect_uri: "https://example.com/callback".to_string(),

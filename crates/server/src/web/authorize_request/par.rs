@@ -173,6 +173,16 @@ fn finish_par_request(
             },
         ));
     }
+    if par_req
+        .authenticated_dpop_jkt
+        .as_ref()
+        .is_some_and(|key| !par_req.client_authenticated || par_req.dpop_jkt.as_ref() != Some(key))
+    {
+        return Err(super::invalid_authorize_request_response(
+            issuer_base,
+            "inconsistent pushed proof binding; push a new request",
+        ));
+    }
     if par_req.request_object.is_some() || par_req.request_object_claims.is_some() {
         // Stored requests may predate canonical AS audience validation. Never
         // upgrade an old JWT-issuer value into a new recipient binding.

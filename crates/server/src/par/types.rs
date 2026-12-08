@@ -9,6 +9,10 @@ pub struct ParRequest {
     /// Accepted RFC 9449 authorization key, independent of later client policy.
     #[serde(deserialize_with = "crate::authcode::types::dpop_key::required_expectation")]
     pub dpop_jkt: Option<crate::authcode::types::DpopKeyThumbprint>,
+    /// Proof verified at PAR together with client authentication. Older stored
+    /// requests and requests with only a thumbprint have no such evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authenticated_dpop_jkt: Option<crate::authcode::types::DpopKeyThumbprint>,
     pub client_id: String,
     pub redirect_uri: String,
     pub response_type: String,

@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Duration;
 
-async fn postgres_state(
+pub(super) async fn postgres_state(
     pool: &sqlx::PgPool,
     env: &super::super::super::test_support::TestEnvironment,
 ) -> TestResult<AppState> {

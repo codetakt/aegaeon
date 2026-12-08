@@ -11,7 +11,7 @@ use axum::{
     response::Response,
 };
 
-pub(super) async fn resolve_par_dpop(
+pub(super) async fn verify_par_dpop(
     state: &AppState,
     uri: &Uri,
     headers: &HeaderMap,
@@ -44,5 +44,5 @@ pub(super) async fn resolve_par_dpop(
             ));
         }
     }
-    Ok(parameter.cloned().or(verified))
+    Ok(verified)
 }

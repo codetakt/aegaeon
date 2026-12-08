@@ -58,6 +58,7 @@ mod tests {
     fn sample_stored_request() -> StoredParRequest {
         StoredParRequest {
             request: ParRequest {
+                authenticated_dpop_jkt: None,
                 dpop_jkt: None,
                 client_id: "client".to_string(),
                 redirect_uri: "https://client.example/cb".to_string(),
