@@ -77,6 +77,7 @@ async fn browser_journey(locale: crate::web::Locale) {
     );
     let mut page = browser_page(response).await;
     page["locale"] = locale.tag().into();
+    page["passwordForms"] = reviewed_password_forms(locale);
     let mut login_response = ().into_response();
     crate::util::apply_auth_html_security_headers(&mut login_response);
     let login_headers: std::collections::BTreeMap<_, _> = login_response
@@ -132,6 +133,51 @@ async fn browser_journey(locale: crate::web::Locale) {
     tokio::task::spawn_blocking(move || run_browser(page))
         .await
         .unwrap();
+}
+
+fn reviewed_password_forms(locale: crate::web::Locale) -> serde_json::Value {
+    use crate::web::form_helpers::{render_local_password_form, LocalPasswordForm};
+    use crate::web::{BrandColors, HeadingTypeface, PresentationSettings};
+
+    let theme = |color: &str| {
+        serde_json::json!({
+            "primary":color, "primaryHover":color, "onPrimary":color, "page":color,
+            "surface":color, "bodyText":color, "border":color, "link":color, "focus":color,
+        })
+    };
+    let colors: BrandColors = serde_json::from_value(serde_json::json!({
+        "light":theme("#f5f5f5"), "dark":theme("#222222"),
+    }))
+    .unwrap();
+    let review = colors.review().unwrap();
+    let settings = PresentationSettings::default()
+        .with_theme(
+            Some(&colors),
+            HeadingTypeface::Sans,
+            Some(&review.fingerprint),
+        )
+        .unwrap();
+    let presentation = settings.for_request(Some(locale.tag()), None);
+    let messages = presentation.messages();
+    let mut pages = serde_json::Map::new();
+    for (action, title) in [
+        ("/auth/activate", messages.activate_account),
+        ("/auth/password/reset", messages.reset_password),
+    ] {
+        let page = render_local_password_form(LocalPasswordForm {
+            presentation,
+            title,
+            heading: title,
+            action,
+            submit_label: title,
+            token: None,
+            return_to: None,
+            csrf_token: "fixture",
+            error: None,
+        });
+        pages.insert(action.into(), page.into());
+    }
+    pages.into()
 }
 
 pub(in crate::web) fn run_browser(page: serde_json::Value) {
