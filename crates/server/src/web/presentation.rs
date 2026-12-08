@@ -176,6 +176,13 @@ impl<'a> Page<'a> {
             .and_then(BrandAssets::icon)
             .map(defer_image)
             .unwrap_or_default();
+        // Suppress the browser's implicit /favicon.ico request while invitation
+        // images are inert. The configured icon follows this empty placeholder.
+        let placeholder = if self.before_assets.is_empty() {
+            ""
+        } else {
+            r#"<link rel="icon" href="data:,">"#
+        };
         let nonce = self.style_nonce.map_or_else(String::new, |nonce| {
             format!(r#" nonce="{}""#, escape(nonce))
         });
@@ -217,7 +224,7 @@ impl<'a> Page<'a> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 {referrer}<title>{title}</title>
-{before_assets}{icon}<style{nonce}>{STYLE}{theme}</style>
+{before_assets}{placeholder}{icon}<style{nonce}>{STYLE}{theme}</style>
 </head>
 <body>
 <div class="page">

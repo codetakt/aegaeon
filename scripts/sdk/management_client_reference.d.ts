@@ -308,6 +308,11 @@ export type ConfigurationVersion = {
   comment?: string | null;
 };
 
+export type StagedBrandAsset = {
+  digest: string;
+  bytes: number;
+};
+
 export type CreateConfigurationVersionRequest = {
   baseConfigurationVersionId: string;
   configurationDocument: unknown;
@@ -1241,6 +1246,11 @@ export type ManagementClient = {
       clientId: string;
     } & ConfigurationTransactionRequest,
   ): Promise<EnvironmentMutationResponse>;
+  uploadBrandAsset(input: {
+    teamId?: string | null;
+    environmentId: string;
+    png: string;
+  }): Promise<StagedBrandAsset>;
   listConfigurationVersions(input: {
     teamId?: string | null;
     environmentId: string;

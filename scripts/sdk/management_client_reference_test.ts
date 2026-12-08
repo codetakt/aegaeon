@@ -160,6 +160,29 @@ async function testLtiRegistrationOperations(): Promise<void> {
   pass("LTI registration operations preserve scope, query, CSRF and conflict responses without retries");
 }
 
+async function testUploadBrandAsset(): Promise<void> {
+  const selected = { teamId: "team/one", environmentId: "env/one" };
+  const png = "iVBORw0KGgo=";
+  const staged = { digest: "a".repeat(64), bytes: 80 };
+  const queue = createFetchQueue([201, 200].map((status) => (call: FetchCall) => {
+    assert.equal(call.method, "POST");
+    assert.equal(new URL(call.url).pathname, "/api/v1/teams/team%2Fone/environments/env%2Fone/brandAssets");
+    assert.equal(call.credentials, "include");
+    assert.equal(call.headers.get("origin"), "https://admin.example.test");
+    assert.equal(call.headers.get("x-csrf-token"), "csrf-asset");
+    assert.deepEqual(parseJsonBody(call), { png });
+    return mockResponse({ status, jsonBody: staged });
+  }));
+  const client = createManagementClient({
+    baseUrl: "https://admin.example.test", fetchImpl: queue.fetchImpl,
+    sessionStore: createInMemoryManagementSessionStore({ origin: "https://admin.example.test", csrfToken: "csrf-asset" }),
+  });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    assert.deepEqual(await client.uploadBrandAsset({ ...selected, png }), staged);
+  }
+  pass("brand asset staging uses the authenticated Environment route for new and existing images");
+}
+
 async function testLocalAttributes(): Promise<void> {
   const source = { namespace: "local", revision: 1, values: { department: "Engineering", contact: null },
     provenance: { kind: "local", authority: "management:admin", source_revision: "1", observed_at: 1, expires_at: null } };
@@ -551,6 +574,7 @@ async function main() {
   testClientDpopRequestTypes();
   await testClientDpopMetadata();
   await testInvitationDisplayMetadata();
+  await testUploadBrandAsset();
 
   assert.equal(MANAGEMENT_OPENAPI_METADATA.title, "Aegaeon Management API");
   assert.equal(MANAGEMENT_OPENAPI_METADATA.version, "v1");

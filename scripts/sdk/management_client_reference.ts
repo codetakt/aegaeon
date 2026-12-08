@@ -51,6 +51,7 @@ import type {
   PageInfo,
   PolicyDocument,
   PolicyPatchResponse,
+  StagedBrandAsset,
   SystemVersionResponse,
   Team,
   Tenant,
@@ -1057,7 +1058,7 @@ function validatePolicyPatchResponse(value: unknown): Readonly<PolicyPatchRespon
 export const MANAGEMENT_OPENAPI_METADATA = Object.freeze({
   title: "Aegaeon Management API",
   version: "v1",
-  pathCount: 113,
+  pathCount: 114,
   sourceArtifact: "generated/openapi/aegaeon-management-api.v1.json",
 });
 
@@ -1861,6 +1862,12 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
     operationId: "revoke_all_client_secrets",
     method: "POST",
     path: "/teams/{teamId}/environments/{environmentId}/clients/{clientId}/clientSecrets/revokeAll",
+    responseType: "json",
+  }),
+  uploadBrandAsset: Object.freeze({
+    operationId: "upload_brand_asset",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/brandAssets",
     responseType: "json",
   }),
   listConfigurationVersions: Object.freeze({
@@ -3358,6 +3365,12 @@ export function createManagementClient({
       return requestOperation("revokeAllClientSecrets", {
         pathParams: { teamId, environmentId, clientId },
         body: requirePlainObject(input, "revokeAllClientSecrets"),
+      });
+    },
+    uploadBrandAsset({ teamId = null, environmentId, png }: MethodInput<"uploadBrandAsset">) {
+      return requestOperation<StagedBrandAsset>("uploadBrandAsset", {
+        pathParams: { teamId, environmentId },
+        body: { png: requireString(png, "png") },
       });
     },
     listConfigurationVersions({
