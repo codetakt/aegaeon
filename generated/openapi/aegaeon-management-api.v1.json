@@ -3844,6 +3844,14 @@
         "responses": {
           "200": {
             "description": "Configuration version",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong validator for this revision and palette preview"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3892,6 +3900,18 @@
         ],
         "operationId": "activate_configuration_version",
         "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact ETag of the reviewed version, required when accepting palette warnings",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           {
             "name": "Origin",
             "in": "header",
@@ -3995,6 +4015,26 @@
           },
           "409": {
             "description": "Conflict (`SECURITY_LEDGER_CONFLICT` or downgrade gate)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Palette preview has changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Palette acknowledgment requires If-Match",
             "content": {
               "application/json": {
                 "schema": {
@@ -19856,6 +19896,13 @@
               "null"
             ]
           },
+          "paletteAcknowledgmentReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A separate reason for accepting the exact preview identified by If-Match."
+          },
           "reason": {
             "type": [
               "string",
@@ -20714,6 +20761,8 @@
             "type": "string",
             "format": "uuid"
           },
+          "paletteAcknowledgment": {},
+          "paletteReview": {},
           "schemaVersion": {
             "type": "integer",
             "format": "int32",
@@ -21028,7 +21077,11 @@
               "null"
             ]
           },
-          "configurationDocument": {}
+          "configurationDocument": {},
+          "previewPaletteWarnings": {
+            "type": "boolean",
+            "description": "Allow a draft containing contrast warnings to be staged for human review."
+          }
         },
         "additionalProperties": false
       },

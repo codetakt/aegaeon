@@ -53,7 +53,7 @@ pub(in crate::openapi::management) fn create_configuration_version() {}
         ("configurationVersionId" = String, Path, format = "uuid", description = "Configuration version identifier (UUIDv4)")
     ),
     responses(
-        (status = 200, description = "Configuration version", body = ConfigurationVersion),
+        (status = 200, description = "Configuration version", body = ConfigurationVersion, headers(("ETag" = String, description = "Strong validator for this revision and palette preview"))),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 404, description = "Not found", body = ErrorResponse)
     )
@@ -65,6 +65,7 @@ pub(in crate::openapi::management) fn get_configuration_version() {}
     path = "/api/v1/teams/{teamId}/environments/{environmentId}/configurationVersions/{configurationVersionId}/activate",
     tag = "configurationVersions",
     params(
+        ("If-Match" = Option<String>, Header, description = "Exact ETag of the reviewed version, required when accepting palette warnings"),
         ("Origin" = String, Header, description = "Origin header (must match admin console origin)"),
         ("teamId" = String, Path, format = "uuid", description = "Team identifier (UUIDv4)"),
         ("environmentId" = String, Path, format = "uuid", description = "Environment identifier (UUIDv4)"),
@@ -72,6 +73,8 @@ pub(in crate::openapi::management) fn get_configuration_version() {}
     ),
     request_body = ActivateConfigurationVersionRequest,
     responses(
+        (status = 412, description = "Palette preview has changed", body = ErrorResponse),
+        (status = 428, description = "Palette acknowledgment requires If-Match", body = ErrorResponse),
         (status = 200, description = "Configuration version activated", body = EnvironmentMutationResponse),
         (status = 400, description = "Invalid request", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),

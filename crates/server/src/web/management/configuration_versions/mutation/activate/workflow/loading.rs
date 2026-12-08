@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::management::types::PolicyDocument;
 use crate::web::management::configuration_documents::{
-    load_policy_from_configuration_snapshot, parse_activated_environment_configuration,
+    load_policy_from_configuration_snapshot, parse_reviewed_environment_configuration,
     require_configuration_owner, ActivatedEnvironmentConfiguration,
     LockedEnvironmentMutationContext,
 };
@@ -20,6 +20,7 @@ pub(super) struct ActivationLoadedContext {
     pub(super) environment: LockedEnvironmentMutationContext,
     pub(super) previous_policy: PolicyDocument,
     pub(super) previous_audit_snapshot: FederationConfigurationAuditSnapshot,
+    pub(super) palette_review: Option<super::palette::Acceptance>,
     pub(super) activated_configuration: ActivatedEnvironmentConfiguration,
 }
 
@@ -29,6 +30,7 @@ pub(super) async fn load_activation_context(
     environment_id: Uuid,
     configuration_version_id: Uuid,
     request_id: &str,
+    acknowledgment: Option<(&axum::http::HeaderMap, &str)>,
 ) -> Result<ActivationLoadedContext, Response> {
     let environment =
         load_locked_environment_mutation_context(tx, team_id, environment_id, request_id).await?;
@@ -51,11 +53,29 @@ pub(super) async fn load_activation_context(
     )
     .await?;
     require_configuration_owner(&configuration_document, environment_id, request_id)?;
-    let activated_configuration = parse_activated_environment_configuration(
+    let palette_review = if let Some((headers, reason)) = acknowledgment {
+        Some(
+            super::palette::require_preview(
+                &mut *tx,
+                environment.scope,
+                configuration_version_id,
+                headers,
+                reason,
+                request_id,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let activated_configuration = parse_reviewed_environment_configuration(
         configuration_document,
         &environment.issuer_host,
         &environment.issuer_url,
         request_id,
+        palette_review
+            .as_ref()
+            .map(|review| review.fingerprint.as_str()),
     )?;
 
     crate::web::management::target_scope_boundary::validate_policy_scopes(
@@ -72,5 +92,6 @@ pub(super) async fn load_activation_context(
         previous_policy,
         previous_audit_snapshot,
         activated_configuration,
+        palette_review,
     })
 }

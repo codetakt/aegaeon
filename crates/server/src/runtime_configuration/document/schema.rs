@@ -50,8 +50,16 @@ pub(crate) struct PresentationDocument {
 
 impl PresentationDocument {
     /// Validate into the settings each replica holds in memory.
+    #[cfg(test)]
     pub(crate) fn settings(
         document: Option<&Self>,
+    ) -> Result<crate::web::PresentationSettings, crate::web::PresentationError> {
+        Self::reviewed_settings(document, None)
+    }
+
+    pub(crate) fn reviewed_settings(
+        document: Option<&Self>,
+        accepted_palette: Option<&str>,
     ) -> Result<crate::web::PresentationSettings, crate::web::PresentationError> {
         let Some(document) = document else {
             return Ok(crate::web::PresentationSettings::default());
@@ -65,6 +73,7 @@ impl PresentationDocument {
         .with_theme(
             document.colors.as_ref(),
             document.heading_typeface.unwrap_or_default(),
+            accepted_palette,
         )
     }
 }

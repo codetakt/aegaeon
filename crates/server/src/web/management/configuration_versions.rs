@@ -16,7 +16,6 @@ use mutation::{
 use policy::patch_policies;
 use read::{get_configuration_version, get_policies, list_configuration_versions};
 
-#[cfg(test)]
 pub(in crate::web::management) use read::FETCH_CONFIGURATION_VERSION_ROW_SQL;
 
 pub(super) fn routes() -> Router<AppState> {

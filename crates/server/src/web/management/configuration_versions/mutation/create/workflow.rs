@@ -65,7 +65,12 @@ pub(super) async fn create_configuration_version_inner(
         ));
     }
     require_configuration_owner(&req.configuration_document, scope.environment, request_id)?;
-    validate_configuration_version_document(
+    let validate = if req.preview_palette_warnings {
+        super::super::super::super::configuration_documents::validate_palette_preview_draft
+    } else {
+        validate_configuration_version_document
+    };
+    validate(
         &req.configuration_document,
         &environment_context.issuer_host,
         &environment_context.issuer_url,

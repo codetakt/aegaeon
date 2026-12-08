@@ -74,6 +74,51 @@ def register(f, api):
     return registered
 
 
+def activate_reviewed_palette(api):
+    environment, _ = api.call("GET", api.base)
+    current = environment["activeConfigurationVersionId"]
+    versions = api.base + "/configurationVersions"
+    version, _ = api.call("GET", versions + "/" + current)
+    document = version["configurationDocument"]
+
+    def theme(surface, ink):
+        return {
+            "primary": "#5ca6b6",
+            "primaryHover": "#ffffff",
+            "onPrimary": "#ffffff",
+            "page": surface,
+            "surface": surface,
+            "bodyText": ink,
+            "border": ink,
+            "link": ink,
+            "focus": ink,
+        }
+
+    document.setdefault("presentation", {})["colors"] = {
+        "light": theme("#ffffff", "#000000"),
+        "dark": theme("#111111", "#ffffff"),
+    }
+    draft, _ = api.call(
+        "POST",
+        versions,
+        {
+            "baseConfigurationVersionId": current,
+            "configurationDocument": document,
+            "previewPaletteWarnings": True,
+        },
+        expected=201,
+    )
+    path = versions + "/" + draft["id"]
+    preview, tag = api.call("GET", path)
+    require(preview["paletteReview"]["diagnostics"]["pairs"] and tag, "palette preview")
+    api.call(
+        "POST",
+        path + "/activate",
+        {"paletteAcknowledgmentReason": "Exercise primary labels in both themes"},
+        tag=tag,
+    )
+
+
 def exchange_policy(f, api):
     env, _ = api.call("GET", api.base)
     issuer = f.receipt["issuer"]

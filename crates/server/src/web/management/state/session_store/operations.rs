@@ -27,6 +27,31 @@ impl ManagementSessionStore {
         }
     }
 
+    /// Hold the live PostgreSQL session through the caller's commit. The store
+    /// checks its clock again after any wait for the row lock.
+    pub(in crate::web::management) async fn check_for_commit(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        sid: &str,
+        now: u64,
+        request_id: &str,
+    ) -> Result<Option<ManagementSession>, SessionStoreError> {
+        let result = match &self.backend {
+            ManagementSessionBackend::Postgres(backend) => {
+                backend
+                    .get_in_transaction(connection, sid, now, self.session_ttl_secs)
+                    .await
+            }
+            #[cfg(test)]
+            _ => {
+                self.try_get_for_request(sid.to_owned(), now, request_id)
+                    .await
+            }
+        };
+        self.diagnostics.record(Operation::Get, request_id, &result);
+        result
+    }
+
     pub(in crate::web::management) async fn try_get_admitted(
         &self,
         admission: &crate::organizations::request_work::Admission,

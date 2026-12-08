@@ -20,7 +20,7 @@ mod locale;
 mod messages;
 mod settings;
 
-pub(crate) use colors::BrandColors;
+pub(crate) use colors::{BrandColors, PaletteReview};
 pub(crate) use footer::FooterLinks;
 pub(super) use locale::{accept_language_fields, from_ui_locales};
 pub(crate) use locale::{negotiate, Locale};

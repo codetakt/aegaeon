@@ -24,6 +24,7 @@ mod management_inventory;
 mod notification_route;
 mod offline_consent;
 mod organizations;
+mod palette;
 mod registration_currentness;
 mod target_scope_boundary;
 
@@ -100,6 +101,13 @@ async fn authenticated_app(
     management.cfg = std::sync::Arc::new(
         super::super::ManagementConfig::try_from_env_with_database(pool).await?,
     );
+    login_with_management_state(pool, management).await
+}
+
+async fn login_with_management_state(
+    pool: &PgPool,
+    management: crate::web::management::ManagementState,
+) -> Result<(axum::Router, String), Box<dyn std::error::Error>> {
     let app = crate::web::build_router(test_app_state(pool.clone(), management)?);
     let login = app
         .clone()

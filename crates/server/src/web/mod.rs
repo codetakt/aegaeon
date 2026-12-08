@@ -68,7 +68,8 @@ mod organization_resource;
 mod par_endpoint;
 mod presentation;
 pub(crate) use presentation::{
-    BrandColors, FooterLinks, HeadingTypeface, Locale, PresentationError, PresentationSettings,
+    BrandColors, FooterLinks, HeadingTypeface, Locale, PaletteReview, PresentationError,
+    PresentationSettings,
 };
 mod profile_policy;
 mod prompt;

@@ -37,6 +37,7 @@ from hosted_schema import stored_rows
 from hosted_setup import (
     RETURN_URL,
     SCOPE,
+    activate_reviewed_palette,
     configure_store,
     exchange_policy,
     invite_first_admin,
@@ -827,6 +828,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
     )
     f.app_secret = f.serve("application-secret", lambda api: client_secret(api, f.app))
     f.serve("hosted-exchange", lambda api: exchange_policy(f, api), restarts=True)
+    f.serve("hosted-palette", activate_reviewed_palette, restarts=True)
     f.adapter_credential = secrets.token_urlsafe(32)
     f.public = keys(f)
     hosted_store = configure_store(f)

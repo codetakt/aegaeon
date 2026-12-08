@@ -6,6 +6,7 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
+pub(super) use parser::parse_reviewed_configuration_document;
 pub use parser::parse_runtime_configuration_document;
 /// Bind contact verification and recovery policies to the database Environment.
 /// Each optional section is also validated by the typed document parser.

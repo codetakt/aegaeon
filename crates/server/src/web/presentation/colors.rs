@@ -32,6 +32,12 @@ pub(crate) struct BrandColors {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct PaletteReview {
+    pub(crate) fingerprint: String,
+    pub(crate) diagnostics: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ContrastFailure {
     scheme: &'static str,
@@ -285,14 +291,67 @@ impl BrandColors {
         serde_json::json!({"light": self.light.secondary_actions(), "dark": self.dark.secondary_actions()})
     }
 
-    pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
+    fn render(&self) -> (String, Vec<ContrastFailure>) {
         let mut failures = Vec::new();
         let light = self.light.stylesheet("light", LIGHT_ALERT, &mut failures);
         let dark = self.dark.stylesheet("dark", DARK_ALERT, &mut failures);
+        (
+            format!("{light}@media (prefers-color-scheme: dark){{{dark}}}"),
+            failures,
+        )
+    }
+
+    fn diagnostics(&self, pairs: &[ContrastFailure]) -> serde_json::Value {
+        serde_json::json!({
+            "field": "presentation.colors",
+            "pairs": pairs,
+            "primaryActions": self.primary_action_preview(),
+            "pickerOptions": self.picker_preview(),
+            "secondaryActions": self.secondary_action_preview(),
+            "signInFields": self.sign_in_field_preview(),
+            "decisionInformation": self.decision_information_preview(),
+            "errorNotice": self.error_notice_preview(),
+        })
+    }
+
+    pub(crate) fn review(&self) -> Option<PaletteReview> {
+        let (_, failures) = self.render();
+        (!failures.is_empty()).then(|| self.review_failures(&failures))
+    }
+
+    fn review_failures(&self, failures: &[ContrastFailure]) -> PaletteReview {
+        let diagnostics = self.diagnostics(failures);
+        // Include the canonical requested colors as well as the actual protected
+        // controls. Equal contrast ratios alone do not identify an operator's choice.
+        let scope = serde_json::json!(["hosted-palette/v1", self, diagnostics]);
+        let fingerprint = aegaeon_crypto::hash::sha256_hex(scope.to_string().as_bytes());
+        PaletteReview {
+            fingerprint,
+            diagnostics,
+        }
+    }
+
+    pub(super) fn reviewed_stylesheet(
+        &self,
+        accepted: Option<&str>,
+    ) -> Result<String, serde_json::Value> {
+        let (css, failures) = self.render();
         if failures.is_empty() {
-            Ok(format!(
-                "{light}@media (prefers-color-scheme: dark){{{dark}}}"
-            ))
+            return Ok(css);
+        }
+        let review = self.review_failures(&failures);
+        if accepted == Some(review.fingerprint.as_str()) {
+            Ok(css)
+        } else {
+            Err(review.diagnostics)
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn stylesheet(&self) -> Result<String, Vec<ContrastFailure>> {
+        let (css, failures) = self.render();
+        if failures.is_empty() {
+            Ok(css)
         } else {
             Err(failures)
         }
@@ -302,6 +361,30 @@ impl BrandColors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewed_palette_keeps_primary_ink_above_the_cutoff_and_rechecks_both_themes() {
+        let mut raw = crate::web::presentation::fixture_palette();
+        raw["light"]["primary"] = "#5CA6B6".into();
+        raw["light"]["primaryHover"] = "#ffffff".into();
+        let palette: BrandColors = serde_json::from_value(raw.clone()).unwrap();
+        let receipt = palette.review().unwrap();
+        assert_eq!(
+            palette.reviewed_stylesheet(None).unwrap_err(),
+            receipt.diagnostics
+        );
+        let css = palette
+            .reviewed_stylesheet(Some(&receipt.fingerprint))
+            .unwrap();
+        assert!(css.contains("--primary:#5ca6b6;--primary-hover:#ffffff;--on-primary:#ffffff;--on-primary-hover:#000000;"));
+        // A change in the opposite scheme invalidates the original review,
+        // including when it does not introduce any new below-benchmark pair.
+        raw["dark"]["page"] = "#111111".into();
+        let changed: BrandColors = serde_json::from_value(raw).unwrap();
+        assert!(changed
+            .reviewed_stylesheet(Some(&receipt.fingerprint))
+            .is_err());
+    }
 
     #[test]
     fn decision_labels_use_the_card_and_attribution_uses_the_page() {

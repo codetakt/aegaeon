@@ -29,7 +29,16 @@ pub(in crate::web::management::configuration_versions) async fn activate_configu
             Ok(session) => session,
             Err(resp) => return resp,
         };
-    match activate_configuration_version_inner(pool, &params, &req, &session, &ctx.request_id).await
+    match activate_configuration_version_inner(
+        pool,
+        &params,
+        &req,
+        &session,
+        &ctx.request_id,
+        &state,
+        &headers,
+    )
+    .await
     {
         Ok(response) => {
             RuntimeCriticalMutationGuard::from_state(&state)

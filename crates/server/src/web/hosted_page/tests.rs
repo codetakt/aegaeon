@@ -64,7 +64,7 @@ async fn browser_journey(locale: crate::web::Locale) {
     .unwrap();
     let settings = crate::web::PresentationSettings::new(Some(&name), None)
         .unwrap()
-        .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
+        .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif, None)
         .unwrap()
         .with_footer(Some(&landing_links), false)
         .unwrap();
