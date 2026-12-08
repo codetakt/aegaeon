@@ -792,10 +792,8 @@ class Fixture:
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
 
-    def public_capacity_upgrade(self, database, directory):
-        sql(
-            database,
-            """
+    def seed_legacy_notification_inventory(self, database):
+        seed = """
           WITH fixture(purpose, scope, terminal) AS (VALUES
             ('public_registration', 'environment', false),
             ('password_recovery', 'environment', true),
@@ -818,13 +816,50 @@ class Fixture:
           SELECT id, environment_id, domain_id, organization_id, id, deployment_id, generation,
             purpose, 'fixture', jsonb_build_object('message_id',id,'purpose',purpose,
               'deployment_id',deployment_id,'runtime_generation',generation,'expires_at',200,
+              'template',purpose,'template_version',
+              CASE WHEN scope='organization' THEN 2 ELSE 1 END,
               'scope',jsonb_strip_nulls(jsonb_build_object('kind',scope,'environment_id',environment_id,
                 'domain_id',domain_id,'organization_id',organization_id))),
             CASE WHEN NOT terminal THEN 'retained fixture' END, 100, 200, 100,
             CASE WHEN terminal THEN 'terminal' ELSE 'pending' END,
             CASE WHEN terminal THEN 105 END, CASE WHEN terminal THEN 'accepted' END FROM rows
-        """,
+          WHERE (purpose IN ('public_registration','password_recovery')) = %s
+        """
+        inventory_command = ["psql", "-X", "-f", str(self.args.notification_wire_inventory)]
+        environment = os.environ | {"PGDATABASE": database}
+        assert "organization_v2=0 environment_v3=0 unclassified=0" in self.run(
+            inventory_command, env=environment
         )
+        sql(database, seed, (False,))
+        assert "organization_v2=1 environment_v3=2 unclassified=0" in self.run(
+            inventory_command, env=environment
+        )
+        originals = sql(database, "SELECT id,context::text FROM aegaeon.notification_messages")
+        sql(
+            database,
+            """UPDATE aegaeon.notification_messages SET context = CASE purpose
+                WHEN 'organization_invitation' THEN jsonb_set(context,'{template_version}','"2"')
+                WHEN 'contact_verification' THEN context || '{"adapter_wire_version":null}'
+                ELSE jsonb_set(context,'{scope,unexpected}','true') END""",
+        )
+        assert "organization_v2=0 environment_v3=0 unclassified=3" in self.run(
+            inventory_command, env=environment, succeeds=False
+        )
+        for message_id, context in originals:
+            sql(
+                database,
+                "UPDATE aegaeon.notification_messages SET context=%s::jsonb WHERE id=%s",
+                (context, message_id),
+            )
+        # The historical capacity fixture also reserves work for future public
+        # producers. An Environment scope alone cannot give it a v3 contract.
+        sql(database, seed, (True,))
+        assert "organization_v2=1 environment_v3=2 unclassified=2" in self.run(
+            inventory_command, env=environment, succeeds=False
+        )
+
+    def public_capacity_upgrade(self, database, directory):
+        self.seed_legacy_notification_inventory(database)
         inventory = "SELECT to_jsonb(m) FROM aegaeon.notification_messages m ORDER BY id"
         columns = """SELECT attname FROM pg_attribute
           WHERE attrelid='aegaeon.notification_queue_capacity'::regclass
@@ -1172,6 +1207,7 @@ def main():
         "management-provision",
         "management-evaluator",
         "logout-finalizer",
+        "notification-wire-inventory",
         "runtime-provision",
         "activation",
         "baseline",
