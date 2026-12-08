@@ -1,4 +1,4 @@
-"""Exercise staged and published PNGs using the packaged HTTP endpoints."""
+"""Exercise staged and published PNG images using the packaged HTTP endpoints."""
 
 from __future__ import annotations
 
