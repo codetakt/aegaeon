@@ -92,7 +92,7 @@ pub(in crate::web) fn render_local_password_form(form: LocalPasswordForm<'_>) ->
             r#"<h1>{heading}</h1>
 <p>{intro}</p>
 {error_block}
-<form method="post" action="{action}">
+<form class="local-login" method="post" action="{action}">
   {token_input}
   {return_to_input}
   {csrf_input}
