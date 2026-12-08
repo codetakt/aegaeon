@@ -211,6 +211,60 @@ async fn pg_remembered_consent_publication_and_revocation_lock_both_orders() -> 
 }
 
 #[tokio::test]
+#[ignore = "requires PostgreSQL; check a saved approval's deadline after a row lock wait"]
+async fn pg_remembered_consent_checks_expiry_after_acquiring_the_row_lock() -> TestResult {
+    let f = Fixture::new().await?;
+    let authority = register(&f.pool, f.env.environment_id, f.users[0]).await?;
+    let requested = ceiling();
+    let mut reader = f.pool.begin().await?;
+    let reader_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *reader)
+        .await?;
+    let mut writer = f.pool.begin().await?;
+    let mut create = f.pool.begin().await?;
+    let Decision::Remembered(id) = remember(&mut create, &authority, &requested, 5).await? else {
+        return Err("expected saved approval".into());
+    };
+    create.commit().await?;
+    sqlx::query("SELECT id FROM aegaeon.remembered_consents WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *writer)
+        .await?;
+    let (approval, waited) = tokio::join!(
+        lock_live(&mut reader, &authority, Some(id), &requested),
+        async {
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    let blocked: bool =
+                        sqlx::query_scalar("SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))")
+                            .bind(reader_pid)
+                            .fetch_one(&mut *writer)
+                            .await?;
+                    if blocked {
+                        return Ok::<_, sqlx::Error>(());
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await??;
+            sqlx::query(
+                "SELECT pg_sleep(GREATEST(0,extract(epoch FROM expires_at-clock_timestamp()))+0.02)
+                FROM aegaeon.remembered_consents WHERE id=$1",
+            )
+            .bind(id)
+            .execute(&mut *writer)
+            .await?;
+            writer.rollback().await?;
+            TestResult::Ok(())
+        }
+    );
+    waited?;
+    assert!(approval?.is_none());
+    reader.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires PostgreSQL; Organization authority and approval profiles"]
 async fn pg_remembered_consent_distinguishes_membership_incarnations_roles_and_profiles(
 ) -> TestResult {
