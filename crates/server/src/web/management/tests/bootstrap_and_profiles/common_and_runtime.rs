@@ -120,6 +120,7 @@ fn test_app_state(
     Ok(AppState {
         hosted: None,
         subject_namespace: None,
+        brand_asset_primary: Default::default(),
         application_authority: None,
         presentation: Arc::default(),
         cfg: Arc::clone(&cfg),

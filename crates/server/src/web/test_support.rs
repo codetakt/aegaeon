@@ -113,6 +113,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
     let mut state = AppState {
         hosted: None,
         subject_namespace: None,
+        brand_asset_primary: Default::default(),
         application_authority: None,
         presentation: Arc::default(),
         cfg: Arc::clone(&cfg),
@@ -207,6 +208,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
     };
     state.management.database = Some(test_management_pool(&state.db_pool).await?);
     state.validate_subject_namespace().await?;
+    state.capture_brand_asset_primary().await;
     Ok(state)
 }
 

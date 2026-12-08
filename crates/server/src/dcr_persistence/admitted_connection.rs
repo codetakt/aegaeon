@@ -45,6 +45,27 @@ impl AdmittedConnection {
                 sqlx::Error::Protocol(format!("Organizations authority read unavailable: {error}"))
             })?;
         }
+        Self::acquire_from_pool(pool, admission).await
+    }
+
+    /// Retain a route-owned read permit through cancelled checkout, query
+    /// drainage and return to the pool. Observed requests need their own epoch.
+    pub(crate) async fn acquire_unobserved_retaining(
+        pool: &PgPool,
+        permit: Arc<OwnedSemaphorePermit>,
+    ) -> Result<Self, sqlx::Error> {
+        if crate::organizations::request_work::async_store::task_owner()?.is_some()
+            || permit.semaphore().is_closed()
+        {
+            return Err(sqlx::Error::PoolClosed);
+        }
+        Self::acquire_from_pool(pool, Some(permit)).await
+    }
+
+    async fn acquire_from_pool(
+        pool: &PgPool,
+        admission: Option<Arc<OwnedSemaphorePermit>>,
+    ) -> Result<Self, sqlx::Error> {
         if admission.is_none() {
             return Ok(Self {
                 connection: Some(pool.acquire().await?),

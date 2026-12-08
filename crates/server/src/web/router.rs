@@ -37,9 +37,17 @@ fn build(
         Some(boundary) => management::observed_router(state.management.clone(), boundary.clone()),
         None => management::router(state.management.clone()),
     };
+    let asset_serving = if boundary.is_some() {
+        super::brand_assets::Serving::Observed
+    } else {
+        super::brand_assets::Serving::Standard
+    };
     let router = Router::new()
         .nest("/api/v1", management_router)
-        .route(super::brand_assets::ROUTE, get(super::brand_assets::read))
+        .route(
+            super::brand_assets::ROUTE,
+            get(super::brand_assets::read).layer(axum::Extension(asset_serving)),
+        )
         .route("/health", get(health))
         .route("/ready", get(readiness))
         .route(

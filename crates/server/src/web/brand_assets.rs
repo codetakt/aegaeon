@@ -13,6 +13,15 @@ use std::{
 };
 
 mod budget;
+mod lookup;
+
+pub(crate) use lookup::PrimaryEpoch;
+
+#[derive(Clone, Copy)]
+pub(super) enum Serving {
+    Standard,
+    Observed,
+}
 #[cfg(test)]
 mod tests;
 
@@ -98,9 +107,11 @@ pub(super) fn permits_restart(state: &AppState) -> bool {
 pub(super) async fn read(
     State(state): State<AppState>,
     Extension(read): Extension<AssetRead>,
+    Extension(serving): Extension<Serving>,
     headers: HeaderMap,
 ) -> Response {
-    let result = tokio::time::timeout(Duration::from_secs(2), lookup(&state, &read)).await;
+    let result =
+        tokio::time::timeout(Duration::from_secs(2), lookup::read(&state, &read, serving)).await;
     let png = match result {
         Ok(Ok(Some(png))) => png,
         Ok(Ok(None)) => return refusal(StatusCode::NOT_FOUND),
@@ -135,64 +146,4 @@ pub(super) async fn read(
         HeaderValue::from_static("nosniff"),
     );
     response
-}
-
-// The ordinary restart guard allows client projections to refresh independently.
-// An image read can tolerate a presentation-only configuration change, while
-// the issuer's key and credential revision must still match the loaded server.
-static LOOKUP: LazyLock<String> = LazyLock::new(|| {
-    format!(
-    "WITH authority AS ({})
-     SELECT (SELECT b.png
-               FROM aegaeon.hosted_brand_assets b
-               JOIN aegaeon.hosted_brand_web_pins p USING (environment_id, digest)
-              WHERE b.environment_id=a.environment_id AND b.digest=$2
-                AND (p.active OR p.rollback OR p.render_until>clock_timestamp()
-                     OR (p.drained_deployment,p.drained_generation)
-                        IS DISTINCT FROM (g.deployment_id,g.generation)))
-       FROM authority r
-       JOIN aegaeon.active_runtime_environments a ON a.configuration_version_id=r.active_configuration_version_id
-       JOIN aegaeon.configuration_versions old ON old.id=$5 AND old.environment_id=a.environment_id
-       JOIN aegaeon_lifecycle.current g ON g.singleton AND g.deployment_id=$6 AND g.generation=$7
-      WHERE a.environment_id=$3 AND a.issuer_url=$4 AND NOT pg_is_in_recovery()
-        AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
-            old.configuration_document::text, pg_catalog.getdatabaseencoding())), 'hex')=$8
-        AND old.configuration_document-'presentation'=a.configuration_document-'presentation'
-        AND r.active_runtime_key_set_fingerprint=$9 AND r.active_dcr_bearer_token_fingerprint=$10",
-    crate::runtime_authority_queries::ACTIVE_RUNTIME_AUTHORITY_REVISION_FOR_ISSUER_HOST
-)
-});
-
-async fn lookup(state: &AppState, read: &AssetRead) -> Result<Option<Vec<u8>>, sqlx::Error> {
-    let unavailable = || sqlx::Error::Protocol("asset authority unavailable".into());
-    let owner =
-        crate::organizations::request_work::async_store::current_epoch_owner(state.environment_id)?;
-    let selection = owner
-        .epoch_binding()?
-        .runtime_selection()
-        .map_err(|_| unavailable())?;
-    let loaded = state
-        .runtime_authority
-        .revision()
-        .map_err(|_| unavailable())?;
-    let mut connection = owner
-        .connection_retaining(&state.db_pool, Some(Arc::clone(&read.permit)))
-        .await?;
-    // A missing authority row must fail closed even if the digest is unknown.
-    // A present authority with no live web pin returns one NULL result.
-    let result = sqlx::query_scalar(&LOOKUP)
-        .bind(state.runtime_authority.issuer_host())
-        .bind(&read.digest)
-        .bind(state.environment_id)
-        .bind(state.issuer.as_str())
-        .bind(loaded.active_configuration_version_id())
-        .bind(selection.deployment_id())
-        .bind(selection.generation())
-        .bind(loaded.active_configuration_document_fingerprint())
-        .bind(loaded.active_runtime_key_set_fingerprint())
-        .bind(loaded.active_dcr_bearer_token_fingerprint())
-        .fetch_one(connection.as_mut()?)
-        .await;
-    connection.release().await;
-    result
 }

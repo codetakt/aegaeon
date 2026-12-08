@@ -95,6 +95,10 @@ GRANT SELECT, INSERT, UPDATE (environment_id) ON aegaeon.remembered_consent_admi
 -- A saved approval's scope and authority are immutable. A new decision gets a new ID.
 GRANT SELECT, INSERT, DELETE, UPDATE (revoked_at) ON aegaeon.remembered_consents TO :"runtime_role";
 -- Presentation data may be staged or deleted, but published bytes cannot be overwritten.
+-- The ordinary asset route binds these identifiers at startup, even when the
+-- lifecycle table has no selection. It cannot activate or change a generation.
+GRANT USAGE ON SCHEMA aegaeon_lifecycle TO :"runtime_role";
+GRANT SELECT(singleton,deployment_id,generation) ON aegaeon_lifecycle.current TO :"runtime_role";
 GRANT SELECT, INSERT, DELETE ON aegaeon.hosted_brand_assets TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE(environment_id) ON aegaeon.hosted_brand_asset_capacity TO :"runtime_role";
 GRANT SELECT, INSERT, DELETE, UPDATE(active,rollback,render_until,drained_deployment,drained_generation) ON aegaeon.hosted_brand_web_pins TO :"runtime_role";

@@ -38,6 +38,7 @@ pub struct AppState {
     pub(crate) cfg: Arc<ServerConfig>,
     /// Validated presentation settings of the active configuration.
     pub(crate) presentation: Arc<super::PresentationSettings>,
+    pub(crate) brand_asset_primary: super::brand_assets::PrimaryEpoch,
     pub(crate) base_url: Arc<String>,
     pub(crate) issuer: Arc<String>,
     pub(crate) environment_id: Uuid,

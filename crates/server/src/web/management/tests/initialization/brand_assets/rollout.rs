@@ -85,7 +85,7 @@ async fn exercise(
     Ok(())
 }
 
-async fn store(pool: &PgPool, env: &TestEnvironment, shade: u8) -> TestResult<String> {
+pub(super) async fn store(pool: &PgPool, env: &TestEnvironment, shade: u8) -> TestResult<String> {
     let mut bytes = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
@@ -107,7 +107,7 @@ async fn store(pool: &PgPool, env: &TestEnvironment, shade: u8) -> TestResult<St
     Ok(digest)
 }
 
-async fn select_image(
+pub(super) async fn select_image(
     pool: &PgPool,
     env: &TestEnvironment,
     digest: &str,
@@ -151,7 +151,7 @@ async fn check_both(old: &Router, new: &Router, digests: [&str; 2]) -> TestResul
     Ok(())
 }
 
-async fn check(router: &Router, digest: &str, expected: u16) -> TestResult {
+pub(super) async fn check(router: &Router, digest: &str, expected: u16) -> TestResult {
     let response = router
         .clone()
         .oneshot(Request::get(format!("/assets/branding/{digest}.png")).body(Body::empty())?)
