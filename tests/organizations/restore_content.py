@@ -54,7 +54,8 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
                 scopes, privileges, approved_at, expires_at, resource_hash
             )
             SELECT c.environment_id, u.id, c.id, 'oidc_offline', 'https://issuer.example/userinfo',
-                u.organization_identity_revision, c.offline_consent_revision, 1, gen_random_uuid(), 1,
+                u.organization_identity_revision, c.offline_consent_revision, 1,
+                gen_random_uuid(), 1,
                 ARRAY['openid','offline_access'], ARRAY[]::text[], now(), now()+interval '1 hour',
                 sha256(convert_to('https://issuer.example/userinfo','UTF8'))
             FROM aegaeon.clients c JOIN aegaeon.end_users u ON u.environment_id=c.environment_id
@@ -117,8 +118,11 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             )
             older = stale.execute(decision, (grant_id,)).fetchone()
             current = target.execute(decision, (grant_id,)).fetchone()
-            assert older is not None and current is not None
-            assert older[0] and not current[0] and older[1:] == current[1:]
+            assert older is not None
+            assert current is not None
+            assert older[0]
+            assert not current[0]
+            assert older[1:] == current[1:]
             assert "private-fixture-hash" not in json.dumps(result)
             assert (
                 source.execute(
