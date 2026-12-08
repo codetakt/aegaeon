@@ -138,9 +138,10 @@ async fn exercise(once: bool, scenario: Scenario) -> Result<()> {
         let key_path = path.with_file_name("notification-keys.json");
         private_file(&key_path, &private)?;
         if scenario == Scenario::EnvironmentContact {
+            use crate::organizations::notification_outbox::test_backlog::{seed_backlog, Backlog};
             let selection = crate::organizations::lifecycle::Selection::new(deployment, generation)?;
-            crate::organizations::notification_outbox::test_backlog::seed_public_backlog(
-                &admin, environment, selection, 2_000, 20_000, now + 3_900,
+            seed_backlog(
+                &admin, environment, selection, Backlog::PublicRecovery, (2_000, 20_000), now + 3_900,
             ).await?;
             return contact::issue(&admin, &initialized, encryption, &path).await;
         }
