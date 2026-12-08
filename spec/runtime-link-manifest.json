@@ -359,7 +359,7 @@
       "critical": false
     },
     "crates/server/src/web/par_endpoint.rs": {
-      "sha256": "dacf2c85a9391ff7aacc64593eecb45966a2c5231c3456cbee82dc944b362377",
+      "sha256": "39beb43f6af53626d4ef5059a122f0d7560ba86a9724fc747034494aa8b43f34",
       "entries": [
         "9126-003",
         "9126-005",
