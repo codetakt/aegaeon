@@ -20,7 +20,7 @@ function channels(color) {
 
 // Sample the field interior. The password mask and synthetic identifier are
 // painted by Chromium. Only aggregate counts leave the browser.
-async function paintedColumns(protocol, session, clip, surface) {
+async function paintedField(protocol, session, clip, surface) {
   const {data} = await protocol.send('Page.captureScreenshot', {format: 'png', clip}, session);
   const {result, exceptionDetails} = await protocol.send('Runtime.evaluate', {
     expression: `(async () => {
@@ -33,13 +33,17 @@ async function paintedColumns(protocol, session, clip, surface) {
       const contrast = ${contrast.toString()};
       const surface = ${JSON.stringify(surface)};
       const columns = new Set();
+      let backgroundPixels = 0;
       for (let i = 0; i < pixels.length; i += 4) {
-        if (contrast([pixels[i], pixels[i + 1], pixels[i + 2]], surface) >= 4.5) {
+        const rgb = [pixels[i], pixels[i + 1], pixels[i + 2]];
+        if (rgb.every((channel, index) => channel === surface[index])) {
+          backgroundPixels++;
+        } else if (contrast(rgb, surface) >= 4.5) {
           columns.add((i / 4) % bitmap.width);
         }
       }
       bitmap.close();
-      return columns.size;
+      return {backgroundFraction: backgroundPixels / (pixels.length / 4), glyphColumns: columns.size};
     })()`,
     awaitPromise: true, returnByValue: true,
   }, session);
@@ -86,7 +90,9 @@ export async function checkReviewedSignIn(protocol, session, evaluate, locale) {
           assert.equal(info.type, 'password');
           assert.equal(info.mask, 'disc');
         }
-        assert.ok(await paintedColumns(protocol, session, info.clip, surface) >= 12, context + ' painted glyphs');
+        const paint = await paintedField(protocol, session, info.clip, surface);
+        assert.ok(paint.backgroundFraction >= 0.75, context + ' painted background');
+        assert.ok(paint.glyphColumns >= 12, context + ' painted glyphs');
       }
       await protocol.send('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: []}, session);
     }
