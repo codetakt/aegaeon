@@ -5,6 +5,7 @@ use axum::http::{
 };
 use serde_json::{json, Value};
 mod readers;
+mod revocation;
 
 async fn send(
     app: &axum::Router,

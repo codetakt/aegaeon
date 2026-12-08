@@ -336,8 +336,13 @@ Hosted page presentation (`presentation`, optional; normative):
   GET the version to inspect the decision after restart. A replica recomputes the preview
   before it renders the acknowledged colors. A new version with warnings needs its own
   acknowledgment. To edit other settings on such a palette, use the full configuration-version
-  workflow. Before switching to readers that predate this feature, activate a palette that
-  passes validation on those readers.
+  workflow. To revert the appearance on the migrated database, activate a version
+  whose colors pass the original contrast checks and use a binary qualified for the
+  current catalog. The palette migration also changes the protected PostgreSQL catalog.
+  The preceding release rejects that catalog even after a passing palette is active.
+  To return to that release, restore its matching pre-migration database with intake
+  stopped, then apply the generation and reconciliation steps in the
+  [restore runbook](../../design/organizations/restore-runbook.md) before reopening.
 
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
