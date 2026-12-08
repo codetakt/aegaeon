@@ -110,6 +110,7 @@ pub(super) const MESSAGES: Messages = Messages {
     consent_heading: "アプリケーションへのアクセス許可",
     application_label: "アプリケーション（クライアント ID）",
     resource_label: "リソース",
+    resource_same_client_id: "上に表示したアプリケーションのクライアント ID と同じ",
     permissions_label: "要求された権限",
     permission_openid: "このアプリへのサインインに使うアカウントを識別します。",
     permission_profile: "名前や写真など、このサービスが共有するプロフィール情報を読み取ります。",
