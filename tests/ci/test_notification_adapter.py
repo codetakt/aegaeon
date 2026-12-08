@@ -144,7 +144,7 @@ def client_tls_context():
     return context
 
 
-def post(port, credential, raw, key, *, timeout=2):
+def post_response(port, credential, raw, key, *, timeout=2):
     context = client_tls_context()
     connection = http.client.HTTPSConnection("localhost", port, context=context, timeout=timeout)
     try:
@@ -159,10 +159,15 @@ def post(port, credential, raw, key, *, timeout=2):
             },
         )
         response = connection.getresponse()
-        assert response.read() == b""
-        return response.status
+        return response.status, response.getheader("Content-Type"), response.read()
     finally:
         connection.close()
+
+
+def post(port, credential, raw, key, *, timeout=2):
+    status, _, body = post_response(port, credential, raw, key, timeout=timeout)
+    assert body == b""
+    return status
 
 
 class NotificationAdapterTests(unittest.TestCase):
@@ -502,7 +507,7 @@ class NotificationAdapterTests(unittest.TestCase):
             def do_POST(self):
                 # Exercise the real acceptance commit, then lose the response on
                 # the wire. This is separate from merely calling accept twice.
-                assert self.accept_request() == 204
+                assert self.accept_request() == (204, b"")
                 self.close_connection = True
                 self.connection.shutdown(socket.SHUT_RDWR)
 
