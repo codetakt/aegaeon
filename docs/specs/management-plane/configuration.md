@@ -349,6 +349,9 @@ An Environment lifecycle administrator in a live interactive management session 
 Send a single PNG as padded standard base64. Both the source and the canonical image are
 limited to 256 KiB and each dimension to 1,024 pixels. The response identifies the canonical
 sRGB image by its SHA-256 digest. Uploading the same image again returns the same digest.
+Untagged PNGs are interpreted as sRGB. For tagged sources, export to sRGB with an
+`sRGB` chunk before upload. Its standard companion gamma and chromaticity values are
+accepted. Embedded ICC profiles, other color spaces and HDR metadata are rejected.
 An Environment can retain up to 64 distinct images and 8 MiB of canonical bytes.
 
 Use the digests in `presentation.assets.lightLogo`, `darkLogo` and `favicon` on a configuration

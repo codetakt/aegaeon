@@ -12,6 +12,9 @@ pub(super) use fragment::{parse_fragment, MailLink};
 
 const SCRIPT: &str = include_str!("hosted_page/landing.js");
 const SCREENS: &str = include_str!("hosted_page/screens.js");
+const SHOW_ASSETS: &str = r#"for (const node of document.querySelectorAll("template[data-brand-asset]")) {
+    node.replaceWith(node.content);
+}"#;
 
 pub(super) fn landing(
     presentation: Presentation<'_>,
@@ -37,11 +40,30 @@ pub(super) fn landing(
     });
     let script = format!(
         r#"<script nonce="{nonce}" data-issuer="{}" data-environment="{environment_id}" data-csrf="{}" data-now="{now}" data-catalogs="{}">(() => {{ "use strict";
+// Remove even malformed fragments before inspecting input or initiating I/O.
+// A redirect with a fragment can otherwise forward it to the next origin.
+const entry = new URL(location.href);
+let mail = entry.hash;
+entry.hash = "";
+history.replaceState(null, "", entry.pathname + entry.search);
+const configuration = document.currentScript.dataset;
+const landingStarted = performance.now();
+const capturePendingFragment = () => {{
+    if (!location.hash) return;
+    mail = location.hash;
+    history.replaceState(null, "", location.pathname + location.search);
+}};
+window.addEventListener("hashchange", capturePendingFragment);
+document.addEventListener("DOMContentLoaded", () => {{
+    window.removeEventListener("hashchange", capturePendingFragment);
+    capturePendingFragment();
+    {SHOW_ASSETS}
 {SCRIPT}
 const passwordMinBytes = {minimum};
 const passwordMaxBytes = {maximum};
 {SCREENS}
 start();
+}}, {{once: true}});
 }})();</script>"#,
         attribute(issuer),
         attribute(csrf),
@@ -58,7 +80,7 @@ start();
     );
     let html = Page {
         style_nonce: Some(&nonce),
-        after_main: &script,
+        before_assets: &script,
         referrer: Some("no-referrer"),
         ..Page::branded(presentation, messages.invitation_heading, &main)
     }
@@ -81,6 +103,9 @@ pub(super) fn unavailable(mut presentation: Presentation<'_>) -> Response {
 const clearFragment = () => history.replaceState(null, "", location.pathname + location.search);
 clearFragment();
 window.addEventListener("hashchange", clearFragment);
+document.addEventListener("DOMContentLoaded", () => {{
+    {SHOW_ASSETS}
+}}, {{once: true}});
 </script>"#
     );
     let main = format!(

@@ -1,10 +1,3 @@
-// Remove even malformed fragments before inspecting input or initiating I/O.
-// A redirect with a fragment can otherwise forward it to the next origin.
-const entry = new URL(location.href);
-let mail = entry.hash;
-entry.hash = "";
-history.replaceState(null, "", entry.pathname + entry.search);
-const configuration = document.currentScript.dataset;
 const view = document.getElementById("view");
 const catalogs = new Map(JSON.parse(configuration.catalogs).map(catalog => [catalog.tag, catalog]));
 let messages = catalogs.get(document.documentElement.lang).messages;
@@ -27,8 +20,6 @@ function localizeFooter(catalog) {
         link.textContent = catalog.footer[link.dataset.serviceLink];
     }
 }
-// A response can select a locale while the parser is still before the footer.
-document.addEventListener("DOMContentLoaded", () => localizeFooter(catalogs.get(document.documentElement.lang)), { once: true });
 const landingPath = "/organization-invitations/hosted";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const nil = "00000000-0000-0000-0000-000000000000";
@@ -36,7 +27,6 @@ const opaque = /^[a-zA-Z0-9_-]{16,256}$/;
 const fields = new Set(["issuer", "environmentId", "domainId", "invitationId", "objectId",
     "template", "deliveryRevision", "capability", "expiresAt"]);
 const landingTime = Number(configuration.now);
-const landingStarted = performance.now();
 let csrf = configuration.csrf;
 let flow = null;
 let sending = false;

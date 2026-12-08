@@ -69,3 +69,50 @@ fn animated_upload_is_rejected() {
     writer.finish().unwrap();
     assert!(canonicalize_png(&data).is_err());
 }
+
+#[test]
+fn explicit_color_space_must_match_the_canonical_srgb_samples() {
+    fn with_chunks(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut image = grayscale(1, 1, false);
+        let mut tags = Vec::new();
+        for &(name, value) in chunks {
+            tags.extend_from_slice(&u32::try_from(value.len()).unwrap().to_be_bytes());
+            tags.extend_from_slice(name);
+            tags.extend_from_slice(value);
+            let mut crc = crc32fast::Hasher::new();
+            crc.update(name);
+            crc.update(value);
+            tags.extend_from_slice(&crc.finalize().to_be_bytes());
+        }
+        image.splice(33..33, tags);
+        image
+    }
+    let primaries: Vec<_> = [
+        31_270_u32, 32_900, 64_000, 33_000, 30_000, 60_000, 15_000, 6_000,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    let gamma = 45_455_u32.to_be_bytes();
+    let expected = canonicalize_png(&grayscale(1, 1, false)).unwrap();
+    assert_eq!(
+        canonicalize_png(&with_chunks(&[
+            (b"sRGB", &[1]),
+            (b"gAMA", &gamma),
+            (b"cHRM", &primaries)
+        ]))
+        .unwrap(),
+        expected
+    );
+    for bad in [b"iCCP", b"cICP", b"mDCV", b"cLLI"] {
+        assert!(canonicalize_png(&with_chunks(&[(bad, &[0; 4])])).is_err());
+    }
+    assert!(canonicalize_png(&with_chunks(&[(b"gAMA", &100_000_u32.to_be_bytes())])).is_err());
+    assert!(canonicalize_png(&with_chunks(&[(b"cHRM", &primaries)])).is_err());
+    assert!(canonicalize_png(&with_chunks(&[
+        (b"sRGB", &[0]),
+        (b"gAMA", &100_000_u32.to_be_bytes())
+    ]))
+    .is_err());
+    assert!(canonicalize_png(&with_chunks(&[(b"sRGB", &[0]), (b"sRGB", &[1])])).is_err());
+}

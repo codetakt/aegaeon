@@ -534,9 +534,16 @@ run_fuzz_targets() (
 			result=1
 			continue
 		fi
+		local -a input_corpora=()
+		if [[ $target == fuzz_hosted_brand_png ]]; then
+			# libFuzzer writes discoveries only to the first directory. Initialize
+			# it even on a fresh checkout and keep the checked-in PNG seeds intact.
+			mkdir -p "fuzz/corpus/$target" || return 2
+			input_corpora=("fuzz/corpus/$target" "fuzz/fuzz_targets/hosted_brand_png_seeds")
+		fi
 		echo "[security] Fuzzing $target (internal=${internal}s, watchdog=${watchdog}s)"
 		if timeout --kill-after=10s "${watchdog}s" \
-			"${fuzz_cmd[@]}" run --target-dir "$target_dir" --target "$host" "$target" \
+			"${fuzz_cmd[@]}" run --target-dir "$target_dir" --target "$host" "$target" "${input_corpora[@]}" \
 			-- "-max_total_time=$internal" >"$dir/$target/run.log" 2>&1; then
 			rc=0
 		else

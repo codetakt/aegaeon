@@ -53,6 +53,22 @@ async fn branded_unavailable_landing_clears_the_fragment_before_image_markup() {
     let settings = crate::web::PresentationSettings::new(Some("Example service"), None)
         .unwrap()
         .with_assets(Some(&assets));
+    let response = landing(
+        settings.for_request(None, None),
+        "https://issuer.example.test",
+        Uuid::from_u128(1),
+        "fixture",
+        42,
+    );
+    let live = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let html = std::str::from_utf8(&live).unwrap();
+    let capture = html.find("let mail = entry.hash").unwrap();
+    let clear = html.find("history.replaceState").unwrap();
+    let release = html.find("node.replaceWith(node.content)").unwrap();
+    assert!(capture < clear && clear < release);
+    assert!(html.contains("<template data-brand-asset><link"));
+    assert!(html.contains("<template data-brand-asset><picture "));
+    assert!(release < html.find("<template data-brand-asset>").unwrap());
     let response = unavailable(settings.for_request(None, None));
     let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
         .to_str()

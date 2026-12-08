@@ -40,7 +40,8 @@ pub(super) fn confirmation(
         ticket = escape(ticket),
         csrf = escape(csrf)
     );
-    let mut response = super::super::local_auth_support::restricted_html_response(StatusCode::OK, html);
+    let mut response =
+        super::super::local_auth_support::restricted_html_response(StatusCode::OK, html);
     response.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_str(&policy).map_err(|_| crate::lti::LtiError::Unavailable)?,

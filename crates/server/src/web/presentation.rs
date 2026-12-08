@@ -110,7 +110,7 @@ pub(in crate::web) struct Page<'a> {
     pub(in crate::web) main: &'a str,
     /// Nonce for routes whose CSP does not permit inline styles.
     pub(in crate::web) style_nonce: Option<&'a str>,
-    /// Trusted markup that must run before the document's icon and stylesheet.
+    /// Fragment-clearing script. When set, keep network images inert until it releases them.
     pub(in crate::web) before_assets: &'a str,
     /// Trusted markup after the main region, such as a nonce-bound script.
     pub(in crate::web) after_main: &'a str,
@@ -163,10 +163,18 @@ impl<'a> Page<'a> {
         let referrer = self.referrer.map_or_else(String::new, |policy| {
             format!("<meta name=\"referrer\" content=\"{}\">\n", escape(policy))
         });
+        let defer_image = |html: String| {
+            if self.before_assets.is_empty() {
+                html
+            } else {
+                format!(r#"<template data-brand-asset>{html}</template>"#)
+            }
+        };
         let icon = self
             .presentation
             .assets
             .and_then(BrandAssets::icon)
+            .map(defer_image)
             .unwrap_or_default();
         let nonce = self.style_nonce.map_or_else(String::new, |nonce| {
             format!(r#" nonce="{}""#, escape(nonce))
@@ -175,6 +183,7 @@ impl<'a> Page<'a> {
             .presentation
             .assets
             .and_then(BrandAssets::logo)
+            .map(defer_image)
             .unwrap_or_else(|| {
                 if self.presentation.service_name.is_some() {
                     String::new()

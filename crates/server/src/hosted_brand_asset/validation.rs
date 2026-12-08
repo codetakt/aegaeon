@@ -6,6 +6,8 @@ pub(super) fn image_data(input: &[u8]) -> Result<Vec<u8>, InvalidPng> {
     let mut data = Vec::with_capacity(input.len());
     let mut first = true;
     let mut image_ended = false;
+    let mut palette_or_data = false;
+    let mut colors = ColorDescription::default();
     while !chunks.is_empty() {
         let (header, rest) = chunks.split_at_checked(8).ok_or(InvalidPng)?;
         let size = u32::from_be_bytes(header[..4].try_into().map_err(|_| InvalidPng)?) as usize;
@@ -22,10 +24,17 @@ pub(super) fn image_data(input: &[u8]) -> Result<Vec<u8>, InvalidPng> {
         {
             return Err(InvalidPng);
         }
+        colors.observe(kind, payload, palette_or_data)?;
+        palette_or_data |= matches!(kind, b"PLTE" | b"IDAT");
         match kind {
             b"acTL" | b"fcTL" | b"fdAT" => return Err(InvalidPng),
             b"IDAT" if !image_ended => data.extend_from_slice(payload),
-            b"IEND" if rest.is_empty() && size == 0 && !data.is_empty() => return Ok(data),
+            b"IEND" if rest.is_empty() && size == 0 && !data.is_empty() => {
+                if (colors.gamma || colors.primaries) && !colors.srgb {
+                    return Err(InvalidPng);
+                }
+                return Ok(data);
+            }
             b"IHDR" | b"PLTE" => {}
             _ if kind[0].is_ascii_lowercase() => {}
             _ => return Err(InvalidPng),
@@ -35,6 +44,45 @@ pub(super) fn image_data(input: &[u8]) -> Result<Vec<u8>, InvalidPng> {
         chunks = rest;
     }
     Err(InvalidPng)
+}
+
+// The encoder emits sRGB samples. Accept untagged images as sRGB and check
+// explicit profiles before the decoder can ignore or discard their metadata.
+#[derive(Default)]
+struct ColorDescription {
+    srgb: bool,
+    gamma: bool,
+    primaries: bool,
+}
+
+impl ColorDescription {
+    fn observe(&mut self, kind: &[u8], data: &[u8], after_palette: bool) -> Result<(), InvalidPng> {
+        // PNG 3, table 17: compatibility values accompanying an sRGB declaration.
+        const SRGB_PRIMARIES: [u32; 8] =
+            [31_270, 32_900, 64_000, 33_000, 30_000, 60_000, 15_000, 6000];
+        let seen = match kind {
+            b"sRGB" if matches!(data, [0..=3]) => &mut self.srgb,
+            b"gAMA" if data == 45_455_u32.to_be_bytes() => &mut self.gamma,
+            b"cHRM"
+                if data.len() == 32
+                    && data
+                        .chunks_exact(4)
+                        .zip(SRGB_PRIMARIES)
+                        .all(|(chunk, expected)| chunk == expected.to_be_bytes()) =>
+            {
+                &mut self.primaries
+            }
+            b"sRGB" | b"gAMA" | b"cHRM" | b"iCCP" | b"cICP" | b"mDCV" | b"cLLI" => {
+                return Err(InvalidPng)
+            }
+            _ => return Ok(()),
+        };
+        if after_palette || *seen {
+            return Err(InvalidPng);
+        }
+        *seen = true;
+        Ok(())
+    }
 }
 
 // Some image readers discard excess samples once the bitmap is full. Validate

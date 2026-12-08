@@ -535,9 +535,20 @@ class SecurityFuzzTests(SecurityFuzzFixture):
             self.assertEqual(row["build"]["status"], "passed")
             self.assertEqual(row["run"]["completed_runs"], 100)
             self.assertEqual(row["run"]["executable_sha256"], row["build"]["executable_sha256"])
-        self.assertEqual(
-            len([call for call in self.calls() if call[:2] == ["fuzz", "run"]]), len(TARGETS)
-        )
+        calls = [call for call in self.calls() if call[:2] == ["fuzz", "run"]]
+        self.assertEqual(len(calls), len(TARGETS))
+        for target, call in zip(TARGETS, calls, strict=True):
+            inputs = call[call.index(target) + 1 : call.index("--")]
+            if target == "fuzz_hosted_brand_png":
+                self.assertEqual(
+                    inputs,
+                    [
+                        "fuzz/corpus/fuzz_hosted_brand_png",
+                        "fuzz/fuzz_targets/hosted_brand_png_seeds",
+                    ],
+                )
+            else:
+                self.assertEqual(inputs, [])
 
     def test_failed_target_with_current_collection_retains_raw_evidence(self):
         marker_path, _ = self.seed_stale_collection()
