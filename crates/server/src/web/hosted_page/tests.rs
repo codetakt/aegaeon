@@ -121,7 +121,7 @@ async fn browser_journey(locale: crate::web::Locale) {
     );
     let mut page = browser_page(response).await;
     page["locale"] = locale.tag().into();
-    page["passwordForms"] = reviewed_password_forms(locale);
+    page["accountPages"] = reviewed_account_pages(locale).await;
     let mut login_response = ().into_response();
     crate::util::apply_auth_html_security_headers(&mut login_response);
     let login_headers: std::collections::BTreeMap<_, _> = login_response
@@ -179,7 +179,7 @@ async fn browser_journey(locale: crate::web::Locale) {
         .unwrap();
 }
 
-fn reviewed_password_forms(locale: crate::web::Locale) -> serde_json::Value {
+async fn reviewed_account_pages(locale: crate::web::Locale) -> serde_json::Value {
     use crate::web::form_helpers::{render_local_password_form, LocalPasswordForm};
     use crate::web::{BrandColors, HeadingTypeface, PresentationSettings};
 
@@ -220,6 +220,13 @@ fn reviewed_password_forms(locale: crate::web::Locale) -> serde_json::Value {
             error: None,
         });
         pages.insert(action.into(), page.into());
+    }
+    let account_pages = crate::web::saved_permissions::tests::reviewed_pages(presentation);
+    let contact_pages = crate::web::contact_verification::tests::reviewed_pages(presentation);
+    for (path, response) in account_pages.into_iter().chain(contact_pages) {
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let html = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
+        pages.insert(path, std::str::from_utf8(&html).unwrap().into());
     }
     pages.into()
 }

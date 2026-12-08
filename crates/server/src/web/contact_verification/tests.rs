@@ -4,6 +4,20 @@ use axum::http::{header, HeaderValue};
 
 mod postgres;
 
+pub(in crate::web) fn reviewed_pages(presentation: Presentation<'_>) -> Vec<(String, Response)> {
+    let operation = Uuid::from_u128(43);
+    let token = "A".repeat(43);
+    [Action::Begin, Action::Verify, Action::Status]
+        .into_iter()
+        .map(|action| {
+            let response = rendering::form(presentation, action, Some(operation), &token)
+                .map_err(|err| err.status())
+                .expect("valid contact form fixture");
+            (action.path().to_owned(), response)
+        })
+        .collect()
+}
+
 #[test]
 fn contact_input_rejects_duplicate_cookies_and_secret_queries() -> TestResult {
     let mut headers = HeaderMap::new();
