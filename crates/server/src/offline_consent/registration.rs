@@ -133,10 +133,12 @@ impl CurrentClient {
                 && privileges.is_empty()
                 && target.resource == crate::resource_audience::userinfo(&self.issuer)),
             (GrantKind::OrganizationOffline, Some(audience)) => {
+                // The consented resource is the source audience for token exchange.
+                let source_audience = target.resource.as_str();
                 if privileges.is_empty()
                     || !self.policy.token_exchange.rules.iter().any(|rule| {
                         rule.client_id == self.client_id
-                            && rule.source_audience == target.resource
+                            && rule.source_audience == source_audience
                             && &rule.target_audience == audience
                     })
                 {
