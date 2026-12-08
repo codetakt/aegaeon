@@ -177,6 +177,10 @@ async fn reviewed_account_pages(locale: crate::web::Locale) -> serde_json::Value
         });
         pages.insert(action.into(), page.into());
     }
+    let disclosure = crate::web::authorize_endpoint::offline_disclosure(locale, 86_400, false);
+    let page =
+        crate::web::presentation::Page::new(presentation, messages.consent_heading, &disclosure);
+    pages.insert("/auth/consent".into(), page.render_decision().into());
     let account_pages = crate::web::saved_permissions::tests::reviewed_pages(presentation);
     let contact_pages = crate::web::contact_verification::tests::reviewed_pages(presentation);
     for (path, response) in account_pages.into_iter().chain(contact_pages) {

@@ -141,6 +141,30 @@ async function route(req, res) {
   assert(!pending);
   pending = { body: JSON.parse(Buffer.concat(raw).toString()), csrf: req.headers['x-csrf-token'], res };
 }
+async function checkRememberFocus(scheme, surface, ink) {
+  // The disclosure is the first control on this page. Exercise native
+  // keyboard focus and toggle both states without submitting a grant.
+  const key = async (name, code, windowsVirtualKeyCode) => {
+    const event = {key: name, code, windowsVirtualKeyCode};
+    await protocol.send('Input.dispatchKeyEvent', {...event, type: 'keyDown'}, session);
+    await protocol.send('Input.dispatchKeyEvent', {...event, type: 'keyUp'}, session);
+  };
+  if (scheme === 'light') await key('Tab', 'Tab', 9);
+  for (const checked of [false, true]) {
+    if (checked) await key(' ', 'Space', 32);
+    const actual = await evaluate(`(() => {
+      const box = document.querySelector('input[type="checkbox"][name="remember"]');
+      const style = getComputedStyle(box);
+      return [document.activeElement === box, box.matches(':focus-visible'), box.checked,
+        style.outlineStyle, parseFloat(style.outlineWidth) > 0, style.outlineColor,
+        getComputedStyle(box.closest('main')).backgroundColor];
+    })()`);
+    assert.deepEqual(actual, [true, true, checked, 'solid', true, ink, surface],
+      'remember checkbox ' + locale + ' ' + scheme);
+  }
+  await key(' ', 'Space', 32);
+}
+
 async function checkAccountPageColors() {
   const passwords = ['token', 'password', 'password_confirmation'];
   const approvalPath = Object.keys(accountPages).find(path => path.startsWith('/auth/permissions/'));
@@ -150,7 +174,7 @@ async function checkAccountPageColors() {
     ['/auth/contact', ['operation', 'address', 'password']],
     ['/auth/contact/verify', ['operation', 'proof', 'password']],
     ['/auth/contact/status', ['operation', 'password']],
-    ['/auth/permissions', []], [approvalPath, []],
+    ['/auth/permissions', []], [approvalPath, []], ['/auth/consent', []],
   ];
   for (const [path, fields] of routes) {
     await protocol.send('Page.navigate', {url: issuer + path}, session);
@@ -163,6 +187,9 @@ async function checkAccountPageColors() {
       await protocol.send('Emulation.setEmulatedMedia', {
         features: [{name: 'prefers-color-scheme', value: scheme}],
       }, session);
+      if (path === '/auth/consent') {
+        await checkRememberFocus(scheme, surface, ink);
+      }
       for (const id of fields) {
         await evaluate(`document.getElementById('${id}').focus()`);
         await protocol.send('Input.insertText', {text: 'sample'}, session);
