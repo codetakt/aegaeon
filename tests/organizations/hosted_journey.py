@@ -298,7 +298,7 @@ def delivery_and_mailbox(f):
 
 def observe_hosted_protocol(transport, store, client, other_replica):
     transport.frontend.hosted_trace = []
-    transport.frontend.hosted_import_observer = ImportObserver(other_replica)
+    transport.frontend.hosted_import_observer = ImportObserver(store, other_replica)
     transport.frontend.observed_oauth_client = client
     revocation = LostRevocationReply()
     transport.frontend.hosted_revocation = revocation
@@ -307,23 +307,61 @@ def observe_hosted_protocol(transport, store, client, other_replica):
 
 
 class ImportObserver:
-    def __init__(self, other_replica):
+    def __init__(self, store, other_replica):
+        self.store = store
         self.other_replica = other_replica
-        self.imports = 0
+        self.receipts = {}
+        self.lock = threading.Lock()
+
+    def snapshot(self):
+        # Check committed receipts against the primary clock in one read-only statement.
+        with connect(self.store) as db:
+            now, rows = db.execute("""
+                SELECT floor(extract(epoch FROM statement_timestamp()))::bigint,
+                       coalesce(jsonb_object_agg(nonce, expires_at), '{}'::jsonb)
+                  FROM hosted_invitation.landing_import""").fetchone()
+        for nonce, expires in self.receipts.items():
+            if nonce in rows:
+                require(rows[nonce] == expires, "the committed import deadline changed")
+            else:
+                require(expires <= now, "a committed import receipt disappeared before expiry")
+        return rows
+
+    def verify_replay(self, path, body, headers):
+        # Replay the first committed import on the second serving replica.
+        other = http.client.HTTPConnection("127.0.0.1", self.other_replica, timeout=10)
+        try:
+            other.request("POST", path, body, headers)
+            response = other.getresponse()
+            require(response.status == 403, "second replica refuses consumed landing nonce")
+            response.read()
+        finally:
+            other.close()
 
     def __call__(self, path, body, headers):
-        if not self.imports:
-            # The browser's first valid import has just committed on the primary
-            # replica. Its exact retry goes to the second server in the fixture.
-            other = http.client.HTTPConnection("127.0.0.1", self.other_replica, timeout=10)
-            try:
-                other.request("POST", path, body, headers)
-                response = other.getresponse()
-                require(response.status == 403, "second replica refuses consumed landing nonce")
-                response.read()
-            finally:
-                other.close()
-        self.imports += 1
+        with self.lock:
+            if not self.receipts:
+                self.verify_replay(path, body, headers)
+            # Only the nonce identifies the row. Keep neither the signed header nor the mail link.
+            csrf = next(value for name, value in headers.items() if name.lower() == "x-csrf-token")
+            parts = csrf.split(".", 2)
+            require(len(parts) == 3, "successful import has a landing nonce")
+            nonce = parts[1]
+            rows = self.snapshot()
+            require(nonce in rows, "successful import has no committed receipt")
+            require(nonce not in self.receipts, "landing nonce completed more than one import")
+            self.receipts[nonce] = rows[nonce]
+
+    def counts(self):
+        with self.lock:
+            rows = self.snapshot()
+            require(len(self.receipts) > 1, "fresh landings resume across tabs")
+            require(rows.keys() <= self.receipts.keys(), "unexpected landing import receipt")
+            return {
+                "successful": len(self.receipts),
+                "retained": len(rows),
+                "expired_and_removed": len(self.receipts) - len(rows),
+            }
 
 
 def check_import_recovery(hosted_store, trace, run_browser, password):
@@ -749,19 +787,13 @@ def check_promoted_session(transport):
     require(action_statuses[-2:] == [403, 200], "promoted flow refused; pending flow resumed")
 
 
-def check_drained_hosted_protocol(transport, store, lost_revoke, worker):
+def check_drained_hosted_protocol(transport, lost_revoke, worker):
     require(worker.returncode == 0, "worker drain")
     require(lost_revoke.replayed.wait(45), "retry acknowledged for the same revoked family")
-    with connect(store) as db:
-        receipts = db.execute("SELECT count(*) FROM hosted_invitation.landing_import").fetchone()[0]
-    imports = transport.frontend.hosted_import_observer.imports
-    require(
-        imports > 1 and receipts == imports,
-        "fresh landings resume across tabs with one receipt per completed import",
-    )
+    counts = transport.frontend.hosted_import_observer.counts()
     grants = sorted(transport.frontend.observed_grant_types)
     require(grants == ["authorization_code", "token_exchange"], "hosted OAuth grant types")
-    return grants
+    return grants, counts
 
 
 def check_delivered_messages(spool):
@@ -961,7 +993,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                 before_wait=journey,
                 private_log=directory / "worker.log",
             )
-            grants = check_drained_hosted_protocol(transport, hosted_store, lost_revoke, worker)
+            grants, receipt_counts = check_drained_hosted_protocol(transport, lost_revoke, worker)
             messages = check_delivered_messages(spool)
         memberships, events = verify_accepted_memberships(f, org, invitation)
         return {
@@ -978,6 +1010,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
             "issuer_ca_reused_after_file_removal": True,
             "invalid_issuer_ca_rejected_at_startup": True,
             "single_use_landing_imports": True,
+            "landing_import_receipts": receipt_counts,
             "independent_browser_promotion": True,
             "per_invitation_device_admission": True,
             "first_admin": True,
