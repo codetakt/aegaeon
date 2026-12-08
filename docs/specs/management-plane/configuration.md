@@ -358,6 +358,10 @@ Use the digests in `presentation.assets.lightLogo`, `darkLogo` and `favicon` on 
 version. Roles can share a digest. Stage the files in that Environment before creating the
 version. Update all serving replicas to an asset-capable build before activating the version.
 Activation publishes the digests at `/assets/branding/{digest}.png` on the issuer origin.
+On the standard server, apply the runtime grants from `scripts/operations/provision-runtime.sql`
+before starting the new binary. Startup reads the primary's lifecycle selection, which can be
+empty. If that read fails, the process exits before it listens for HTTP. Restore primary
+access and restart the server. Observed serving uses its independently validated generation.
 Keep an asset-capable pool available through downgrade. Budget up to 32 sustained primary
 lookups per second per serving replica, a burst of 64 and up to four simultaneous lookups.
 

@@ -154,7 +154,6 @@ pub(super) async fn app_state_from_parts(parts: AppStateParts) -> anyhow::Result
         },
     };
     state.validate_subject_namespace().await?;
-    state.capture_brand_asset_primary().await;
     Ok(state)
 }
 
