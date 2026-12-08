@@ -13,6 +13,9 @@ pub struct ParRequest {
     /// requests and requests with only a thumbprint have no such evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authenticated_dpop_jkt: Option<crate::authcode::types::DpopKeyThumbprint>,
+    /// Captured at the issuer after authenticating the client and verifying the current key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_consent: Option<crate::offline_consent::Binding>,
     pub client_id: String,
     pub redirect_uri: String,
     pub response_type: String,

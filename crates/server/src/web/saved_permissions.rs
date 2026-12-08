@@ -1,5 +1,18 @@
 //! A browser can list and explicitly withdraw only its own durable approvals.
 mod identity;
+
+pub(super) async fn browser_owner(
+    state: &AppState,
+    tx: &mut sqlx::PgTransaction<'_>,
+    sid: &str,
+) -> Result<Uuid, StatusCode> {
+    identity::Browser {
+        sid: sid.to_owned(),
+    }
+    .owner(state, tx)
+    .await
+}
+
 mod rendering;
 #[cfg(test)]
 mod tests;

@@ -243,7 +243,7 @@ pub(super) async fn resume_context(
     // An interactive Organization request must either consume this receipt or
     // transfer it to a fresh login before exposing the next browser response.
     if ctx.req.authorization_details.is_some()
-        && ctx.prompt.contains("consent")
+        && (ctx.prompt.contains("consent") || ctx.offline_consent.is_some())
         && ctx.req.response_type == "code"
     {
         ctx.pending_organization_login = Some(CompletedLogin {

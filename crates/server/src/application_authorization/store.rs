@@ -18,6 +18,42 @@ pub struct PublicationGuard {
 }
 
 impl PublicationGuard {
+    pub(crate) async fn for_environment(
+        pool: &PgPool,
+        environment: Uuid,
+    ) -> Result<Self, sqlx::Error> {
+        async_store::ensure_environment_if_scoped(environment)?;
+        let mut guard = Self {
+            connection: Some(AdmittedConnection::acquire(pool).await?),
+            environment,
+            owner: async_store::task_owner()?,
+        };
+        guard.begin(None).await?;
+        Ok(guard)
+    }
+
+    /// A released savepoint retains its locks in the outer publication transaction.
+    pub(crate) async fn offline_current(
+        &mut self,
+        dependency: &crate::offline_consent::Dependency,
+        client: &str,
+        subject: &str,
+    ) -> sqlx::Result<bool> {
+        use sqlx::Connection;
+        let environment = self.environment;
+        self.ensure_open()?;
+        let mut tx = self.connection()?.begin().await?;
+        sqlx::query("SET LOCAL statement_timeout = '2s'")
+            .execute(&mut *tx)
+            .await?;
+        let permitted = dependency
+            .live(&mut tx, environment, client, subject)
+            .await?;
+        tx.commit().await?;
+        self.ensure_open()?;
+        Ok(permitted)
+    }
+
     fn ensure_open(&self) -> Result<(), sqlx::Error> {
         if let Some(owner) = &self.owner {
             owner.ensure_open()?;
@@ -99,12 +135,7 @@ pub async fn lock_current(
     async_store::ensure_environment_if_scoped(environment)?;
     // Construct before awaiting BEGIN. Dropping the retained admitted connection
     // always rolls back, including a BEGIN reply that SQLx has not observed.
-    let mut guard = PublicationGuard {
-        connection: Some(AdmittedConnection::acquire(pool).await?),
-        environment,
-        owner: async_store::task_owner()?,
-    };
-    guard.begin(None).await?;
+    let mut guard = PublicationGuard::for_environment(pool, environment).await?;
     if lock_current_on_connection(guard.connection()?, environment, issuer, grant).await? {
         Ok(Some(guard))
     } else {

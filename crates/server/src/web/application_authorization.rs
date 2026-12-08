@@ -117,6 +117,9 @@ pub(super) async fn check_resource(
     meta: &BearerTokenMeta,
     authorization: &str,
 ) -> Result<(), Response> {
+    if !super::offline_permission::current(state, meta).await? {
+        return Err(resource_rejected(Some(authorization)));
+    }
     if let Some(grant) = meta.application_grant.as_ref() {
         if !current(state, grant).await? {
             let mut response =

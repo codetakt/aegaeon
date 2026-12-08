@@ -61,13 +61,23 @@ pub(super) fn form(
     let organizations = organization.map_or_else(String::new, |captured| {
         organization_disclosure(messages, captured)
     });
+    let offline = ctx
+        .offline_terms
+        .as_ref()
+        .map_or_else(String::new, |terms| {
+            offline_disclosure(
+                presentation.locale,
+                terms.lifetime_seconds,
+                ctx.offline_capacity_reached,
+            )
+        });
     let main = format!(
         r#"<h1>{heading}</h1>
 <dl><dt>{application}</dt><dd><strong><bdi>{client}</bdi></strong></dd><dt>{resource}</dt><dd><bdi>{target}</bdi></dd><dt>{permissions}</dt><dd>{scope_list}</dd></dl>
 {organizations}{account}
 <form method="post" action="/auth/consent">
 <input type="hidden" name="transaction" value="{transaction}">
-<div class="actions"><button type="submit" name="decision" value="approve">{allow}</button>
+{offline}<div class="actions"><button type="submit" name="decision" value="approve">{allow}</button>
 <button type="submit" name="decision" value="deny" class="secondary">{deny}</button></div>
 </form>"#,
         heading = text(messages.consent_heading),
@@ -90,6 +100,45 @@ pub(super) fn form(
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     response
+}
+
+fn offline_disclosure(
+    locale: crate::web::presentation::Locale,
+    seconds: i32,
+    full: bool,
+) -> String {
+    use crate::web::presentation::Locale;
+    let (explanation, limit) = match locale {
+        Locale::En => (
+            "This application can continue to use these permissions after you sign out.",
+            "Your saved permissions are full. You can allow this request once or decline it.",
+        ),
+        Locale::Ja => (
+            "許可すると、サインアウトした後も、このアプリはここに表示された権限を使えます。",
+            "保存できる許可の件数が上限に達しました。今回だけ許可するか、拒否してください。",
+        ),
+    };
+    if full {
+        return format!("<p>{explanation}</p><p role=\"status\">{limit}</p>");
+    }
+    let (size, unit, japanese) = [
+        (86400, "day", "日間"),
+        (3600, "hour", "時間"),
+        (60, "minute", "分間"),
+        (1, "second", "秒間"),
+    ]
+    .into_iter()
+    .find(|(n, _, _)| seconds % n == 0)
+    .unwrap_or((1, "second", "秒間"));
+    let count = seconds / size;
+    let label = match locale {
+        Locale::En => format!(
+            "Remember this approval for {count} {unit}{}",
+            if count == 1 { "" } else { "s" }
+        ),
+        Locale::Ja => format!("この許可を{count}{japanese}保存する"),
+    };
+    format!("<p>{explanation}</p><label><input type=\"checkbox\" name=\"remember\" value=\"yes\"> {label}</label>")
 }
 
 fn organization_disclosure(

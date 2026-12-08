@@ -98,5 +98,8 @@ async fn for_target(
     {
         return Err(error(state, StatusCode::UNAUTHORIZED, "invalid_token"));
     }
+    if !crate::web::offline_permission::current(state, &meta).await? {
+        return Err(error(state, StatusCode::UNAUTHORIZED, "invalid_token"));
+    }
     Ok(meta)
 }

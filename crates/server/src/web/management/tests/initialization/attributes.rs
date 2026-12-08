@@ -228,14 +228,18 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("verified_contact_recovery_catalog"),
-                Some("unexpected or duplicate Atlas revision"),
+                Some("subject physical schema or trigger definition mismatch"),
             ),
             (
                 crate::organization_schema::component!("minimal_logout_catalog"),
-                Some("unexpected or duplicate Atlas revision"),
+                Some("subject physical schema or trigger definition mismatch"),
             ),
             (
                 crate::organization_schema::component!("remembered_consent_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                crate::organization_schema::component!("offline_consent_catalog"),
                 None,
             ),
         ] {

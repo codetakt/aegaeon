@@ -17,7 +17,7 @@ async fn set_cutoff(f: &Fixture, cutoff: i64) -> TestResult {
     Ok(())
 }
 
-async fn sign_in(
+pub(super) async fn sign_in(
     browser: &mut Browser,
     state: &AppState,
     login: &str,

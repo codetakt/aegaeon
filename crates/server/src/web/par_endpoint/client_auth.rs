@@ -14,6 +14,7 @@ use crate::util;
 pub(super) struct ParClientContext {
     pub(super) state: AppState,
     pub(super) client_id: String,
+    pub(super) offline_registration: Option<crate::offline_consent::Registration>,
     pub(super) client_auth_method: &'static str,
     pub(super) client_authenticated: bool,
 }
@@ -97,7 +98,8 @@ pub(super) async fn authenticate_par_client(
         ));
     };
 
-    let snapshot = super::super::client_request_snapshot::request_state(state, &[&client_id])?;
+    let (snapshot, offline_registration) =
+        super::offline::authentication_state(state, &client_id, form).await?;
     #[cfg(test)]
     super::snapshot_test_hook::pause(super::snapshot_test_hook::Phase::BeforeAuthentication).await;
     let state = &snapshot;
@@ -181,6 +183,7 @@ pub(super) async fn authenticate_par_client(
     super::snapshot_test_hook::pause(super::snapshot_test_hook::Phase::AfterAuthentication).await;
     Ok(ParClientContext {
         state: snapshot,
+        offline_registration,
         client_id,
         client_auth_method: token_client_auth_method(presence),
         client_authenticated,

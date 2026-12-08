@@ -22,6 +22,7 @@ mod issuer;
 mod lti;
 mod management_inventory;
 mod notification_route;
+mod offline_consent;
 mod organizations;
 mod registration_currentness;
 mod target_scope_boundary;

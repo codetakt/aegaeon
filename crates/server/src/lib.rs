@@ -27,6 +27,7 @@ mod oauth_basic;
 mod oauth_error;
 pub mod oauth_profile;
 pub(crate) mod oauth_scope;
+mod offline_consent;
 pub mod oidc;
 #[cfg(feature = "openapi")]
 pub mod openapi;

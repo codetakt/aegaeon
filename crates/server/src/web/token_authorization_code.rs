@@ -7,6 +7,53 @@ use super::{
     token_json_response, token_success_body, AppState, TokenEndpointContext,
 };
 
+async fn publication_guard(
+    state: &AppState,
+    ctx: &TokenEndpointContext,
+) -> Result<Option<crate::application_authorization::store::PublicationGuard>, Response> {
+    let Some(value) = ctx.issuer_req.code.as_ref() else {
+        return Ok(None);
+    };
+    let code = state
+        .tokens
+        .issuer
+        .code_store
+        .try_get_code_async(value.clone())
+        .await
+        .map_err(|_| {
+            token_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                None,
+            )
+        })?;
+    let Some(code) = code else { return Ok(None) };
+    if crate::organizations::selection::discovery_scope(code.scope.as_deref()) {
+        let audience = code
+            .resource
+            .as_deref()
+            .ok_or_else(|| token_error_response(StatusCode::BAD_REQUEST, "invalid_grant", None))?;
+        super::organization_resource::discovery::permission(state, &ctx.client_id, audience)
+            .await?;
+    }
+    let mut guard = super::application_authorization::require_current(
+        state,
+        code.application_grant.as_ref(),
+        &ctx.client_id,
+        &code.user_id,
+    )
+    .await?;
+    super::offline_permission::hold(
+        state,
+        code.offline_dependency.as_deref(),
+        &ctx.client_id,
+        &code.user_id,
+        &mut guard,
+    )
+    .await?;
+    Ok(guard)
+}
+
 pub(super) async fn handle_token_authorization_code_grant(
     state: &AppState,
     ctx: &TokenEndpointContext,
@@ -18,54 +65,9 @@ pub(super) async fn handle_token_authorization_code_grant(
     if let Err(response) = require_token_issue_audit(state, issuer_base, ctx, None).await {
         return response;
     }
-    let _application_guard = if let Some(code_value) = ctx.issuer_req.code.as_ref() {
-        let code = match state
-            .tokens
-            .issuer
-            .code_store
-            .try_get_code_async(code_value.clone())
-            .await
-        {
-            Ok(code) => code,
-            Err(_) => {
-                return token_error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "temporarily_unavailable",
-                    None,
-                )
-            }
-        };
-        if let Some(code) = code {
-            if crate::organizations::selection::discovery_scope(code.scope.as_deref()) {
-                let Some(audience) = code.resource.as_deref() else {
-                    return token_error_response(StatusCode::BAD_REQUEST, "invalid_grant", None);
-                };
-                if let Err(response) = super::organization_resource::discovery::permission(
-                    state,
-                    &ctx.client_id,
-                    audience,
-                )
-                .await
-                {
-                    return response;
-                }
-            }
-            match super::application_authorization::require_current(
-                state,
-                code.application_grant.as_ref(),
-                &ctx.client_id,
-                &code.user_id,
-            )
-            .await
-            {
-                Ok(guard) => guard,
-                Err(response) => return response,
-            }
-        } else {
-            None
-        }
-    } else {
-        None
+    let _application_guard = match publication_guard(state, ctx).await {
+        Ok(guard) => guard,
+        Err(response) => return response,
     };
     match state
         .tokens

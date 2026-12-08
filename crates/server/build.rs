@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../db/migrations/20261204010000_verified_contact_recovery.sql",
         "../../db/migrations/20261204020000_minimal_logout_confirmations.sql",
         "../../db/migrations/20261208010000_remembered_consents.sql",
+        "../../db/migrations/20261208020000_offline_consent_policies.sql",
     ];
     for migration in migrations {
         println!("cargo:rerun-if-changed={migration}");

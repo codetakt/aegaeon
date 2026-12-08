@@ -38,6 +38,7 @@ struct AuthorizeRequestParsingRuntime<'a> {
 }
 
 pub(super) struct ParsedAuthorizeRequest {
+    pub(super) offline_consent: Option<crate::offline_consent::Binding>,
     pub(super) request: AuthzReq,
     // Selected by request source. Wrapped absence never falls back to the query.
     pub(super) prompt: Option<String>,
@@ -123,6 +124,7 @@ fn parsed_from_request_object(
         response_mode,
         prompt: None,
         ui_locales: None,
+        offline_consent: None,
         par_authorize_continuation: None,
     }
 }
@@ -331,6 +333,7 @@ fn prepare_authorize_input(
             prompt,
             ui_locales,
             response_mode,
+            offline_consent: None,
             par_authorize_continuation: None,
         },
     )))
@@ -411,6 +414,7 @@ pub(super) async fn parse_authorize_request_with_runtime_blocking(
             )
             .await?;
             return Ok(ParsedAuthorizeRequest {
+                offline_consent: parsed.offline_consent,
                 request: parsed.request,
                 prompt: parsed.prompt,
                 ui_locales: parsed.ui_locales,

@@ -80,11 +80,19 @@ async fn load_refresh_token_for_client(
             Some(reason),
         ));
     }
-    let application_guard = super::application_authorization::require_current(
+    let mut application_guard = super::application_authorization::require_current(
         state,
         refresh.application_grant.as_ref(),
         &ctx.client_id,
         &refresh.user_id,
+    )
+    .await?;
+    super::offline_permission::hold(
+        state,
+        refresh.offline_dependency.as_deref(),
+        &ctx.client_id,
+        &refresh.user_id,
+        &mut application_guard,
     )
     .await?;
     Ok(ValidatedRefreshGrant {

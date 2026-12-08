@@ -46,6 +46,23 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
     with psycopg.connect(dbname="restore_source", autocommit=True) as source:
         source.execute(SEED)
         seed_lti("restore_source")
+        grant_id = source.execute(
+            """
+            INSERT INTO aegaeon.remembered_consents (
+                environment_id, end_user_id, client_registration_id, grant_kind, token_resource,
+                identity_revision, client_revision, profile_revision, policy_id, policy_revision,
+                scopes, privileges, approved_at, expires_at, resource_hash
+            )
+            SELECT c.environment_id, u.id, c.id, 'oidc_offline', 'https://issuer.example/userinfo',
+                u.organization_identity_revision, c.offline_consent_revision, 1, gen_random_uuid(), 1,
+                ARRAY['openid','offline_access'], ARRAY[]::text[], now(), now()+interval '1 hour',
+                sha256(convert_to('https://issuer.example/userinfo','UTF8'))
+            FROM aegaeon.clients c JOIN aegaeon.end_users u ON u.environment_id=c.environment_id
+            WHERE c.id='00000000-0000-0000-0000-000000000011'
+              AND u.id='00000000-0000-0000-0000-000000000004'
+            RETURNING id
+            """
+        ).fetchone()[0]
         source.execute("""
           CREATE SEQUENCE public.retained_sequence;
           SELECT nextval('public.retained_sequence');
@@ -68,6 +85,10 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
           WHERE end_user_id='00000000-0000-0000-0000-000000000004';
         """)
         run("pg_dump", "-Fc", "-f", str(args.output / "old.dump"), "restore_source")
+        source.execute(
+            "UPDATE aegaeon.remembered_consents SET revoked_at=clock_timestamp() WHERE id=%s",
+            (grant_id,),
+        )
         source.execute("""
           UPDATE aegaeon.organization_memberships
             SET state='removed',revision=2,grant_generation=2;
@@ -90,6 +111,14 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             result = content.compare(source, target)
             assert result["rows"] > 20
             assert result["activationAuthorized"] is False
+            decision = (
+                "SELECT revoked_at IS NULL, scopes, expires_at "
+                "FROM aegaeon.remembered_consents WHERE id=%s"
+            )
+            older = stale.execute(decision, (grant_id,)).fetchone()
+            current = target.execute(decision, (grant_id,)).fetchone()
+            assert older is not None and current is not None
+            assert older[0] and not current[0] and older[1:] == current[1:]
             assert "private-fixture-hash" not in json.dumps(result)
             assert (
                 source.execute(
@@ -121,6 +150,7 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
                 mutant.compare(source, stale)
             conditions = [
                 "final full backup equality",
+                "saved approval and subsequent withdrawal match their respective restore points",
                 "old revoked membership/password backup refused",
                 "same mismatch assertion detects removed comparison",
             ]

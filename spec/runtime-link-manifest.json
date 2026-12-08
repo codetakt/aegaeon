@@ -301,7 +301,7 @@
       "critical": false
     },
     "crates/server/src/web/authorize_context.rs": {
-      "sha256": "6fce7a0b7009a2135fdbeca49692903fe6d871122573de3b39ff663dd209e2ea",
+      "sha256": "fc6179583239c5adddb26c91cbebec1e4179f0e707855ccf006b182c68fc8eca",
       "entries": [
         "v21-030"
       ],
@@ -323,7 +323,7 @@
       "critical": false
     },
     "crates/server/src/web/mod.rs": {
-      "sha256": "2d7395051b2279ce40c2ea82355988987dc2c6ab7dcb18fa89d4e43434195321",
+      "sha256": "ee5d619dc15f327b1c5ba5b9f1499392fb67c1b32b9782a1ff740281956619dc",
       "entries": [
         "6749-014",
         "7523-101",
@@ -359,7 +359,7 @@
       "critical": false
     },
     "crates/server/src/web/par_endpoint.rs": {
-      "sha256": "39beb43f6af53626d4ef5059a122f0d7560ba86a9724fc747034494aa8b43f34",
+      "sha256": "04bef2e535e3610ae1195b07b326d71fdcc651d56c6c775833eda1fe59f1f741",
       "entries": [
         "9126-003",
         "9126-005",

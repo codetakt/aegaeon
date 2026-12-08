@@ -1,0 +1,218 @@
+use super::{policy, registration, Binding, GrantKind, Request};
+use crate::authcode::types::DpopKeyThumbprint;
+use crate::remembered_consent::{self, Authority, Ceiling, Grant, OrganizationAuthority};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgTransaction, Row};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+/// Private issuer metadata carried from code publication through each descendant.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dependency {
+    pub(crate) binding: Binding,
+    pub(crate) authority: Authority,
+    pub(crate) ceiling: Ceiling,
+    pub(crate) client_id: String,
+    pub(crate) subject: String,
+    pub(crate) sender: DpopKeyThumbprint,
+    pub(crate) approval_id: Option<Uuid>,
+    pub(crate) auth_time: i64,
+    pub(crate) expires_at: i64,
+}
+
+impl Dependency {
+    pub(crate) fn deadline(&self) -> Option<SystemTime> {
+        UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(self.expires_at).ok()?))
+    }
+
+    pub(crate) fn remaining_seconds(&self, now: SystemTime) -> Option<u64> {
+        self.deadline()?
+            .duration_since(now)
+            .ok()
+            .map(|d| d.as_secs())
+            .filter(|s| *s > 0)
+    }
+
+    pub(crate) fn permits_exchange(
+        &self,
+        audience: &str,
+        scope: Option<&str>,
+        organization_selection: bool,
+    ) -> bool {
+        match &self.authority.grant {
+            Grant::OidcOffline => {
+                !organization_selection
+                    && audience == self.authority.token_resource
+                    && scope.is_none_or(|v| v.split(' ').all(|s| self.ceiling.scopes.contains(s)))
+            }
+            Grant::OrganizationOffline { organization } => {
+                organization_selection && audience == organization.rar_audience
+            }
+            Grant::OrganizationOnline { .. } => false,
+        }
+    }
+
+    fn matches_authority(&self) -> bool {
+        let a = &self.authority;
+        let b = &self.binding;
+        let r = &b.registration;
+        (
+            a.environment_id,
+            a.client_registration_id,
+            a.client_revision,
+            a.profile_revision,
+            a.policy_id,
+            a.policy_revision,
+        ) == (
+            r.environment_id,
+            r.registration_id,
+            r.client_revision,
+            r.profile_revision,
+            b.policy_id,
+            b.policy_revision,
+        ) && a.token_resource == b.target.resource
+            && match (&a.grant, b.target.kind) {
+                (Grant::OidcOffline, GrantKind::OidcOffline) => b.target.audience.is_none(),
+                (Grant::OrganizationOffline { organization }, GrantKind::OrganizationOffline) => {
+                    b.target.audience.as_ref() == Some(&organization.rar_audience)
+                }
+                _ => false,
+            }
+    }
+
+    pub(crate) async fn live(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        environment: Uuid,
+        client_id: &str,
+        subject: &str,
+    ) -> sqlx::Result<bool> {
+        let authority = &self.authority;
+        if self.client_id != client_id
+            || self.subject != subject
+            || authority.environment_id != environment
+            || !self.matches_authority()
+            || !authority.valid(&self.ceiling)
+        {
+            return Ok(false);
+        }
+        let registration = &self.binding.registration;
+        let Some(current) =
+            registration::current(tx, environment, registration.registration_id, true).await?
+        else {
+            return Ok(false);
+        };
+        if current.client_id != client_id || current.binding != *registration {
+            return Ok(false);
+        }
+        let request = Request {
+            target: self.binding.target.clone(),
+            scopes: self.ceiling.scopes.clone(),
+            privileges: self.ceiling.privileges.clone(),
+        };
+        let Some(policy) = policy::read(
+            tx,
+            environment,
+            registration.registration_id,
+            &request.target,
+            true,
+        )
+        .await?
+        else {
+            return Ok(false);
+        };
+        if policy.binding != self.binding
+            || !policy::is_current(tx, &current, &policy, &request).await?
+        {
+            return Ok(false);
+        }
+        let owner: Option<Uuid> = sqlx::query_scalar(
+            r#"SELECT id FROM aegaeon.end_users
+            WHERE environment_id=$1 AND id=$2 AND subject=$3 COLLATE "C" AND status='ACTIVE'
+              AND organization_identity_revision=$4 AND organization_reauthentication_after<$5
+              AND $6 > floor(extract(epoch FROM clock_timestamp()))::bigint FOR SHARE"#,
+        )
+        .bind(environment)
+        .bind(authority.end_user_id)
+        .bind(subject)
+        .bind(authority.identity_revision)
+        .bind(self.auth_time)
+        .bind(self.expires_at)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if owner.is_none() {
+            return Ok(false);
+        }
+        if let Grant::OrganizationOffline { organization } = &authority.grant {
+            if !organization_current(tx, authority, organization, &self.ceiling).await? {
+                return Ok(false);
+            }
+        }
+        if let Some(id) = self.approval_id {
+            let approval =
+                remembered_consent::lock_live(tx, authority, Some(id), &self.ceiling).await?;
+            if approval.is_none_or(|a| a.expires_at < self.expires_at) {
+                return Ok(false);
+            }
+        }
+        // Membership, roles and the saved decision can each have waited on a writer.
+        // Check the shortest grant deadline with the database clock after those locks.
+        sqlx::query_scalar(
+            "SELECT $1::bigint > floor(extract(epoch FROM clock_timestamp()))::bigint",
+        )
+        .bind(self.expires_at)
+        .fetch_one(&mut **tx)
+        .await
+    }
+}
+
+async fn organization_current(
+    tx: &mut PgTransaction<'_>,
+    a: &Authority,
+    org: &OrganizationAuthority,
+    ceiling: &Ceiling,
+) -> sqlx::Result<bool> {
+    let roles: Option<serde_json::Value> = sqlx::query_scalar(
+        "SELECT m.roles FROM aegaeon.authorization_domains d
+         JOIN aegaeon.organization_client_bindings b ON b.environment_id=d.environment_id AND b.domain_id=d.id
+         JOIN aegaeon.application_organizations o ON o.environment_id=d.environment_id AND o.domain_id=d.id
+         JOIN aegaeon.organization_memberships m ON m.environment_id=d.environment_id AND m.domain_id=d.id AND m.organization_id=o.id
+         WHERE d.environment_id=$1 AND d.id=$2 AND d.authority_incarnation=$3 AND d.revision=$4
+         AND d.enabled AND d.import_operation_id IS NULL AND b.id=$5 AND b.revision=$6 AND b.active AND b.client_registration_id=$7
+         AND o.id=$8 AND o.state='active' AND o.grant_generation=$9 AND m.end_user_id=$10 AND m.state='active'
+         AND m.incarnation=$11 AND m.grant_generation=$12 FOR SHARE OF d,b,o,m"
+    ).bind(a.environment_id).bind(org.domain_id).bind(org.domain_incarnation).bind(org.domain_revision)
+        .bind(org.client_binding_id).bind(org.client_binding_revision).bind(a.client_registration_id)
+        .bind(org.organization_id).bind(org.organization_generation).bind(a.end_user_id)
+        .bind(org.membership_incarnation).bind(org.membership_generation).fetch_optional(&mut **tx).await?;
+    let Some(roles) = roles else { return Ok(false) };
+    let roles: Vec<String> = serde_json::from_value(roles)
+        .map_err(|_| sqlx::Error::Protocol("invalid membership roles".into()))?;
+    let rows = sqlx::query(
+        "SELECT role_key,version,privileges FROM aegaeon.organization_role_definitions
+         WHERE environment_id=$1 AND domain_id=$2 AND role_key=ANY($3) ORDER BY role_key FOR SHARE",
+    )
+    .bind(a.environment_id)
+    .bind(org.domain_id)
+    .bind(&roles)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut versions = BTreeMap::new();
+    let mut privileges = BTreeSet::new();
+    for row in rows {
+        versions.insert(
+            row.try_get::<String, _>("role_key")?,
+            row.try_get::<i64, _>("version")?,
+        );
+        let items: Vec<String> = serde_json::from_value(row.try_get("privileges")?)
+            .map_err(|_| sqlx::Error::Protocol("invalid role privileges".into()))?;
+        privileges.extend(items);
+    }
+    Ok(versions.len() == roles.len()
+        && org.role_versions == versions
+        && ceiling.privileges.is_subset(&privileges))
+}

@@ -62,6 +62,8 @@ pub struct BearerTokenMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_credentials_grant: Option<crate::policy::client_credentials::ClientCredentialsGrant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_dependency: Option<Box<crate::offline_consent::Dependency>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_grant: Option<crate::application_authorization::grant::Grant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exchange_grant: Option<crate::policy::token_exchange::ExchangeGrant>,
@@ -114,6 +116,7 @@ impl BearerTokenMeta {
             refresh_grant: None,
             exchange_grant: None,
             client_credentials_grant: None,
+            offline_dependency: None,
             application_grant: None,
             client_id: input.client_id,
             user_id: input.user_id,

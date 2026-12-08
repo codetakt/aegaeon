@@ -83,6 +83,7 @@ impl RedisTokenStoreBackend {
             return self.commit_refresh_reuse_denial(conn, &previous, &expected_previous_payload);
         }
         if previous.refresh_grant != new_refresh.refresh_grant
+            || previous.offline_dependency != new_refresh.offline_dependency
             || previous.application_grant != new_refresh.application_grant
             || previous.exchange_grant != new_refresh.exchange_grant
             || scope_set(previous.scope.as_deref()) != scope_set(new_refresh.scope.as_deref())

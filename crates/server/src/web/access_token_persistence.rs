@@ -102,6 +102,7 @@ pub(super) async fn persist_access_with_meta_async(
         .map_err(ExchangeCommitError::from)?;
     meta.selected_organization = selected_organization;
     meta.exchange_grant = exchange_grant;
+    meta.offline_dependency = exchange_subject.offline_dependency.clone();
     meta.application_grant = application_grant;
     store
         .store_exchanged_access_async(access, meta, exchange_subject)

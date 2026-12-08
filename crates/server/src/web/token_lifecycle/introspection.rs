@@ -180,6 +180,9 @@ pub(super) async fn active_introspection_body(
         apply_introspection_cnf_claim(&mut body, cnf_claim);
     }
     if let Some(meta) = meta {
+        if !super::super::offline_permission::current(state, meta).await? {
+            return Ok(json!({"active":false}));
+        }
         if let Some(grant) = meta.application_grant.as_ref() {
             match super::super::application_authorization::current(state, grant).await {
                 Ok(false) => return Ok(json!({"active":false})),

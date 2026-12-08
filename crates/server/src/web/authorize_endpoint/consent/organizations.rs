@@ -16,6 +16,8 @@ pub(super) struct Envelope {
     pub organization: Consent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    domain_incarnation: Option<uuid::Uuid>,
 }
 
 pub(super) fn unpack(value: &Value) -> Result<Option<Envelope>, Response> {
@@ -25,8 +27,12 @@ pub(super) fn unpack(value: &Value) -> Result<Option<Envelope>, Response> {
     let envelope: Envelope =
         serde_json::from_value(value.clone()).map_err(|_| storage::invalid())?;
     if !matches!(
-        (envelope.version, &envelope.name_digest),
-        (1, None) | (2, Some(_))
+        (
+            envelope.version,
+            &envelope.name_digest,
+            &envelope.domain_incarnation
+        ),
+        (1, None, None) | (2, Some(_), None) | (3, Some(_), Some(_))
     ) {
         return Err(storage::invalid());
     }
@@ -48,13 +54,18 @@ pub(super) async fn prepare(
         .and_then(|d| i64::try_from(d.as_secs()).ok())
         .ok_or_else(storage::unavailable)?;
     let consent = capture(state, ctx, session, captured_at).await?;
-    let envelope = pack(snapshot, &consent)?;
+    let envelope = pack(snapshot, &consent, ctx.offline_consent.is_some())?;
     Ok((envelope, Some(consent)))
 }
 
-pub(super) fn pack(authorization: Value, consent: &CapturedConsent) -> Result<Value, Response> {
+pub(super) fn pack(
+    authorization: Value,
+    consent: &CapturedConsent,
+    offline: bool,
+) -> Result<Value, Response> {
     let envelope = serde_json::to_value(Envelope {
-        version: 2,
+        version: if offline { 3 } else { 2 },
+        domain_incarnation: offline.then_some(consent.domain_incarnation),
         authorization,
         organization: consent.approval.clone(),
         name_digest: Some(name_digest(consent)?),
@@ -112,7 +123,13 @@ pub(super) async fn capture_request(
 ) -> Result<CapturedConsent, Failure> {
     capture_form(state, ctx, session, captured_at, request, None)
         .await
-        .map(|(consent, _)| consent)
+        .map(|result| result.captured)
+}
+
+struct CaptureResult {
+    captured: CapturedConsent,
+    replacement: Option<String>,
+    offline: Option<super::offline::Outcome>,
 }
 
 async fn capture_form(
@@ -121,8 +138,8 @@ async fn capture_form(
     session: &AuthorizeSessionState,
     captured_at: i64,
     request: &GrantRequest,
-    submission: Option<(&Envelope, &storage::Pending)>,
-) -> Result<(CapturedConsent, Option<String>), Failure> {
+    submission: Option<(&Envelope, &storage::Pending, super::offline::Action)>,
+) -> Result<CaptureResult, Failure> {
     let denied = || {
         error(
             state,
@@ -133,7 +150,7 @@ async fn capture_form(
     };
     let dpop = ctx.req.dpop_jkt.as_ref().ok_or_else(denied)?;
     if ctx.req.response_type != "code"
-        || !has_prompt(ctx, "consent")
+        || (!has_prompt(ctx, "consent") && ctx.offline_consent.is_none())
         || !ctx
             .req
             .scope
@@ -175,37 +192,77 @@ async fn capture_form(
             .load_organization_names(&mut tx)
             .await
             .map_err(|_| storage::unavailable())?;
-        let mut replacement = None;
-        if let Some((envelope, pending)) = submission {
-            if value.approval != envelope.organization {
-                return Err(storage::rejected("organization_consent_authority_changed").into());
-            }
-            // The captured organization rows remain locked through the consent write.
-            if envelope.name_digest.as_ref() == Some(&name_digest(&value)?) {
-                storage::decide_on(&mut tx, state, session, pending, "approve").await?;
-            } else {
-                let snapshot = pack(envelope.authorization.clone(), &value)?;
-                replacement =
-                    Some(storage::redisplay_on(&mut tx, state, session, pending, &snapshot).await?);
-            }
-            crate::organizations::request_work::async_store::admit_current_commit()
-                .map_err(|_| storage::unavailable())?;
-        }
+        let decision = decide_capture(&mut tx, state, ctx, session, value, submission).await?;
         tx.commit().await.map_err(|_| storage::unavailable())?;
         connection.release().await;
-        Ok((value, replacement))
+        Ok(decision)
     })
     .await
     .map_err(|_| storage::unavailable())?;
     result
 }
 
-pub(super) async fn approve(
+async fn decide_capture(
+    tx: &mut sqlx::PgTransaction<'_>,
     state: &AppState,
     ctx: &AuthorizeRequestContext,
     session: &AuthorizeSessionState,
+    value: CapturedConsent,
+    submission: Option<(&Envelope, &storage::Pending, super::offline::Action)>,
+) -> Result<CaptureResult, Failure> {
+    let mut replacement = None;
+    let mut offline = None;
+    if let Some((envelope, pending, action)) = submission {
+        if value.approval != envelope.organization
+            || envelope.domain_incarnation
+                != ctx
+                    .offline_consent
+                    .as_ref()
+                    .map(|_| value.domain_incarnation)
+        {
+            return Err(storage::rejected("organization_consent_authority_changed").into());
+        }
+        // The captured organization rows remain locked through the consent write.
+        if envelope.name_digest.as_ref() == Some(&name_digest(&value)?) {
+            if ctx.offline_consent.is_some() {
+                offline = Some(
+                    super::offline::evaluate_on(tx, state, ctx, session, Some(&value), action)
+                        .await?,
+                );
+            }
+            if matches!(offline, Some(super::offline::Outcome::AtCapacity)) {
+                replacement = Some(
+                    storage::redisplay_on(tx, state, session, pending, &pending.snapshot).await?,
+                );
+            } else {
+                storage::decide_on(tx, state, session, pending, "approve").await?;
+            }
+        } else {
+            let snapshot = pack(
+                envelope.authorization.clone(),
+                &value,
+                ctx.offline_consent.is_some(),
+            )?;
+            replacement =
+                Some(storage::redisplay_on(tx, state, session, pending, &snapshot).await?);
+        }
+        crate::organizations::request_work::async_store::admit_current_commit()
+            .map_err(|_| storage::unavailable())?;
+    }
+    Ok(CaptureResult {
+        captured: value,
+        replacement,
+        offline,
+    })
+}
+
+pub(super) async fn approve(
+    state: &AppState,
+    ctx: &mut AuthorizeRequestContext,
+    session: &AuthorizeSessionState,
     envelope: &Envelope,
     pending: &storage::Pending,
+    action: super::offline::Action,
 ) -> Result<Option<Response>, Failure> {
     let saved = &envelope.organization;
     if !saved.support.is_empty() {
@@ -240,16 +297,22 @@ pub(super) async fn approve(
     } else {
         parse_request(state, ctx)?
     };
-    let (current, replacement) = capture_form(
+    let result = capture_form(
         state,
         ctx,
         session,
         saved.captured_at,
         &request,
-        Some((envelope, pending)),
+        Some((envelope, pending, action)),
     )
     .await?;
-    let Some(token) = replacement else {
+    match result.offline {
+        Some(super::offline::Outcome::Ready(dep)) => ctx.offline_dependency = Some(dep),
+        Some(super::offline::Outcome::AtCapacity) => ctx.offline_capacity_reached = true,
+        Some(super::offline::Outcome::Missing) => return Err(storage::unavailable().into()),
+        None => {}
+    }
+    let Some(token) = result.replacement else {
         return Ok(None);
     };
     Ok(Some(super::rendering::form(
@@ -257,7 +320,7 @@ pub(super) async fn approve(
         ctx,
         &token,
         &state.issuer,
-        Some(&current),
+        Some(&result.captured),
         None,
     )))
 }
