@@ -13,7 +13,7 @@ import { checkReviewedSignIn } from './hosted_sign_in_contrast.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { locale, headers, html, outages, formPost, loginPages = {}, loginHeaders, confirmations = {} } = JSON.parse(Buffer.concat(chunks).toString());
+const { locale, headers, html, outages, formPost, reviewedLanding, accountPages = {}, loginPages = {}, loginHeaders, confirmations = {} } = JSON.parse(Buffer.concat(chunks).toString());
 if (!outages) assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
@@ -44,6 +44,7 @@ let protocol;
 let session;
 let server;
 const observed = [];
+let useReviewedLanding = false;
 let outageBackend;
 const callbackForms = [];
 
@@ -100,6 +101,10 @@ async function route(req, res) {
   }
   if (path === '/favicon.ico') { res.writeHead(404); res.end(); return; }
   assert.equal(req.headers.host, 'issuer.example.test');
+  if (Object.hasOwn(accountPages, path) && req.method === 'GET') {
+    res.writeHead(200, loginHeaders);
+    res.end(accountPages[path]); return;
+  }
   if (Object.hasOwn(loginPages, path) && req.method === 'GET') {
     res.writeHead(200, loginHeaders);
     res.end(loginPages[path]); return;
@@ -126,7 +131,8 @@ async function route(req, res) {
       assert(clear >= 0 && clear < body.indexOf('<link') && clear < body.indexOf('<style'));
       res.writeHead(200, responseHeaders); res.end(body); return;
     }
-    res.writeHead(200, headers); res.end(html); return;
+    const page = useReviewedLanding ? reviewedLanding : {headers, html};
+    res.writeHead(200, page.headers); res.end(page.html); return;
   }
   assert.equal(path, landing + '/actions');
   assert.equal(req.method, 'POST');
@@ -138,6 +144,92 @@ async function route(req, res) {
   assert(!pending);
   pending = { body: JSON.parse(Buffer.concat(raw).toString()), csrf: req.headers['x-csrf-token'], res };
 }
+async function checkRememberFocus(scheme, surface, ink) {
+  // The disclosure is the first control on this page. Exercise native
+  // keyboard focus and toggle both states without submitting a grant.
+  const key = async (name, code, windowsVirtualKeyCode) => {
+    const event = {key: name, code, windowsVirtualKeyCode};
+    await protocol.send('Input.dispatchKeyEvent', {...event, type: 'keyDown'}, session);
+    await protocol.send('Input.dispatchKeyEvent', {...event, type: 'keyUp'}, session);
+  };
+  if (scheme === 'light') await key('Tab', 'Tab', 9);
+  for (const checked of [false, true]) {
+    if (checked) await key(' ', 'Space', 32);
+    const actual = await evaluate(`(() => {
+      const box = document.querySelector('input[type="checkbox"][name="remember"]');
+      const style = getComputedStyle(box);
+      return [document.activeElement === box, box.matches(':focus-visible'), box.checked,
+        style.outlineStyle, parseFloat(style.outlineWidth) > 0, style.outlineColor,
+        getComputedStyle(box.closest('main')).backgroundColor];
+    })()`);
+    assert.deepEqual(actual, [true, true, checked, 'solid', true, ink, surface],
+      'remember checkbox ' + locale + ' ' + scheme);
+  }
+  await key(' ', 'Space', 32);
+}
+
+async function checkAccountPageColors() {
+  const passwords = ['token', 'password', 'password_confirmation'];
+  const approvalPath = Object.keys(accountPages).find(path => path.startsWith('/auth/permissions/'));
+  assert(approvalPath);
+  const routes = [
+    ['/auth/activate', passwords], ['/auth/password/reset', passwords],
+    ['/auth/contact', ['operation', 'address', 'password']],
+    ['/auth/contact/verify', ['operation', 'proof', 'password']],
+    ['/auth/contact/status', ['operation', 'password']],
+    ['/auth/permissions', []], [approvalPath, []], ['/auth/consent', []],
+  ];
+  for (const [path, fields] of routes) {
+    await protocol.send('Page.navigate', {url: issuer + path}, session);
+    await until(() => evaluate('location.pathname === ' + JSON.stringify(path) +
+      ' && document.readyState === "complete" && Boolean(document.querySelector("main"))'), path);
+    for (const [scheme, surface, ink] of [
+      ['light', 'rgb(245, 245, 245)', 'rgb(0, 0, 0)'],
+      ['dark', 'rgb(34, 34, 34)', 'rgb(255, 255, 255)'],
+    ]) {
+      await protocol.send('Emulation.setEmulatedMedia', {
+        features: [{name: 'prefers-color-scheme', value: scheme}],
+      }, session);
+      if (path === '/auth/consent') {
+        await checkRememberFocus(scheme, surface, ink);
+      }
+      for (const id of fields) {
+        await evaluate(`document.getElementById('${id}').focus()`);
+        await protocol.send('Input.insertText', {text: 'sample'}, session);
+        const colors = await evaluate(`(() => {
+          const field = document.getElementById('${id}');
+          const style = getComputedStyle(field);
+          return [getComputedStyle(field.labels[0]).color, style.webkitTextFillColor,
+            style.backgroundColor, style.borderTopColor, style.outlineColor,
+            field.matches(':focus-visible') && style.outlineStyle !== 'none',
+            field.value.length > 0, style.webkitTextSecurity];
+        })()`);
+        assert.deepEqual(colors, [ink, ink, surface, ink, ink, true, true, id.startsWith('password') ? 'disc' : 'none'],
+          path + ' ' + locale + ' ' + scheme + ' ' + id);
+      }
+      if (path.startsWith('/auth/contact') || path.startsWith('/auth/permissions')) {
+        const measured = await evaluate(`(() => {
+          const card = document.querySelector('main.card');
+          const links = Array.from(card.querySelectorAll('a[href]'));
+          const details = Array.from(card.querySelectorAll('p, dt, dd, dd bdi, dd li'));
+          return {
+            details: details.map(node => getComputedStyle(node).color),
+            links: links.map(node => {
+              node.focus();
+              const style = getComputedStyle(node);
+              return [style.color, style.outlineColor, style.outlineStyle !== 'none' && node.matches(':focus-visible')];
+            }),
+          };
+        })()`);
+        assert(measured.details.length > 0 && measured.links.length > 0, path);
+        for (const color of measured.details) assert.equal(color, ink, path + ' ' + locale + ' ' + scheme);
+        for (const link of measured.links) assert.deepEqual(link, [ink, ink, true], path + ' link ' + locale + ' ' + scheme);
+      }
+    }
+  }
+  await protocol.send('Emulation.setEmulatedMedia', {features: []}, session);
+}
+
 async function checkFormPost() {
   for (const scripted of [true, false]) {
     await protocol.send('Emulation.setScriptExecutionDisabled', { value: !scripted }, session);
@@ -397,6 +489,30 @@ async function checkOutageLanguage(condition, preference, expected) {
   }
 }
 
+async function checkInvitationFieldColors(names) {
+  for (const [scheme, surface, ink] of [
+    ['light', 'rgb(245, 245, 245)', 'rgb(0, 0, 0)'],
+    ['dark', 'rgb(34, 34, 34)', 'rgb(255, 255, 255)'],
+  ]) {
+    await protocol.send('Emulation.setEmulatedMedia', {
+      features: [{name: 'prefers-color-scheme', value: scheme}],
+    }, session);
+    for (const name of names) {
+      const measured = await evaluate(`(() => {
+        const node = document.querySelector('input[name=' + ${JSON.stringify(name)} + ']');
+        node.focus();
+        const style = getComputedStyle(node);
+        return [getComputedStyle(node.labels[0]).color, style.webkitTextFillColor, style.backgroundColor,
+          style.borderTopColor, style.outlineColor, node.matches(':focus-visible') && style.outlineStyle !== 'none',
+          style.webkitTextSecurity];
+      })()`);
+      assert.deepEqual(measured, [ink, ink, surface, ink, ink, true, name === 'loginIdentifier' ? 'none' : 'disc'],
+        'invitation field ' + locale + ' ' + scheme + ' ' + name);
+    }
+  }
+  await protocol.send('Emulation.setEmulatedMedia', {features: []}, session);
+}
+
 async function typeField(name, value) {
   await evaluate(`(() => {
     const field = document.querySelector('[name=' + ${JSON.stringify(name)} + ']');
@@ -582,6 +698,7 @@ async function walkthrough() {
   }
   // An older replica offers the existing manual form. The hosted default is only
   // available when the serving replica explicitly advertises it.
+  useReviewedLanding = true;
   for (const bound of [false, true]) {
     await readMail(invitation, 'invitation', bound ? {canRecover: true, canRecoverToInvitationAddress: true} : {canRecover: true});
     await navigateChoice('join', 'Continue to join', '参加手続きに進む');
@@ -594,6 +711,7 @@ async function walkthrough() {
       assert.equal(await evaluate('document.getElementById("alternate-login")'), null);
       request.loginIdentifier = 'local-user';
       await typeField('loginIdentifier', request.loginIdentifier);
+      await checkInvitationFieldColors(['loginIdentifier']);
       await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信');
     }
     await exchange(request, {step: 'identityWaiting'});
@@ -613,6 +731,7 @@ async function walkthrough() {
     await typeField('passwordConfirmation', 'different-password');
     await rejectedField('passwordConfirmation', localized('The two passwords must match.', '2つのパスワードが一致していません。'));
     await typeField('passwordConfirmation', value);
+    await checkInvitationFieldColors(['password', 'passwordConfirmation']);
     await click('identityComplete', 'Save credentials', '認証情報を保存');
     const saved = { step: 'passwordSaved', completedPurpose: registration ? 'registration' : 'password_recovery' };
     await exchange({ action: 'identityComplete', password: value, passwordConfirmation: value, flow }, saved);
@@ -628,6 +747,7 @@ async function walkthrough() {
     if (registration) await textIncludes(localized('Invitation flow closed', '招待の手続きは終了しました'));
     else await textIncludes(heading);
   }
+  useReviewedLanding = false;
   // A resumed grant from an older replica can use its subject as the account identifier.
   await readMail(invitation, 'signedIn', { account: {identifier: account.subject, subject: account.subject} });
   await textIncludes(localized('The account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
@@ -736,6 +856,7 @@ async function walkthrough() {
       await until(() => hits() === before + 1, 'footer destination');
     }
   }
+  await checkAccountPageColors();
   await checkFormPost();
   if (fatal) throw fatal;
   console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');

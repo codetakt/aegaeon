@@ -146,6 +146,15 @@ pub(super) async fn scenario(pool: &PgPool) -> TestResult {
         .execute(pool)
         .await?;
     preflight_dynamic_registration_schema(pool).await?;
+    // The router reads the current Environment view before it checks namespace
+    // ownership. Install the palette column and view, leaving ownership uninstalled.
+    let palette_migration = include_str!(
+        "../../../../../../../db/migrations/20261208030000_hosted_palette_acknowledgment.sql"
+    );
+    let (runtime_projection, _) = palette_migration
+        .split_once("\nDO $install$")
+        .ok_or("missing boundary between the palette projection and ownership catalog")?;
+    sqlx::raw_sql(runtime_projection).execute(pool).await?;
     // Public-key/metadata migration alone is not a current serving schema.
     // Permanent namespace installation and stopped history adoption remain mandatory.
     let refusal = test_router(pool, &env)

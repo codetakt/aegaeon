@@ -27,7 +27,7 @@ pub(super) async fn browser_authority(
 
 mod rendering;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use super::{presentation::Presentation, AppState};
 use crate::remembered_consent as approvals;
 use axum::{

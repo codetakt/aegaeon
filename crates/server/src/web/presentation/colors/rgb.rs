@@ -1,4 +1,6 @@
 //! Opaque sRGB values emitted by the hosted stylesheet.
+mod srgb;
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -34,14 +36,7 @@ impl From<Rgb> for String {
 impl Rgb {
     fn luminance(self) -> f64 {
         let [_, r, g, b] = self.0.to_be_bytes();
-        let linear = |byte| {
-            let c = f64::from(byte) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
+        let linear = |byte: u8| f64::from_bits(srgb::LINEAR_SRGB_BITS[usize::from(byte)]);
         0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
 
@@ -72,5 +67,24 @@ impl Rgb {
             ((u32::from(a[i]) * (100 - percent) + u32::from(b[i]) * percent + 50) / 100) as u8
         };
         Self(u32::from_be_bytes([0, channel(1), channel(2), channel(3)]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::srgb::LINEAR_SRGB_BITS;
+
+    #[test]
+    fn pinned_channels_follow_the_srgb_transfer_curve() {
+        for byte in 0..=u8::MAX {
+            let channel = f64::from(byte) / 255.0;
+            let expected = if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            };
+            let actual = f64::from_bits(LINEAR_SRGB_BITS[usize::from(byte)]);
+            assert!((actual - expected).abs() < 1e-14, "sRGB channel {byte}");
+        }
     }
 }

@@ -9,7 +9,8 @@
   evercryptDist,
 }:
 let
-  serverCommand = "cargo test --locked --package aegaeon-server rfc_tests --no-fail-fast --no-run";
+  # The large server libtest and the integration targets share the runner's memory.
+  serverCommand = "cargo test --locked --jobs 1 --package aegaeon-server rfc_tests --no-fail-fast --no-run";
   joseCommand = "cargo test --locked --package aegaeon-jose --test rfc7520_vectors --no-run";
   common = import ./rust-test-environment.nix {
     inherit

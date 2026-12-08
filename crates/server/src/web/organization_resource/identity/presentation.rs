@@ -26,13 +26,13 @@ pub(super) async fn form(
     let t = crate::web::presentation::text;
     let main = format!(
         r#"<h1>{heading}</h1><p>{intro}</p>
-<h2>{request_heading}</h2><form method="post" action="{path}">
+<h2>{request_heading}</h2><form class="local-login" method="post" action="{path}">
 <input type="hidden" name="action" value="request"><input type="hidden" name="csrf_token" value="{token}">
 <label>{purpose} <select name="purpose"><option value="registration">{create}</option><option value="password_recovery">{reset}</option></select></label>
 <label>{invitation_code} <input type="password" name="invitation_capability" required maxlength="43" autocomplete="off"></label>
 <label>{login_identifier} <input name="login_identifier" maxlength="255" autocomplete="username"></label>
 <input type="hidden" name="request_key" value="{request_key}"><button type="submit">{send}</button></form>
-<h2>{complete_heading}</h2><form method="post" action="{path}">
+<h2>{complete_heading}</h2><form class="local-login" method="post" action="{path}">
 <input type="hidden" name="action" value="complete"><input type="hidden" name="csrf_token" value="{token}">
 <label>{request_id} <input name="request_id" required maxlength="36" autocomplete="off"></label>
 <label>{proof} <input type="password" name="proof" required maxlength="43" autocomplete="off"></label>
@@ -56,8 +56,8 @@ pub(super) async fn form(
         confirm_password = t(m.confirm_password_label),
         save = t(m.save_credentials),
     );
-    let html =
-        crate::web::presentation::Page::new(presentation, m.identity_heading, &main).render();
+    let html = crate::web::presentation::Page::new(presentation, m.identity_heading, &main)
+        .render_decision();
     let mut response =
         super::super::super::local_auth_support::local_auth_response(StatusCode::OK, html);
     super::super::super::append_csrf_cookie(&mut response, COOKIE, "/", &token);
