@@ -89,6 +89,13 @@ pub(super) async fn create_configuration_version_inner(
         request_id,
     )
     .await?;
+    crate::web::management::brand_assets::pins::require_staged(
+        &mut tx,
+        scope.environment,
+        &req.configuration_document,
+        request_id,
+    )
+    .await?;
     let prepared_document =
         prepare_configuration_document(&req.configuration_document, request_id)?;
 

@@ -1,14 +1,11 @@
 use super::{replica, setup_schema};
-use crate::organizations::{
-    lifecycle::{tests::Fixture, Limits, Runtime, Selection},
-    witness::deployment::dispatch::Dispatcher,
-};
+use crate::organizations::{lifecycle::tests::Fixture, witness::deployment::dispatch::Dispatcher};
 use crate::web::{
     build_observed_router,
     hosted::{cookies, ACTION, LANDING},
     hosted_page::tests::run_browser,
     test_support::{
-        setup_test_environment, test_admin_pool, test_app_state_from_owned_pool, test_pg_pool,
+        observed_primary, setup_test_environment, test_app_state_from_owned_pool, test_pg_pool,
         TestResult,
     },
     AppState,
@@ -17,7 +14,6 @@ use axum::http::StatusCode;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, task::JoinSet};
-use uuid::Uuid;
 
 async fn serve(
     state: AppState,
@@ -40,40 +36,8 @@ async fn serve(
 async fn check_landings(f: &Fixture) -> TestResult {
     let primary = test_pg_pool().await?.ok_or("isolated primary required")?;
     let env = setup_test_environment(&primary).await?;
-    let environment = env.environment_id;
     setup_schema(&f.database, f.endpoint.get_username()).await?;
-    let admin = test_admin_pool(&primary).await?;
-    let selected: Option<(Uuid, Uuid)> =
-        sqlx::query_as("SELECT deployment_id, generation FROM aegaeon_lifecycle.current")
-            .fetch_optional(&admin)
-            .await?;
-    let (deployment, generation) = match selected {
-        Some(pair) => pair,
-        None => {
-            let deployment = Uuid::new_v4();
-            let generation = Uuid::new_v4();
-            sqlx::query("SELECT aegaeon_lifecycle.activate_v1($1,NULL,$2,$3)")
-                .bind(deployment)
-                .bind(generation)
-                .bind(Uuid::new_v4())
-                .execute(&admin)
-                .await?;
-            (deployment, generation)
-        }
-    };
-    admin.close().await;
-    let current = Runtime::checked(
-        Selection::new(deployment, generation)?,
-        PgPoolOptions::new().max_connections(4),
-        primary.connect_options().as_ref().clone(),
-        vec![(environment, env.issuer_url.clone())],
-        Limits {
-            ordinary: 4,
-            revocation: 1,
-            snapshot: 1,
-        },
-    )
-    .await?;
+    let current = observed_primary(&primary, &env).await?;
     primary.close().await;
     let result = async {
         let state = test_app_state_from_owned_pool(current.pool().clone(), &env).await?;

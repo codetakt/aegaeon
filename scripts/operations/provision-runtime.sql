@@ -94,6 +94,10 @@ GRANT SELECT, INSERT, UPDATE (enabled,revision,configuration_version_id,configur
 GRANT SELECT, INSERT, UPDATE (environment_id) ON aegaeon.remembered_consent_admission TO :"runtime_role";
 -- A saved approval's scope and authority are immutable. A new decision gets a new ID.
 GRANT SELECT, INSERT, DELETE, UPDATE (revoked_at) ON aegaeon.remembered_consents TO :"runtime_role";
+-- Presentation data may be staged or deleted, but published bytes cannot be overwritten.
+GRANT SELECT, INSERT, DELETE ON aegaeon.hosted_brand_assets TO :"runtime_role";
+GRANT SELECT, INSERT, UPDATE(environment_id) ON aegaeon.hosted_brand_asset_capacity TO :"runtime_role";
+GRANT SELECT, INSERT, DELETE, UPDATE(active,rollback,render_until,drained_deployment,drained_generation) ON aegaeon.hosted_brand_web_pins TO :"runtime_role";
 GRANT SELECT, INSERT, UPDATE (generation) ON aegaeon.end_user_registration_generations TO :"runtime_role";
 -- Withdrawal releases only the subject's verified address and outstanding mail.
 -- A separately provisioned management writer does not need enqueue or claim authority.

@@ -52,6 +52,13 @@ pub(in crate::web::management) async fn switch_active_configuration_version(
     .await?;
 
     if previous_configuration_version_id != next_configuration_version_id {
+        crate::web::management::brand_assets::pins::publish(
+            tx,
+            environment_id,
+            next_configuration_version_id,
+            request_id,
+        )
+        .await?;
         archive_previous_configuration(
             tx,
             environment_id,

@@ -36,6 +36,13 @@ pub fn apply_no_cache_headers(response: &mut Response) {
         .insert(PRAGMA, HeaderValue::from_static("no-cache"));
 }
 
+pub fn apply_branded_html_security_headers(response: &mut Response) {
+    apply_auth_html_security_headers(response);
+    response.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+        "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self'; script-src 'none'; style-src 'unsafe-inline'",
+    ));
+}
+
 pub fn apply_auth_html_security_headers(response: &mut Response) {
     response.headers_mut().insert(
         CONTENT_TYPE,

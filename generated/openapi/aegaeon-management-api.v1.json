@@ -2512,6 +2512,130 @@
         }
       }
     },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/brandAssets": {
+      "post": {
+        "tags": [
+          "configurationVersions"
+        ],
+        "operationId": "upload_brand_asset",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Approved management console origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadBrandAssetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The canonical PNG already exists in this Environment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedBrandAsset"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Canonical PNG staged for this Environment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedBrandAsset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid image or request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Current human management session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient authority",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Environment asset quota reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Management request body limit exceeded"
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/teams/{teamId}/environments/{environmentId}/clients": {
       "get": {
         "tags": [
@@ -25811,6 +25935,24 @@
         },
         "additionalProperties": false
       },
+      "StagedBrandAsset": {
+        "type": "object",
+        "required": [
+          "digest",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "description": "Length of the canonical PNG in bytes.",
+            "minimum": 0
+          },
+          "digest": {
+            "type": "string",
+            "description": "SHA-256 of the canonical PNG, encoded in lowercase hexadecimal."
+          }
+        }
+      },
       "SystemVersionResponse": {
         "type": "object",
         "required": [
@@ -26391,6 +26533,19 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadBrandAssetRequest": {
+        "type": "object",
+        "required": [
+          "png"
+        ],
+        "properties": {
+          "png": {
+            "type": "string",
+            "description": "One PNG encoded as padded standard base64 (256 KiB decoded maximum)."
           }
         },
         "additionalProperties": false

@@ -27,6 +27,8 @@ from current_database import connect
 from current_issuer import Fixture
 from delegated_journey import selected
 from delivery_journey import require
+from hosted_brand_images import check_replicas
+from hosted_brand_retention import verify_retention
 from hosted_contact import (
     check_contact_changes_before_join,
     check_unclaimed_invitation,
@@ -828,7 +830,8 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
     )
     f.app_secret = f.serve("application-secret", lambda api: client_secret(api, f.app))
     f.serve("hosted-exchange", lambda api: exchange_policy(f, api), restarts=True)
-    f.serve("hosted-palette", activate_reviewed_palette, restarts=True)
+    images = f.serve("hosted-palette", activate_reviewed_palette, restarts=True)
+    verify_retention(f)
     f.adapter_credential = secrets.token_urlsafe(32)
     f.public = keys(f)
     hosted_store = configure_store(f)
@@ -839,7 +842,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
         (directory / "hosted-management.json").write_text(json.dumps(f.journal))
 
     def browser(api, replica):
-        require(api.port != replica.port, "independently running serving replicas")
+        check_replicas(api, replica, images)
         admin_password = "Test-" + secrets.token_urlsafe(24) + "-1!"
         with (
             frontend(f, api.port, port=443) as transport,
@@ -870,6 +873,7 @@ def exercise(directory, package, connection, helpers, browser_settings):  # noqa
                             "hostedClientId": f.registered["client"]["clientIdentifier"],
                             "organization": invited_org or org,
                             "secondOrganization": scenario == "second-org",
+                            "brandImages": images,
                             "directRegistration": scenario == "registration",
                             "recoveryIdentifier": recovery_identifier,
                             "issuerClock": issuer_clock if invited_org else None,

@@ -6,7 +6,7 @@ use axum::http::{
 use serde_json::{json, Value};
 mod readers;
 
-async fn send(
+pub(super) async fn send(
     app: &axum::Router,
     req: Request<Body>,
     expected: StatusCode,
@@ -37,7 +37,7 @@ async fn pg_palette_acknowledgment_requires_exact_preview_and_survives_reload(
     finish(result, cleanup(control, pool, &name).await)
 }
 
-async fn operator_app(
+pub(super) async fn operator_app(
     pool: &PgPool,
     environment: Uuid,
 ) -> Result<(axum::Router, String), Box<dyn std::error::Error>> {

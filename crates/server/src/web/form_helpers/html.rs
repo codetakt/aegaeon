@@ -24,7 +24,7 @@ fn local_alert(presentation: Presentation<'_>, error: Option<LocalMessage>) -> S
 }
 
 fn render_local_auth_shell(presentation: Presentation<'_>, title: &str, body: &str) -> String {
-    Page::new(presentation, title, body).render()
+    Page::branded(presentation, title, body).render()
 }
 
 pub(in crate::web) fn render_local_login_form(

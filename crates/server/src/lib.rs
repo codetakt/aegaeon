@@ -19,6 +19,7 @@ pub mod device_authz;
 pub mod end_user_profiles;
 pub mod federation;
 pub mod form_post;
+pub mod hosted_brand_asset;
 pub mod jwk_types;
 pub mod management;
 pub mod metadata;

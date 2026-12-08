@@ -35,6 +35,7 @@ fn tenant_routes() -> Router<AppState> {
 fn environment_identity_routes() -> Router<AppState> {
     topology::environment_identity_routes()
         .merge(configuration_versions::routes())
+        .merge(super::brand_assets::routes())
         .merge(oauth_profiles::routes())
         .merge(connections::routes())
 }

@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
-const { directory, issuer, hostedClientId, organization, password, locale, delegated, ordinaryMember, memberSignInId, recoveryIdentifier, secondOrganization, directRegistration, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
+const { directory, issuer, hostedClientId, organization, password, locale, delegated, ordinaryMember, memberSignInId, recoveryIdentifier, secondOrganization, brandImages, directRegistration, issuerClock, importStoreBusy, returnUrl, returnClientId, previousPassword, parentLifetimeSeconds } = JSON.parse(Buffer.concat(input).toString());
 assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const loginWindowSeconds = 60;
@@ -107,6 +107,7 @@ async function waitText(text) {
 const inspectedPrimary = new Set();
 async function checkReviewedPrimary(selector) {
   if (!secondOrganization || inspectedPrimary.has(selector)) return;
+  await protocol.send('Page.bringToFront', {}, session);
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.checkVisibility())`), 'visible primary action');
   await protocol.send('DOM.enable', {}, session);
   await protocol.send('CSS.enable', {}, session);
@@ -118,6 +119,18 @@ async function checkReviewedPrimary(selector) {
     await protocol.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0}, session);
     for (const value of ['light', 'dark']) {
       await protocol.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value}]}, session);
+      const path = '/assets/branding/' + brandImages[value === 'dark' ? 'darkLogo' : 'lightLogo'] + '.png';
+      assert.ok(await evaluate("Boolean(document.querySelector('img.brand-mark'))"));
+      await until(() => evaluate(`document.querySelector('img.brand-mark').currentSrc === new URL(${JSON.stringify(path)},location.origin).href`), value + ' logo source');
+      await until(() => evaluate("document.querySelector('img.brand-mark').complete"), value + ' image completion');
+      assert.equal(await evaluate("document.querySelector('img.brand-mark').naturalWidth"), 1);
+      const identity = await evaluate(`({
+        visible: document.querySelector('.brand-name')?.checkVisibility(),
+        text: document.querySelector('.brand-name')?.textContent.trim().length,
+        icon: document.querySelector('link[rel="icon"]')?.getAttribute('href')
+      })`);
+      assert.ok(identity.visible && identity.text);
+      assert.equal(identity.icon, '/assets/branding/' + brandImages.favicon + '.png');
       for (const [state, background, ink] of [
         [[], 'rgb(92, 166, 182)', white],
         [['focus', 'focus-visible'], 'rgb(92, 166, 182)', white],

@@ -440,6 +440,7 @@ DEFAULT_FUZZ_TARGETS=(
 	fuzz_ffi_parsers
 	fuzz_introspection
 	fuzz_par
+	fuzz_hosted_brand_png
 )
 # An explicitly empty selection or budget must fail rather than use defaults.
 FUZZ_TARGETS="${FUZZ_TARGETS-${DEFAULT_FUZZ_TARGETS[*]}}"
@@ -447,7 +448,8 @@ FUZZ_TIMEOUT="${FUZZ_TIMEOUT-60s}"
 FUZZ_MAX_TOTAL="${FUZZ_MAX_TOTAL-30}"
 FUZZ_TOTAL_TIMEOUT="${FUZZ_TOTAL_TIMEOUT-}"
 if [ "$FUZZ_LONG" -eq 1 ]; then
-	FUZZ_TOTAL_TIMEOUT="${FUZZ_TOTAL_TIMEOUT_OVERRIDE-600s}"
+	# Retain the existing 85 seconds per target when adding the PNG decoder.
+	FUZZ_TOTAL_TIMEOUT="${FUZZ_TOTAL_TIMEOUT_OVERRIDE-680s}"
 	FUZZ_TIMEOUT="${FUZZ_TIMEOUT_OVERRIDE-auto}"
 	FUZZ_MAX_TOTAL="${FUZZ_MAX_TOTAL_OVERRIDE-auto}"
 fi

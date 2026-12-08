@@ -51,7 +51,8 @@ CONTACT = "20261204010000_verified_contact_recovery.sql"
 MINIMAL_LOGOUT = "20261204020000_minimal_logout_confirmations.sql"
 REMEMBERED = "20261208010000_remembered_consents.sql"
 OFFLINE_CONSENT = "20261208020000_offline_consent_policies.sql"
-FINAL = "20261208030000_hosted_palette_acknowledgment.sql"
+PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
+FINAL = "20261208040000_hosted_brand_assets.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -217,6 +218,7 @@ class Fixture:
             MINIMAL_LOGOUT,
             REMEMBERED,
             OFFLINE_CONSENT,
+            PALETTE,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()

@@ -60,3 +60,9 @@ name = "fuzz_par"
 path = "fuzz_targets/fuzz_par.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_hosted_brand_png"
+path = "fuzz_targets/fuzz_hosted_brand_png.rs"
+test = false
+doc = false

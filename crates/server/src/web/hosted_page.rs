@@ -22,7 +22,7 @@ pub(super) fn landing(
 ) -> Response {
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
-        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self'"
     );
     let catalogs = super::Locale::SUPPORTED.map(|locale| {
         let shell = locale.messages();
@@ -60,9 +60,7 @@ start();
         style_nonce: Some(&nonce),
         after_main: &script,
         referrer: Some("no-referrer"),
-        // This CSP permits `img-src data:`.
-        data_icon: true,
-        ..Page::new(presentation, messages.invitation_heading, &main)
+        ..Page::branded(presentation, messages.invitation_heading, &main)
     }
     .render_decision();
     html_response(html, &csp)
@@ -76,7 +74,7 @@ pub(super) fn unavailable(mut presentation: Presentation<'_>) -> Response {
     let invitation = presentation.locale.invitation_messages();
     let nonce = aegaeon_crypto::rand::random_base64url(24);
     let csp = format!(
-        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src data:"
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self'"
     );
     let clear_fragment = format!(
         r#"<script nonce="{nonce}">
@@ -95,8 +93,7 @@ window.addEventListener("hashchange", clearFragment);
         style_nonce: Some(&nonce),
         before_assets: &clear_fragment,
         referrer: Some("no-referrer"),
-        data_icon: true,
-        ..Page::new(presentation, invitation.unavailable_heading, &main)
+        ..Page::branded(presentation, invitation.unavailable_heading, &main)
     }
     .render();
     html_response(html, &csp)

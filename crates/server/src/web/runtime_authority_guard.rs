@@ -18,7 +18,9 @@ pub(super) async fn runtime_authority_guard_middleware(
     req: Request<Body>,
     next: Next,
 ) -> Response {
-    if should_skip_runtime_authority_guard(req.uri().path())
+    if (super::brand_assets::admitted(&req)
+        && (!state.runtime_restart.is_requested() || super::brand_assets::permits_restart(&state)))
+        || should_skip_runtime_authority_guard(req.uri().path())
         || super::organization_resource::admitted_route(&req)
         || super::observed_dispatch::is_management(&req)
     {

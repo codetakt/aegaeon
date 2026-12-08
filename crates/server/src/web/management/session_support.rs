@@ -12,6 +12,6 @@ pub(super) use rate_limit::{
     management_login_rate_limit_keys_for_subject,
 };
 pub(super) use session::{
-    get_management_session_id, require_human_management_session_async,
+    confirm_current_session, get_management_session_id, require_human_management_session_async,
     require_management_session_async,
 };

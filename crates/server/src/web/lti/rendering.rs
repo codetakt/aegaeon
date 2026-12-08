@@ -40,7 +40,7 @@ pub(super) fn confirmation(
         ticket = escape(ticket),
         csrf = escape(csrf)
     );
-    let mut response = super::super::local_auth_support::local_auth_response(StatusCode::OK, html);
+    let mut response = super::super::local_auth_support::restricted_html_response(StatusCode::OK, html);
     response.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_str(&policy).map_err(|_| crate::lti::LtiError::Unavailable)?,
@@ -67,5 +67,5 @@ pub(super) fn redirect(url: &str) -> Result<Response, crate::lti::LtiError> {
 }
 
 pub(super) fn cancelled() -> Response {
-    super::super::local_auth_support::local_auth_response(StatusCode::OK,"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Launch cancelled</title><main><p>Launch cancelled.</p></main></html>".into())
+    super::super::local_auth_support::restricted_html_response(StatusCode::OK,"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Launch cancelled</title><main><p>Launch cancelled.</p></main></html>".into())
 }

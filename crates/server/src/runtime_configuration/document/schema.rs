@@ -35,6 +35,8 @@ pub(crate) struct ConfigurationDocumentV1 {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct PresentationDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) assets: Option<crate::web::BrandAssets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) service_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) default_locale: Option<String>,
@@ -69,6 +71,7 @@ impl PresentationDocument {
             document.default_locale.as_deref(),
         )
         .map_err(crate::web::PresentationError::Field)?
+        .with_assets(document.assets.as_ref())
         .with_footer(document.links.as_ref(), document.hide_provider_attribution)?
         .with_theme(
             document.colors.as_ref(),

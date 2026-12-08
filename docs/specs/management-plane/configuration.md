@@ -341,6 +341,40 @@ Hosted page presentation (`presentation`, optional; normative):
 
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
+
+### Hosted images
+
+An Environment lifecycle administrator in a live interactive management session can POST
+`{"png":"…"}` to `/api/v1/teams/{teamId}/environments/{environmentId}/brandAssets`.
+Send a single PNG as padded standard base64. Both the source and the canonical image are
+limited to 256 KiB and each dimension to 1,024 pixels. The response identifies the canonical
+sRGB image by its SHA-256 digest. Uploading the same image again returns the same digest.
+An Environment can retain up to 64 distinct images and 8 MiB of canonical bytes.
+
+Use the digests in `presentation.assets.lightLogo`, `darkLogo` and `favicon` on a configuration
+version. Roles can share a digest. Stage the files in that Environment before creating the
+version. Update all serving replicas to an asset-capable build before activating the version.
+Activation publishes the digests at `/assets/branding/{digest}.png` on the issuer origin.
+Keep an asset-capable pool available through downgrade. Budget up to 32 sustained primary
+lookups per second per serving replica, a burst of 64 and up to four simultaneous lookups.
+
+After the last replica capable of returning a retired presentation has drained, run
+`scripts/operations/collect-hosted-brand-assets.sql` on the primary with the verified
+`environment_id`, `configuration_version_id`, `deployment_id` and `generation`.
+Set `previous_renderers_drained=true` to record that observation. Review the dry-run
+counts and use `commit=true` to apply it. This starts a full 86,400 seconds of retention
+on the primary clock. Later sweeps can omit the drain assertion. Active and rollback
+references survive the sweep. Drafts keep their staged bytes. After restoring into a new
+generation, confirm the serving fleet again to start a fresh retention period.
+
+The approved limits for branded mail in #391 are five seconds total to fetch a sealed
+logo and three seconds total to read an adapter capability response, with a maximum body
+of 16,384 bytes. Cap probe backoff at 60 seconds. Successful observations expire after
+five minutes. Keep the serialized mail envelope within 8,192 bytes. A deliverable message
+must retain its assets through its original deadline independently of the web retention period.
+
+### Other hosted response policies
+
 - OAuth `form_post` success and error pages use the authorization's selected language for
   the page title and manual submit control. Both languages use the registered destination,
   the original protocol field values and the same nonce-protected submission script.

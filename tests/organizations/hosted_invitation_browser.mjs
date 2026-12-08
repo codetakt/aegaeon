@@ -122,7 +122,11 @@ async function route(req, res) {
       delete responseHeaders['connection'];
       const body = await page.text();
       const clear = body.indexOf('clearFragment();');
-      assert(clear >= 0 && clear < body.indexOf('<link') && clear < body.indexOf('<style'));
+      assert(clear >= 0 && clear < body.indexOf('<style'));
+      for (const tag of ['<link', '<source', '<img']) {
+        const first = body.indexOf(tag);
+        assert(first === -1 || clear < first);
+      }
       res.writeHead(200, responseHeaders); res.end(body); return;
     }
     res.writeHead(200, headers); res.end(html); return;

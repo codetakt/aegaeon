@@ -3,6 +3,28 @@
 use crate::openapi::types::*;
 
 #[utoipa::path(
+    post,
+    path = "/api/v1/teams/{teamId}/environments/{environmentId}/brandAssets",
+    tag = "configurationVersions",
+    params(
+        ("Origin" = String, Header, description = "Approved management console origin"),
+        ("teamId" = String, Path, format = "uuid", description = "Team identifier"),
+        ("environmentId" = String, Path, format = "uuid", description = "Environment identifier")
+    ),
+    request_body = UploadBrandAssetRequest,
+    responses(
+        (status = 201, description = "Canonical PNG staged for this Environment", body = StagedBrandAsset),
+        (status = 200, description = "The canonical PNG already exists in this Environment", body = StagedBrandAsset),
+        (status = 400, description = "Invalid image or request", body = ErrorResponse),
+        (status = 401, description = "Current human management session required", body = ErrorResponse),
+        (status = 403, description = "Insufficient authority", body = ErrorResponse),
+        (status = 409, description = "Environment asset quota reached", body = ErrorResponse),
+        (status = 413, description = "Management request body limit exceeded")
+    )
+)]
+pub(in crate::openapi::management) fn upload_brand_asset() {}
+
+#[utoipa::path(
     get,
     path = "/api/v1/teams/{teamId}/environments/{environmentId}/configurationVersions",
     tag = "configurationVersions",

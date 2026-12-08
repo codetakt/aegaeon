@@ -2,12 +2,9 @@ use crate::web::management::configuration_documents::ConfigurationVersionAuditCo
 use crate::web::management::configuration_version_store::configuration_version_from_row_result;
 use crate::web::management::configuration_versions::FETCH_CONFIGURATION_VERSION_ROW_SQL;
 use crate::web::management::etag_support::representation_etag;
-use crate::web::management::state::ManagementSession;
 use crate::web::management::{
-    error_response, get_management_session_id, management_internal_error,
-    ManagementEnvironmentScope,
+    error_response, management_internal_error, ManagementEnvironmentScope,
 };
-use crate::web::AppState;
 use axum::{
     http::{header::IF_MATCH, HeaderMap, StatusCode},
     response::Response,
@@ -112,40 +109,4 @@ pub(super) async fn record_acceptance(
         .map_err(|error| crate::web::management::http_errors::management_database_error(
             request_id, &error, "Failed to record the palette acknowledgment"))?;
     Ok(())
-}
-
-pub(super) async fn confirm_current_session(
-    tx: &mut Transaction<'_, Postgres>,
-    state: &AppState,
-    headers: &HeaderMap,
-    original: &ManagementSession,
-    request_id: &str,
-) -> Result<(), Response> {
-    let expired = || {
-        error_response(
-            StatusCode::UNAUTHORIZED,
-            "unauthenticated",
-            "Interactive management session expired",
-            None,
-            Some(request_id),
-        )
-    };
-    let sid = get_management_session_id(headers, request_id)?.ok_or_else(expired)?;
-    let now = crate::web::now_epoch_secs()
-        .map_err(|_| management_internal_error(request_id, "Clock unavailable"))?;
-    let live = state
-        .management
-        .sessions
-        .check_for_commit(tx, &sid, now, request_id)
-        .await
-        .map_err(|error| {
-            crate::web::management::http_errors::management_session_error(request_id, &error)
-        })?;
-    if live.is_some_and(|session| {
-        session.is_human_session() && session.administrator_id == original.administrator_id
-    }) {
-        Ok(())
-    } else {
-        Err(expired())
-    }
 }

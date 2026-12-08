@@ -39,6 +39,7 @@ fn build(
     };
     let router = Router::new()
         .nest("/api/v1", management_router)
+        .route(super::brand_assets::ROUTE, get(super::brand_assets::read))
         .route("/health", get(health))
         .route("/ready", get(readiness))
         .route(
@@ -108,13 +109,14 @@ fn build(
         )
         .fallback(not_found);
     let router = finish_router(router, state);
-    match boundary {
+    let router = match boundary {
         Some(boundary) => router.layer(axum_middleware::from_fn_with_state(
             boundary,
             super::observed_dispatch::outer,
         )),
         None => router,
-    }
+    };
+    router.layer(axum_middleware::from_fn(super::brand_assets::admit))
 }
 
 fn local_identity_routes() -> Router<AppState> {
