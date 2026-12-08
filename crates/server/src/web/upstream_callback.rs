@@ -41,6 +41,47 @@ struct CallbackBrowser<'a> {
     request_id: &'a str,
 }
 
+async fn upstream_session_times(
+    state: &AppState,
+    request: &UpstreamAuthRequest,
+    user: &UpstreamCallbackUserResolution,
+    request_id: &str,
+) -> Result<AuthSessionTimes, Response> {
+    let created_at_epoch_secs = match now_epoch_secs() {
+        Ok(now) => now,
+        Err(_) => {
+            record_upstream_callback_session_failure_audit(
+                &state.db_pool,
+                request,
+                &user.user_id,
+                request_id,
+                "server_clock_unavailable",
+            )
+            .await;
+            return Err(clock_error_response(state.issuer.as_str()));
+        }
+    };
+    let Some(session_times) =
+        AuthSessionTimes::from_upstream(created_at_epoch_secs, user.auth_time)
+    else {
+        record_upstream_callback_session_failure_audit(
+            &state.db_pool,
+            request,
+            &user.user_id,
+            request_id,
+            "upstream_auth_time_invalid",
+        )
+        .await;
+        return Err(json_error_with_iss(
+            StatusCode::BAD_GATEWAY,
+            "invalid_grant",
+            Some("upstream id_token auth_time is invalid"),
+            state.issuer.as_str(),
+        ));
+    };
+    Ok(session_times)
+}
+
 async fn finalize_upstream_callback_response(
     state: &AppState,
     request: &UpstreamAuthRequest,
@@ -65,37 +106,9 @@ async fn finalize_upstream_callback_response(
         request,
         state.cfg.upstream().outbound_allowed_domains(),
     );
-    let created_at_epoch_secs = match now_epoch_secs() {
-        Ok(now) => now,
-        Err(_) => {
-            record_upstream_callback_session_failure_audit(
-                &state.db_pool,
-                request,
-                &user.user_id,
-                request_id,
-                "server_clock_unavailable",
-            )
-            .await;
-            return clock_error_response(state.issuer.as_str());
-        }
-    };
-    let Some(session_times) =
-        AuthSessionTimes::from_upstream(created_at_epoch_secs, user.auth_time)
-    else {
-        record_upstream_callback_session_failure_audit(
-            &state.db_pool,
-            request,
-            &user.user_id,
-            request_id,
-            "upstream_auth_time_invalid",
-        )
-        .await;
-        return json_error_with_iss(
-            StatusCode::BAD_GATEWAY,
-            "invalid_grant",
-            Some("upstream id_token auth_time is invalid"),
-            state.issuer.as_str(),
-        );
+    let session_times = match upstream_session_times(state, request, user, request_id).await {
+        Ok(times) => times,
+        Err(response) => return response,
     };
     let sid = match create_bound_auth_session_or_error_response_async(
         &state.browser_auth.auth_sessions,
