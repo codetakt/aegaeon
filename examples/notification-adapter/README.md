@@ -196,6 +196,17 @@ HTTP 503. An accepted duplicate returns the recorded result even if the asset
 subsequently becomes unavailable. The header, locale, colors, images and
 expiry in an accepted message stay fixed.
 
+On an authenticated v4 POST, the adapter can report that a known purpose's
+message has extra or missing fields. It returns HTTP 400 with an
+`application/json` body containing `version` (4), `error` (`invalid_envelope`)
+and `payloadSha256` (the lowercase SHA-256 of the exact submitted bytes).
+This classification requires the matching issuer, route, Environment, message
+ID, supported purpose, template version and installed template set. A worker
+can apply it only to the matching request on its authenticated TLS connection.
+A bare 4xx, an unavailable image or set, and an incompatible adapter require
+requalification or retry under the original deadline. An HTTP 204 still has
+an empty body and confirms durable acceptance.
+
 This adapter supports the four Domain invitation purposes and the two
 Environment contact purposes. Selecting v4 at enqueue and qualifying each
 route in the notification worker are tracked in #391.

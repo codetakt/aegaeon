@@ -79,6 +79,14 @@ class RefusedError(Exception):
         self.status = status
 
 
+class UnexpectedFieldsError(RefusedError):
+    """The envelope has extra or missing fields for this purpose."""
+
+
+class InvalidBrandedEnvelopeError(RefusedError):
+    """A known v4 purpose and installed set rejected the immutable message fields."""
+
+
 def canonical_uuid(value):
     if not isinstance(value, str):
         raise RefusedError
@@ -158,7 +166,7 @@ def read_envelope(raw, issuer, environment_id):
 
 def decode_invitation(value, key, now):
     if set(value) != FIELDS:
-        raise RefusedError
+        raise UnexpectedFieldsError
     if not isinstance(value["template"], str) or value["template"] not in SUBJECTS:
         raise RefusedError
     for name in ["messageId", "environmentId", "domainId", "invitationId", "objectId"]:
@@ -186,9 +194,10 @@ def decode_contact(value, key, now):
     if not isinstance(template, str) or template not in CONTACT_SUBJECTS:
         raise RefusedError
     extra = {"proof"} if template == "contact_verification" else {"changedAt"}
+    if set(value) != CONTACT_FIELDS | extra:
+        raise UnexpectedFieldsError
     if (
-        set(value) != CONTACT_FIELDS | extra
-        or type(value["templateVersion"]) is not int
+        type(value["templateVersion"]) is not int
         or value["templateVersion"] != 1
         or value["messageId"] != key
     ):
@@ -421,10 +430,21 @@ class Spool:
         if self.environment_id is None:
             legacy.pop("templateVersion")
             legacy["version"] = 2
-            decode_invitation(legacy, key, now)
+            decode, purposes = decode_invitation, SUBJECTS
         else:
             legacy["version"] = 3
-            decode_contact(legacy, key, now)
+            decode, purposes = decode_contact, CONTACT_SUBJECTS
+        try:
+            decode(legacy, key, now)
+        except UnexpectedFieldsError as error:
+            if (
+                legacy.get("messageId") == key
+                and isinstance(purpose := legacy.get("template"), str)
+                and purpose in purposes
+                and presentation["templateSetDigest"] in self.template_sets
+            ):
+                raise InvalidBrandedEnvelopeError from error
+            raise
 
     def render_available(self, connection, value, key, now, current_time):
         branded = value["version"] == 4
@@ -639,25 +659,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(raw) != size:
             raise RefusedError
         now = int(time.time())
-        return self.server.spool.accept(
-            raw, self.headers["idempotency-key"], now, current_time=time.time, purge_expired=True
-        )
+        try:
+            status = self.server.spool.accept(
+                raw,
+                self.headers["idempotency-key"],
+                now,
+                current_time=time.time,
+                purge_expired=True,
+            )
+        except InvalidBrandedEnvelopeError:
+            body = {
+                "version": 4,
+                "error": "invalid_envelope",
+                "payloadSha256": hashlib.sha256(raw).hexdigest(),
+            }
+            return 400, json.dumps(body, separators=(",", ":")).encode("ascii")
+        return status, b""
 
     def do_POST(self):
-        status = 400
+        status, data = 400, b""
         try:
-            status = self.accept_request()
+            status, data = self.accept_request()
         except RefusedError as error:
             status = error.status
         except (ValueError, UnicodeError, OSError, sqlite3.Error):
             status = 503
         self.send_response(status)
-        self.send_header("Content-Length", "0")
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        if data:
+            self.send_header("Content-Type", "application/json")
         if status == 503:
             self.send_header("Retry-After", "60")
         self.end_headers()
         self.close_connection = True
+        if data:
+            self.wfile.write(data)
 
 
 def main():
