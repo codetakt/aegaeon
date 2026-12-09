@@ -240,6 +240,10 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("offline_consent_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                crate::organization_schema::component!("hosted_palette_catalog"),
                 None,
             ),
         ] {

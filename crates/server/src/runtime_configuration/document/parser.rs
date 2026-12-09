@@ -11,6 +11,15 @@ pub fn parse_runtime_configuration_document(
     issuer_host: &str,
     issuer_url: &str,
 ) -> Result<RuntimeConfigurationState, RuntimeConfigurationError> {
+    parse_reviewed_configuration_document(document, issuer_host, issuer_url, None)
+}
+
+pub(crate) fn parse_reviewed_configuration_document(
+    document: &serde_json::Value,
+    issuer_host: &str,
+    issuer_url: &str,
+    accepted_palette: Option<&str>,
+) -> Result<RuntimeConfigurationState, RuntimeConfigurationError> {
     let document = parse_configuration_document_v1(document)
         .map_err(RuntimeConfigurationError::InvalidDocumentShape)?;
     validate_runtime_configuration_document(&document, issuer_host, issuer_url)?;
@@ -18,9 +27,11 @@ pub fn parse_runtime_configuration_document(
     validate_runtime_federation_policy(&policy, issuer_url)?;
     let scope_allowlist = parse_scope_allowlist(&document.scope_allowlist)?;
     let key_store = parse_key_store(&document.key_store)?;
-    let presentation =
-        super::schema::PresentationDocument::settings(document.presentation.as_ref())
-            .map_err(|error| RuntimeConfigurationError::InvalidDocument(error.message()))?;
+    let presentation = super::schema::PresentationDocument::reviewed_settings(
+        document.presentation.as_ref(),
+        accepted_palette,
+    )
+    .map_err(|error| RuntimeConfigurationError::InvalidDocument(error.message()))?;
 
     Ok(RuntimeConfigurationState {
         policy,

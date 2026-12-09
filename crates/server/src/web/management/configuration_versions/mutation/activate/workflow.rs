@@ -1,5 +1,6 @@
 use crate::web::management::transactions;
 mod loading;
+mod palette;
 mod persist;
 
 use super::super::super::super::configuration_documents::{
@@ -24,6 +25,8 @@ pub(super) async fn activate_configuration_version_inner(
     request: &ActivateConfigurationVersionRequest,
     session: &ManagementSession,
     request_id: &str,
+    state: &crate::web::AppState,
+    headers: &axum::http::HeaderMap,
 ) -> Result<EnvironmentMutationResponse, Response> {
     let scope = require_environment_lifecycle_scope(
         pool,
@@ -49,12 +52,17 @@ pub(super) async fn activate_configuration_version_inner(
         previous_policy,
         previous_audit_snapshot,
         activated_configuration,
+        palette_review,
     } = loading::load_activation_context(
         &mut tx,
         scope.team,
         scope.environment,
         configuration_version_id,
         request_id,
+        request
+            .palette_acknowledgment_reason
+            .as_deref()
+            .map(|reason| (headers, reason)),
     )
     .await?;
     let downgraded_fields = require_security_downgrade_authorization(
@@ -92,6 +100,10 @@ pub(super) async fn activate_configuration_version_inner(
         &activated_configuration.audit_snapshot,
     )
     .await?;
+    if let Some(review) = palette_review {
+        palette::record_acceptance(&mut tx, &audit_context, review, request_id).await?;
+        palette::confirm_current_session(&mut tx, state, headers, session, request_id).await?;
+    }
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, management_connection, request_id).await?;
 

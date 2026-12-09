@@ -60,7 +60,7 @@ pub(super) fn form(
     let body = format!(
         r#"<h1>{heading}</h1>
 <p>{keep}</p>
-<form method="post" action="{path}">
+<form class="local-login" method="post" action="{path}">
   <input type="hidden" name="csrf_token" value="{token}">
   <label for="operation">{reference}</label>
   <input id="operation" name="operation" value="{operation}" minlength="36" maxlength="36" required>
@@ -81,7 +81,7 @@ pub(super) fn form(
     );
     let mut response = local_auth_response(
         StatusCode::OK,
-        Page::new(presentation, heading, &body).render(),
+        Page::new(presentation, heading, &body).render_decision(),
     );
     response.headers_mut().insert(
         header::REFERRER_POLICY,
@@ -117,6 +117,6 @@ pub(super) fn requested(
     );
     local_auth_response(
         StatusCode::ACCEPTED,
-        Page::new(presentation, messages.contact_requested, &body).render(),
+        Page::new(presentation, messages.contact_requested, &body).render_decision(),
     )
 }

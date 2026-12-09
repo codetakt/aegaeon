@@ -42,6 +42,24 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
     request_id: &str,
     mismatch_message: &str,
 ) -> Result<(), Response> {
+    validate_with_palette(
+        configuration_document,
+        issuer_host,
+        issuer_url,
+        request_id,
+        mismatch_message,
+        None,
+    )
+}
+
+pub(in crate::web::management) fn validate_with_palette(
+    configuration_document: &serde_json::Value,
+    issuer_host: &str,
+    issuer_url: &str,
+    request_id: &str,
+    mismatch_message: &str,
+    reviewed_palette: Option<&str>,
+) -> Result<(), Response> {
     let document = parse_configuration_document_shape(configuration_document, request_id)?;
     if let Some(route) = &document.environment_notification_delivery {
         route.validate().map_err(|_| {
@@ -87,16 +105,19 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
             )
         })?;
     }
-    crate::runtime_configuration::PresentationDocument::settings(document.presentation.as_ref())
-        .map_err(|error| {
-            error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                error.message(),
-                error.details(),
-                Some(request_id),
-            )
-        })?;
+    crate::runtime_configuration::PresentationDocument::reviewed_settings(
+        document.presentation.as_ref(),
+        reviewed_palette,
+    )
+    .map_err(|error| {
+        error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            error.message(),
+            error.details(),
+            Some(request_id),
+        )
+    })?;
     if document.schema_version != 1
         || document.issuer_host != issuer_host
         || document.issuer_url != issuer_url
@@ -116,6 +137,34 @@ pub(in crate::web::management) fn validate_configuration_document_for_environmen
     let _ = parse_configuration_scope_allowlist(configuration_document, request_id)?;
     let _ = parse_configuration_key_store(configuration_document, request_id)?;
     validate_configuration_document_federation(configuration_document, request_id)
+}
+
+pub(in crate::web::management) fn palette_review(
+    document: &serde_json::Value,
+    request_id: &str,
+) -> Result<Option<crate::web::presentation::PaletteReview>, Response> {
+    let parsed = parse_configuration_document_shape(document, request_id)?;
+    Ok(parsed
+        .presentation
+        .and_then(|presentation| presentation.colors)
+        .and_then(|palette| palette.review()))
+}
+
+pub(in crate::web::management) fn validate_palette_preview_draft(
+    document: &serde_json::Value,
+    issuer_host: &str,
+    issuer_url: &str,
+    request_id: &str,
+) -> Result<(), Response> {
+    let review = palette_review(document, request_id)?;
+    validate_with_palette(
+        document,
+        issuer_host,
+        issuer_url,
+        request_id,
+        "configurationDocument must match schemaVersion=1 and the environment issuer fields",
+        review.as_ref().map(|item| item.fingerprint.as_str()),
+    )
 }
 
 pub(in crate::web::management) fn require_configuration_owner(
@@ -170,12 +219,29 @@ pub(in crate::web::management) fn parse_activated_environment_configuration(
     issuer_url: &str,
     request_id: &str,
 ) -> Result<ActivatedEnvironmentConfiguration, Response> {
-    validate_configuration_document_for_environment(
+    parse_reviewed_environment_configuration(
+        configuration_document,
+        issuer_host,
+        issuer_url,
+        request_id,
+        None,
+    )
+}
+
+pub(in crate::web::management) fn parse_reviewed_environment_configuration(
+    configuration_document: serde_json::Value,
+    issuer_host: &str,
+    issuer_url: &str,
+    request_id: &str,
+    reviewed_palette: Option<&str>,
+) -> Result<ActivatedEnvironmentConfiguration, Response> {
+    validate_with_palette(
         &configuration_document,
         issuer_host,
         issuer_url,
         request_id,
         "configurationDocument issuer fields did not match the environment",
+        reviewed_palette,
     )?;
     let policy = parse_configuration_policy_document(&configuration_document, request_id)?;
     validate_patched_policy(&policy, request_id)?;

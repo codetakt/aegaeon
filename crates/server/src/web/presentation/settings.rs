@@ -101,20 +101,12 @@ impl PresentationSettings {
         mut self,
         colors: Option<&BrandColors>,
         typeface: HeadingTypeface,
+        accepted_palette: Option<&str>,
     ) -> Result<Self, PresentationError> {
         if let Some(palette) = colors {
-            self.theme_style = palette.stylesheet().map_err(|pairs| {
-                PresentationError::Contrast(serde_json::json!({
-                    "field": "presentation.colors",
-                    "pairs": pairs,
-                    "primaryActions": palette.primary_action_preview(),
-                    "pickerOptions": palette.picker_preview(),
-                    "secondaryActions": palette.secondary_action_preview(),
-                    "signInFields": palette.sign_in_field_preview(),
-                    "decisionInformation": palette.decision_information_preview(),
-                    "errorNotice": palette.error_notice_preview(),
-                }))
-            })?;
+            self.theme_style = palette
+                .reviewed_stylesheet(accepted_palette)
+                .map_err(PresentationError::Contrast)?;
         }
         if matches!(typeface, HeadingTypeface::Serif) {
             self.theme_style.push_str(

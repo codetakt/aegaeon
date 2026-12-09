@@ -64,7 +64,7 @@ async fn browser_journey(locale: crate::web::Locale) {
     .unwrap();
     let settings = crate::web::PresentationSettings::new(Some(&name), None)
         .unwrap()
-        .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif)
+        .with_theme(Some(&colors), crate::web::HeadingTypeface::Serif, None)
         .unwrap()
         .with_footer(Some(&landing_links), false)
         .unwrap();
@@ -77,6 +77,17 @@ async fn browser_journey(locale: crate::web::Locale) {
     );
     let mut page = browser_page(response).await;
     page["locale"] = locale.tag().into();
+    let reviewed_settings = reviewed_account_settings();
+    let reviewed = reviewed_settings.for_request(Some(locale.tag()), None);
+    page["accountPages"] = reviewed_account_pages(reviewed).await;
+    page["reviewedLanding"] = browser_page(landing(
+        reviewed,
+        issuer,
+        environment,
+        "synthetic-landing-csrf",
+        1_800_000_000,
+    ))
+    .await;
     let mut login_response = ().into_response();
     crate::util::apply_auth_html_security_headers(&mut login_response);
     let login_headers: std::collections::BTreeMap<_, _> = login_response
@@ -132,6 +143,65 @@ async fn browser_journey(locale: crate::web::Locale) {
     tokio::task::spawn_blocking(move || run_browser(page))
         .await
         .unwrap();
+}
+
+fn reviewed_account_settings() -> crate::web::PresentationSettings {
+    use crate::web::{BrandColors, HeadingTypeface, PresentationSettings};
+
+    let theme = |color: &str| {
+        serde_json::json!({
+            "primary":color, "primaryHover":color, "onPrimary":color, "page":color,
+            "surface":color, "bodyText":color, "border":color, "link":color, "focus":color,
+        })
+    };
+    let colors: BrandColors = serde_json::from_value(serde_json::json!({
+        "light":theme("#f5f5f5"), "dark":theme("#222222"),
+    }))
+    .unwrap();
+    let review = colors.review().unwrap();
+    PresentationSettings::default()
+        .with_theme(
+            Some(&colors),
+            HeadingTypeface::Sans,
+            Some(&review.fingerprint),
+        )
+        .unwrap()
+}
+
+async fn reviewed_account_pages(presentation: Presentation<'_>) -> serde_json::Value {
+    use crate::web::form_helpers::{render_local_password_form, LocalPasswordForm};
+    let messages = presentation.messages();
+    let mut pages = serde_json::Map::new();
+    for (action, title) in [
+        ("/auth/activate", messages.activate_account),
+        ("/auth/password/reset", messages.reset_password),
+    ] {
+        let page = render_local_password_form(LocalPasswordForm {
+            presentation,
+            title,
+            heading: title,
+            action,
+            submit_label: title,
+            token: None,
+            return_to: None,
+            csrf_token: "fixture",
+            error: None,
+        });
+        pages.insert(action.into(), page.into());
+    }
+    let disclosure =
+        crate::web::authorize_endpoint::offline_disclosure(presentation.locale, 86_400, false);
+    let page =
+        crate::web::presentation::Page::new(presentation, messages.consent_heading, &disclosure);
+    pages.insert("/auth/consent".into(), page.render_decision().into());
+    let account_pages = crate::web::saved_permissions::tests::reviewed_pages(presentation);
+    let contact_pages = crate::web::contact_verification::tests::reviewed_pages(presentation);
+    for (path, response) in account_pages.into_iter().chain(contact_pages) {
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let html = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
+        pages.insert(path, std::str::from_utf8(&html).unwrap().into());
+    }
+    pages.into()
 }
 
 pub(in crate::web) fn run_browser(page: serde_json::Value) {

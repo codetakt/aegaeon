@@ -3,7 +3,7 @@ mod csrf;
 mod input;
 mod rendering;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{
     auth_session::AuthSession,

@@ -43,6 +43,25 @@ fn configuration_version_from_row(
         None
     };
 
+    let (palette_review, palette_acknowledgment) = if let Some(document) = &configuration_document {
+        let review = super::super::configuration_documents::palette_review(document, request_id)?;
+        let preview = if let Some(review) = review {
+            let active: Uuid = required_row_value(row, "active_version_id", request_id, message)?;
+            Some(serde_json::json!({
+                "activeConfigurationVersionId": active, "fingerprint": review.fingerprint,
+                "diagnostics": review.diagnostics,
+            }))
+        } else {
+            None
+        };
+        (
+            preview,
+            required_row_value(row, "palette_acknowledgment", request_id, message)?,
+        )
+    } else {
+        (None, None)
+    };
+
     Ok(ConfigurationVersion {
         id: id.to_string(),
         environment_id: environment_id.to_string(),
@@ -53,6 +72,8 @@ fn configuration_version_from_row(
         created_at,
         comment,
         configuration_document,
+        palette_review,
+        palette_acknowledgment,
     })
 }
 

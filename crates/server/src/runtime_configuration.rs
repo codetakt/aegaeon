@@ -7,8 +7,8 @@ mod revision;
 
 pub(crate) use self::document::{
     parse_configuration_document_v1, parse_federation_document_value,
-    serialize_canonical_configuration_document_v1, validate_identity_policy_owners,
-    ConfigurationDocumentV1, PresentationDocument,
+    parse_reviewed_configuration_document, serialize_canonical_configuration_document_v1,
+    validate_identity_policy_owners, ConfigurationDocumentV1, PresentationDocument,
 };
 pub use self::document::{
     parse_runtime_configuration_document, RuntimeConfigurationState, RuntimeKeyStoreConfiguration,
@@ -33,7 +33,8 @@ SELECT
   rt.issuer_host,
   rt.issuer_url,
   rt.configuration_version_id AS active_configuration_version_id,
-  rt.configuration_document
+  rt.configuration_document,
+  rt.accepted_palette_fingerprint
 FROM aegaeon.active_runtime_environments rt
 WHERE rt.issuer_host = $1
 ORDER BY rt.environment_id
@@ -182,8 +183,15 @@ async fn load_database_runtime_configuration_on_connection(
     let configuration_document: Value = row
         .try_get("configuration_document")
         .map_err(|_| RuntimeConfigurationError::RowDecode("configuration_document"))?;
-    let state =
-        parse_runtime_configuration_document(&configuration_document, &issuer_host, &issuer_url)?;
+    let accepted_palette: Option<String> = row
+        .try_get("accepted_palette_fingerprint")
+        .map_err(|_| RuntimeConfigurationError::RowDecode("accepted_palette_fingerprint"))?;
+    let state = document::parse_reviewed_configuration_document(
+        &configuration_document,
+        &issuer_host,
+        &issuer_url,
+        accepted_palette.as_deref(),
+    )?;
     if state
         .environment_notification_delivery
         .as_ref()

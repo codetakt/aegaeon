@@ -284,7 +284,7 @@ Hosted page presentation (`presentation`, optional; normative):
 - Validate every rendered combination against its actual background. Text needs 4.5:1, including
   small card headings, muted text and links on subtle surfaces. The service name and the
   card title (h1) use the large-heading color at 3:1. Smaller headings use the body color.
-  Control boundaries and keyboard focus need 3:1. An invalid palette returns HTTP 400 with
+  Control boundaries and keyboard focus need 3:1. By default, a below-benchmark palette returns HTTP 400 with
   `details.field` equal to `presentation.colors`. Each entry in `details.pairs` reports `scheme`, `foreground`,
   `background`, `measuredRatio` and `requiredRatio`. The measurement uses unrounded relative
   luminance. For example, white button text passes on `#356D79` and fails on `#5CA6B6`.
@@ -296,7 +296,7 @@ Hosted page presentation (`presentation`, optional; normative):
   border or a contrasting template color. The focus ring also needs 3:1 against the card.
   At an unrounded label contrast below 2.5:1 the template keeps the background
   and selects the higher-contrast black or white foreground. The reported shortfalls still
-  use the configured colors and the 4.5:1 benchmark. A failed validation prevents activation.
+  use the configured colors and the 4.5:1 benchmark. Activation requires a matching human acknowledgment for these warnings.
   `details.pickerOptions` shows the organization choices in each scheme. Each normal and hover
   state reports its background, foreground and border. Names and identifiers need 4.5:1 on
   the option background. The boundary and the separate keyboard focus ring need 3:1 against
@@ -321,6 +321,24 @@ Hosted page presentation (`presentation`, optional; normative):
   text uses at least 4.5:1 on the card, and focus outlines use at least 3:1. The
   `providerAttribution` color uses 4.5:1 against the page behind the footer. The original
   palette warnings remain available to the operator.
+- To stage a palette with contrast warnings, set `previewPaletteWarnings` to `true` on the
+  create-version request. Read that version by ID and review `paletteReview.diagnostics`
+  in both schemes. Keep the strong `ETag` from that response. The active presentation
+  continues serving while the operator reviews the draft.
+- To activate the reviewed version, an Environment lifecycle administrator sends
+  `paletteAcknowledgmentReason` and that exact `If-Match` value to the version's
+  activation endpoint using a live interactive management session. A missing precondition
+  returns 428. A different preview, a changed active base, a weak tag or a wildcard
+  returns 412. Bearer credentials cannot acknowledge warnings. Invalid configuration fields
+  and the separate security-downgrade checks still prevent activation.
+- A successful activation stores `paletteAcknowledgment` on the version, with its
+  Environment, version, actor, time, reason, fingerprint and the full accepted diagnostics.
+  GET the version to inspect the decision after restart. A replica recomputes the preview
+  before it renders the acknowledged colors. A new version with warnings needs its own
+  acknowledgment. To edit other settings on such a palette, use the full configuration-version
+  workflow. Before switching to readers that predate this feature, activate a palette that
+  passes validation on those readers.
+
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
 - OAuth `form_post` success and error pages use the authorization's selected language for

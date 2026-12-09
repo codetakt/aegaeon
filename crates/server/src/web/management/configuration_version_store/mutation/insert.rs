@@ -35,6 +35,8 @@ RETURNING
   status::text AS status,
   comment,
   configuration_document,
+  palette_acknowledgment,
+  base_configuration_version_id AS active_version_id,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
         "#,
     )

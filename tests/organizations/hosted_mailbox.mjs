@@ -104,7 +104,44 @@ async function evaluate(expression, target = session) {
 async function waitText(text) {
   await until(() => evaluate('document.body?.innerText.includes(' + JSON.stringify(text) + ')'), 'wait for ' + text);
 }
+const inspectedPrimary = new Set();
+async function checkReviewedPrimary(selector) {
+  if (!secondOrganization || inspectedPrimary.has(selector)) return;
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.checkVisibility())`), 'visible primary action');
+  await protocol.send('DOM.enable', {}, session);
+  await protocol.send('CSS.enable', {}, session);
+  const {root} = await protocol.send('DOM.getDocument', {}, session);
+  const {nodeId} = await protocol.send('DOM.querySelector', {nodeId: root.nodeId, selector}, session);
+  assert.ok(nodeId);
+  const white = 'rgb(255, 255, 255)';
+  try {
+    await protocol.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0}, session);
+    for (const value of ['light', 'dark']) {
+      await protocol.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value}]}, session);
+      for (const [state, background, ink] of [
+        [[], 'rgb(92, 166, 182)', white],
+        [['focus', 'focus-visible'], 'rgb(92, 166, 182)', white],
+        [['hover'], white, 'rgb(0, 0, 0)'],
+      ]) {
+        await protocol.send('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: state}, session);
+        const painted = await evaluate(`(() => {
+          const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+          return [style.backgroundColor, style.color];
+        })()`);
+        assert.deepEqual(painted, [background, ink], [locale, value, selector, state].join(' '));
+      }
+    }
+  } finally {
+    await protocol.send('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: []}, session);
+    await protocol.send('Emulation.setEmulatedMedia', {features: []}, session);
+  }
+  inspectedPrimary.add(selector);
+}
+
 async function click([selector, label]) {
+  if ([controls.allow[0], controls.accept[0], 'button[value="confirm"]'].includes(selector)) {
+    await checkReviewedPrimary(selector);
+  }
   await until(() => evaluate(`(() => {
     const control = document.querySelector(${JSON.stringify(selector)});
     if (!control?.checkVisibility() || control.disabled || control.textContent !== ${JSON.stringify(label)}) return false;
@@ -380,6 +417,7 @@ async function submitLogin(identifier, value) {
   await inputValue('identifier', identifier);
   await checkLayout('main h1');
   await checkCredentialLayout('signIn');
+  await checkReviewedPrimary('form:has(input[name="identifier"]) button[type="submit"]');
   await inputValue('password', value);
   await evaluate("document.querySelector('[name=identifier]').form.dataset.submitted='1'; document.querySelector('[name=identifier]').form.requestSubmit()");
 }
@@ -787,6 +825,7 @@ async function recoverAndJoinSecondOrganization() {
   await checkExpiredMail('Organization invitation', 'expired', localized(
     'Ask the inviter for a new invitation.', '招待した方に新しい招待を依頼してください。'));
   await checkSignOutLanguage();
+  assert.equal(inspectedPrimary.size, 4, 'painted sign-in, consent, join and sign-out actions');
   await protocol.send('Target.disposeBrowserContext', {browserContextId});
 }
 async function enterAccountPath(register) {

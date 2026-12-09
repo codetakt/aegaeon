@@ -14,7 +14,7 @@ SELECT
   cv.status::text AS status,
   cv.comment,
   to_char(cv.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
-  cv.configuration_document
+  cv.configuration_document, cv.palette_acknowledgment, e.active_configuration_version_id AS active_version_id
 FROM aegaeon.configuration_versions cv
 JOIN aegaeon.environments e
   ON e.id = cv.environment_id

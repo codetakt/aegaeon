@@ -7,8 +7,8 @@ use super::persistence::fetch_configuration_version_row;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
-    Extension, Json,
+    response::Response,
+    Extension,
 };
 
 pub(in crate::web::management::configuration_versions) async fn get_configuration_version(
@@ -66,5 +66,5 @@ pub(in crate::web::management::configuration_versions) async fn get_configuratio
         Ok(configuration_version) => configuration_version,
         Err(resp) => return resp,
     };
-    (StatusCode::OK, Json(configuration_version)).into_response()
+    crate::web::management::etagged_json(configuration_version, &ctx.request_id)
 }
