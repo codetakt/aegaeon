@@ -136,8 +136,11 @@ class SecurityFuzzFunctionsTests(unittest.TestCase):
         ]
         runs = [args for args in calls if args[:2] == ["fuzz", "run"]]
         self.assertEqual(len(runs), 2)
-        self.assertTrue(all(args[-1] == "-max_total_time=300" for args in runs))
-        self.assertEqual(fixture.summary()["execution"]["selected_targets"], targets.split())
+        execution = fixture.summary()["execution"]
+        # The default 680-second long run is shared by the two selected targets.
+        self.assertEqual(execution["internal_seconds"], 340)
+        self.assertTrue(all(args[-2:] == ["--", "-max_total_time=340"] for args in runs))
+        self.assertEqual(execution["selected_targets"], targets.split())
 
     def test_explicit_nonfuzz_preserves_ordinary_external_tools(self):
         for outer in (False, True):

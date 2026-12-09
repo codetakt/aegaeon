@@ -1,6 +1,7 @@
 use super::super::super::super::configuration_documents::{
     prepare_configuration_document, require_configuration_owner,
-    validate_configuration_version_document,
+    validate_configuration_version_document, validate_palette_preview_draft,
+    LockedEnvironmentMutationContext,
 };
 use super::super::super::super::configuration_version_store::{
     configuration_version_from_row_result, insert_configuration_version_row,
@@ -65,17 +66,7 @@ pub(super) async fn create_configuration_version_inner(
         ));
     }
     require_configuration_owner(&req.configuration_document, scope.environment, request_id)?;
-    let validate = if req.preview_palette_warnings {
-        super::super::super::super::configuration_documents::validate_palette_preview_draft
-    } else {
-        validate_configuration_version_document
-    };
-    validate(
-        &req.configuration_document,
-        &environment_context.issuer_host,
-        &environment_context.issuer_url,
-        request_id,
-    )?;
+    validate_draft(req, &environment_context, request_id)?;
     let policy =
         crate::web::management::configuration_documents::require_configuration_policy_for_request(
             &req.configuration_document,
@@ -130,4 +121,22 @@ pub(super) async fn create_configuration_version_inner(
     configuration_version_from_row_result(&row, request_id).map_err(|_| {
         management_internal_error(request_id, "Failed to read created configuration version")
     })
+}
+
+fn validate_draft(
+    req: &CreateConfigurationVersionRequest,
+    context: &LockedEnvironmentMutationContext,
+    request_id: &str,
+) -> Result<(), Response> {
+    let validate = if req.preview_palette_warnings {
+        validate_palette_preview_draft
+    } else {
+        validate_configuration_version_document
+    };
+    validate(
+        &req.configuration_document,
+        &context.issuer_host,
+        &context.issuer_url,
+        request_id,
+    )
 }

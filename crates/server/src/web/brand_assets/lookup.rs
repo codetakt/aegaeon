@@ -15,27 +15,20 @@ pub(crate) enum PrimaryEpoch {
 }
 
 impl AppState {
-    pub(crate) async fn capture_brand_asset_primary(&mut self) {
-        let result = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+    pub(crate) async fn bind_brand_asset_primary(mut self) -> Result<Self, sqlx::Error> {
+        let epoch = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
             "SELECT g.deployment_id,g.generation FROM (VALUES (true)) AS origin(singleton)
              LEFT JOIN aegaeon_lifecycle.current g USING (singleton) WHERE NOT pg_is_in_recovery()",
         )
         .fetch_one(&self.db_pool)
-        .await
-        .and_then(|epoch| match epoch {
-            (None, None) => Ok(None),
-            (Some(deployment), Some(generation)) => {
-                Selection::new(deployment, generation).map(Some)
-            }
-            _ => Err(unavailable()),
-        });
-        self.brand_asset_primary = match result {
-            Ok(epoch) => PrimaryEpoch::Ready(epoch),
-            Err(error) => {
-                tracing::warn!(%error, "could not bind branding reads to the startup primary");
-                PrimaryEpoch::Unavailable
-            }
+        .await?;
+        let selection = match epoch {
+            (None, None) => None,
+            (Some(deployment), Some(generation)) => Some(Selection::new(deployment, generation)?),
+            _ => return Err(unavailable()),
         };
+        self.brand_asset_primary = PrimaryEpoch::Ready(selection);
+        Ok(self)
     }
 }
 

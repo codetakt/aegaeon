@@ -41,6 +41,13 @@ pub(super) async fn operator_app(
     pool: &PgPool,
     environment: Uuid,
 ) -> Result<(axum::Router, String), Box<dyn std::error::Error>> {
+    login_with_management_state(pool, operator_management(pool, environment).await?).await
+}
+
+pub(super) async fn operator_management(
+    pool: &PgPool,
+    environment: Uuid,
+) -> Result<crate::web::management::ManagementState, Box<dyn std::error::Error>> {
     let mut management = test_management_state();
     management.cfg = std::sync::Arc::new(
         crate::web::management::ManagementConfig::try_from_env_with_database(pool).await?,
@@ -53,7 +60,7 @@ pub(super) async fn operator_app(
             &namespace,
         )?,
     );
-    login_with_management_state(pool, management).await
+    Ok(management)
 }
 
 async fn scenario(pool: &PgPool) -> ManagementTestResult {

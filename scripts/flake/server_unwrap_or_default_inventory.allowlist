@@ -64,3 +64,10 @@ crates/server/src/web/presentation/messages.rs:        rest = after.get(close + 
 # An omitted headingTypeface selects the documented sans-serif presentation.
 # Deserialization still rejects unsupported typeface values.
 crates/server/src/runtime_configuration/document/schema.rs:            document.heading_typeface.unwrap_or_default(),
+
+# A validated configuration with no presentation assets pins zero new digests.
+# Parsing and database failures propagate before pin changes can commit.
+crates/server/src/web/management/brand_assets/pins.rs:    let hashes = refs.map(|r| r.digests()).unwrap_or_default();
+
+# A presentation with no configured favicon contributes an empty HTML fragment.
+crates/server/src/web/presentation.rs:            .unwrap_or_default();

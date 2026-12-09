@@ -2623,6 +2623,16 @@
           "413": {
             "description": "Management request body limit exceeded"
           },
+          "429": {
+            "description": "Image processing capacity is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Request admission or required store unavailable",
             "content": {

@@ -123,7 +123,14 @@ async function checkReviewedPrimary(selector) {
       assert.ok(await evaluate("Boolean(document.querySelector('img.brand-mark'))"));
       await until(() => evaluate(`document.querySelector('img.brand-mark').currentSrc === new URL(${JSON.stringify(path)},location.origin).href`), value + ' logo source');
       await until(() => evaluate("document.querySelector('img.brand-mark').complete"), value + ' image completion');
-      assert.equal(await evaluate("document.querySelector('img.brand-mark').naturalWidth"), 1);
+      const logo = await evaluate(`(() => {
+        const image = document.querySelector('img.brand-mark');
+        const box = image.getBoundingClientRect();
+        return [image.naturalWidth, image.naturalHeight, getComputedStyle(image).objectFit,
+          box.width > 0 && box.width === box.height];
+      })()`);
+      assert.deepEqual(logo, value === 'light' ? [16, 8, 'contain', true] : [8, 16, 'contain', true],
+        value + ' rectangular logo');
       const identity = await evaluate(`({
         visible: document.querySelector('.brand-name')?.checkVisibility(),
         text: document.querySelector('.brand-name')?.textContent.trim().length,

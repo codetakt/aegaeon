@@ -3,6 +3,8 @@ mod hosted;
 mod issue;
 mod session;
 
+#[cfg(test)]
+pub(in crate::web) use consent::offline_disclosure;
 pub(super) use consent::submit as consent_submit;
 
 use axum::{

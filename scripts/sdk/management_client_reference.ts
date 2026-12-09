@@ -1889,6 +1889,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
       "/teams/{teamId}/environments/{environmentId}/" +
       "configurationVersions/{configurationVersionId}",
     responseType: "json",
+    includeEtag: true,
   }),
   activateConfigurationVersion: Object.freeze({
     operationId: "activate_configuration_version",
@@ -3407,11 +3408,13 @@ export function createManagementClient({
       teamId = null,
       environmentId,
       configurationVersionId,
+      ifMatch = null,
       ...input
     }: MethodInput<"activateConfigurationVersion">) {
       return requestOperation("activateConfigurationVersion", {
         pathParams: { teamId, environmentId, configurationVersionId },
         body: requirePlainObject(input, "activateConfigurationVersion"),
+        ...(ifMatch == null ? {} : { headers: { "if-match": requireString(ifMatch, "ifMatch") } }),
       });
     },
     archiveConfigurationVersion({

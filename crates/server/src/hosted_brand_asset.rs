@@ -1,4 +1,4 @@
-//! Canonical single-frame PNGs for Environment-owned presentation assets.
+//! Canonical single-frame PNG images for Environment-owned presentation assets.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use png::{BitDepth, ColorType, DecodeOptions, Decoder, Encoder, Limits, SrgbRenderingIntent};

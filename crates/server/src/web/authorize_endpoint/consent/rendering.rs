@@ -106,7 +106,7 @@ pub(super) fn form(
     response
 }
 
-fn offline_disclosure(
+pub(in crate::web) fn offline_disclosure(
     locale: crate::web::presentation::Locale,
     seconds: i32,
     full: bool,

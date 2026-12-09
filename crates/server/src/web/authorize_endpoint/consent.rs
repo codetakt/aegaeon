@@ -13,6 +13,8 @@ use axum::response::Response;
 use freshness::Failure;
 use serde_json::Value;
 
+#[cfg(test)]
+pub(in crate::web) use rendering::offline_disclosure;
 pub(in crate::web) use submission::submit;
 
 fn has_prompt(ctx: &AuthorizeRequestContext, value: &str) -> bool {

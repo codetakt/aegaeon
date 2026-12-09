@@ -208,8 +208,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
     };
     state.management.database = Some(test_management_pool(&state.db_pool).await?);
     state.validate_subject_namespace().await?;
-    state.capture_brand_asset_primary().await;
-    Ok(state)
+    Ok(state.bind_brand_asset_primary().await?)
 }
 
 fn test_par_endpoint() -> TestResult<crate::par::ParEndpoint> {

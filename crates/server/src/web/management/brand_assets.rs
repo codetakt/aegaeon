@@ -1,3 +1,4 @@
+pub(super) mod normalization;
 pub(super) mod pins;
 
 use super::http_errors::management_database_error;
@@ -47,20 +48,10 @@ async fn upload(
     let pool = management_db_pool(&state, id)?;
     let denied = "Insufficient permissions to upload presentation assets";
     let scope = require_environment_lifecycle_scope(pool, &params, &session, id, denied).await?;
-    let bytes = tokio::task::spawn_blocking(move || {
+    let bytes = normalization::run(&state.management.brand_normalizers, id, move || {
         crate::hosted_brand_asset::canonicalize_upload(&request.png)
     })
-    .await
-    .map_err(|_| management_internal_error(id, "Failed to process the image"))?
-    .map_err(|_| {
-        error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_png",
-            "Upload one standard base64-encoded PNG within the size limits",
-            None,
-            Some(id),
-        )
-    })?;
+    .await?;
     let digest = aegaeon_crypto::hash::sha256_hex(&bytes);
     let mut connection = transactions::connection(pool, id).await?;
     let mut tx = begin_management_transaction(&mut connection, id).await?;
