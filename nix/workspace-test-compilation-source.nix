@@ -1,5 +1,5 @@
-# The fixture guard reads the workflows at runtime. The packaged Organizations
-# browser check imports its Python driver. Both consumers retain their inputs.
+# The fixture guard reads the workflows at runtime. The browser and catalog
+# upgrade checks get their Python drivers from their own execution sources.
 {
   lib,
   source,
@@ -15,7 +15,13 @@ lib.cleanSourceWith {
       root = source.origSrc or source;
       relative = lib.removePrefix "${toString root}/" (toString path);
     in
-    !(type == "regular" && relative == "tests/organizations/hosted_journey.py")
+    !(
+      type == "regular"
+      && builtins.elem relative [
+        "tests/organizations/catalog_upgrade.py"
+        "tests/organizations/hosted_journey.py"
+      ]
+    )
     && !(builtins.elem relative [
       ".github/workflows/ci.yml"
       ".github/workflows/oidf-conformance.yml"
