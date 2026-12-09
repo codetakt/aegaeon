@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
+import { checkReviewedSignIn } from './hosted_sign_in_contrast.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
@@ -565,10 +566,14 @@ async function checkServiceLinks(language) {
 
 async function checkSignInTheme() {
   for (const path of Object.keys(loginPages)) {
-    const [, , locale, face] = path.split('/');
+    const [, kind, locale, face] = path.split('/');
     await protocol.send('Page.navigate', { url: issuer + path }, session);
     await until(() => evaluate('location.pathname === ' + JSON.stringify(path) +
       ' && document.readyState === "complete" && Boolean(document.querySelector("#identifier"))'), path);
+    if (kind === 'reviewed-login') {
+      await checkReviewedSignIn(protocol, session, evaluate, locale);
+      continue;
+    }
     const attribution = locale === 'ja' ? '認証基盤: Aegaeon' : 'Sign-in powered by Aegaeon';
     const shown = face === 'sans';
     assert.equal(await evaluate('Boolean(document.querySelector("footer.attribution"))'), shown);

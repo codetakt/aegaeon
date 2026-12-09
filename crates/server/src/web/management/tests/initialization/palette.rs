@@ -4,7 +4,9 @@ use axum::http::{
     HeaderValue,
 };
 use serde_json::{json, Value};
+mod boundaries;
 mod readers;
+mod revocation;
 
 pub(super) async fn send(
     app: &axum::Router,
@@ -105,7 +107,15 @@ async fn scenario(pool: &PgPool) -> ManagementTestResult {
     .await?;
     draft["previewPaletteWarnings"] = json!(true);
     let (first, _) = send(&app, post(&versions, draft.clone()), StatusCode::CREATED).await?;
-    let (second, _) = send(&app, post(&versions, draft), StatusCode::CREATED).await?;
+    let (second, _) = send(&app, post(&versions, draft.clone()), StatusCode::CREATED).await?;
+    let foreign_tag = boundaries::other_environment_preview(
+        &app,
+        init.team_id,
+        init.tenant_id,
+        &cookie,
+        &draft["configurationDocument"]["presentation"],
+    )
+    .await?;
     let path = format!("{versions}/{}", first["id"].as_str().ok_or("draft id")?);
     let second_path = format!(
         "{versions}/{}",
@@ -136,6 +146,7 @@ async fn scenario(pool: &PgPool) -> ManagementTestResult {
     .await?;
     for stale in [
         other,
+        foreign_tag,
         HeaderValue::from_static("*"),
         HeaderValue::from_static("W/\"preview\""),
     ] {
@@ -146,13 +157,8 @@ async fn scenario(pool: &PgPool) -> ManagementTestResult {
     let mut missing_reason = post(&activate, json!({"paletteAcknowledgmentReason":" "}));
     missing_reason.headers_mut().insert(IF_MATCH, tag.clone());
     send(&app, missing_reason, StatusCode::BAD_REQUEST).await?;
-    let mut mixed = post(&activate, approval.clone());
-    mixed.headers_mut().insert(IF_MATCH, tag.clone());
-    mixed.headers_mut().insert(
-        AUTHORIZATION,
-        HeaderValue::from_static("Bearer preview-fixture"),
-    );
-    send(&app, mixed, StatusCode::BAD_REQUEST).await?;
+    boundaries::check_operator_credentials(&app, init.team_id, &cookie, &activate, &tag, &approval)
+        .await?;
     let (unchanged, before_tag) = send(&app, read(&path, &cookie), StatusCode::OK).await?;
     assert_eq!(unchanged, preview);
     assert_eq!(before_tag.as_ref(), Some(&tag));

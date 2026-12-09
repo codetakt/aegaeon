@@ -160,6 +160,36 @@ async fn browser_journey(locale: crate::web::Locale) {
             login_pages.insert(format!("/theme/{locale}/{face}"), login);
         }
     }
+    let same_color_theme = |color: &str| {
+        serde_json::json!({
+            "primary":color, "primaryHover":color, "onPrimary":color, "page":color,
+            "surface":color, "bodyText":color, "border":color, "link":color, "focus":color,
+        })
+    };
+    let palette: crate::web::BrandColors = serde_json::from_value(serde_json::json!({
+        "light":same_color_theme("#f5f5f5"), "dark":same_color_theme("#222222"),
+    }))
+    .unwrap();
+    let review = palette
+        .review()
+        .expect("same-color palette requires acknowledgment");
+    let reviewed = crate::web::PresentationSettings::default()
+        .with_theme(
+            Some(&palette),
+            crate::web::HeadingTypeface::Sans,
+            Some(&review.fingerprint),
+        )
+        .unwrap();
+    for locale in ["en", "ja"] {
+        let login = crate::web::form_helpers::render_local_login_form(
+            reviewed.for_request(Some(locale), None),
+            None,
+            None,
+            "csrf",
+            None,
+        );
+        login_pages.insert(format!("/reviewed-login/{locale}"), login);
+    }
     page["loginPages"] = serde_json::json!(login_pages);
     page["loginHeaders"] = serde_json::json!(login_headers);
     let links = serde_json::from_value(serde_json::json!({
