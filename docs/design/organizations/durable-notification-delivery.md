@@ -113,6 +113,26 @@ states. An unclassified row stops the inventory with a nonzero exit. Investigate
 its original producer and template contract before migrating. The report contains
 counts only.
 
+For migration `20261208050000_notification_wire_formats`, disable automatic
+restarts of the server, notification worker and reissue process. Stop new
+production and reissues, drain in-flight transactions and deliveries, and
+confirm that the old processes have disconnected from the selected primary.
+Apply Atlas and run the inventory again. The migration assigns version 2 to
+the four known Organization notification contracts and version 3 to the two
+known Environment contact contracts. It preserves ciphertext, expiry,
+delivery attempts, receipts and the shared queue limits. If classification
+fails, Atlas rolls back the transaction. Reconcile the unclassified records
+before retrying.
+
+Start the matching server and workers with legacy output. Verify that both
+existing routes can deliver a retained notification using the original keys,
+route credentials and runtime generation. The forward schema reserves version
+4 for a later producer. The delivery worker claims versions 2 and 3. A
+predecessor server, worker or reissue binary refuses the forward catalog at
+startup, including with an empty queue. For a return to an older catalog, use
+the [coordinated restore procedure](restore-runbook.md) and reconcile delivery
+receipts before reopening the routes.
+
 Drain and stop all affected servers and workers for the migration and runtime
 grants. Resume them after the catalog and grant checks succeed. Additive
 migrations preserve populated installations. Existing hash-only

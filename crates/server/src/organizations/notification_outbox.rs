@@ -93,6 +93,10 @@ pub async fn enqueue(
     tx: &mut Transaction<'_, Postgres>,
     message: &Prepared,
 ) -> Result<(), RepositoryError> {
+    let wire_version = message
+        .context
+        .queue_wire_version()
+        .ok_or(AuthorityError::Invalid)?;
     let (environment, domain, organization) = match message.context.scope {
         MessageScope::Environment { environment_id } => (environment_id, None, None),
         MessageScope::Domain {
@@ -121,12 +125,12 @@ pub async fn enqueue(
     if admitted.is_none() {
         return Err(AuthorityError::Exhausted.into());
     }
-    sqlx::query("INSERT INTO aegaeon.notification_messages(id,environment_id,domain_id,organization_id,object_id,parent_id,deployment_id,runtime_generation,purpose,key_version,context,encrypted_payload,created_at,expires_at,available_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$13)")
+    sqlx::query("INSERT INTO aegaeon.notification_messages(id,environment_id,domain_id,organization_id,object_id,parent_id,deployment_id,runtime_generation,purpose,key_version,context,encrypted_payload,created_at,expires_at,available_at,wire_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$13,$15)")
         .bind(message.context.message_id).bind(environment).bind(domain).bind(organization)
         .bind(message.object.id).bind(message.object.parent).bind(message.context.deployment_id)
         .bind(message.context.runtime_generation).bind(&message.context.purpose)
         .bind(&message.key_version).bind(serde_json::to_value(&message.context)?)
-        .bind(&message.ciphertext).bind(message.created_at).bind(message.context.expires_at)
+        .bind(&message.ciphertext).bind(message.created_at).bind(message.context.expires_at).bind(wire_version)
         .execute(&mut **tx).await?;
     Ok(())
 }
@@ -226,7 +230,7 @@ FROM aegaeon.notification_messages m
 WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
   AND m.state IN ('pending','leased') AND m.available_at<=$4 AND m.expires_at>$4 AND m.attempts<$5
   AND (m.state='pending' OR m.lease_until<=$4)
-  AND ($7::text IS NULL OR EXISTS (
+  AND ($7::text IS NULL OR (m.wire_version IN (2,3) AND EXISTS (
     SELECT 1 FROM (SELECT $8::jsonb -> m.key_version AS key) k
     CROSS JOIN LATERAL (SELECT split_part(m.encrypted_payload, '.', 1) AS segment) h
     CROSS JOIN LATERAL (
@@ -289,7 +293,7 @@ WHERE m.environment_id=$1 AND m.deployment_id=$2 AND m.runtime_generation=$3
             AND ((env.route->'channel'->'encryption'->>'version')<>m.key_version
                  OR env.route->'channel'->'encryption'->>'spkiSha256'=k.key->>'pin')
       )))
-  ))
+  )))
 ORDER BY m.available_at,m.id LIMIT $6 FOR UPDATE OF m SKIP LOCKED";
 
 async fn claim_scoped(
@@ -427,11 +431,14 @@ pub async fn admit(
             && now < claim.lease_until
             && now < claim.expires_at,
     )?;
+    let wire_version = expected
+        .queue_wire_version()
+        .ok_or(AuthorityError::Invalid)?;
     let expected: Value = serde_json::to_value(expected)?;
-    let row=sqlx::query("SELECT key_version,encrypted_payload FROM aegaeon.notification_messages WHERE environment_id=$1 AND id=$2 AND state='leased' AND attempt_id=$3 AND worker_id=$4 AND fence=$5 AND lease_until>$6 AND expires_at>$6 AND context=$7 AND deployment_id=$8 AND runtime_generation=$9 FOR UPDATE")
+    let row=sqlx::query("SELECT key_version,encrypted_payload FROM aegaeon.notification_messages WHERE environment_id=$1 AND id=$2 AND state='leased' AND attempt_id=$3 AND worker_id=$4 AND fence=$5 AND lease_until>$6 AND expires_at>$6 AND context=$7 AND deployment_id=$8 AND runtime_generation=$9 AND wire_version=$10 FOR UPDATE")
         .bind(claim.environment_id).bind(claim.message_id).bind(claim.attempt_id)
         .bind(claim.worker_id).bind(claim.fence).bind(now).bind(expected)
-        .bind(selection.deployment_id()).bind(selection.generation())
+        .bind(selection.deployment_id()).bind(selection.generation()).bind(wire_version)
         .fetch_optional(&mut **tx).await?.ok_or(AuthorityError::Forbidden)?;
     let updated=sqlx::query("UPDATE aegaeon.notification_attempts SET admitted_at=$4 WHERE environment_id=$1 AND message_id=$2 AND id=$3 AND admitted_at IS NULL AND completed_at IS NULL AND lease_until>$4")
         .bind(claim.environment_id).bind(claim.message_id).bind(claim.attempt_id).bind(now)

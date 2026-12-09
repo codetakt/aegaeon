@@ -1,5 +1,6 @@
 mod public_capacity;
 mod refusal;
+mod wire_formats;
 
 use super::{Fixture, TestResult};
 use crate::organizations::{
@@ -322,6 +323,7 @@ impl QueueFixture {
             purpose: "contact_verification".into(),
             template: "contact_verification".into(),
             template_version: 1,
+            adapter_wire_version: None,
             expires_at,
             authority_revision: Revision::Value(1),
             contact_revision: Revision::Value(1),
