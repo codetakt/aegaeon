@@ -343,6 +343,16 @@ impl Admission {
     }
 
     pub async fn connection(&self, pool: &PgPool) -> Result<AdmittedConnection, sqlx::Error> {
+        self.connection_retaining(pool, None).await
+    }
+
+    /// An optional route permit follows the checkout and its cleanup even
+    /// when the HTTP waiter or the original query future is dropped.
+    pub(crate) async fn connection_retaining(
+        &self,
+        pool: &PgPool,
+        permit: Option<Arc<OwnedSemaphorePermit>>,
+    ) -> Result<AdmittedConnection, sqlx::Error> {
         self.start_store_work()?;
         // An opaque pool acquisition can run connection hooks. Its owner must
         // survive caller cancellation until the pool's own finite deadline.
@@ -364,6 +374,7 @@ impl Admission {
             let connection = connection?;
             let mut owned = AdmittedConnection {
                 connection: Some(connection),
+                permit,
                 admission,
                 previous: None,
                 pending_begin: false,
@@ -410,6 +421,7 @@ impl Drop for Acquisition {
 }
 
 pub struct AdmittedConnection {
+    permit: Option<Arc<OwnedSemaphorePermit>>,
     connection: Option<PoolConnection<Postgres>>,
     admission: Admission,
     previous: Option<[String; 5]>,
@@ -466,6 +478,7 @@ impl AdmittedConnection {
 
     fn take_cleanup(&mut self) -> Option<Cleanup> {
         self.connection.take().map(|connection| Cleanup {
+            _permit: self.permit.take(),
             connection: Some(connection),
             admission: self.admission.clone(),
             previous: self.previous.take(),
@@ -479,6 +492,7 @@ impl AdmittedConnection {
 // This owner must never spawn another cleanup from its destructor. A dying
 // runtime cancels newly spawned futures before polling them.
 struct Cleanup {
+    _permit: Option<Arc<OwnedSemaphorePermit>>,
     connection: Option<PoolConnection<Postgres>>,
     admission: Admission,
     previous: Option<[String; 5]>,

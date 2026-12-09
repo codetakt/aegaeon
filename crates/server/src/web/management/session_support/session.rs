@@ -148,3 +148,40 @@ WHERE id = $1
         )
     })
 }
+
+pub(in crate::web::management) async fn confirm_current_session(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    state: &AppState,
+    headers: &HeaderMap,
+    original: &ManagementSession,
+    request_id: &str,
+) -> Result<(), Response> {
+    let expired = || {
+        error_response(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "Interactive management session expired",
+            None,
+            Some(request_id),
+        )
+    };
+    let sid = get_management_session_id(headers, request_id)?.ok_or_else(expired)?;
+    let now = crate::web::now_epoch_secs().map_err(|_| {
+        crate::web::management::management_internal_error(request_id, "Clock unavailable")
+    })?;
+    let live = state
+        .management
+        .sessions
+        .check_for_commit(tx, &sid, now, request_id)
+        .await
+        .map_err(|error| {
+            crate::web::management::http_errors::management_session_error(request_id, &error)
+        })?;
+    if live.is_some_and(|session| {
+        session.is_human_session() && session.administrator_id == original.administrator_id
+    }) {
+        Ok(())
+    } else {
+        Err(expired())
+    }
+}

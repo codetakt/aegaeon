@@ -17,6 +17,7 @@ mod authorize_reauthentication;
 mod authorize_request;
 mod authorize_validation;
 mod backchannel_logout;
+mod brand_assets;
 mod browser_authorization_admission;
 mod browser_continuation;
 mod client_credentials_authorization;
@@ -68,7 +69,8 @@ mod organization_resource;
 mod par_endpoint;
 mod presentation;
 pub(crate) use presentation::{
-    BrandColors, FooterLinks, HeadingTypeface, Locale, PresentationError, PresentationSettings,
+    BrandAssets, BrandColors, FooterLinks, HeadingTypeface, Locale, PresentationError,
+    PresentationSettings,
 };
 mod profile_policy;
 mod prompt;

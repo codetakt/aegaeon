@@ -51,6 +51,7 @@ import type {
   PageInfo,
   PolicyDocument,
   PolicyPatchResponse,
+  StagedBrandAsset,
   SystemVersionResponse,
   Team,
   Tenant,
@@ -1057,7 +1058,7 @@ function validatePolicyPatchResponse(value: unknown): Readonly<PolicyPatchRespon
 export const MANAGEMENT_OPENAPI_METADATA = Object.freeze({
   title: "Aegaeon Management API",
   version: "v1",
-  pathCount: 113,
+  pathCount: 114,
   sourceArtifact: "generated/openapi/aegaeon-management-api.v1.json",
 });
 
@@ -1863,6 +1864,12 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
     path: "/teams/{teamId}/environments/{environmentId}/clients/{clientId}/clientSecrets/revokeAll",
     responseType: "json",
   }),
+  uploadBrandAsset: Object.freeze({
+    operationId: "upload_brand_asset",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/brandAssets",
+    responseType: "json",
+  }),
   listConfigurationVersions: Object.freeze({
     operationId: "list_configuration_versions",
     method: "GET",
@@ -1882,6 +1889,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
       "/teams/{teamId}/environments/{environmentId}/" +
       "configurationVersions/{configurationVersionId}",
     responseType: "json",
+    includeEtag: true,
   }),
   activateConfigurationVersion: Object.freeze({
     operationId: "activate_configuration_version",
@@ -3360,6 +3368,12 @@ export function createManagementClient({
         body: requirePlainObject(input, "revokeAllClientSecrets"),
       });
     },
+    uploadBrandAsset({ teamId = null, environmentId, png }: MethodInput<"uploadBrandAsset">) {
+      return requestOperation<StagedBrandAsset>("uploadBrandAsset", {
+        pathParams: { teamId, environmentId },
+        body: { png: requireString(png, "png") },
+      });
+    },
     listConfigurationVersions({
       teamId = null,
       environmentId,
@@ -3394,11 +3408,13 @@ export function createManagementClient({
       teamId = null,
       environmentId,
       configurationVersionId,
+      ifMatch = null,
       ...input
     }: MethodInput<"activateConfigurationVersion">) {
       return requestOperation("activateConfigurationVersion", {
         pathParams: { teamId, environmentId, configurationVersionId },
         body: requirePlainObject(input, "activateConfigurationVersion"),
+        ...(ifMatch == null ? {} : { headers: { "if-match": requireString(ifMatch, "ifMatch") } }),
       });
     },
     archiveConfigurationVersion({

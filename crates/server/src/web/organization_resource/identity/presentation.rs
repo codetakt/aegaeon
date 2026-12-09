@@ -59,7 +59,7 @@ pub(super) async fn form(
     let html = crate::web::presentation::Page::new(presentation, m.identity_heading, &main)
         .render_decision();
     let mut response =
-        super::super::super::local_auth_support::local_auth_response(StatusCode::OK, html);
+        super::super::super::local_auth_support::restricted_html_response(StatusCode::OK, html);
     super::super::super::append_csrf_cookie(&mut response, COOKIE, "/", &token);
     Ok(response)
 }

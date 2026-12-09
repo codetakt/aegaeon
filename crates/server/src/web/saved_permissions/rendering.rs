@@ -3,7 +3,7 @@ use crate::web::presentation::{escape, Page};
 use std::fmt::Write as _;
 
 pub(super) fn page(p: Presentation<'_>, status: StatusCode, body: &str) -> Response {
-    let mut response = super::super::local_auth_support::local_auth_response(
+    let mut response = super::super::local_auth_support::restricted_html_response(
         status,
         Page::new(p, p.messages().saved_title, body).render_decision(),
     );

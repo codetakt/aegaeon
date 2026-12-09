@@ -1,6 +1,23 @@
 use super::PageInfo;
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UploadBrandAssetRequest {
+    /// One PNG encoded as padded standard base64 (256 KiB decoded maximum).
+    pub png: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct StagedBrandAsset {
+    /// SHA-256 of the canonical PNG, encoded in lowercase hexadecimal.
+    pub digest: String,
+    /// Length of the canonical PNG in bytes.
+    pub bytes: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

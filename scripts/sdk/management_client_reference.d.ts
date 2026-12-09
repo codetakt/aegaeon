@@ -296,6 +296,42 @@ export type IssueClientSecretRequest = {
   comment?: string | null;
 };
 
+export type PaletteContrastWarning = {
+  scheme: "light" | "dark";
+  foreground: string;
+  background: string;
+  measuredRatio: number;
+  requiredRatio: number;
+};
+
+type PaletteSchemes<T> = { light: T; dark: T };
+type PaletteColors = { background: string; foreground: string; border: string };
+type PaletteControlStates = { normal: PaletteColors; hover: PaletteColors; focus: string };
+
+export type PaletteReview = {
+  fingerprint: string;
+  diagnostics: {
+    field: "presentation.colors";
+    pairs: PaletteContrastWarning[];
+    primaryActions: PaletteSchemes<PaletteControlStates & { configuredForeground: string }>;
+    pickerOptions: PaletteSchemes<PaletteControlStates>;
+    secondaryActions: PaletteSchemes<PaletteControlStates>;
+    signInFields: PaletteSchemes<PaletteColors & { hoverBorder: string; focus: string }>;
+    decisionInformation: PaletteSchemes<{
+      text: string; label: string; link: string; focus: string; providerAttribution: string;
+    }>;
+    errorNotice: PaletteSchemes<PaletteColors & { originalBorderWarning?: PaletteContrastWarning }>;
+  };
+};
+
+export type PaletteAcknowledgment = PaletteReview & {
+  environmentId: string;
+  configurationVersionId: string;
+  actorId: string;
+  acceptedAt: string;
+  reason: string;
+};
+
 export type ConfigurationVersion = {
   id: string;
   environmentId: string;
@@ -305,18 +341,27 @@ export type ConfigurationVersion = {
   status: string;
   createdAt: string;
   configurationDocument?: unknown;
+  paletteReview?: PaletteReview;
+  paletteAcknowledgment?: PaletteAcknowledgment;
   comment?: string | null;
+};
+
+export type StagedBrandAsset = {
+  digest: string;
+  bytes: number;
 };
 
 export type CreateConfigurationVersionRequest = {
   baseConfigurationVersionId: string;
   configurationDocument: unknown;
+  previewPaletteWarnings?: boolean;
   comment?: string | null;
 };
 
 export type ActivateConfigurationVersionRequest = {
   allowSecurityDowngrade?: boolean | null;
   reason?: string | null;
+  paletteAcknowledgmentReason?: string | null;
 };
 
 export type ClientCredentialsPolicy = {
@@ -1241,6 +1286,11 @@ export type ManagementClient = {
       clientId: string;
     } & ConfigurationTransactionRequest,
   ): Promise<EnvironmentMutationResponse>;
+  uploadBrandAsset(input: {
+    teamId?: string | null;
+    environmentId: string;
+    png: string;
+  }): Promise<StagedBrandAsset>;
   listConfigurationVersions(input: {
     teamId?: string | null;
     environmentId: string;
@@ -1254,12 +1304,14 @@ export type ManagementClient = {
     teamId?: string | null;
     environmentId: string;
     configurationVersionId: string;
-  }): Promise<ConfigurationVersion>;
+  }): Promise<ConfigurationVersion & { etag: string | null }>;
   activateConfigurationVersion(
     input: {
       teamId?: string | null;
       environmentId: string;
       configurationVersionId: string;
+      /** The ETag from getConfigurationVersion, sent as the If-Match header. */
+      ifMatch?: string | null;
     } & ActivateConfigurationVersionRequest,
   ): Promise<EnvironmentMutationResponse>;
   archiveConfigurationVersion(input: {

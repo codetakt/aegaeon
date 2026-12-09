@@ -440,6 +440,7 @@ DEFAULT_FUZZ_TARGETS=(
 	fuzz_ffi_parsers
 	fuzz_introspection
 	fuzz_par
+	fuzz_hosted_brand_png
 )
 # An explicitly empty selection or budget must fail rather than use defaults.
 FUZZ_TARGETS="${FUZZ_TARGETS-${DEFAULT_FUZZ_TARGETS[*]}}"
@@ -447,7 +448,8 @@ FUZZ_TIMEOUT="${FUZZ_TIMEOUT-60s}"
 FUZZ_MAX_TOTAL="${FUZZ_MAX_TOTAL-30}"
 FUZZ_TOTAL_TIMEOUT="${FUZZ_TOTAL_TIMEOUT-}"
 if [ "$FUZZ_LONG" -eq 1 ]; then
-	FUZZ_TOTAL_TIMEOUT="${FUZZ_TOTAL_TIMEOUT_OVERRIDE-600s}"
+	# Retain the existing 85 seconds per target when adding the PNG decoder.
+	FUZZ_TOTAL_TIMEOUT="${FUZZ_TOTAL_TIMEOUT_OVERRIDE-680s}"
 	FUZZ_TIMEOUT="${FUZZ_TIMEOUT_OVERRIDE-auto}"
 	FUZZ_MAX_TOTAL="${FUZZ_MAX_TOTAL_OVERRIDE-auto}"
 fi
@@ -532,9 +534,16 @@ run_fuzz_targets() (
 			result=1
 			continue
 		fi
+		local -a input_corpora=()
+		if [[ $target == fuzz_hosted_brand_png ]]; then
+			# libFuzzer writes discoveries only to the first directory. Initialize
+			# it even on a fresh checkout and keep the checked-in PNG seeds intact.
+			mkdir -p "fuzz/corpus/$target" || return 2
+			input_corpora=("fuzz/corpus/$target" "fuzz/fuzz_targets/hosted_brand_png_seeds")
+		fi
 		echo "[security] Fuzzing $target (internal=${internal}s, watchdog=${watchdog}s)"
 		if timeout --kill-after=10s "${watchdog}s" \
-			"${fuzz_cmd[@]}" run --target-dir "$target_dir" --target "$host" "$target" \
+			"${fuzz_cmd[@]}" run --target-dir "$target_dir" --target "$host" "$target" "${input_corpora[@]}" \
 			-- "-max_total_time=$internal" >"$dir/$target/run.log" 2>&1; then
 			rc=0
 		else

@@ -49,6 +49,7 @@ pub(crate) struct PresentationSettings {
     pub(super) theme_style: String,
     pub(super) hide_provider_attribution: bool,
     pub(super) links: Option<super::FooterLinks>,
+    pub(super) assets: Option<super::BrandAssets>,
 }
 
 impl Default for PresentationSettings {
@@ -57,6 +58,7 @@ impl Default for PresentationSettings {
             service_name: None,
             default_locale: Locale::En,
             theme_style: String::new(),
+            assets: None,
             links: None,
             hide_provider_attribution: false,
         }
@@ -92,6 +94,7 @@ impl PresentationSettings {
             service_name: service_name.map(str::to_owned),
             default_locale,
             theme_style: String::new(),
+            assets: None,
             links: None,
             hide_provider_attribution: false,
         })
@@ -114,6 +117,11 @@ impl PresentationSettings {
             );
         }
         Ok(self)
+    }
+
+    pub(crate) fn with_assets(mut self, assets: Option<&super::BrandAssets>) -> Self {
+        self.assets = assets.cloned();
+        self
     }
 
     pub(crate) fn with_footer(

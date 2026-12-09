@@ -27,7 +27,8 @@ pub use dpop_thumbprint::{
     compute_dpop_jkt_from_proof_with_max_len, jwk_thumbprint_matches, jwk_thumbprint_uri_from_jkt,
 };
 pub use http_headers::{
-    apply_auth_html_security_headers, apply_no_cache_headers, single_header_str, SingleHeaderError,
+    apply_auth_html_security_headers, apply_branded_html_security_headers, apply_no_cache_headers,
+    single_header_str, SingleHeaderError,
 };
 #[cfg(test)]
 pub use json_admission::decode_compact_jwt_header_without_duplicate_keys;

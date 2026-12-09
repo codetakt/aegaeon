@@ -10,6 +10,7 @@ mod audit_events;
 mod audit_query;
 mod audit_redaction;
 mod audit_time;
+mod brand_assets;
 mod client_audit;
 mod client_input;
 mod client_secret_support;

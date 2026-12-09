@@ -160,6 +160,92 @@ async function testLtiRegistrationOperations(): Promise<void> {
   pass("LTI registration operations preserve scope, query, CSRF and conflict responses without retries");
 }
 
+async function testUploadBrandAsset(): Promise<void> {
+  const selected = { teamId: "team/one", environmentId: "env/one" };
+  const png = "iVBORw0KGgo=";
+  const staged = { digest: "a".repeat(64), bytes: 80 };
+  const queue = createFetchQueue([201, 200].map((status) => (call: FetchCall) => {
+    assert.equal(call.method, "POST");
+    assert.equal(new URL(call.url).pathname, "/api/v1/teams/team%2Fone/environments/env%2Fone/brandAssets");
+    assert.equal(call.credentials, "include");
+    assert.equal(call.headers.get("origin"), "https://admin.example.test");
+    assert.equal(call.headers.get("x-csrf-token"), "csrf-asset");
+    assert.deepEqual(parseJsonBody(call), { png });
+    return mockResponse({ status, jsonBody: staged });
+  }));
+  const client = createManagementClient({
+    baseUrl: "https://admin.example.test", fetchImpl: queue.fetchImpl,
+    sessionStore: createInMemoryManagementSessionStore({ origin: "https://admin.example.test", csrfToken: "csrf-asset" }),
+  });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    assert.deepEqual(await client.uploadBrandAsset({ ...selected, png }), staged);
+  }
+  pass("brand asset staging uses the authenticated Environment route for new and existing images");
+}
+
+async function testPaletteAcknowledgment(): Promise<void> {
+  const target = { teamId: "team-1", environmentId: "env-1", configurationVersionId: "draft-1" };
+  const path = "/api/v1/teams/team-1/environments/env-1/configurationVersions";
+  const etag = '"draft-preview"';
+  const reason = "Reviewed the contrast of the primary action in both themes";
+  const warning = {
+    scheme: "light", foreground: "onPrimary", background: "primary", measuredRatio: 3, requiredRatio: 4.5,
+  };
+  const review = { fingerprint: "reviewed-colors", diagnostics: { field: "presentation.colors", pairs: [warning] } };
+  const queue = createFetchQueue([
+    (call) => {
+      assert.equal(new URL(call.url).pathname, path);
+      assert.deepEqual(JSON.parse(String(call.body)), {
+        baseConfigurationVersionId: "active-1", configurationDocument: {}, previewPaletteWarnings: true,
+      });
+      return mockResponse({ status: 201, jsonBody: { id: target.configurationVersionId } });
+    },
+    (call) => {
+      assert.equal(call.method, "GET");
+      assert.equal(new URL(call.url).pathname, path + "/draft-1");
+      return mockResponse({ headers: { ETag: etag }, jsonBody: { paletteReview: review } });
+    },
+    (call) => {
+      assert.equal(call.method, "POST");
+      assert.equal(new URL(call.url).pathname, path + "/draft-1/activate");
+      assert.equal(call.headers.get("if-match"), etag);
+      assert.equal(call.headers.get("x-csrf-token"), "test-csrf");
+      assert.deepEqual(JSON.parse(String(call.body)), { paletteAcknowledgmentReason: reason });
+      return mockResponse({ jsonBody: {} });
+    },
+    () => mockResponse({ headers: { ETag: '"active-version"' }, jsonBody: {
+      paletteAcknowledgment: { ...review, reason, actorId: "admin-1", environmentId: target.environmentId,
+        configurationVersionId: target.configurationVersionId, acceptedAt: "2026-12-01T00:00:00Z" },
+    } }),
+    () => mockResponse({ status: 412, jsonBody: { errorCode: "precondition_failed", message: "Preview changed" } }),
+    (call) => {
+      assert.equal(call.headers.has("if-match"), false);
+      assert.deepEqual(JSON.parse(String(call.body)), {});
+      return mockResponse({ jsonBody: {} });
+    },
+    () => mockResponse({ jsonBody: { id: "older-server" } }),
+  ]);
+  const client = createManagementClient({ baseUrl: "https://admin.example.test", fetchImpl: queue.fetchImpl,
+    sessionStore: createInMemoryManagementSessionStore({ origin: "https://admin.example.test", csrfToken: "test-csrf" }),
+  });
+  await client.createConfigurationVersion({ teamId: target.teamId, environmentId: target.environmentId,
+    baseConfigurationVersionId: "active-1", configurationDocument: {}, previewPaletteWarnings: true });
+  const draft = await client.getConfigurationVersion(target);
+  assert.equal(draft.etag, etag);
+  assert.deepEqual(draft.paletteReview?.diagnostics.pairs[0], warning);
+  const acknowledgment = { ...target, ifMatch: draft.etag, paletteAcknowledgmentReason: reason };
+  await client.activateConfigurationVersion(acknowledgment);
+  const active = await client.getConfigurationVersion(target);
+  assert.equal(active.paletteAcknowledgment?.fingerprint, draft.paletteReview?.fingerprint);
+  assert.equal(active.paletteAcknowledgment?.reason, reason);
+  await assert.rejects(() => client.activateConfigurationVersion(acknowledgment),
+    (error) => error instanceof ManagementApiError && error.status === 412);
+  await client.activateConfigurationVersion(target);
+  assert.equal((await client.getConfigurationVersion(target)).etag, null);
+  assert.equal(queue.calls.length, 7);
+  pass("version preview and acknowledgment preserve the ETag, CSRF, decision receipt and stale-preview error");
+}
+
 async function testLocalAttributes(): Promise<void> {
   const source = { namespace: "local", revision: 1, values: { department: "Engineering", contact: null },
     provenance: { kind: "local", authority: "management:admin", source_revision: "1", observed_at: 1, expires_at: null } };
@@ -551,6 +637,8 @@ async function main() {
   testClientDpopRequestTypes();
   await testClientDpopMetadata();
   await testInvitationDisplayMetadata();
+  await testUploadBrandAsset();
+  await testPaletteAcknowledgment();
 
   assert.equal(MANAGEMENT_OPENAPI_METADATA.title, "Aegaeon Management API");
   assert.equal(MANAGEMENT_OPENAPI_METADATA.version, "v1");

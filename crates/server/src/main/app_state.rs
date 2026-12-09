@@ -91,6 +91,7 @@ pub(super) async fn app_state_from_parts(parts: AppStateParts) -> anyhow::Result
         presentation,
         hosted,
         subject_namespace: None,
+        brand_asset_primary: Default::default(),
         application_authority: Some(Arc::new(
             crate::application_authorization::Authority::from_env(db_pool.clone())
                 .map_err(anyhow::Error::msg)?,

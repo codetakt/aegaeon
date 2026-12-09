@@ -35,11 +35,55 @@ async fn public_mail_landing_is_direct_self_contained_and_disables_caching() {
     let html = std::str::from_utf8(&body).unwrap();
     assert!(html.contains("data-csrf=\"opaque-csrf\""));
     assert!(html.contains(r#"<meta name="referrer" content="no-referrer">"#));
-    assert!(html.contains(r#"<link rel="icon" href="data:,">"#) && csp.contains("img-src data:"));
+    assert!(html.contains(r#"<link rel="icon" href="data:," data-empty-icon>"#));
+    assert!(csp.ends_with("img-src 'self'"));
     assert!(html.contains(r#"<span class="brand-name">Aegaeon</span>"#));
     assert!(html.contains(&format!("<style nonce=\"{nonce}\">")));
     assert!(csp.contains(&format!("style-src 'nonce-{nonce}'")));
     assert!(!html.contains("<script src="));
+}
+
+#[tokio::test]
+async fn branded_unavailable_landing_clears_the_fragment_before_image_markup() {
+    let light = "a".repeat(64);
+    let dark = "b".repeat(64);
+    let assets = serde_json::from_value(serde_json::json!({
+        "lightLogo": light, "darkLogo": dark, "favicon": light,
+    }))
+    .unwrap();
+    let settings = crate::web::PresentationSettings::new(Some("Example service"), None)
+        .unwrap()
+        .with_assets(Some(&assets));
+    let response = landing(
+        settings.for_request(None, None),
+        "https://issuer.example.test",
+        Uuid::from_u128(1),
+        "fixture",
+        42,
+    );
+    let live = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let html = std::str::from_utf8(&live).unwrap();
+    let capture = html.find("let mail = entry.hash").unwrap();
+    let clear = html.find("history.replaceState").unwrap();
+    let release = html.find("node.replaceWith(node.content)").unwrap();
+    assert!(capture < clear && clear < release);
+    assert!(html.contains("<template data-brand-asset><link"));
+    assert!(html.contains("<template data-brand-asset><picture "));
+    assert!(release < html.find("<template data-brand-asset>").unwrap());
+    let response = unavailable(settings.for_request(None, None));
+    let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap();
+    assert!(policy.contains("connect-src 'none'") && policy.contains("img-src 'self'"));
+    let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let html = std::str::from_utf8(&body).unwrap();
+    let clear = html.find("clearFragment();").unwrap();
+    for tag in ["<link", "<style", "<source", "<img"] {
+        assert!(clear < html.find(tag).unwrap());
+    }
+    assert!(html.contains(&format!("/assets/branding/{light}.png")));
+    assert!(html.contains(&format!("/assets/branding/{dark}.png")));
+    assert!(html.contains("Example service") && !html.contains("<form"));
 }
 
 #[tokio::test]

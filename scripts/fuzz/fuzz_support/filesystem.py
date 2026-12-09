@@ -76,6 +76,7 @@ REQUIRED_TARGETS = (
     "fuzz_ffi_parsers",
     "fuzz_introspection",
     "fuzz_par",
+    "fuzz_hosted_brand_png",
 )
 
 

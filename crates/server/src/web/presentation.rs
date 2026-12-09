@@ -14,12 +14,14 @@ const STYLE: &str = include_str!("presentation/page.css");
 const MARK: &str = include_str!("presentation/aegaeon-mark.svg");
 const BRAND_NAME: &str = "Aegaeon";
 
+mod assets;
 mod colors;
 mod footer;
 mod locale;
 mod messages;
 mod settings;
 
+pub(crate) use assets::BrandAssets;
 pub(crate) use colors::{BrandColors, PaletteReview};
 pub(crate) use footer::FooterLinks;
 pub(super) use locale::{accept_language_fields, from_ui_locales};
@@ -36,6 +38,7 @@ pub(crate) struct Presentation<'a> {
     pub(super) theme_style: &'a str,
     pub(super) hide_provider_attribution: bool,
     pub(crate) links: Option<&'a FooterLinks>,
+    pub(crate) assets: Option<&'a BrandAssets>,
 }
 
 #[cfg(test)]
@@ -46,6 +49,7 @@ impl Presentation<'static> {
         service_name: None,
         theme_style: "",
         links: None,
+        assets: None,
         hide_provider_attribution: false,
     };
 }
@@ -74,6 +78,7 @@ impl PresentationSettings {
             service_name: self.service_name(),
             theme_style: &self.theme_style,
             links: self.links.as_ref(),
+            assets: self.assets.as_ref(),
             hide_provider_attribution: self.hide_provider_attribution,
         }
     }
@@ -105,21 +110,32 @@ pub(in crate::web) struct Page<'a> {
     pub(in crate::web) main: &'a str,
     /// Nonce for routes whose CSP does not permit inline styles.
     pub(in crate::web) style_nonce: Option<&'a str>,
-    /// Trusted markup that must run before the document's icon and stylesheet.
+    /// Fragment-clearing script. When set, keep network images inert until it releases them.
     pub(in crate::web) before_assets: &'a str,
     /// Trusted markup after the main region, such as a nonce-bound script.
     pub(in crate::web) after_main: &'a str,
     /// Document referrer policy for pages whose own requests must not leak
     /// the URL. Form pages relying on a same-origin `Origin` leave it unset.
     pub(in crate::web) referrer: Option<&'static str>,
-    /// Declare an empty favicon to suppress the implicit `/favicon.ico`
-    /// request. Only for routes whose CSP permits `img-src data:`; elsewhere
-    /// the browser would report a CSP violation.
-    pub(in crate::web) data_icon: bool,
 }
 
 impl<'a> Page<'a> {
     pub(in crate::web) const fn new(
+        presentation: Presentation<'a>,
+        title: &'a str,
+        main: &'a str,
+    ) -> Self {
+        Self::branded(
+            Presentation {
+                assets: None,
+                ..presentation
+            },
+            title,
+            main,
+        )
+    }
+
+    pub(in crate::web) const fn branded(
         presentation: Presentation<'a>,
         title: &'a str,
         main: &'a str,
@@ -132,7 +148,6 @@ impl<'a> Page<'a> {
             before_assets: "",
             after_main: "",
             referrer: None,
-            data_icon: false,
         }
     }
 
@@ -148,18 +163,47 @@ impl<'a> Page<'a> {
         let referrer = self.referrer.map_or_else(String::new, |policy| {
             format!("<meta name=\"referrer\" content=\"{}\">\n", escape(policy))
         });
-        let icon = if self.data_icon {
-            "<link rel=\"icon\" href=\"data:,\">\n"
-        } else {
+        let defer_image = |html: String| {
+            if self.before_assets.is_empty() {
+                html
+            } else {
+                format!(r#"<template data-brand-asset>{html}</template>"#)
+            }
+        };
+        let icon = self
+            .presentation
+            .assets
+            .and_then(BrandAssets::icon)
+            .map(defer_image)
+            .unwrap_or_default();
+        // Suppress the browser's implicit /favicon.ico request while invitation
+        // images are inert. The configured icon follows this empty placeholder.
+        let placeholder = if self.before_assets.is_empty() {
             ""
+        } else {
+            r#"<link rel="icon" href="data:," data-empty-icon>"#
         };
         let nonce = self.style_nonce.map_or_else(String::new, |nonce| {
             format!(r#" nonce="{}""#, escape(nonce))
         });
-        let header = match self.presentation.service_name {
-            Some(name) => format!(r#"<span class="brand-name">{}</span>"#, escape(name)),
-            None => format!(r#"{}<span class="brand-name">{BRAND_NAME}</span>"#, mark()),
-        };
+        let logo = self
+            .presentation
+            .assets
+            .and_then(BrandAssets::logo)
+            .map_or_else(
+                || {
+                    if self.presentation.service_name.is_some() {
+                        String::new()
+                    } else {
+                        mark()
+                    }
+                },
+                defer_image,
+            );
+        let header = format!(
+            r#"{logo}<span class="brand-name">{}</span>"#,
+            escape(self.presentation.service())
+        );
         let attribution = if self.presentation.service_name.is_some()
             && !self.presentation.hide_provider_attribution
         {
@@ -182,7 +226,7 @@ impl<'a> Page<'a> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 {referrer}<title>{title}</title>
-{before_assets}{icon}<style{nonce}>{STYLE}{theme}</style>
+{before_assets}{placeholder}{icon}<style{nonce}>{STYLE}{theme}</style>
 </head>
 <body>
 <div class="page">
@@ -309,11 +353,8 @@ mod tests {
         page.style_nonce = Some("abc_-");
         page.after_main = "<script nonce=\"abc_-\"></script>";
         page.referrer = Some("no-referrer");
-        page.data_icon = true;
         let html = page.render();
-        assert!(
-            html.contains("<title>Continue</title>\n<link rel=\"icon\" href=\"data:,\">\n<style")
-        );
+        assert!(html.contains("<title>Continue</title>\n<style"));
         assert!(html.contains("<meta name=\"referrer\" content=\"no-referrer\">\n<title>"));
         assert!(html.contains(r#"<style nonce="abc_-">"#));
         assert!(html.contains("</main>\n</div>\n<script nonce=\"abc_-\"></script>\n</body>"));

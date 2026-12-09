@@ -341,6 +341,73 @@ Hosted page presentation (`presentation`, optional; normative):
 
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.
+
+### Hosted images
+
+An Environment lifecycle administrator in a live interactive management session can POST
+`{"png":"…"}` to `/api/v1/teams/{teamId}/environments/{environmentId}/brandAssets`.
+Send a single PNG as padded standard base64. Both the source and the canonical image are
+limited to 256 KiB and each dimension to 1,024 pixels. The response identifies the canonical
+sRGB image by its SHA-256 digest. Uploading the same image again returns the same digest.
+Untagged PNG images are interpreted as sRGB. For tagged sources, export to sRGB with an
+`sRGB` chunk before upload. Its standard companion gamma and chromaticity values are
+accepted. Embedded ICC profiles, other color spaces and HDR metadata are rejected.
+Each server process normalizes up to two authorized uploads at a time across all Environments.
+If both slots are occupied, the upload returns HTTP 429 immediately. Retry after a slot is free.
+A disconnected upload holds its slot until its normalization worker finishes.
+An Environment can retain up to 64 distinct images and 8 MiB of canonical bytes.
+
+Use the digests in `presentation.assets.lightLogo`, `darkLogo` and `favicon` on a configuration
+version. Roles can share a digest. Stage the files in that Environment before creating the
+version. Update all serving replicas to an asset-capable build before activating the version.
+Activation publishes the digests at `/assets/branding/{digest}.png` on the issuer origin.
+On the standard server, apply the runtime grants from `scripts/operations/provision-runtime.sql`
+before starting the new binary. Startup reads the primary's lifecycle selection, which can be
+empty. If that read fails, the process exits before it listens for HTTP. Restore primary
+access and restart the server. Observed serving uses its independently validated generation.
+Budget up to 32 sustained primary lookups per second per serving replica, a burst of
+64 and up to four simultaneous lookups.
+
+Rehearse the following procedure in staging before first publishing images in production.
+Record the configuration and generation used, the drain time and the outcome. Keep separate
+records for staging and production.
+
+1. Verify that intermediaries honor `Cache-Control: no-store` on hosted HTML. Stop the
+   last replica that can return the retired presentation and disable its automatic restart.
+   Include every pool that can still serve that configuration.
+2. Run `scripts/operations/collect-hosted-brand-assets.sql` on the primary with the verified
+   `environment_id`, `configuration_version_id`, `deployment_id` and `generation`.
+   Set `previous_renderers_drained=true` and review the dry-run counts. Once the drain
+   is confirmed, repeat with `commit=true`. This first committed observation starts the
+   86,400-second retention period on the primary clock. Repeating it in the same generation
+   cannot extend the deadline for the same retired reference. Later sweeps can omit the
+   drain assertion.
+3. For a binary downgrade, first roll back the presentation. Drain every replica that can still
+   return the withdrawn presentation, then downgrade all serving peers together. The rollback
+   pin protects the immediately preceding configuration. If an emergency requires a mixed fleet, set an explicit end time and keep
+   image requests routed to asset-capable peers for as long as rendered pages can refer to
+   those images. Drafts retain their staged bytes.
+4. After a restore into a new runtime generation, verify the serving fleet and automatic
+   restart settings again. Record a fresh drain for that generation to start its retention
+   period.
+
+On a standard primary with no lifecycle generation, pass `empty_lifecycle=true`,
+`environment_id` and the current `configuration_version_id`. Omit `deployment_id`
+and `generation`. This sweep reclaims staged uploads aged at least 86,400 seconds
+that have no web pin and no reference in any configuration version. It preserves
+previously rendered images and rejects a renderer-drain assertion. Review the dry
+run before passing `commit=true`. The first lifecycle activation and this sweep
+exclude one another. Use the generation-bound procedure above for retired web pins.
+
+Qualify image references in queued mail separately under #391 before enabling them.
+The approved limits for branded mail in #391 are five seconds total to fetch a sealed
+logo and three seconds total to read an adapter capability response, with a maximum body
+of 16,384 bytes. Cap probe backoff at 60 seconds. Successful observations expire after
+five minutes. Keep the serialized mail envelope within 8,192 bytes. A deliverable message
+must retain its assets through its original deadline independently of the web retention period.
+
+### Other hosted response policies
+
 - OAuth `form_post` success and error pages use the authorization's selected language for
   the page title and manual submit control. Both languages use the registered destination,
   the original protocol field values and the same nonce-protected submission script.

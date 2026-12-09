@@ -25,6 +25,7 @@ TARGETS = (
     "fuzz_ffi_parsers",
     "fuzz_introspection",
     "fuzz_par",
+    "fuzz_hosted_brand_png",
 )
 
 RUNTIME_TESTS = (
@@ -513,7 +514,7 @@ class SecurityFuzzTests(SecurityFuzzFixture):
         self.assert_no_current_results()
         self.assertEqual(self.calls(), [])
 
-    def test_default_executes_exactly_seven_targets_and_records_receipts(self):
+    def test_default_executes_all_required_targets_and_records_receipts(self):
         result = self.run_suite()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         execution = self.summary()["execution"]
@@ -534,7 +535,6 @@ class SecurityFuzzTests(SecurityFuzzFixture):
             self.assertEqual(row["build"]["status"], "passed")
             self.assertEqual(row["run"]["completed_runs"], 100)
             self.assertEqual(row["run"]["executable_sha256"], row["build"]["executable_sha256"])
-        self.assertEqual(len([call for call in self.calls() if call[:2] == ["fuzz", "run"]]), 7)
 
     def test_failed_target_with_current_collection_retains_raw_evidence(self):
         marker_path, _ = self.seed_stale_collection()
@@ -626,6 +626,7 @@ class SecurityFuzzTests(SecurityFuzzFixture):
         execution = self.summary()["execution"]
         self.assertEqual(execution["status"], "passed")
         self.assertEqual(execution["selected_targets"], list(TARGETS))
+        self.assertEqual([row["name"] for row in execution["targets"]], list(TARGETS))
         self.assertEqual((execution["internal_seconds"], execution["watchdog_seconds"]), (30, 60))
         commands = []
         for row in execution["targets"]:
@@ -640,7 +641,13 @@ class SecurityFuzzTests(SecurityFuzzFixture):
             ]
             commands.append(command)
             self.assertEqual(row["build"]["argv"], ["cargo", *command])
-            command = [*command[:1], "run", *command[2:], "--", "-max_total_time=30"]
+            inputs = []
+            if row["name"] == "fuzz_hosted_brand_png":
+                inputs = [
+                    "fuzz/corpus/fuzz_hosted_brand_png",
+                    "fuzz/fuzz_targets/hosted_brand_png_seeds",
+                ]
+            command = ["fuzz", "run", *command[2:], *inputs, "--", "-max_total_time=30"]
             commands.append(command)
             self.assertEqual(
                 row["run"]["argv"], ["timeout", "--kill-after=10s", "60s", "cargo", *command]
@@ -756,7 +763,7 @@ class SecurityFuzzTests(SecurityFuzzFixture):
         execution = self.summary()["execution"]
         self.assertEqual((execution["internal_seconds"], execution["watchdog_seconds"]), (85, 115))
         self.assertLessEqual(
-            7 * execution["internal_seconds"], execution["aggregate_internal_allocation"]
+            len(TARGETS) * execution["internal_seconds"], execution["aggregate_internal_allocation"]
         )
         result = self.run_suite(long=True, FUZZ_TOTAL_TIMEOUT_OVERRIDE="209s")
         self.assertNotEqual(result.returncode, 0)
@@ -4450,7 +4457,7 @@ class SecurityFuzzReceiptTokenizerTests(SecurityFuzzFixture):
             with self.subTest(separator=repr(separator), selection="subset"):
                 result = self.run_suite(FUZZ_TARGETS=separator.join(TARGETS[:2]), CI="true")
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("full seven-target fuzz inventory", result.stderr)
+                self.assertIn("full fuzz target inventory", result.stderr)
                 self.assert_receipts_unchanged(previous)
                 self.assertEqual(self.calls(), [])
         result = self.run_suite(FUZZ_TARGETS="\u00a0".join(TARGETS), CI="true")

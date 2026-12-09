@@ -10,6 +10,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod attributes;
+mod brand_assets;
 mod client_credentials_policy;
 mod client_credentials_reload;
 mod connector;

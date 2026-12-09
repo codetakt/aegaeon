@@ -225,7 +225,7 @@ async fn display(
     );
     let mut response = crate::web::local_auth_support::local_auth_response(
         StatusCode::OK,
-        crate::web::presentation::Page::new(
+        crate::web::presentation::Page::branded(
             presentation,
             messages.select_organization_heading,
             &main,

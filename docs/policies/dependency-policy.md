@@ -95,6 +95,19 @@ For `zmij`, the existing Mozilla import supplies a full `safe-to-deploy` audit o
 version in the product, fuzz and sanitizer graphs. The human release review
 remains tracked in [#220](https://github.com/codetakt/aegaeon/issues/220).
 
+## Hosted PNG assets
+
+The product and fuzz lockfiles select `png 0.18.1` and `fdeflate 0.3.7`
+for the hosted image upload route. Both crates forbid unsafe code. The route
+checks dimensions and scanline length before allocating pixels. It limits input,
+decoded working buffers and the newly encoded PNG separately. The published
+image contains the canonical pixels and its digest covers those exact bytes.
+
+The configured audit sources do not currently cover the complete `png 0.18.1`
+release. An independent published delta covers `0.18.0-rc` through `0.18.1`
+and is available for the Security/Verification release review in #220.
+[PNG delta audit](https://github.com/Ortham/supply-chain/blob/8bf8f1fcd1a61c77d6deb00730c80d95d31a27c1/audits.toml)
+
 ## Planned `cargo vet` Rollout
 1. **Bootstrap**
    - Keep `cargo-vet` available in the flake dev shell (`cargo-vet` binary).

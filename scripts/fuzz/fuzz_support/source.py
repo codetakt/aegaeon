@@ -69,11 +69,11 @@ def selected_targets() -> list[str]:
     if not selected or len(selected) != len(set(selected)):
         invalid("FUZZ_TARGETS must be nonempty and contain no duplicates")
     if set(load_targets()) != set(REQUIRED_TARGETS):
-        invalid("fuzz manifest differs from the required seven-target inventory")
+        invalid("fuzz manifest differs from the required target inventory")
     if any(name not in REQUIRED_TARGETS for name in selected):
         invalid("FUZZ_TARGETS contains an unknown target")
     if os.environ.get("CI") == "true" and set(selected) != set(REQUIRED_TARGETS):
-        invalid("CI requires the full seven-target fuzz inventory")
+        invalid("CI requires the full fuzz target inventory")
     return selected
 
 

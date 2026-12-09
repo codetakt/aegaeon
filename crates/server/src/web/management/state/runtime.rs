@@ -1,3 +1,4 @@
+use crate::web::management::brand_assets::normalization;
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use super::session_store::ManagementSessionStore;
 pub struct ManagementState {
     pub cfg: Arc<ManagementConfig>,
     pub(crate) database: Option<PgPool>,
+    pub(in crate::web::management) brand_normalizers: Arc<tokio::sync::Semaphore>,
     pub(in crate::web::management) sessions: Arc<ManagementSessionStore>,
     pub(in crate::web::management) login_rate_limiter: Arc<VerificationRateLimiter>,
 }
@@ -33,6 +35,7 @@ impl ManagementState {
             cfg: Arc::new(cfg),
             database: None,
             sessions: Arc::new(sessions),
+            brand_normalizers: normalization::slots(),
             login_rate_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
         }
     }
@@ -56,6 +59,7 @@ impl ManagementState {
             cfg: Arc::new(cfg),
             database: None,
             sessions: Arc::new(sessions),
+            brand_normalizers: normalization::PROCESS_SLOTS.clone(),
             login_rate_limiter: Arc::new(VerificationRateLimiter::from_postgres(
                 pool.clone(),
                 runtime_state_namespace,

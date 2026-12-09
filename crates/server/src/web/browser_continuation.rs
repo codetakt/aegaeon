@@ -21,7 +21,7 @@ fn invalid_html(presentation: Presentation<'_>) -> String {
         text(messages.unable_to_continue_heading),
         text(messages.unable_to_continue)
     );
-    Page::new(presentation, messages.unable_to_continue_heading, &main).render()
+    Page::branded(presentation, messages.unable_to_continue_heading, &main).render()
 }
 
 fn html_headers(response: &mut Response) {
@@ -34,7 +34,7 @@ fn html_headers(response: &mut Response) {
     ] {
         response.headers_mut().remove(name);
     }
-    util::apply_auth_html_security_headers(response);
+    util::apply_branded_html_security_headers(response);
 }
 
 fn invalid(presentation: Presentation<'_>, mut response: Response, status: StatusCode) -> Response {
@@ -52,7 +52,7 @@ fn navigate(
     link: &str,
 ) -> Response {
     let nonce = aegaeon_crypto::rand::random_base64url(16);
-    let csp = format!("default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'");
+    let csp = format!("default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'");
     let Ok(csp) = HeaderValue::from_str(&csp) else {
         return invalid(presentation, response, StatusCode::INTERNAL_SERVER_ERROR);
     };
@@ -66,7 +66,7 @@ fn navigate(
     let html = Page {
         style_nonce: Some(&nonce),
         after_main: &script,
-        ..Page::new(presentation, heading, &main)
+        ..Page::branded(presentation, heading, &main)
     }
     .render();
     *response.status_mut() = StatusCode::OK;

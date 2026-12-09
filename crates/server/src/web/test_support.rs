@@ -1,6 +1,7 @@
 //! Shared database-backed HTTP test fixtures. No production request checks are bypassed.
 mod authorization;
 pub(crate) mod log_capture;
+mod observed;
 mod postgres_grants;
 mod projections;
 use super::AppState;
@@ -12,6 +13,7 @@ pub(crate) use authorization::{
     derive_test_authorization_runtime, reload_authorization_runtime, seed_oidc_configuration,
     seed_request_object_encryption_key, update_test_policy, with_oidc_fixture_key,
 };
+pub(crate) use observed::observed_primary;
 pub(crate) use postgres_grants::use_postgres_grants;
 pub(crate) use projections::seed_test_projection;
 use serde_json::json;
@@ -111,6 +113,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
     let mut state = AppState {
         hosted: None,
         subject_namespace: None,
+        brand_asset_primary: Default::default(),
         application_authority: None,
         presentation: Arc::default(),
         cfg: Arc::clone(&cfg),
@@ -205,7 +208,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
     };
     state.management.database = Some(test_management_pool(&state.db_pool).await?);
     state.validate_subject_namespace().await?;
-    Ok(state)
+    Ok(state.bind_brand_asset_primary().await?)
 }
 
 fn test_par_endpoint() -> TestResult<crate::par::ParEndpoint> {

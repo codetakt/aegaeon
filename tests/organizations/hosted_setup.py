@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from current_database import connect
 from delivery_journey import require
+from hosted_brand_images import stage_images
 from hosted_schema import install
 from issuer_configuration import GRANTS
 from protocol_setup import ADMIN, READ
@@ -98,6 +99,8 @@ def activate_reviewed_palette(api):
         "light": theme("#ffffff", "#000000"),
         "dark": theme("#111111", "#ffffff"),
     }
+    assets = stage_images(api)
+    document["presentation"]["assets"] = assets
     draft, _ = api.call(
         "POST",
         versions,
@@ -117,6 +120,7 @@ def activate_reviewed_palette(api):
         {"paletteAcknowledgmentReason": "Exercise primary labels in both themes"},
         tag=tag,
     )
+    return assets
 
 
 def exchange_policy(f, api):

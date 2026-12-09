@@ -102,7 +102,10 @@ pub(super) async fn activate_configuration_version_inner(
     .await?;
     if let Some(review) = palette_review {
         palette::record_acceptance(&mut tx, &audit_context, review, request_id).await?;
-        palette::confirm_current_session(&mut tx, state, headers, session, request_id).await?;
+        crate::web::management::session_support::confirm_current_session(
+            &mut tx, state, headers, session, request_id,
+        )
+        .await?;
     }
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, management_connection, request_id).await?;

@@ -22,9 +22,15 @@ pub(super) fn local_password_acr_error_response(presentation: Presentation<'_>) 
     )
 }
 
-pub(super) fn local_auth_response(status: StatusCode, html: String) -> Response {
+pub(super) fn restricted_html_response(status: StatusCode, html: String) -> Response {
     let mut response = (status, Html(html)).into_response();
     util::apply_auth_html_security_headers(&mut response);
+    response
+}
+
+pub(super) fn local_auth_response(status: StatusCode, html: String) -> Response {
+    let mut response = (status, Html(html)).into_response();
+    util::apply_branded_html_security_headers(&mut response);
     response
 }
 

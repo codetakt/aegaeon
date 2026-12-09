@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -51,7 +52,11 @@ class FuzzCorpusTests(unittest.TestCase):
         result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads((self.artifacts / "run_summary.json").read_text())
-        self.assertEqual(len(summary["targets"]), 7)
+        manifest = tomllib.loads((self.root / "fuzz/Cargo.toml").read_text())
+        self.assertCountEqual(
+            [entry["name"] for entry in summary["targets"]],
+            [binary["name"] for binary in manifest["bin"]],
+        )
         self.assertTrue((self.root / "fuzz/corpus/fuzz_par").is_dir())
         self.assertFalse((self.root / "scripts/fuzz/corpus").exists())
 

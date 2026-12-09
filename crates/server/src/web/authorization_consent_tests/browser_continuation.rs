@@ -29,7 +29,7 @@ async fn consent_form_referrer_policy_preserves_strict_origin_validation() -> Te
         assert_eq!(response.headers()[header::X_FRAME_OPTIONS], "DENY");
         assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(response.headers()[header::CONTENT_SECURITY_POLICY],
-            "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'none'; script-src 'none'; style-src 'unsafe-inline'");
+            "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self'; script-src 'none'; style-src 'unsafe-inline'");
         let html = String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await?.to_vec())?;
         let token = transaction(&html)?.to_owned();
         let valid = header::HeaderValue::from_str(&state.issuer)?;

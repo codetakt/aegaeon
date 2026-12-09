@@ -186,6 +186,8 @@ def record_target(directory: Path, name: str, phase: str, exit_code: int) -> boo
         name,
     ]
     if phase == "run":
+        if name == "fuzz_hosted_brand_png":
+            command.extend([f"fuzz/corpus/{name}", "fuzz/fuzz_targets/hosted_brand_png_seeds"])
         command = [
             "timeout",
             "--kill-after=10s",

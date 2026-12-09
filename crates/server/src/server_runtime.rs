@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(deprecated))]
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use std::sync::Arc;
 use tracing::{info, warn};
@@ -442,6 +442,14 @@ async fn build_server_runtime_with_inputs(
     })
     .await?;
 
+    let state = if observed.is_some() {
+        state
+    } else {
+        state
+            .bind_brand_asset_primary()
+            .await
+            .context("could not bind branding reads to the startup primary")?
+    };
     Ok(BuiltServerRuntime {
         state,
         database_runtime_config,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::web::local_auth_support::local_auth_response;
+use crate::web::local_auth_support::restricted_html_response;
 use crate::web::presentation::{fill, text, Page};
 use axum::http::{header, HeaderValue};
 
@@ -8,10 +8,13 @@ pub(super) fn result(
     status: StatusCode,
     message: LocalMessage,
 ) -> Response {
-    local_auth_response(
+    restricted_html_response(
         status,
         super::super::render_local_result_page(
-            presentation,
+            Presentation {
+                assets: None,
+                ..presentation
+            },
             LocalMessage::ContactTitle,
             message,
             None,
@@ -79,7 +82,7 @@ pub(super) fn form(
         enter = text(messages.contact_enter_code),
         status = text(messages.contact_status),
     );
-    let mut response = local_auth_response(
+    let mut response = restricted_html_response(
         StatusCode::OK,
         Page::new(presentation, heading, &body).render_decision(),
     );
@@ -115,7 +118,7 @@ pub(super) fn requested(
         enter = text(messages.contact_enter_code),
         status = text(messages.contact_check_operation),
     );
-    local_auth_response(
+    restricted_html_response(
         StatusCode::ACCEPTED,
         Page::new(presentation, messages.contact_requested, &body).render_decision(),
     )

@@ -120,6 +120,7 @@ fn test_app_state(
     Ok(AppState {
         hosted: None,
         subject_namespace: None,
+        brand_asset_primary: Default::default(),
         application_authority: None,
         presentation: Arc::default(),
         cfg: Arc::clone(&cfg),
@@ -226,6 +227,7 @@ fn test_management_state() -> ManagementState {
         cfg: Arc::new(cfg),
         database: None,
         sessions: Arc::new(sessions),
+        brand_normalizers: crate::web::management::brand_assets::normalization::slots(),
         login_rate_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
     }
 }

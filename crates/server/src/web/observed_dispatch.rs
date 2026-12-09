@@ -111,7 +111,10 @@ pub(super) async fn outer(
             unavailable(&boundary.state)
         }
     };
-    if boundary.state.runtime_restart.is_requested() {
+    if boundary.state.runtime_restart.is_requested()
+        && !(super::brand_assets::admitted(&req)
+            && super::brand_assets::permits_restart(&boundary.state))
+    {
         return refusal();
     }
     let target = if path.starts_with("/api/v1/") {
