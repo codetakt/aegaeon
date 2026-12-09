@@ -202,7 +202,15 @@ def check_contact_and_logout_revisions(database, previous):
     expected_tail = sql("fresh", REVISIONS)[-7:]
     assert [version for version, _ in expected_tail] == [
         migration.split("_", 1)[0]
-        for migration in (CONTACT, MINIMAL_LOGOUT, REMEMBERED, OFFLINE_CONSENT, PALETTE, BRAND_ASSETS, FINAL)
+        for migration in (
+            CONTACT,
+            MINIMAL_LOGOUT,
+            REMEMBERED,
+            OFFLINE_CONSENT,
+            PALETTE,
+            BRAND_ASSETS,
+            FINAL,
+        )
     ]
     assert sql(database, REVISIONS) == [*previous, *expected_tail]
 
@@ -953,15 +961,20 @@ class Fixture:
                         public_retained_messages=public_retained_messages-totals.retained
                    FROM totals WHERE c.environment_id=totals.environment_id""",
         )
-        preserved = "SELECT to_jsonb(m)-'wire_version' FROM aegaeon.notification_messages m ORDER BY id"
+        preserved = (
+            "SELECT to_jsonb(m)-'wire_version' FROM aegaeon.notification_messages m ORDER BY id"
+        )
         known = sql(database, preserved)
         counts = sql(database, occupancy)
-        assert len(known) == 3 and counts == [(2, 3, 0, 0)]
+        assert len(known) == 3
+        assert counts == [(2, 3, 0, 0)]
         self.migrate(database, directory)
         assert sql(database, preserved) == known
         assert sql(database, occupancy) == counts
         assert sql(database, REVISIONS)[:-1] == revisions
-        versions = "SELECT wire_version,count(*) FROM aegaeon.notification_messages GROUP BY 1 ORDER BY 1"
+        versions = (
+            "SELECT wire_version,count(*) FROM aegaeon.notification_messages GROUP BY 1 ORDER BY 1"
+        )
         assert sql(database, versions) == [(2, 1), (3, 2)]
 
     def withdrawn_address_upgrade(self, database, directory):
