@@ -9,16 +9,7 @@ fn contact_message(
     let mut context = f.context.clone();
     context.message_id = Uuid::new_v4();
     context.adapter_wire_version = binding;
-    Prepared::seal(
-        context,
-        Object {
-            id: object,
-            parent: None,
-        },
-        &f.public_key,
-        Zeroizing::new(b"one fixed secret proof".to_vec()),
-        100,
-    )
+    f.prepare_environment_message(context, object)
 }
 
 #[tokio::test]

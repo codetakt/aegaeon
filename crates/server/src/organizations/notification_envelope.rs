@@ -15,6 +15,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod keys;
+mod wire_payload;
 pub(crate) use keys::PrivateKeyError;
 pub use keys::{KeyVersion, PrivateDeliveryKey, PrivateKeyRing, PublicDeliveryKey};
 
@@ -179,6 +180,18 @@ fn valid_id(value: &str) -> bool {
 }
 
 impl MessageContext {
+    fn matches_payload(&self, plaintext: &[u8]) -> bool {
+        plaintext.len() <= MAX_PAYLOAD_BYTES
+            && sha256_digest(plaintext) == self.payload_digest
+            && match self.adapter_wire_version {
+                None => true,
+                Some(4) => {
+                    self.queue_wire_version() == Some(4) && wire_payload::matches(self, plaintext)
+                }
+                Some(_) => false,
+            }
+    }
+
     /// The durable queue has a closed scope/format contract. Legacy messages
     /// retain the exact protected header used by their original producer.
     pub(crate) fn queue_wire_version(&self) -> Option<i16> {
@@ -284,8 +297,7 @@ impl PublicDeliveryKey {
     ) -> Result<String, Error> {
         context.validate(now)?;
         self.version.admit(context, now, true)?;
-        if plaintext.len() > MAX_PAYLOAD_BYTES || sha256_digest(plaintext) != context.payload_digest
-        {
+        if !context.matches_payload(plaintext) {
             return Err(Error::InvalidInput);
         }
         let header = protected(context, &self.version.id, &self.fingerprint)?;
@@ -371,7 +383,7 @@ impl PrivateKeyRing {
             jwe::decrypt_a256gcm(&mut cek, &iv, &ciphertext, &tag, header.as_bytes())
                 .map_err(|_| Error::OpenFailed)?,
         );
-        if sha256_digest(&plaintext) != context.payload_digest {
+        if !context.matches_payload(&plaintext) {
             return Err(Error::OpenFailed);
         }
         Ok(plaintext)
