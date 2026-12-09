@@ -14,16 +14,26 @@ async fn check_returns(fixture: &Fixture, state: &AppState) -> TestResult {
     let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
     let sid = session(state, format!("organization-user-{}", fixture.users[1])).await?;
     let selector = selector_uri(state, &key)?;
-    for (locale, browser, heading, link) in [
+    let registration_name: String = sqlx::query_scalar(
+        "SELECT name FROM aegaeon.clients WHERE environment_id=$1 AND client_identifier=$2",
+    )
+    .bind(state.environment_id)
+    .bind(OWNER)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(!registration_name.is_empty() && registration_name != OWNER);
+    for (locale, browser, application_label, heading, link) in [
         (
             "en",
             "ja",
+            "Application (client ID)",
             "Returning to the application",
             "Return to the application",
         ),
         (
             "ja",
             "en",
+            "アプリケーション（クライアント ID）",
             "アプリケーションに戻っています",
             "アプリケーションに戻る",
         ),
@@ -32,6 +42,17 @@ async fn check_returns(fixture: &Fixture, state: &AppState) -> TestResult {
         for consent in [None, Some("deny"), Some("approve")] {
             let (status, picker) = page_in_language(state, &sid, &uri, None, Some(browser)).await?;
             assert_eq!(status, StatusCode::OK);
+            let check_application = |html: &str| {
+                assert!(html.contains(&format!(
+                    "<dt>{application_label}</dt><dd><strong><bdi>{OWNER}</bdi></strong></dd>"
+                )));
+                assert_eq!(html.matches(&format!(">{OWNER}<")).count(), 1);
+                assert!(
+                    !html.contains(&registration_name),
+                    "unapproved registration name"
+                );
+            };
+            check_application(&picker);
             let mut form = picker;
             if consent.is_some() {
                 let select = [
@@ -42,6 +63,7 @@ async fn check_returns(fixture: &Fixture, state: &AppState) -> TestResult {
                     page_in_language(state, &sid, "/auth/consent", Some(&select), Some(browser))
                         .await?;
                 assert_eq!(status, StatusCode::OK);
+                check_application(&consent_page);
                 form = consent_page;
             }
             let decision = [
