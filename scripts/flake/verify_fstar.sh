@@ -406,7 +406,7 @@ MODULES="$MODULES token/TokenExchange.TargetPolicy.fst"
 MODULES="$MODULES token/TokenExchange.GrantLaws.fst token/TokenExchange.Lifetime.fst"
 MODULES="$MODULES management/Configuration.Membership.fst token/TokenExchange.Integration.fst"
 # Step-up
-MODULES="$MODULES stepup/StepUp.fst"
+MODULES="$MODULES stepup/StepUp.fst local_auth/LocalAuth.State.fst"
 # HashComputation model
 MODULES="$MODULES HashComputation.Model.fst"
 # DCR Management (Phase 8b)

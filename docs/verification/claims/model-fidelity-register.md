@@ -497,3 +497,17 @@ transactions, clock conversion, JWS admission or production correspondence.
 Signed expiration caps are validated externally by statement admission and the
 refresh/cache wrappers. No matrix row is promoted and no product assurance
 obligation is discharged by this model alignment.
+
+## Local authenticator counters and TOTP steps
+
+The F* model in `fstar/local_auth/LocalAuth.State.fst` describes the
+signature counter transition and TOTP window using natural numbers. The
+Rust core also rejects negative clock and replay-floor inputs. The Kani
+harnesses in `crates/kani-harness/src/local_auth.rs` exercise the Rust
+functions over their machine integer domains. The correspondence covers
+these arithmetic decisions. Ceremony verification, factor identity, and
+atomic persistence across concurrent requests remain open under #531.
+The global matrix records these local policy checks as WEBAUTHN-003,
+WEBAUTHN-004, and 6238-002. Before enabling the ceremonies, record the
+applicable WebAuthn and TOTP editions and server roles in the standards
+baseline and exercise the mounted authentication and storage paths.

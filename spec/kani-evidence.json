@@ -1591,6 +1591,48 @@
           "domain": "Current production SQL pool partition over arbitrary u32 total/reserve inputs. Both classes remain nonempty and sum exactly to the configured total. Does not prove SQLx pool behavior, cancellation, fairness, provider limits or latency."
         }
       ]
+    },
+    {
+      "id": "local-authenticator-state",
+      "class": "required",
+      "gating": "evidence",
+      "package": {
+        "name": "aegaeon-kani-harness",
+        "manifest": "crates/kani-harness/Cargo.toml"
+      },
+      "crate": "aegaeon_kani_harness",
+      "features": [],
+      "no_default_features": false,
+      "cfg": [
+        "kani"
+      ],
+      "default_unwind": 4,
+      "harnesses": [
+        {
+          "name": "local_auth::verify_sign_count_exact_u32_domain",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "Every pair of u32 counter values including exhaustion and the all-zero transition.",
+          "rows": [
+            "WEBAUTHN-004"
+          ]
+        },
+        {
+          "name": "local_auth::authenticator_flags_exact_domain",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "Every flag byte, UV policy and optional previous backup eligibility.",
+          "rows": [
+            "WEBAUTHN-003"
+          ]
+        },
+        {
+          "name": "local_auth::totp_window_exact_domain",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "Every signed 64-bit clock and optional previous step. All three eligible slots are checked against independent widened arithmetic.",
+          "rows": [
+            "6238-002"
+          ]
+        }
+      ]
     }
   ]
 }

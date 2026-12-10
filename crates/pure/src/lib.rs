@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 // Production arithmetic; this module is identical with and without cfg(kani).
+pub mod local_auth;
 pub mod organization_bounds;
 pub mod organization_creation;
 pub mod organization_history;
