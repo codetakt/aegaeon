@@ -99,6 +99,13 @@ user-id = 160111
 user-login = "aws-sdk-rust-ci"
 user-name = "AWS SDK Rust Bot"
 
+[[publisher.aws-smithy-json]]
+version = "0.62.7"
+when = "2026-06-01"
+user-id = 160111
+user-login = "aws-sdk-rust-ci"
+user-name = "AWS SDK Rust Bot"
+
 [[publisher.aws-smithy-observability]]
 version = "0.2.6"
 when = "2026-03-02"
@@ -127,9 +134,23 @@ user-id = 160111
 user-login = "aws-sdk-rust-ci"
 user-name = "AWS SDK Rust Bot"
 
+[[publisher.aws-smithy-runtime-api]]
+version = "1.12.3"
+when = "2026-06-01"
+user-id = 160111
+user-login = "aws-sdk-rust-ci"
+user-name = "AWS SDK Rust Bot"
+
 [[publisher.aws-smithy-types]]
 version = "1.4.7"
 when = "2026-03-16"
+user-id = 160111
+user-login = "aws-sdk-rust-ci"
+user-name = "AWS SDK Rust Bot"
+
+[[publisher.aws-smithy-types]]
+version = "1.4.9"
+when = "2026-06-01"
 user-id = 160111
 user-login = "aws-sdk-rust-ci"
 user-name = "AWS SDK Rust Bot"
@@ -296,6 +317,13 @@ user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
+[[publisher.proc-macro2]]
+version = "1.0.107"
+when = "2026-07-19"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
 [[publisher.quickcheck_macros]]
 version = "1.1.0"
 when = "2025-05-05"
@@ -320,6 +348,13 @@ user-name = "Dirkjan Ochtman"
 [[publisher.quote]]
 version = "1.0.41"
 when = "2025-09-29"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.quote]]
+version = "1.0.47"
+when = "2026-07-19"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
@@ -425,6 +460,13 @@ user-name = "Alice Ryhl"
 [[publisher.syn]]
 version = "2.0.107"
 when = "2025-10-18"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.syn]]
+version = "2.0.119"
+when = "2026-07-15"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"

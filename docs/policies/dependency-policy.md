@@ -238,6 +238,20 @@ optional AWS graph with the exact release candidate under issue #220 before
 Release Engineering publishes a release. The existing Phase 1 soft gate remains;
 no new exemption or approval exception is introduced.
 
+## AWS SDK JSON advisory — 2026-12-10
+
+The product lockfile selects `aws-smithy-json 0.62.7` for the optional KMS
+feature. With advisory database revision `94bf588e60c2b4779286058de56a44d65725d6ec`,
+Cargo Audit reports [RUSTSEC-2026-0661](https://rustsec.org/advisories/RUSTSEC-2026-0661.html)
+on 0.62.5 and zero vulnerabilities on the updated product, fuzz and sanitizer lockfiles.
+
+The shared Cargo Vet lock retains publisher records for six updated versions
+under existing trust entries. Two new transitive dependencies,
+`aws-smithy-runtime-api-macros 1.0.0` and `aws-smithy-schema 0.1.0`, need
+source review under #220. The frozen product graph has 59 missing versions
+after the update and had 57 before it. Fuzz has the same 57 missing versions
+on both revisions, and all 11 sanitizer dependencies pass the frozen check.
+
 ## Human review required before the next release
 
 [Issue #220](https://github.com/codetakt/aegaeon/issues/220) is an open release
