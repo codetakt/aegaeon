@@ -160,6 +160,7 @@ catalog! {
     signed_in_account_label,
     account_subject_label,
     invitation_access_notice,
+    consent_account_guidance,
     allow_access,
     deny_access,
     select_organization_heading,
@@ -170,7 +171,7 @@ catalog! {
     next_page,
     cancel,
     sign_out_heading,
-    browser_account_guidance,
+    sign_out_guidance,
     no_active_sign_in,
     return_application_id,
     confirm_sign_out,
@@ -204,10 +205,10 @@ catalog! {
 const _: () = assert!(consistent(&en::MESSAGES, &ja::MESSAGES));
 
 impl Messages {
-    pub(crate) fn browser_account_notice(&self, leave_action: &str) -> String {
+    pub(crate) fn consent_account_notice(&self) -> String {
         fill(
-            self.browser_account_guidance,
-            &[("action", &text(leave_action))],
+            self.consent_account_guidance,
+            &[("action", &text(self.deny_access))],
         )
     }
 }

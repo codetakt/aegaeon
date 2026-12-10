@@ -127,7 +127,7 @@ export async function checkPickerPages({
         ctx + ' heading',
       );
       assert.ok(
-        rest.text.includes(spec.locale === 'ja' ? '組織 ID' : 'Organization ID'),
+        rest.text.includes(spec.locale === 'ja' ? '組織ID' : 'Organization ID'),
         ctx + ' identifier label',
       );
 

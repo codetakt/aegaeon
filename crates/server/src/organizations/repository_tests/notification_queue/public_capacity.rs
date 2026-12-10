@@ -23,12 +23,12 @@ async fn counters(f: &QueueFixture) -> Result<(i32, i32, i32, i32), sqlx::Error>
 }
 
 pub(super) async fn seed(f: &QueueFixture, count: i32, terminal: bool) -> TestResult {
-    queue::test_backlog::seed_public_backlog(
+    queue::test_backlog::seed_backlog(
         &f.base.pool,
         f.base.env.environment_id,
         f.selection,
-        if terminal { 0 } else { count },
-        count,
+        queue::test_backlog::Backlog::PublicRecovery,
+        (if terminal { 0 } else { count }, count),
         f.context.expires_at,
     )
     .await?;

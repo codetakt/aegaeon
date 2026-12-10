@@ -308,7 +308,7 @@ async function savedActions(action) {
   const tree = await protocol.send('Accessibility.getFullAXTree', {}, session);
   const buttons = tree.nodes.filter(node => !node.ignored && node.role?.value === 'button');
   const names = buttons.map(node => node.name.value);
-  const signIn = localized('Sign in to this invitation', 'この招待にサインイン');
+  const signIn = localized('Sign in to this invitation', 'サインインして招待の手続きを続ける');
   const leave = localized('Leave this invitation for now', '招待の手続きを中断');
   assert.deepEqual(names, [signIn, leave]);
   const selected = buttons.find(node => node.name.value === (action === 'login' ? signIn : leave));
@@ -692,11 +692,11 @@ async function walkthrough() {
   await navigateChoice('signin', 'I have an account', 'アカウントをお持ちの方');
   await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
   assert.ok((await evaluate('document.getElementById("recovery").innerText')).includes(mailLimit));
-  const alternate = localized('Use a different sign-in identifier', '別のサインイン識別子を使う');
+  const alternate = localized('Use a different sign-in identifier', '別のメールアドレスまたはアカウントIDを使う');
   await openIdentityChoice('alternate-login', alternate);
-  await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'サインイン識別子を入力してください。'));
+  await rejectedField('loginIdentifier', localized('Enter your sign-in identifier.', 'メールアドレスまたはアカウントIDを入力してください。'));
   await typeField('loginIdentifier', 'あ'.repeat(86));
-  await rejectedField('loginIdentifier', localized('Use at most 255 bytes, without leading or trailing whitespace or control characters.', '識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。'));
+  await rejectedField('loginIdentifier', localized('Use at most 255 bytes, without leading or trailing whitespace or control characters.', '255バイト以内で入力してください。前後に空白を入れず、制御文字は使わないでください。'));
   assert.deepEqual(observed.filter(([method]) => method === 'POST').length, 1);
   await navigateChoice('back', 'Back', '戻る');
   await navigateChoice('register', 'Create an account', '初めての方');
@@ -726,13 +726,13 @@ async function walkthrough() {
     await openIdentityChoice('recovery', localized('Recover your password', 'パスワードを再設定する'));
     const request = {action: 'identityRequest', purpose: 'password_recovery', flow};
     if (bound) {
-      await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信', 'password_recovery');
+      await click('identityRequest', 'Send recovery email', 'パスワード再設定メールを送信', 'password_recovery');
     } else {
       assert.equal(await evaluate('document.getElementById("alternate-login")'), null);
       request.loginIdentifier = 'local-user';
       await typeField('loginIdentifier', request.loginIdentifier);
       await checkInvitationFieldColors(['loginIdentifier']);
-      await click('identityRequest', 'Send recovery email', 'パスワード回復メールを送信');
+      await click('identityRequest', 'Send recovery email', 'パスワード再設定メールを送信');
     }
     await exchange(request, {step: 'identityWaiting'});
     await textIncludes(localized('Check your email', 'メールを確認'));
@@ -752,7 +752,7 @@ async function walkthrough() {
     await rejectedField('passwordConfirmation', localized('The two passwords must match.', '2つのパスワードが一致していません。'));
     await typeField('passwordConfirmation', value);
     await checkInvitationFieldColors(['password', 'passwordConfirmation']);
-    await click('identityComplete', 'Save credentials', '認証情報を保存');
+    await click('identityComplete', 'Save credentials', 'パスワードを保存');
     const saved = { step: 'passwordSaved', completedPurpose: registration ? 'registration' : 'password_recovery' };
     await exchange({ action: 'identityComplete', password: value, passwordConfirmation: value, flow }, saved);
     const heading = registration ? localized('Account created and password saved', 'アカウントを登録し、パスワードを保存しました')

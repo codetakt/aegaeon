@@ -21,7 +21,7 @@ async fn check_consent(f: &Fixture, state: &AppState) -> TestResult {
     )?;
     for (locale, id_label, unavailable) in [
         ("en", "Organization ID", "Organization name unavailable"),
-        ("ja", "組織 ID", "組織名が設定されていません"),
+        ("ja", "組織ID", "組織名を表示できません"),
     ] {
         for (name, expected) in [
             (None, unavailable),

@@ -22,7 +22,7 @@ invitation_catalog! {
     invalid_heading: "Unable to open this invitation",
         "招待を開けませんでした";
     invalid_help: "Open the original invitation from your email. Use the same browser profile for an address or challenge link. If the invitation remains unavailable, contact the inviter.",
-        "招待メールの元のリンクを開いてください。アドレスや本人確認用のリンクは、手続きを始めたブラウザープロファイルで開きます。それでも開けない場合は、招待した方にお問い合わせください。";
+        "招待メールのリンクをもう一度開いてください。メールアドレスの確認や本人確認のリンクは、手続きを始めたブラウザーの同じプロファイルで開いてください。それでも開けない場合は、招待した方にお問い合わせください。";
     mail_link_expired: "This email link has expired",
         "このメールのリンクは有効期限が切れています";
     expired_invitation_help: "Ask the inviter for a new invitation.",
@@ -32,7 +32,7 @@ invitation_catalog! {
     step_error: "Unable to confirm this step",
         "この手順の結果を確認できませんでした";
     uncertain_acceptance: "Outcome unconfirmed. Check your membership using an independently authorized application before starting again.",
-        "受付結果を確認できません。もう一度始める前に、別途アクセスが許可されたアプリで所属状況を確認してください。";
+        "組織に参加できたか、まだ確認できません。やり直す前に、この招待とは別にアクセスを許可したアプリで、組織のメンバーになっているか確認してください。";
     check_without_sending: "You can check the current step without sending a new message.",
         "新しいメールを送らずに、現在の手順を確認できます。";
     check_step: "Check current step",
@@ -46,15 +46,15 @@ invitation_catalog! {
     technical_details: "Technical details",
         "技術情報";
     role_identifiers: "Role identifiers",
-        "ロールの識別子";
+        "役割のID";
     subject: "Account subject",
-        "アカウントの主体識別子";
+        "アカウントの識別子";
     switch_notice: "This browser is signed in to another account. Continuing sign-in can switch accounts. To keep using the current account here, open the invitation in another browser.",
         "このブラウザーでは別のアカウントを使用中です。別のアカウントでサインインすると、このブラウザーで使うアカウントが切り替わります。今のアカウントを使い続けるには、別のブラウザーで招待を開いてください。";
     entry_heading: "Would you like to join this organization?", "この組織への参加手続きに進みますか？";
     continue_join: "Continue to join", "参加手続きに進む";
     not_now: "Not now", "今は参加しない";
-    choose_account: "How would you like to continue?", "アカウントの手続きを選んでください";
+    choose_account: "How would you like to continue?", "このサービスのアカウントをお持ちですか？";
     first_time: "Create an account", "初めての方";
     have_account: "I have an account", "アカウントをお持ちの方";
     invited_by: "Invited by", "招待した人";
@@ -62,7 +62,7 @@ invitation_catalog! {
     member_inviter: "Organization member", "組織のメンバー";
     back: "Back", "戻る";
     registration_email_help: "We will send a confirmation to the invited email address. After setting a password, use that address to sign in, including on another device.",
-        "招待先のメールアドレスに確認メールを送ります。パスワードを設定すると、次回も別の端末でも、そのアドレスでサインインできます。";
+        "招待先のメールアドレスに確認メールを送ります。パスワードを設定すると、別の端末でもこのアドレスでサインインできます。";
     switch_account: "Switch account",
         "アカウントを切り替える";
     create_account: "Create an account",
@@ -70,33 +70,33 @@ invitation_catalog! {
     recover_password: "Recover your password",
         "パスワードを再設定する";
     use_different_id: "Use a different sign-in identifier",
-        "別のサインイン識別子を使う";
+        "別のメールアドレスまたはアカウントIDを使う";
     login_id_example: "For example, name@example.com or your account ID.",
         "例：name@example.com またはアカウントID";
     recovery_guidance: "If your account has a different verified email address, sign in as usual or use your account’s regular recovery process.",
-        "アカウントで確認済みのメールアドレスが招待先と異なる場合は、通常のサインインまたはアカウントのパスワード回復手続きをご利用ください。";
+        "アカウントに登録した確認済みのメールアドレスが招待先と異なる場合は、通常の方法でサインインするか、パスワードを再設定してください。";
     identity_budget: "For this invitation, you can request up to five emails in total to register or reset your password. Each link is valid for up to ten minutes. After saving your password, sign in to continue.",
         "登録とパスワード再設定のメールは、この招待で合わせて5回まで依頼できます。リンクの有効期限は最長10分です。パスワードを保存したら、サインインして手続きを続けてください。";
     send_registration: "Send registration email",
         "登録メールを送信";
     send_recovery: "Send recovery email",
-        "パスワード回復メールを送信";
+        "パスワード再設定メールを送信";
     login_id: "Login identifier",
-        "ログイン識別子";
+        "メールアドレスまたはアカウントID";
     set_password: "Set your password",
         "パスワードを設定";
     credentials_help: "Saving your credentials completes the address check. You will then sign in to continue.",
-        "パスワードを保存するとアドレスの確認が完了します。その後、サインインして手続きを続けてください。";
+        "パスワードを保存すると、メールアドレスの確認が完了します。そのあとでサインインして、参加手続きを続けてください。";
     save_credentials: "Save credentials",
-        "認証情報を保存";
+        "パスワードを保存";
     new_password: "New password",
         "新しいパスワード";
     confirm_password: "Confirm password",
         "新しいパスワードをもう一度入力";
     required_login_id: "Enter your sign-in identifier.",
-        "サインイン識別子を入力してください。";
+        "メールアドレスまたはアカウントIDを入力してください。";
     invalid_login_id: "Use at most 255 bytes, without leading or trailing whitespace or control characters.",
-        "識別子は255バイト以内で入力し、前後の空白と制御文字を除いてください。";
+        "255バイト以内で入力してください。前後に空白を入れず、制御文字は使わないでください。";
     required_password: "Enter a password.",
         "パスワードを入力してください。";
     password_size: "Use a password between {min} and {max} bytes.",
@@ -112,9 +112,9 @@ invitation_catalog! {
     organization_id: "Organization ID",
         "組織ID";
     roles: "Offered roles",
-        "付与されるロール";
+        "参加後の役割";
     no_roles: "No additional roles.",
-        "追加のロールはありません。";
+        "追加の役割はありません。";
     join_notice: "Joining creates membership for the account shown above.",
         "参加すると、上に表示されているアカウントが組織のメンバーになります。";
     join: "Accept and join organization",
@@ -130,17 +130,17 @@ invitation_catalog! {
     saved_sign_in_help: "Sign in with the account whose password you just saved to continue this invitation. If you have returned here after signing in, sign in again with that account.",
         "この招待を続けるには、パスワードを保存したアカウントでサインインしてください。サインイン後にこの画面に戻った場合は、同じアカウントでもう一度サインインしてください。";
     sign_in_to_invitation: "Sign in to this invitation",
-        "この招待にサインイン";
+        "サインインして招待の手続きを続ける";
     leave_procedure: "Leave this invitation for now",
         "招待の手続きを中断";
     continue_invitation: "Continue your invitation",
         "招待の手続きを続ける";
     login_pending: "You have already started signing in. To register or recover your account instead, cancel this flow and reopen the original invitation email.",
-        "サインイン手続きは開始済みです。新規登録またはパスワード回復に切り替えるには、手続きをキャンセルして元の招待メールを開き直してください。";
+        "サインインの途中です。アカウントの作成やパスワードの再設定に切り替えるには、この手続きを中断して元の招待メールを開き直してください。";
     continue_login: "Continue sign-in",
         "サインインを続ける";
     prove_address: "Sign in to prove control of the invited address and review the organization and roles before joining.",
-        "サインインして招待先のアドレスを確認してください。参加する前に、組織と付与されるロールを確認できます。";
+        "サインインして、招待先のメールアドレスを確認してください。参加を決める前に、組織と役割を確認できます。";
     sign_in: "Sign in",
         "サインイン";
     login_unavailable: "Sign-in is temporarily unavailable",
@@ -155,7 +155,7 @@ invitation_catalog! {
     check_mail: "Check your email",
         "メールを確認";
     open_identity_mail: "Open the registration or recovery message in the same browser profile.",
-        "同じブラウザープロファイルで登録または回復のメールを開いてください。";
+        "登録またはパスワード再設定のメールにあるリンクを、手続きを始めたブラウザーの同じプロファイルで開いてください。";
     send_verification_heading: "Send a verification email",
         "確認メールを送信";
     send_verification: "Send verification email",
@@ -165,9 +165,9 @@ invitation_catalog! {
     pending_send: "Check the pending send",
         "送信状況を確認";
     pending_send_help: "The first request may already have queued the message. Retry that same request to check.",
-        "最初の要求ですでにメールが送信待ちになっている可能性があります。同じ要求を再試行して確認してください。";
+        "最初の操作でメールが送信待ちになっている可能性があります。同じ送信をもう一度試して、状況を確認してください。";
     retry_send: "Retry the same send",
-        "同じ送信要求を再試行";
+        "同じメールの送信をもう一度試す";
     open_verification: "Open the verification email",
         "確認メールを開く";
     review_replacement: "Review a replacement request",
@@ -177,11 +177,11 @@ invitation_catalog! {
     show_details: "Show invitation details",
         "招待の詳細を表示";
     check_acceptance: "Check acceptance",
-        "承諾の結果を確認";
+        "参加できたか確認";
     response_lost: "A response was lost. Retry the same confirmation while your original proofs are live.",
-        "応答を受信できませんでした。元の確認情報が有効なうちに、同じ承諾要求を再試行してください。";
+        "参加できたか確認できませんでした。本人確認の有効期限内に、同じ参加手続きをもう一度試してください。";
     retry_accept: "Retry the same acceptance",
-        "同じ承諾要求を再試行";
+        "同じ参加手続きをもう一度試す";
     details_unavailable: "Invitation details are unavailable",
         "招待の詳細を表示できません";
     contact_operator: "Invitation details are unavailable. Contact the domain operator, then try again before the displayed deadline.",
@@ -195,7 +195,7 @@ invitation_catalog! {
     expired_help: "Check how many requests you have left before asking for another verification email.",
         "次の確認メールを依頼する前に、残り回数を確認してください。";
     remaining: "Check remaining requests",
-        "残りの要求回数を確認";
+        "メールをあと何回送れるか確認";
     restart_heading: "Restart this invitation",
         "招待を最初からやり直す";
     restart_help: "If you start again, the previous verification link will stop working. The number of emails you can still request stays the same.",
@@ -205,13 +205,13 @@ invitation_catalog! {
     accepted: "Invitation accepted",
         "招待を承諾しました";
     accepted_help: "Your membership was recorded. Sign in to the application again to use it.",
-        "組織への参加が記録されました。アプリにもう一度サインインすると利用できます。";
+        "組織のメンバーになりました。利用するには、アプリにもう一度サインインしてください。";
     return_to_app: "Return to application",
         "アプリに戻る";
     unconfirmed: "Outcome unconfirmed",
         "結果を確認できません";
     unconfirmed_help: "Check your membership using an independently authorized application.",
-        "別途アクセスが許可されたアプリで、組織への所属状況を確認してください。";
+        "この招待とは別にアクセスを許可したアプリで、組織のメンバーになっているか確認してください。";
     closed: "Invitation flow closed",
         "招待の手続きは終了しました";
     closed_help: "If you still need to join, reopen the original invitation email. If the invitation has expired, ask the person who invited you for a new one.",
@@ -219,7 +219,7 @@ invitation_catalog! {
     budget: "You have {remaining} of 5 verification email requests left for this invitation across all your devices.",
         "この招待で確認メールを依頼できるのは、すべての端末を合わせて5回までです。残り{remaining}回です。";
     send_deadline: "Sending uses one request. The link expires no later than {deadline}. A delivery retry can take at least 60 seconds.",
-        "送信すると残り回数が1回減ります。リンクは遅くとも{deadline}に失効します。配送の再試行には60秒以上かかることがあります。";
+        "送信すると残り回数が1回減ります。{deadline}を過ぎるとリンクは使えません。自動再送には60秒以上かかることがあります。";
     complete_before: "Complete the address check before {deadline}.",
         "{deadline}までにアドレスの確認を完了してください。";
     deadline: "Deadline: {deadline}",

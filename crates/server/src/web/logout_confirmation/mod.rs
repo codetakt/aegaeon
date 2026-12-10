@@ -252,9 +252,9 @@ async fn process_decision(
     )
     .await?;
     let mut response = if fields.decision == "cancel" {
-        rendering::result(
+        rendering::cancelled(
             state.presentation_for(&headers, pending.query.ui_locales.as_deref()),
-            true,
+            &browser,
         )
     } else {
         let html = matches!(
