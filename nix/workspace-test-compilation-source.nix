@@ -1,5 +1,5 @@
 # The fixture guard reads the workflows at runtime. The packaged runtime,
-# browser, catalog upgrade and restore checks load their Python drivers at execution.
+# browser, catalog upgrade and restore checks load their drivers at execution.
 {
   lib,
   source,
@@ -21,6 +21,7 @@ lib.cleanSourceWith {
         "tests/lti/packaged_runtime.py"
         "tests/organizations/catalog_upgrade.py"
         "tests/organizations/hosted_journey.py"
+        "tests/organizations/hosted_mailbox.mjs"
         "tests/organizations/restore_content.py"
       ]
     )
