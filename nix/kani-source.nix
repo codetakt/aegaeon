@@ -36,6 +36,7 @@ lib.cleanSourceWith {
             "package-lock.json"
             "package.json"
             "tests/organizations/hosted_journey.py"
+            "tests/organizations/hosted_mailbox.mjs"
           ]
         );
     in
