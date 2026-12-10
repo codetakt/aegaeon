@@ -3,9 +3,9 @@ mod hosted;
 mod issue;
 mod session;
 
-#[cfg(test)]
-pub(in crate::web) use consent::offline_disclosure;
 pub(super) use consent::submit as consent_submit;
+#[cfg(test)]
+pub(in crate::web) use consent::{offline_disclosure, render_picker_response};
 
 use axum::{
     body::Body,

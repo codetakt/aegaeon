@@ -298,9 +298,33 @@ Hosted page presentation (`presentation`, optional; normative):
   and selects the higher-contrast black or white foreground. The reported shortfalls still
   use the configured colors and the 4.5:1 benchmark. Activation requires a matching human acknowledgment for these warnings.
   `details.pickerOptions` shows the organization choices in each scheme. Each normal and hover
-  state reports its background, foreground and border. Names and identifiers need 4.5:1 on
-  the option background. The boundary and the separate keyboard focus ring need 3:1 against
-  the card. The preview reports the focus ring in `focus`.
+  state reports its background, foreground (name) and border. Only an opted-in scheme adds
+  `identifierForeground` to each state; in a legacy scheme `foreground` applies to both lines.
+  Names and identifiers need 4.5:1 on the option background. The boundary and the separate keyboard
+  focus ring need 3:1 against the card. The preview reports the focus ring in `focus`.
+  Each of `presentation.colors.light` and `presentation.colors.dark` independently accepts five
+  optional picker members: `pickerStyle` (`filled` or `outlined`), `pickerBackground` (resting
+  background only), `pickerHoverBackground` (hover background only), `pickerText` (both name and
+  the entire identifier line at rest and on hover), and `pickerBorder` (explicit boundary in both
+  states, measured against `surface`). Explicit JSON `null` for any of the five, an unknown style,
+  or an invalid `#RRGGBB` color is rejected with HTTP 400. Absent members are omitted from canonical
+  serialization, while explicit presence (including `"filled"`) is preserved through storage and
+  reload. Omitting all five from a scheme preserves legacy rendering and its filled-picker label
+  fallback; supplying any one opts that scheme into strict validation with omitted `pickerStyle`
+  defaulting to `filled`. Under `filled`, defaults are `primary` / `primaryHover` fills,
+  `onPrimary` for both lines, and each state's effective fill as boundary when it reaches 3:1
+  against `surface` (else `border.legible_on(surface, 3.0)`). Under `outlined`, defaults are
+  `surface` / `subtleSurface` fills, `bodyText` / `mutedText` lines, and `primary` as boundary when
+  it reaches 3:1 against `surface` (else `border.legible_on(surface, 3.0)`), kept on hover even
+  when a fill is overridden. Opted-in text (name or identifier) below 4.5:1 against either state's
+  effective fill or an explicit `pickerBorder` below 3:1 against `surface` is never silently
+  repaired and always blocks version creation and activation with HTTP 400 `invalid_request` before
+  persisting a draft, even with `previewPaletteWarnings: true`. In blocking responses,
+  `details.pairs` contains only the blocking pairs, each with `scheme`, `state` (`normal` or
+  `hover`), `foreground` (`pickerName`, `pickerIdentifier`, or `pickerBorder`), `background`
+  (`pickerBackground`, `pickerHoverBackground`, or `surface`), `measuredRatio`, `requiredRatio`,
+  and `acknowledgeable: false` (emitting both `normal` and `hover` rows for a failing explicit
+  border), alongside all six component previews in `details`.
   Validate a new configuration version before activating it. These palette and font settings
   apply to hosted HTML.
   `details.secondaryActions` reports the normal and hover background, label and border colors
@@ -343,6 +367,21 @@ Hosted page presentation (`presentation`, optional; normative):
   To return to that release, restore its matching pre-migration database with intake
   stopped, then apply the generation and reconciliation steps in the
   [restore runbook](../../design/organizations/restore-runbook.md) before reopening.
+- When all five picker members are absent from both `light` and `dark`, the canonical document,
+  diagnostics shape and `hosted-palette/v1` review fingerprint input remain unchanged, so
+  pre-upgrade acknowledgments continue to load across startup and reload with matching ETags.
+  When either scheme supplies any picker member, the review fingerprint uses
+  `["hosted-palette/v2", canonicalColors, diagnostics]` whenever ordinary warnings warrant review;
+  a `hosted-palette/v1` receipt cannot authorize an opted-in configuration, and no database
+  migration is required.
+- Rollout and rollback order for picker settings: upgrade every serving and management API replica
+  before creating or activating a configuration containing any of the five picker members. Before
+  rolling back to a pre-picker binary, use the upgraded management API to activate and verify a
+  configuration version with all five picker members absent from both schemes, then deploy a
+  rollback binary compatible with the installed database schema and active palette. With a
+  pre-picker reader, listing configuration version summaries continues to work, while reading an
+  opted-in historical version by ID can return HTTP 500 during canonicalization and reactivation of
+  that historical version fails; preserve the historical rows rather than mutating history.
 
 - Unknown keys inside `presentation` are rejected. Both the management API and each replica validate
   the object before use, and an invalid object prevents activation.

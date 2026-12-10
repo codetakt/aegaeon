@@ -1,7 +1,9 @@
 //! Validate the same opaque colors that the hosted page renders.
+mod picker;
 mod rgb;
 mod sign_in;
 
+use picker::{deserialize_non_null, PickerStyle};
 use rgb::Rgb;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,36 @@ struct Theme {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     heading_text: Option<Rgb>,
     border: Rgb,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    picker_style: Option<PickerStyle>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    picker_background: Option<Rgb>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    picker_hover_background: Option<Rgb>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    picker_text: Option<Rgb>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    picker_border: Option<Rgb>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -143,14 +175,6 @@ impl Theme {
         }
     }
 
-    fn picker_options(&self) -> ControlStates {
-        ControlStates {
-            normal: self.action_state(self.primary, 4.5),
-            hover: self.action_state(self.primary_hover, 4.5),
-            focus: self.focus.legible_on(self.surface, 3.0),
-        }
-    }
-
     fn subtle_surface(&self) -> Rgb {
         self.surface.mix(self.border, 20)
     }
@@ -248,7 +272,9 @@ impl Theme {
         format!(
             ":root{{--primary:{};--primary-hover:{};--on-primary:{};--on-primary-hover:{};--link:{};--focus:{};\
              --primary-border:{};--primary-hover-border:{};--primary-focus:{};\
-             --picker-fg:{};--picker-hover-fg:{};--picker-border:{};--picker-hover-border:{};--picker-focus:{};\
+             --picker-bg:{};--picker-hover-bg:{};--picker-fg:{};--picker-hover-fg:{};\
+             --picker-identifier-fg:{};--picker-hover-identifier-fg:{};\
+             --picker-border:{};--picker-hover-border:{};--picker-focus:{};\
              --secondary-fg:{};--secondary-hover-fg:{};--secondary-hover-border:{};--secondary-focus:{};\
              --decision-text:{};--decision-label:{};--decision-link:{};--decision-focus:{};--attribution-fg:{};\
              --login-text:{};--login-focus:{};--login-border:{};--login-hover-border:{};\
@@ -257,7 +283,11 @@ impl Theme {
              --subtle:{};--muted:{};--input-border:{};--secondary-border:{};--error-fg:{error_text};--error-bg:{error_surface};--alert-outline:1px solid {error_border}}}",
             self.primary, self.primary_hover, primary.normal.foreground, primary.hover.foreground, self.link, self.focus,
             primary.normal.border, primary.hover.border, primary.focus,
-            picker.normal.foreground, picker.hover.foreground, picker.normal.border, picker.hover.border, picker.focus,
+            picker.normal.background, picker.hover.background,
+            picker.normal.foreground, picker.hover.foreground,
+            picker.normal.effective_identifier_foreground(),
+            picker.hover.effective_identifier_foreground(),
+            picker.normal.border, picker.hover.border, picker.focus,
             secondary.normal.foreground, secondary.hover.foreground, secondary.hover.border, secondary.focus,
             disclosure.text, disclosure.label, disclosure.link, disclosure.focus, disclosure.provider_attribution,
             login.foreground, login.focus, login.border, login.hover_border,
@@ -287,6 +317,11 @@ impl BrandColors {
         serde_json::json!({"light": self.light.picker_options(), "dark": self.dark.picker_options()})
     }
 
+    #[cfg(test)]
+    pub(crate) fn picker_preview_json(&self) -> serde_json::Value {
+        self.picker_preview()
+    }
+
     pub(super) fn secondary_action_preview(&self) -> serde_json::Value {
         serde_json::json!({"light": self.light.secondary_actions(), "dark": self.dark.secondary_actions()})
     }
@@ -301,7 +336,7 @@ impl BrandColors {
         )
     }
 
-    fn diagnostics(&self, pairs: &[ContrastFailure]) -> serde_json::Value {
+    fn diagnostics<T: Serialize>(&self, pairs: &[T]) -> serde_json::Value {
         serde_json::json!({
             "field": "presentation.colors",
             "pairs": pairs,
@@ -315,6 +350,9 @@ impl BrandColors {
     }
 
     pub(crate) fn review(&self) -> Option<PaletteReview> {
+        if !self.blocking_picker_failures().is_empty() {
+            return None;
+        }
         let (_, failures) = self.render();
         (!failures.is_empty()).then(|| self.review_failures(&failures))
     }
@@ -323,7 +361,12 @@ impl BrandColors {
         let diagnostics = self.diagnostics(failures);
         // Include the canonical requested colors as well as the actual protected
         // controls. Equal contrast ratios alone do not identify an operator's choice.
-        let scope = serde_json::json!(["hosted-palette/v1", self, diagnostics]);
+        let version = if self.uses_picker_options() {
+            "hosted-palette/v2"
+        } else {
+            "hosted-palette/v1"
+        };
+        let scope = serde_json::json!([version, self, diagnostics]);
         let fingerprint = aegaeon_crypto::hash::sha256_hex(scope.to_string().as_bytes());
         PaletteReview {
             fingerprint,
@@ -335,6 +378,10 @@ impl BrandColors {
         &self,
         accepted: Option<&str>,
     ) -> Result<String, serde_json::Value> {
+        let blocking = self.blocking_picker_failures();
+        if !blocking.is_empty() {
+            return Err(self.diagnostics(&blocking));
+        }
         let (css, failures) = self.render();
         if failures.is_empty() {
             return Ok(css);

@@ -14,6 +14,8 @@ use freshness::Failure;
 use serde_json::Value;
 
 #[cfg(test)]
+pub(in crate::web) use picker::render_picker_response;
+#[cfg(test)]
 pub(in crate::web) use rendering::offline_disclosure;
 pub(in crate::web) use submission::submit;
 

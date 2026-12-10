@@ -214,9 +214,81 @@ async fn browser_journey(locale: crate::web::Locale) {
             callback, "access_denied", Some("consent denied"), state, issuer, locale
         ).unwrap()).await
     });
+    page["pickerPages"] = picker_browser_pages(locale).await;
     tokio::task::spawn_blocking(move || run_browser(page))
         .await
         .unwrap();
+}
+
+async fn picker_browser_pages(locale: crate::web::Locale) -> serde_json::Value {
+    use crate::web::{BrandColors, HeadingTypeface, PresentationSettings};
+
+    let tag = locale.tag();
+    let choices = [
+        ("North Campus", "org_north_campus"),
+        ("South Campus", "org_south_campus"),
+    ];
+    let mut legacy_raw = crate::web::presentation::fixture_palette();
+    legacy_raw["light"]["primary"] = "#76B4C4".into();
+
+    let mut outlined_raw = crate::web::presentation::fixture_palette();
+    outlined_raw["light"]["primary"] = "#76B4C4".into();
+    outlined_raw["light"]["pickerStyle"] = "outlined".into();
+    outlined_raw["dark"]["pickerStyle"] = "outlined".into();
+
+    let mut filled_raw = crate::web::presentation::fixture_palette();
+    filled_raw["light"]["pickerStyle"] = "filled".into();
+    filled_raw["light"]["pickerBackground"] = "#184e59".into();
+    filled_raw["light"]["pickerHoverBackground"] = "#103942".into();
+    filled_raw["light"]["pickerText"] = "#ffffff".into();
+    filled_raw["dark"]["pickerStyle"] = "filled".into();
+    filled_raw["dark"]["pickerBackground"] = "#8fd3df".into();
+    filled_raw["dark"]["pickerHoverBackground"] = "#b0e3ec".into();
+    filled_raw["dark"]["pickerText"] = "#0d2024".into();
+
+    let mut mixed_raw = crate::web::presentation::fixture_palette();
+    mixed_raw["light"]["pickerBackground"] = "#f2f7f8".into();
+    mixed_raw["light"]["pickerHoverBackground"] = "#dfecef".into();
+    mixed_raw["light"]["pickerText"] = "#132b30".into();
+    mixed_raw["light"]["pickerBorder"] = "#245963".into();
+
+    let mut pages = serde_json::Map::new();
+    for (slug, raw, interaction) in [
+        (
+            "legacy",
+            legacy_raw,
+            if tag == "en" {
+                Some("pointer")
+            } else {
+                Some("keyboard")
+            },
+        ),
+        ("outlined", outlined_raw, Some("pointer")),
+        ("filled", filled_raw, Some("keyboard")),
+        ("mixed", mixed_raw, None),
+    ] {
+        let palette: BrandColors = serde_json::from_value(raw).unwrap();
+        let accepted = palette.review().map(|review| review.fingerprint);
+        let settings = PresentationSettings::new(Some("Example service"), Some(tag))
+            .unwrap()
+            .with_theme(Some(&palette), HeadingTypeface::Sans, accepted.as_deref())
+            .unwrap();
+        let token = format!("picker-tx-{tag}-{slug}");
+        let response = crate::web::authorize_endpoint::render_picker_response(
+            settings.for_request(Some(tag), None),
+            "Example client",
+            &token,
+            choices,
+            true,
+        );
+        let mut entry = browser_page(response).await;
+        entry["locale"] = tag.into();
+        entry["token"] = token.into();
+        entry["expected"] = palette.picker_preview_json();
+        entry["interaction"] = interaction.into();
+        pages.insert(format!("/picker/{tag}/{slug}"), entry);
+    }
+    pages.into()
 }
 
 fn reviewed_account_settings() -> crate::web::PresentationSettings {
