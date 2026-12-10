@@ -358,6 +358,19 @@ A missing auxiliary, changed log, reused supplier, unconfirmed teardown or
 incomplete run fails admission. Logs and incomplete receipts are uploaded even
 when the job fails. Repeated invocation cannot replace an earlier receipt.
 
+The Core database shard owns the packaged production check. It records the Nix
+output's PostgreSQL cleanup evidence and runs the production command against
+that same realized output. The DB Integration job runs the service lanes,
+fresh PostgreSQL cleanup and recovery on its own runner. It qualifies the
+namespace while preparing the recovery executable, then runs recovery under the
+database recorder so that the recorder can finish cleanup on cancellation.
+Both runners discover the inventory from their local package and validate its binaries and build
+receipt. Database execution completeness compares the two plans on the checked
+out source for the same repository, run, attempt and event. It assembles the
+original evidence layout only after both producer jobs succeed. Core check
+completeness requires that result. This arrangement still permits independent
+builds of the database test package on the two runners.
+
 Compose teardown runs in a bounded finally path after startup, test or
 cancellation failure only when the direct command group and every started
 nested test owner have confirmed cleanup. Each nested owner creates an

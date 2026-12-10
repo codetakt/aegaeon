@@ -28,6 +28,10 @@
       "kind": "functional"
     },
     {
+      "id": "ci.yml/db-complete",
+      "kind": "aggregation"
+    },
+    {
       "id": "compliance.yml/build",
       "kind": "functional"
     },

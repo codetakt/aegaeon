@@ -5,6 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import runpy
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/validation"))
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import database_execution as execution  # noqa: E402
+import database_production_partition as partition  # noqa: E402
 import run_database_lanes as lanes  # noqa: E402
 from build_observations import run_observed  # noqa: E402
 
@@ -625,6 +629,114 @@ class DatabaseExecutionTests(unittest.TestCase):
         if "inventory" in parameters:
             available["inventory"] = make_inventory(temporary, monkeypatch)
         case(**{name: available[name] for name in parameters})
+
+    def partition_receipts(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = self.enterContext(pytest.MonkeyPatch.context())
+        _, plan, results = make_inventory(root, env)
+        checkout = "a" * 40
+        git = root / "git"
+        git.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"assert sys.argv[1:] == ['rev-parse', 'HEAD']\nprint({checkout!r})\n"
+        )
+        git.chmod(0o755)
+        for name, value in {
+            "GITHUB_REPOSITORY": "example/project",
+            "GITHUB_RUN_ID": "12",
+            "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_SHA": checkout,
+        }.items():
+            env.setenv(name, value)
+        output = root / "database-execution"
+        output.mkdir()
+        plan["context"] = execution.context()
+        plan_path = output / "plan.json"
+        plan_path.write_text(json.dumps(plan))
+        results = results.rename(output / "results")
+        complete_receipts((plan_path, plan, results))
+        single = root / "single.json"
+        execution.aggregate(plan_path, results, single)
+        partition.bind_local_package(output)
+        production = root / "production"
+        exported = production / "results"
+        exported.mkdir(parents=True)
+        shutil.copyfile(plan_path, production / "plan.json")
+        partition.bind_local_package(production)
+        for filename in ("production.json", "production.log"):
+            (results / filename).rename(exported / filename)
+        placeholder = execution.not_started_receipt(plan_path, plan, "production")
+        (results / "production.json").write_text(json.dumps(placeholder))
+        downloaded = output.rename(root / "downloaded-lanes")
+
+        return downloaded, production, output, single, placeholder
+
+    def test_cross_runner_database_receipts(self):
+        downloaded, production, output, single, placeholder = self.partition_receipts()
+        exported = production / "results"
+        for filename, contents in (
+            (exported / "production.log", "changed"),
+            (exported / "production.json", "{}"),
+            (production / "plan.json", "{}"),
+            (production / "package-binding.json", "{}"),
+            (downloaded / "package-binding.json", "{}"),
+            (downloaded / "results/production.json", (exported / "production.json").read_text()),
+            (downloaded / "results/production.log", "duplicate"),
+            (exported / "unexpected.json", "{}"),
+            (downloaded / "results/lane-mixed.json", "{}"),
+        ):
+            with self.subTest(filename=filename):
+                old = filename.read_bytes() if filename.exists() else None
+                filename.write_text(contents)
+                with pytest.raises(ValueError, match=r"database|production"):
+                    partition.join(downloaded, production, output)
+                assert not output.exists()
+                if old is None:
+                    filename.unlink()
+                else:
+                    filename.write_bytes(old)
+        for variable in ("GITHUB_RUN_ATTEMPT", "GITHUB_SHA"):
+            with self.subTest(variable=variable), pytest.MonkeyPatch.context() as patch:
+                patch.setenv(variable, "other")
+                with pytest.raises(ValueError, match=r"database|production"):
+                    partition.join(downloaded, production, output)
+        checkout = output.parent / "git"
+        source = checkout.read_text()
+        checkout.write_text(source.replace("a" * 40, "b" * 40))
+        with pytest.raises(ValueError, match="checkout"):
+            partition.join(downloaded, production, output)
+        checkout.write_text(source)
+        partition.join(downloaded, production, output)
+        assert (output / "aggregate.json").read_bytes() == single.read_bytes()
+        assert execution.read(downloaded / "results/production.json") == placeholder
+        with pytest.raises(FileExistsError):
+            partition.join(downloaded, production, output)
+
+    def test_partition_cli_propagates_pending_termination(self):
+        lanes_dir, production, output, _, _ = self.partition_receipts()
+        (lanes_dir / "package-binding.json").unlink()
+        load_plan = execution.load_plan
+
+        def load_then_cancel(path):
+            plan = load_plan(path)
+            assert callable(signal.getsignal(signal.SIGTERM))
+            signal.raise_signal(signal.SIGTERM)
+            return plan
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(execution, "load_plan", load_then_cancel)
+            patch.setenv("DB_LANES_RESULT", "success")
+            patch.setenv("DB_CORE_SHARDS_RESULT", "success")
+            for args in (
+                ["bind-lanes", str(lanes_dir)],
+                ["join", str(lanes_dir), "--production", str(production), "--output", str(output)],
+            ):
+                with self.subTest(action=args[0]):
+                    patch.setattr(sys, "argv", [partition.__file__, *args])
+                    with pytest.raises(SystemExit) as cancelled:
+                        runpy.run_path(partition.__file__, run_name="__main__")
+                    assert cancelled.value.code == 128 + signal.SIGTERM
 
     def test_exact_occurrences_and_auxiliaries_are_required(self):
         self.run_case(check_exact_occurrences_and_auxiliaries_are_required)
