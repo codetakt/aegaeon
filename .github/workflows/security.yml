@@ -61,7 +61,7 @@ jobs:
           - stage: udeps
             label: Security / Cargo Udeps
             timeout: 45
-            command: nix run .#security-suite -- --stage udeps
+            command: nix run .#security-udeps
           - stage: generated-artefacts
             label: Security / Generated Artefacts
             timeout: 45

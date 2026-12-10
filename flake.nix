@@ -758,6 +758,7 @@
           security-supply-chain = "supply-chain";
           security-jose-boundaries = "jose-boundaries";
           security-sbom-stage = "sbom";
+          security-udeps = "udeps";
         };
 
         mkAppFromSpec =
