@@ -14,8 +14,10 @@ from typing import ClassVar, TypedDict, cast
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED = ("docs/automation", "scripts/ci", "tests/ci")
 EXECUTION_DRIVERS = (
-    "tests/organizations/hosted_journey.py",
+    "tests/lti/packaged_runtime.py",
     "tests/organizations/catalog_upgrade.py",
+    "tests/organizations/hosted_journey.py",
+    "tests/organizations/restore_content.py",
 )
 RUNTIME_WORKFLOWS = (
     ".github/workflows/ci.yml",
@@ -41,6 +43,7 @@ RETAINED = (
     "artifacts/karamel/runtime.c",
     "tests/fixtures/verified-core/manifest.json",
     "tests/fixtures/verified-core/verified_core.wasm",
+    "tests/lti/catalog-upgrade-baseline.json",
     "tests/organizations/legacy-store-continuity.sql",
     "spec/subject-ownership/atlas-prefix-hashes.v1.json",
     "scripts/validation/database_test_package.py",
@@ -133,7 +136,8 @@ class WorkspaceCheckInputTests(unittest.TestCase):
         for driver in EXECUTION_DRIVERS:
             name = f"linked-{Path(driver).stem}"
             fixture(name, {driver: None})
-            (Path(fixtures[name]) / driver).symlink_to("legacy-store-continuity.sql")
+            link = Path(fixtures[name]) / driver
+            link.symlink_to("../organizations/legacy-store-continuity.sql")
         for index, prefix in enumerate(EXCLUDED):
             fixture(f"excluded-change-{index}", {prefix + "/entry": b"changed\n"})
             fixture(f"excluded-add-{index}", {prefix + "/new/nested": b"new\n"})
@@ -349,7 +353,9 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             with self.subTest(driver=driver):
                 source = Path(self.compilation_sources[f"linked-{Path(driver).stem}"])
                 self.assertNotEqual(str(source), self.compilation_sources["baseline"])
-                self.assertEqual((source / driver).readlink(), Path("legacy-store-continuity.sql"))
+                target = source / "tests/organizations/legacy-store-continuity.sql"
+                self.assertTrue((source / driver).samefile(target))
+                self.assertTrue((source / driver).is_symlink())
 
     def test_actual_compilation_retains_every_other_runtime_input(self) -> None:
         self.assertTrue(self.uses_test_build)

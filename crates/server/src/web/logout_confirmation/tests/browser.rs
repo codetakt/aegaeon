@@ -25,7 +25,7 @@ pub(super) async fn sessions(f: &Fixture) -> TestResult {
     }
     let page = tx.show(&f.state, Some(&a.id)).await?;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("account signed in to this browser"));
+    assert!(page.body.contains("“Cancel” to stay signed in"));
     assert!(!page.body.contains("current&lt;user&gt;"));
     assert!(page.body.contains(&format!(
         "Application you will return to (client ID)</dt><dd><bdi>{CLIENT}</bdi>"

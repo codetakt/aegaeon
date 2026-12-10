@@ -153,7 +153,7 @@ class DiskCapacityTests(unittest.TestCase):
         for step in steps[-2:]:
             assert step["if"] == "always()"
             assert step["continue-on-error"] is True
-        assert steps[-1]["with"]["name"] == "jose-vector-disk"
+        assert steps[-1]["with"]["name"] == "jose-vector-disk-${{ github.run_attempt }}"
 
     def test_security_stage_samples_after_cleanup_through_evidence_upload(self):
         action = yaml.safe_load((ROOT / ".github/actions/setup-nix-ci/action.yml").read_text())

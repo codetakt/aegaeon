@@ -156,14 +156,23 @@ class DatabaseTestPackageTests(unittest.TestCase):
                 assert not (self.root / "output/build.json").exists()
 
     def test_non_test_binaries_are_build_evidence_not_runtime_selections(self):
-        auxiliary = self.rows[0] | {
-            "target": {"name": "server", "kind": ["bin"], "test": True},
-            "profile": PROFILE | {"test": False},
-        }
-        result = self.install([auxiliary, *self.rows])
-        assert result.returncode == 0, result.stderr
-        receipt = json.loads((self.root / "output/build.json").read_text())
-        assert receipt["auxiliary_build_targets"] == [auxiliary]
+        auxiliary = [
+            self.rows[0]
+            | {
+                "target": {"name": name, "kind": ["bin"], "test": True},
+                "executable": str(self.root / "target/debug" / name),
+                "profile": PROFILE | {"test": False},
+            }
+            for name in ("notification-worker", "server")
+        ]
+        receipts = []
+        for order in (auxiliary, reversed(auxiliary)):
+            result = self.install([*order, *self.rows])
+            assert result.returncode == 0, result.stderr
+            receipts.append((self.root / "output/build.json").read_bytes())
+        assert receipts[0] == receipts[1]
+        receipt = json.loads(receipts[0])
+        assert receipt["auxiliary_build_targets"] == auxiliary
         assert set(receipt["binaries"]) == {"aegaeon_server", "dcr_database_test"}
 
     def test_modified_inventory_or_bytes_cannot_execute(self):

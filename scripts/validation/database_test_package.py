@@ -65,6 +65,8 @@ def install(messages: Path, identity: Path, destination: Path) -> None:
         }
     if set(binaries) != set(TARGETS):
         raise ValueError("database executable inventory is incomplete")
+    # Parallel Cargo builds report these targets in completion order.
+    auxiliary.sort(key=lambda row: json.dumps(row, sort_keys=True))
     receipt = {
         "schema_version": 1,
         "scope": SCOPE,

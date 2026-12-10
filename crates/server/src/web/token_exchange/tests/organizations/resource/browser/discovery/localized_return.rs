@@ -33,7 +33,7 @@ async fn check_returns(fixture: &Fixture, state: &AppState) -> TestResult {
         (
             "ja",
             "en",
-            "アプリケーション（クライアント ID）",
+            "アプリ（クライアントID）",
             "アプリケーションに戻っています",
             "アプリケーションに戻る",
         ),

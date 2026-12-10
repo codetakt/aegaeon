@@ -148,8 +148,8 @@ async fn exercise(f: &Fixture, state: &AppState) -> TestResult {
         (
             "ja",
             "組織へのアクセス",
-            "別途有効化され監査されるサポート用の付与",
-            "元の認証から最長5分",
+            "別の手続きで有効になり、利用は監査の対象",
+            "最初の認証から最長5分",
         ),
     ] {
         let (status, html) = page_in_language(state, &sid, &uri, None, Some(locale)).await?;
