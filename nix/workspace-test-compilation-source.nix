@@ -18,6 +18,8 @@ lib.cleanSourceWith {
     !(
       type == "regular"
       && builtins.elem relative [
+        # The database completeness job also loads its driver at execution.
+        "scripts/validation/database_production_partition.py"
         "tests/lti/packaged_runtime.py"
         "tests/organizations/catalog_upgrade.py"
         "tests/organizations/hosted_journey.py"
