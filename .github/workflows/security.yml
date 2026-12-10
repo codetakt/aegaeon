@@ -48,7 +48,7 @@ jobs:
           - stage: sanitizers
             label: Security / Sanitizers
             timeout: 45
-            command: nix run .#security-suite -- --stage sanitizers
+            command: nix run .#security-sanitizers
           - stage: sbom
             label: Security / SBOM
             timeout: 75

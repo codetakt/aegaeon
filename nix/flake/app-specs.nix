@@ -122,6 +122,21 @@ let
         ]);
       script = ../../scripts/flake/sanitizer_smoke.sh;
     };
+    security-sanitizers = mkAppSpec {
+      binName = "aegaeon-security-sanitizers";
+      description = "Run the security suite's sanitizer stage.";
+      # The nested asan shell supplies the sanitizer compiler and runtime.
+      # Keep the outer launcher's compiler wrapper consistent with the full suite.
+      runtimeInputs = with pkgs; [
+        llvmPackages_20.clang
+        bash
+        python3
+        git
+        coreutils
+        findutils
+      ];
+      script = ../../scripts/flake/security_suite.sh;
+    };
   };
 
   verificationApps = {
