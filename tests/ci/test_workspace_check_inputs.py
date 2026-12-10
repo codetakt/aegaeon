@@ -4,6 +4,7 @@ from __future__ import annotations
 
 # ruff: noqa: PT009 - retain unittest discovery and assertions under -O.
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ from typing import ClassVar, TypedDict, cast
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED = ("docs/automation", "scripts/ci", "tests/ci")
 EXECUTION_DRIVERS = (
+    "scripts/validation/database_production_partition.py",
     "tests/lti/packaged_runtime.py",
     "tests/organizations/catalog_upgrade.py",
     "tests/organizations/hosted_journey.py",
@@ -137,7 +139,12 @@ class WorkspaceCheckInputTests(unittest.TestCase):
             name = f"linked-{Path(driver).stem}"
             fixture(name, {driver: None})
             link = Path(fixtures[name]) / driver
-            link.symlink_to("../organizations/legacy-store-continuity.sql")
+            link.symlink_to(
+                os.path.relpath(
+                    Path(fixtures[name]) / "tests/organizations/legacy-store-continuity.sql",
+                    link.parent,
+                )
+            )
         for index, prefix in enumerate(EXCLUDED):
             fixture(f"excluded-change-{index}", {prefix + "/entry": b"changed\n"})
             fixture(f"excluded-add-{index}", {prefix + "/new/nested": b"new\n"})
