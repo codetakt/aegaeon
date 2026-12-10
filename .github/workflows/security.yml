@@ -35,7 +35,7 @@ jobs:
           - stage: jose-boundaries
             label: Security / JOSE Boundaries
             timeout: 45
-            command: nix run .#security-suite -- --stage jose-boundaries
+            command: nix run .#security-jose-boundaries
           - stage: cargo-vet
             label: Security / Cargo Vet
             timeout: 35
