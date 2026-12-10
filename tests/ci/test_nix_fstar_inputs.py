@@ -12,7 +12,13 @@ from pathlib import Path
 from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
+MANAGEMENT_SDK = (
+    "scripts/sdk/management_client_reference.d.ts",
+    "scripts/sdk/management_client_reference.ts",
+    "scripts/sdk/management_client_reference_test.ts",
+)
 EXCLUDED = (
+    *MANAGEMENT_SDK,
     ".github/actions/setup-component-controller/action.yml",
     ".github/actions/setup-nix-ci/action.yml",
     "package-lock.json",
@@ -36,6 +42,7 @@ RETAINED = (
     "spec/compliance-matrix.yaml",
     "spec/assumption-graph.schema.json",
     "scripts/flake/verify_fstar.sh",
+    "scripts/sdk/stage_reference_sdk_workspace.ts",
     "scripts/validation/assumption_graph.py",
     "crates/server/src/authcode/store/redis_backend/scripts.rs",
     "tests/ci/test_fstar_admission.py",
@@ -83,10 +90,14 @@ class FstarInputTests(unittest.TestCase):
             for index, path in enumerate(paths):
                 fixture(f"{boundary}-change-{index}", {path: b"changed\n"})
                 fixture(f"{boundary}-delete-{index}", {path: None})
+        fixture("sdk-links", dict.fromkeys(MANAGEMENT_SDK))
+        for path in MANAGEMENT_SDK:
+            (root / "sdk-links" / path).symlink_to("stage_reference_sdk_workspace.ts")
         cls.additions = (
             ".github/actions/setup-component-controller/new-input",
             ".github/actions/setup-nix-ci/new-input",
             "examples/package.json",
+            "scripts/sdk/management_client_reference_extra.ts",
             "tests/ci/test_fstar_new.py",
             "tests/ci/new_helper.py",
             "tests/ci/package/test_extra.py",
@@ -171,6 +182,13 @@ class FstarInputTests(unittest.TestCase):
                     self.sources[f"excluded-{operation}-{index}"], self.sources["baseline"]
                 )
         self.assertEqual(self.sources["unrelated-addition"], self.sources["baseline"])
+
+    def test_links_at_sdk_paths_remain_inputs(self) -> None:
+        source = self.sources["sdk-links"]
+        self.assertNotEqual(source, self.sources["baseline"])
+        for path in MANAGEMENT_SDK:
+            with self.subTest(path=path):
+                self.assertTrue((Path(source) / path).is_symlink())
 
     def test_every_declared_dependency_change_or_removal_invalidates(self) -> None:
         for index, path in enumerate(RETAINED):
