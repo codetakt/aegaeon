@@ -120,4 +120,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     with db.cancellation_scope():
-        raise SystemExit(main())
+        status = main()
+    raise SystemExit(status)

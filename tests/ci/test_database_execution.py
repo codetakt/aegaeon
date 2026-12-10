@@ -5,7 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -710,6 +712,31 @@ class DatabaseExecutionTests(unittest.TestCase):
         assert execution.read(downloaded / "results/production.json") == placeholder
         with pytest.raises(FileExistsError):
             partition.join(downloaded, production, output)
+
+    def test_partition_cli_propagates_pending_termination(self):
+        lanes_dir, production, output, _, _ = self.partition_receipts()
+        (lanes_dir / "package-binding.json").unlink()
+        load_plan = execution.load_plan
+
+        def load_then_cancel(path):
+            plan = load_plan(path)
+            assert callable(signal.getsignal(signal.SIGTERM))
+            signal.raise_signal(signal.SIGTERM)
+            return plan
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(execution, "load_plan", load_then_cancel)
+            patch.setenv("DB_LANES_RESULT", "success")
+            patch.setenv("DB_CORE_SHARDS_RESULT", "success")
+            for args in (
+                ["bind-lanes", str(lanes_dir)],
+                ["join", str(lanes_dir), "--production", str(production), "--output", str(output)],
+            ):
+                with self.subTest(action=args[0]):
+                    patch.setattr(sys, "argv", [partition.__file__, *args])
+                    with pytest.raises(SystemExit) as cancelled:
+                        runpy.run_path(partition.__file__, run_name="__main__")
+                    assert cancelled.value.code == 128 + signal.SIGTERM
 
     def test_exact_occurrences_and_auxiliaries_are_required(self):
         self.run_case(check_exact_occurrences_and_auxiliaries_are_required)
