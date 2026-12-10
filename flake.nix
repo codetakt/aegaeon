@@ -759,6 +759,7 @@
           security-jose-boundaries = "jose-boundaries";
           security-geiger-stage = "geiger";
           security-sbom-stage = "sbom";
+          security-udeps = "udeps";
         };
 
         mkAppFromSpec =

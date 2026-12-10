@@ -129,6 +129,22 @@ let
       runtimeInputs = cargoStageRuntimeInputs [ ];
       script = ../../scripts/flake/security_suite.sh;
     };
+    security-udeps = mkAppSpec {
+      binName = "aegaeon-security-udeps";
+      description = "Check the workspace for unused dependencies.";
+      runtimeInputs = cargoStageRuntimeInputs (
+        with pkgs;
+        [
+          cargo-udeps
+          karamel
+          pkg-config
+          llvmPackages.bintools
+          gnugrep
+          gnused
+        ]
+      );
+      script = ../../scripts/flake/security_suite.sh;
+    };
     sanitizer-smoke = mkAppSpec {
       binName = "aegaeon-sanitizer-smoke";
       description = "Run sanitizer smoke tests.";
