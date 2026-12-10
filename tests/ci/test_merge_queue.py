@@ -107,12 +107,35 @@ class ContextTests(unittest.TestCase):
 
     def test_pr_classifies_source_head_but_tests_merge(self):
         def pr_graph(*args):
+            if args == ("show", "-s", "--format=%P", MERGE):
+                return f"{BASE} {HEAD}"
             return MERGE if args == ("rev-parse", "HEAD") else graph(*args)
 
         with patch("validate_change.git", side_effect=pr_graph):
             bound = context(pr(), "pull_request", MERGE, BASE)
         assert bound["source_head"] == HEAD
         assert bound["test_sha"] == MERGE
+
+    def test_pr_rejects_other_merge_parents_even_when_the_event_revisions_are_ancestors(self):
+        for parents in (
+            (PARENT, HEAD),
+            (BASE, PARENT),
+            (HEAD, BASE),
+            (BASE,),
+            (BASE, HEAD, PARENT),
+        ):
+
+            def pr_graph(*args, parents=parents):
+                if args == ("show", "-s", "--format=%P", MERGE):
+                    return " ".join(parents)
+                return MERGE if args == ("rev-parse", "HEAD") else graph(*args)
+
+            with (
+                self.subTest(parents=parents),
+                patch("validate_change.git", side_effect=pr_graph),
+                pytest.raises(ValueError, match="merge parents"),
+            ):
+                context(pr(), "pull_request", MERGE, BASE)
 
     def test_missing_malformed_and_wrong_refs_fail_before_classification(self):
         cases = [

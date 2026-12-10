@@ -155,7 +155,7 @@ def event_range(
 def context(
     event: dict[str, Any], event_name: str, test_sha: str, trusted_base: str
 ) -> dict[str, str]:
-    """PR heads may diverge from base; both must be ancestors of the tested merge."""
+    """Bind a PR checkout to its event parents or a queue checkout to its event head."""
     test_sha = commit_id(test_sha)
     trusted_base = commit_id(trusted_base)
     base, head = event_range(event, event_name, test_sha, trusted_base)
@@ -163,6 +163,10 @@ def context(
         git("merge-base", "--is-ancestor", ancestor, test_sha)
     if git("rev-parse", "HEAD") != test_sha:
         raise ValueError("checkout does not match the event test commit")
+    if event_name == "pull_request":
+        parents = git("show", "-s", "--format=%P", test_sha)
+        if parents.split() != [base, head]:
+            raise ValueError(f"PR merge parents differ: expected {base} {head}, got {parents!r}")
     return {
         "event": event_name,
         "event_base": base,
