@@ -507,3 +507,7 @@ harnesses in `crates/kani-harness/src/local_auth.rs` exercise the Rust
 functions over their machine integer domains. The correspondence covers
 these arithmetic decisions. Ceremony verification, factor identity, and
 atomic persistence across concurrent requests remain open under #531.
+The global matrix records these local policy checks as WEBAUTHN-003,
+WEBAUTHN-004, and 6238-002. Before enabling the ceremonies, record the
+applicable WebAuthn and TOTP editions and server roles in the standards
+baseline and exercise the mounted authentication and storage paths.

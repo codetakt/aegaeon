@@ -845,7 +845,7 @@ class RegistryTests(unittest.TestCase):
             if g["class"] == "diagnostic"
             for h in g["harnesses"]
         ]
-        assert len(required) == 61
+        assert len(required) == 64
         organization_groups = {
             g["id"]: g
             for g in kani.executable_groups(registry)
@@ -872,9 +872,24 @@ class RegistryTests(unittest.TestCase):
         )
         assert len(organization_groups["organization-recovery-preflight"]["harnesses"]) == 4
         assert len(diagnostic) == 2
-        assert (
-            sum(1 for g in kani.executable_groups(registry) if g.get("gating") == "evidence") == 5
-        )
+        evidence_groups = {
+            g["id"]: g for g in kani.executable_groups(registry) if g.get("gating") == "evidence"
+        }
+        assert set(evidence_groups) == {
+            "ffi-evidence",
+            "authorization-grant-predicates",
+            "server-exchange-lifetime",
+            "redis-boolean-encoding",
+            "application-authorization-revision",
+            "local-authenticator-state",
+        }
+        local_auth = evidence_groups["local-authenticator-state"]
+        assert local_auth["class"] == "required"
+        assert {harness["name"] for harness in local_auth["harnesses"]} == {
+            "local_auth::verify_sign_count_exact_u32_domain",
+            "local_auth::authenticator_flags_exact_domain",
+            "local_auth::totp_window_exact_domain",
+        }
         sites = kani.source_sites(ROOT)
         assert len(sites) == len(required) + len(diagnostic) + len(kani.excluded_sites(registry))
 
