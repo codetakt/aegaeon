@@ -7955,3 +7955,58 @@ lti_1_3:
   notes:
   - "Immutable history and identifier reservations prevent reassignment; compare-and-swap activation never restores an older revision."
   - "Permanent subject ownership and historical-adoption preconditions remain separate shared protocol obligations."
+
+webauthn_fido2:
+- id: WEBAUTHN-003
+  section: '§6.1 flags'
+  requirement: Local policy
+  description: Validate UP, required UV and current and registered credential backup flags.
+  module: crates/pure/src/local_auth/flags.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: authenticator_flags_exact_domain
+  tests:
+  - crates/pure/src/local_auth/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Signed ceremony verification and durable state updates remain open in Issue 531.
+- id: WEBAUTHN-004
+  section: '§7.2 signature counter'
+  requirement: Local policy
+  description: Apply the local signature counter policy and distinguish exhaustion from a non-increasing counter.
+  module: crates/pure/src/local_auth/counter.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: verify_sign_count_exact_u32_domain
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.State.fst
+    invariant: lemma_counter_never_wraps_or_confuses_exhaustion
+  tests:
+  - crates/pure/src/local_auth/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Signed ceremony verification and durable state updates remain open in Issue 531.
+
+rfc_6238:
+- id: 6238-002
+  section: '§5.2 and §6'
+  requirement: Local policy
+  description: Admit only unused candidate steps in the bounded verification window for one enrollment.
+  module: crates/pure/src/local_auth/totp.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: totp_window_exact_domain
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.State.fst
+    invariant: accepted_step_cannot_recur
+  tests:
+  - crates/pure/src/local_auth/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Signed ceremony verification and durable state updates remain open in Issue 531.

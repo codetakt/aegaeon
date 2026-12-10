@@ -19,7 +19,7 @@
     }
   },
   "patternProperties": {
-    "^(rfc_[0-9]+[a-z0-9_]*|draft_[a-z0-9_]+|global|openid_.*|oauth_.*|security_review|lti_1_3)$": {
+    "^(rfc_[0-9]+[a-z0-9_]*|draft_[a-z0-9_]+|global|openid_.*|oauth_.*|security_review|lti_1_3|webauthn_fido2)$": {
       "type": "array",
       "items": {"$ref": "#/definitions/requirement"}
     }
