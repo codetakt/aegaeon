@@ -23,8 +23,7 @@ lib.cleanSourceWith {
         && lib.hasSuffix ".py" name
         && !(lib.hasPrefix "test_fstar_" name)
         && name != "test_nix_fstar_inputs.py";
-      # These files configure the runner or npm. The F* derivation runs its
-      # controls and verifier in Nix, then CI rechecks evidence in the checkout.
+      # Runner setup and SDK files are checked separately from the F* derivation.
       actionDirectories = [
         ".github/actions/setup-component-controller"
         ".github/actions/setup-nix-ci"
@@ -38,15 +37,18 @@ lib.cleanSourceWith {
           { }
           { "action.yml" = "regular"; }
         ];
-      runnerOrNpmInput =
+      runnerOrSdkInput =
         type == "regular"
         && (
           (builtins.elem (dirOf relative) actionDirectories && baseNameOf relative == "action.yml")
           || builtins.elem relative [
             "package-lock.json"
             "package.json"
+            "scripts/sdk/management_client_reference.d.ts"
+            "scripts/sdk/management_client_reference.ts"
+            "scripts/sdk/management_client_reference_test.ts"
           ]
         );
     in
-    !separateDirectory && !unrelatedTest && !descriptorOnlyDirectory && !runnerOrNpmInput;
+    !separateDirectory && !unrelatedTest && !descriptorOnlyDirectory && !runnerOrSdkInput;
 }
