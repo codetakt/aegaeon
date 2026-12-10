@@ -22,7 +22,7 @@ let
     input: input != pkgs.cargo-vet
   ) verificationRuntimeInputs;
 
-  cargoAuditRuntimeInputs =
+  cargoStageRuntimeInputs =
     tools:
     [
       rustToolchain
@@ -68,16 +68,31 @@ let
     security-supply-chain = mkAppSpec {
       binName = "aegaeon-security-supply-chain";
       description = "Run Cargo Deny and Cargo Audit for the security suite.";
-      runtimeInputs = cargoAuditRuntimeInputs [
+      runtimeInputs = cargoStageRuntimeInputs [
         pkgs.cargo-deny
         pkgs.cargo-audit
       ];
       script = ../../scripts/flake/security_suite.sh;
     };
+    security-jose-boundaries = mkAppSpec {
+      binName = "aegaeon-security-jose-boundaries";
+      description = "Run the JOSE boundary stage of the security suite.";
+      runtimeInputs = cargoStageRuntimeInputs (
+        with pkgs;
+        [
+          karamel
+          pkg-config
+          llvmPackages.bintools
+          gnugrep
+          gnused
+        ]
+      );
+      script = ../../scripts/flake/security_suite.sh;
+    };
     security-cargo-vet = mkAppSpec {
       binName = "aegaeon-security-cargo-vet";
       description = "Run the Cargo Vet stage of the security suite.";
-      runtimeInputs = cargoAuditRuntimeInputs [ pkgs.cargo-vet ];
+      runtimeInputs = cargoStageRuntimeInputs [ pkgs.cargo-vet ];
       script = ../../scripts/flake/security_suite.sh;
     };
     security-geiger = mkAppSpec {
@@ -93,7 +108,7 @@ let
     security-sbom-stage = mkAppSpec {
       binName = "aegaeon-security-sbom-stage";
       description = "Run the SBOM stage of the security suite.";
-      runtimeInputs = cargoAuditRuntimeInputs [ ];
+      runtimeInputs = cargoStageRuntimeInputs [ ];
       script = ../../scripts/flake/security_suite.sh;
     };
     sanitizer-smoke = mkAppSpec {
