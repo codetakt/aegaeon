@@ -17,6 +17,7 @@ EXECUTION_DRIVERS = (
     "tests/lti/packaged_runtime.py",
     "tests/organizations/catalog_upgrade.py",
     "tests/organizations/hosted_journey.py",
+    "tests/organizations/hosted_mailbox.mjs",
     "tests/organizations/restore_content.py",
 )
 RUNTIME_WORKFLOWS = (
