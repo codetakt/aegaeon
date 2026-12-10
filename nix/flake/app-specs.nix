@@ -95,6 +95,24 @@ let
       runtimeInputs = cargoStageRuntimeInputs [ pkgs.cargo-vet ];
       script = ../../scripts/flake/security_suite.sh;
     };
+    security-geiger-stage = mkAppSpec {
+      binName = "aegaeon-security-geiger-stage";
+      description = "Run the Cargo Geiger stage of the security suite.";
+      runtimeInputs = cargoStageRuntimeInputs (
+        with pkgs;
+        [
+          cargo-geiger
+          jq
+          karamel
+          pkg-config
+          llvmPackages.clang
+          llvmPackages.bintools
+          gnugrep
+          gnused
+        ]
+      );
+      script = ../../scripts/flake/security_suite.sh;
+    };
     security-geiger = mkAppSpec {
       binName = "aegaeon-security-geiger";
       description = "Run cargo geiger with filtered output.";

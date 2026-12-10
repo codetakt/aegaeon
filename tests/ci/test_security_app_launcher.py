@@ -348,7 +348,7 @@ class SecurityAppLauncherProgramTests(unittest.TestCase):
             script = Path(tmp) / "record"
             script.write_text("printf '%s\\n' \"$@\"")
             dispatch = Path(tmp) / "dispatch"
-            for stage in ("cargo-vet", "supply-chain", "sbom", "jose-boundaries"):
+            for stage in ("cargo-vet", "supply-chain", "sbom", "jose-boundaries", "geiger"):
                 with self.subTest(stage=stage):
                     dispatch.write_text(
                         self.generated_dispatch_text(nix, bash, script, stage=stage)

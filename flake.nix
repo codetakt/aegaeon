@@ -757,6 +757,7 @@
           security-cargo-vet = "cargo-vet";
           security-supply-chain = "supply-chain";
           security-jose-boundaries = "jose-boundaries";
+          security-geiger-stage = "geiger";
           security-sbom-stage = "sbom";
         };
 
