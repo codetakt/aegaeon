@@ -504,11 +504,11 @@ jobs:
           path: artifacts/database-supplier-lifecycle/
           if-no-files-found: error
 
-      - name: Run Organizations current-generation recovery and shutdown validation
+      - name: Qualify the DB runner namespace and prepare the recovery executable
         timeout-minutes: 15
         run: |
           python3 scripts/ci/with_organization_userns.py --report artifacts/organization-userns-db.json -- \
-            python3 scripts/validation/database_execution.py run --name recovery
+            nix build .#organizations-recovery-integration --no-link
 
       - name: Upload Organizations namespace qualification
         if: always()
@@ -517,6 +517,10 @@ jobs:
           name: organizations-namespace-db
           path: artifacts/organization-userns-db.json
           if-no-files-found: warn
+
+      - name: Run Organizations current-generation recovery and shutdown validation
+        timeout-minutes: 15
+        run: python3 scripts/validation/database_execution.py run --name recovery
 
       - name: Upload Organizations recovery results
         if: always()
