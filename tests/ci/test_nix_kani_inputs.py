@@ -17,12 +17,16 @@ from typing import ClassVar, TypedDict, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED = ("docs/automation", "tests/ci", "tests/constant_time")
+BROWSER_DRIVERS = (
+    "tests/organizations/hosted_journey.py",
+    "tests/organizations/hosted_mailbox.mjs",
+)
 EXCLUDED_FILES = (
     ".github/actions/setup-component-controller/action.yml",
     ".github/actions/setup-nix-ci/action.yml",
     "package-lock.json",
     "package.json",
-    "tests/organizations/hosted_journey.py",
+    *BROWSER_DRIVERS,
 )
 RETAINED = (
     ".github/actions/setup-nix-ci/prepare-disk.sh",
@@ -101,6 +105,7 @@ ADDITIONS = (
     "docs/automation-extra/input",
     "tests/constant_time_extra/input",
     "tests/organizations/hosted_journey.py.bak",
+    "tests/organizations/hosted_mailbox.mjs.bak",
     "docs/new/input",
     "tests/circuit/input",
     "crates/new/src/lib.rs",
@@ -133,10 +138,10 @@ class KaniInputTests(unittest.TestCase):
             fixtures[name] = str(directory)
 
         fixture("baseline", {})
-        fixture("linked-browser-driver", {})
-        linked = Path(fixtures["linked-browser-driver"]) / "tests/organizations/hosted_journey.py"
-        linked.unlink()
-        linked.symlink_to("current_runtime.py")
+        for driver in BROWSER_DRIVERS:
+            name = f"linked-{Path(driver).stem}"
+            fixture(name, {driver: None})
+            (Path(fixtures[name]) / driver).symlink_to("current_runtime.py")
         for index, prefix in enumerate(EXCLUDED):
             fixture(f"excluded-change-{index}", {prefix + "/entry": b"changed\n"})
             fixture(f"excluded-add-{index}", {prefix + "/new/nested": b"new\n"})
@@ -247,11 +252,12 @@ class KaniInputTests(unittest.TestCase):
                         self.sources[f"runner-{operation}-{index}"], self.sources["baseline"]
                     )
 
-    def test_linked_browser_driver_is_retained(self) -> None:
-        source = Path(self.sources["linked-browser-driver"])
-        driver = source / "tests/organizations/hosted_journey.py"
-        self.assertNotEqual(str(source), self.sources["baseline"])
-        self.assertEqual(driver.readlink(), Path("current_runtime.py"))
+    def test_linked_browser_drivers_are_retained(self) -> None:
+        for driver in BROWSER_DRIVERS:
+            with self.subTest(driver=driver):
+                source = Path(self.sources[f"linked-{Path(driver).stem}"])
+                self.assertNotEqual(str(source), self.sources["baseline"])
+                self.assertEqual((source / driver).readlink(), Path("current_runtime.py"))
 
     def test_unknown_and_near_prefix_additions_are_retained(self) -> None:
         for index, path in enumerate(ADDITIONS):
