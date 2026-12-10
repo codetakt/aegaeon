@@ -304,9 +304,16 @@ export type PaletteContrastWarning = {
   requiredRatio: number;
 };
 
+export type PaletteBlockingContrastFailure = PaletteContrastWarning & {
+  state: "normal" | "hover";
+  acknowledgeable: false;
+};
+
 type PaletteSchemes<T> = { light: T; dark: T };
 type PaletteColors = { background: string; foreground: string; border: string };
+type PalettePickerColors = PaletteColors & { identifierForeground?: string };
 type PaletteControlStates = { normal: PaletteColors; hover: PaletteColors; focus: string };
+type PalettePickerStates = { normal: PalettePickerColors; hover: PalettePickerColors; focus: string };
 
 export type PaletteReview = {
   fingerprint: string;
@@ -314,7 +321,7 @@ export type PaletteReview = {
     field: "presentation.colors";
     pairs: PaletteContrastWarning[];
     primaryActions: PaletteSchemes<PaletteControlStates & { configuredForeground: string }>;
-    pickerOptions: PaletteSchemes<PaletteControlStates>;
+    pickerOptions: PaletteSchemes<PalettePickerStates>;
     secondaryActions: PaletteSchemes<PaletteControlStates>;
     signInFields: PaletteSchemes<PaletteColors & { hoverBorder: string; focus: string }>;
     decisionInformation: PaletteSchemes<{

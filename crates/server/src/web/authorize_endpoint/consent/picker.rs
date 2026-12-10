@@ -190,14 +190,34 @@ async fn display(
     let token = storage::create(state, session, URI, &value).await?;
     let presentation = ctx.presentation(state);
     let messages = presentation.messages();
-    let mut entries = String::new();
-    for (index, entry) in pending.page.organizations.iter().enumerate() {
+    let choices = pending.page.organizations.iter().map(|entry| {
         let name = names
             .get(&entry.identifier)
             .map_or(messages.organization_name_unavailable, String::as_str);
+        (name, entry.identifier.as_str())
+    });
+    Ok(render_picker_response(
+        presentation,
+        &ctx.req.client_id,
+        &token,
+        choices,
+        pending.page.next_cursor.is_some(),
+    ))
+}
+
+pub(in crate::web) fn render_picker_response<'a>(
+    presentation: crate::web::presentation::Presentation<'_>,
+    client_id: &str,
+    token: &str,
+    choices: impl IntoIterator<Item = (&'a str, &'a str)>,
+    has_next: bool,
+) -> Response {
+    let messages = presentation.messages();
+    let mut entries = String::new();
+    for (index, (name, identifier)) in choices.into_iter().enumerate() {
         entries.push_str(&format!(
             "<li><button name=\"decision\" value=\"select:{index}\"><strong><bdi>{}</bdi></strong><br>{} <bdi>{}</bdi></button></li>",
-            rendering::escape(name), text(messages.organization_id_label), rendering::escape(&entry.identifier)
+            rendering::escape(name), text(messages.organization_id_label), rendering::escape(identifier)
         ));
     }
     if entries.is_empty() {
@@ -206,7 +226,7 @@ async fn display(
             text(messages.no_eligible_organizations)
         ));
     }
-    let next = if pending.page.next_cursor.is_some() {
+    let next = if has_next {
         format!(
             "<button name=\"decision\" value=\"next\" class=\"secondary\">{}</button>",
             text(messages.next_page)
@@ -218,9 +238,9 @@ async fn display(
         "<h1>{heading}</h1><dl><dt>{application}</dt><dd><strong><bdi>{client}</bdi></strong></dd></dl><p>{intro}</p><form method=\"post\" action=\"/auth/consent\"><input type=\"hidden\" name=\"transaction\" value=\"{token}\"><ul class=\"choices\">{entries}</ul><div class=\"actions\">{next}<button name=\"decision\" value=\"deny\" class=\"secondary\">{cancel}</button></div></form>",
         heading = text(messages.select_organization_heading),
         application = text(messages.application_label),
-        client = rendering::escape(&ctx.req.client_id),
+        client = rendering::escape(client_id),
         intro = text(messages.select_organization_intro),
-        token = rendering::escape(&token),
+        token = rendering::escape(token),
         cancel = text(messages.cancel),
     );
     let mut response = crate::web::local_auth_support::local_auth_response(
@@ -235,7 +255,7 @@ async fn display(
     response
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
-    Ok(response)
+    response
 }
 
 pub(super) fn valid_action(choice: &str) -> bool {

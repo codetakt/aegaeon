@@ -10,10 +10,11 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserProtocol } from '../lti/browser_protocol.mjs';
 import { checkReviewedSignIn } from './hosted_sign_in_contrast.mjs';
+import { checkPickerPages } from './hosted_picker_contrast.mjs';
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { locale, headers, html, outages, formPost, reviewedLanding, accountPages = {}, loginPages = {}, loginHeaders, confirmations = {} } = JSON.parse(Buffer.concat(chunks).toString());
+const { locale, headers, html, outages, formPost, reviewedLanding, accountPages = {}, loginPages = {}, loginHeaders, confirmations = {}, pickerPages = {} } = JSON.parse(Buffer.concat(chunks).toString());
 if (!outages) assert.ok(['en', 'ja'].includes(locale));
 const localized = (en, ja) => locale === 'ja' ? ja : en;
 const directory = await mkdtemp(join(tmpdir(), 'hosted-invitation-browser-'));
@@ -47,6 +48,7 @@ const observed = [];
 let useReviewedLanding = false;
 let outageBackend;
 const callbackForms = [];
+const pickerSubmissions = [];
 
 async function until(test, description, timeout = 10000) {
   const deadline = performance.now() + timeout;
@@ -108,6 +110,20 @@ async function route(req, res) {
   if (Object.hasOwn(loginPages, path) && req.method === 'GET') {
     res.writeHead(200, loginHeaders);
     res.end(loginPages[path]); return;
+  }
+  if (Object.hasOwn(pickerPages, path) && req.method === 'GET') {
+    assert.equal(pickerPages[path].headers['referrer-policy'], 'same-origin');
+    res.writeHead(200, pickerPages[path].headers);
+    res.end(pickerPages[path].html); return;
+  }
+  if (path === '/auth/consent' && req.method === 'POST') {
+    assert.equal(req.headers.origin, issuer);
+    assert.equal(req.headers['content-type'], 'application/x-www-form-urlencoded');
+    const raw = [];
+    for await (const chunk of req) raw.push(chunk);
+    pickerSubmissions.push(Array.from(new URLSearchParams(Buffer.concat(raw).toString())));
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('Selection received'); return;
   }
   if (path === landing && req.method === 'GET') {
     if (outageBackend) {
@@ -861,6 +877,15 @@ async function walkthrough() {
     }
   }
   await checkAccountPageColors();
+  await checkPickerPages({
+    protocol,
+    session,
+    evaluate,
+    until,
+    issuer,
+    pickerPages,
+    pickerSubmissions,
+  });
   await checkFormPost();
   if (fatal) throw fatal;
   console.log('Chromium verified ' + locale + ' invitation pages, explicit actions, error and restart states, retained language, four exclusive email deadlines and eight invalid fragments.');

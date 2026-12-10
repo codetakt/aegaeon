@@ -191,7 +191,25 @@ async function testPaletteAcknowledgment(): Promise<void> {
   const warning = {
     scheme: "light", foreground: "onPrimary", background: "primary", measuredRatio: 3, requiredRatio: 4.5,
   };
-  const review = { fingerprint: "reviewed-colors", diagnostics: { field: "presentation.colors", pairs: [warning] } };
+  const review = {
+    fingerprint: "reviewed-colors",
+    diagnostics: {
+      field: "presentation.colors",
+      pairs: [warning],
+      pickerOptions: {
+        light: {
+          normal: { background: "#ffffff", foreground: "#132b30", identifierForeground: "#364b4f", border: "#132b30" },
+          hover: { background: "#ecf1f0", foreground: "#132b30", identifierForeground: "#364b4f", border: "#132b30" },
+          focus: "#132b30",
+        },
+        dark: {
+          normal: { background: "#94d1dc", foreground: "#102428", border: "#94d1dc" },
+          hover: { background: "#a4dae2", foreground: "#102428", border: "#a4dae2" },
+          focus: "#a4dae2",
+        },
+      },
+    },
+  };
   const queue = createFetchQueue([
     (call) => {
       assert.equal(new URL(call.url).pathname, path);

@@ -5,6 +5,7 @@ use axum::http::{
 };
 use serde_json::{json, Value};
 mod boundaries;
+mod picker;
 mod readers;
 mod revocation;
 

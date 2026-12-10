@@ -476,4 +476,81 @@ mod tests {
         colors.as_object_mut().unwrap().remove("dark");
         assert!(validate(&document(Some(serde_json::json!({"colors":colors})))).is_err());
     }
+
+    #[tokio::test]
+    async fn preview_palette_warnings_blocks_unreadable_opted_in_picker_with_all_previews() {
+        let mut palette = crate::web::presentation::fixture_palette();
+        palette["light"]["primary"] = "#76B4C4".into(); // ordinary warning
+        palette["light"]["pickerStyle"] = "outlined".into();
+        palette["light"]["pickerBackground"] = "#102428".into();
+        palette["light"]["pickerText"] = "#ffffff".into();
+        // Unmodified light hover fill fails 4.5:1 for white pickerText on hover.
+        let config = document(Some(serde_json::json!({"colors": palette})));
+        let response = validate_palette_preview_draft(
+            &config,
+            "auth.example.com",
+            "https://auth.example.com",
+            "request-1",
+        )
+        .expect_err("blocking picker error must not pass previewPaletteWarnings");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(error["errorCode"], "invalid_request");
+        assert_eq!(error["details"]["field"], "presentation.colors");
+        for preview in [
+            "primaryActions",
+            "pickerOptions",
+            "secondaryActions",
+            "signInFields",
+            "decisionInformation",
+            "errorNotice",
+        ] {
+            assert!(error["details"].get(preview).is_some(), "missing {preview}");
+        }
+        let pairs = error["details"]["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 2);
+        assert!(pairs.iter().all(|p| p["acknowledgeable"] == false
+            && p["state"] == "hover"
+            && p["background"] == "pickerHoverBackground"));
+
+        // Explicit null for any picker field is rejected with HTTP 400.
+        for field in [
+            "pickerStyle",
+            "pickerBackground",
+            "pickerHoverBackground",
+            "pickerText",
+            "pickerBorder",
+        ] {
+            let mut raw = crate::web::presentation::fixture_palette();
+            raw["light"][field] = serde_json::Value::Null;
+            let resp = validate(&document(Some(serde_json::json!({"colors": raw}))))
+                .expect_err("explicit null picker field must be rejected");
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{field}");
+        }
+
+        // Valid outlined picker with ordinary primary warning passes preview staging with v2 receipt.
+        let mut valid_outlined = crate::web::presentation::fixture_palette();
+        valid_outlined["light"]["primary"] = "#76B4C4".into();
+        valid_outlined["light"]["pickerStyle"] = "outlined".into();
+        let outlined_config = document(Some(serde_json::json!({"colors": valid_outlined})));
+        assert!(validate_palette_preview_draft(
+            &outlined_config,
+            "auth.example.com",
+            "https://auth.example.com",
+            "request-1",
+        )
+        .is_ok());
+        let review = palette_review(&outlined_config, "request-1")
+            .unwrap()
+            .expect("ordinary primary warning must produce review");
+        assert!(review.diagnostics["pickerOptions"]["light"]["normal"]
+            .get("identifierForeground")
+            .is_some());
+        assert!(review.diagnostics["pickerOptions"]["dark"]["normal"]
+            .get("identifierForeground")
+            .is_none());
+    }
 }

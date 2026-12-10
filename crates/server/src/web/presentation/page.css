@@ -36,8 +36,10 @@ p { margin: .75rem 0; }
 p, li, dt, dd, label, strong, code, bdi { overflow-wrap: anywhere; }
 ul { padding-inline-start: 1.25rem; }
 ul.choices { list-style: none; padding: 0; }
-ul.choices button { width: 100%; text-align: start; background: var(--primary); color: var(--picker-fg, var(--on-primary)); border-color: var(--picker-border, var(--primary)); }
-ul.choices button:hover { background: var(--primary-hover); color: var(--picker-hover-fg, var(--on-primary-hover, var(--on-primary))); border-color: var(--picker-hover-border, var(--primary-hover)); }
+ul.choices button { width: 100%; text-align: start; background: var(--picker-bg, var(--primary)); color: var(--picker-identifier-fg, var(--picker-fg, var(--on-primary))); border-color: var(--picker-border, var(--primary)); }
+ul.choices button strong { color: var(--picker-fg, var(--on-primary)); }
+ul.choices button:hover { background: var(--picker-hover-bg, var(--primary-hover)); color: var(--picker-hover-identifier-fg, var(--picker-hover-fg, var(--on-primary-hover, var(--on-primary)))); border-color: var(--picker-hover-border, var(--primary-hover)); }
+ul.choices button:hover strong { color: var(--picker-hover-fg, var(--on-primary-hover, var(--on-primary))); }
 ul.choices button:focus-visible { outline-color: var(--picker-focus, var(--focus)); }
 dl { margin: 1rem 0; padding-inline-start: 1rem; border-inline-start: .2rem solid var(--border); }
 dt { margin-top: .5rem; color: var(--muted); font-size: .875rem; }
@@ -95,7 +97,8 @@ summary:focus-visible, a:focus-visible, button:focus-visible, input:focus-visibl
   button, input, select, .card { border-color: CanvasText; }
   .local-login :is(input, select) { color: FieldText; -webkit-text-fill-color: FieldText; }
   .local-login :is(input, select):focus-visible { outline-color: Highlight; }
-  ul.choices button, ul.choices button:hover { border-color: ButtonText; }
+  ul.choices button, ul.choices button:hover { color: ButtonText; border-color: ButtonText; }
+  ul.choices button strong, ul.choices button:hover strong { color: ButtonText; }
   ul.choices button:focus-visible { outline-color: Highlight; }
   .error { border: 1px solid CanvasText; }
 }
