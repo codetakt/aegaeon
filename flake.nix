@@ -755,6 +755,7 @@
         securitySuiteStages = {
           security-suite = null;
           security-cargo-vet = "cargo-vet";
+          security-runtime-tests = "runtime-tests";
           security-supply-chain = "supply-chain";
           security-jose-boundaries = "jose-boundaries";
           security-sbom-stage = "sbom";
