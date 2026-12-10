@@ -59,6 +59,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the PR merge parents before infrastructure validation
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          # Read the commit headers directly. A depth-one checkout hides parents in git log.
+          parents=$(git --no-replace-objects cat-file commit HEAD | sed -n '1,/^$/s/^parent //p')
+          if [[ "$parents" != "$(printf '%s\n%s' "$EVENT_BASE" "$EVENT_HEAD")" ]]; then
+            printf 'PR checkout %s has different merge parents than the event (%s, %s).\n' \
+              "$GITHUB_SHA" "$EVENT_BASE" "$EVENT_HEAD" >&2
+            exit 1
+          fi
       - name: Setup Nix CI
         uses: ./.github/actions/setup-nix-ci
       - name: Check infrastructure runner regressions

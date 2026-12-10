@@ -390,6 +390,56 @@ class GitTests(unittest.TestCase):
         self.git("-c", "commit.gpgsign=false", "commit", "-qm", "test: fixture")
         return self.git("rev-parse", "HEAD")
 
+    def test_infrastructure_checkout_requires_both_event_parents_in_a_shallow_clone(self):
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/infrastructure-validation.yml").read_text()
+        )
+        steps = workflow["jobs"]["infrastructure"]["steps"]
+        names = [step["name"] for step in steps]
+        guard = steps[names.index("Checkout") + 1]
+        assert guard["if"] == "github.event_name == 'pull_request'"
+        assert guard["env"] == {
+            "EVENT_BASE": "${{ github.event.pull_request.base.sha }}",
+            "EVENT_HEAD": "${{ github.event.pull_request.head.sha }}",
+        }
+        self.write("implementation.rs", "fn changed() {}\n")
+        head = self.commit()
+        merge = self.git(
+            "-c",
+            "commit.gpgsign=false",
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            self.base,
+            "-p",
+            head,
+            "-m",
+            f"fixture\n\nparent {head}",
+        )
+        self.git("checkout", "--quiet", "--detach", merge)
+        (self.repo / ".git/shallow").write_text(f"{merge}\n")
+        assert self.git("show", "-s", "--format=%P", "HEAD") == ""
+        for base, source, checkout, valid in (
+            (self.base, head, merge, True),
+            (head, head, merge, False),
+            (self.base, self.base, merge, False),
+            (self.base, head, head, False),
+        ):
+            with self.subTest(base=base, source=source, checkout=checkout):
+                result = subprocess.run(  # noqa: S603 - repository workflow and synthetic Git commits
+                    ["bash", "-eo", "pipefail", "-c", guard["run"]],  # noqa: S607
+                    cwd=self.repo,
+                    env={
+                        **os.environ,
+                        "GITHUB_SHA": checkout,
+                        "EVENT_BASE": base,
+                        "EVENT_HEAD": source,
+                    },
+                    capture_output=True,
+                    check=False,
+                )
+                assert (result.returncode == 0) == valid, result.stderr
+
     def test_unavailable_revision_cli_selects_full_and_records_reason(self):
         output = self.repo / "plan.json"
         github_output = self.repo / "github-output"
