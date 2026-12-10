@@ -215,6 +215,12 @@ raise SystemExit(result.returncode)
             ROOT / "scripts/sanitizers/sanitizer_support",
             self.root / "scripts/sanitizers/sanitizer_support",
         )
+        # This workspace models stage dispatch. The real Cargo graphs run in the supply-chain job.
+        feature_check = self.root / "scripts/ci/check_rustls_features.py"
+        feature_check.parent.mkdir()
+        feature_check.write_text(
+            "import os\nraise SystemExit(int(os.environ.get('RUSTLS_FEATURE_CHECK_EXIT', '0')))\n"
+        )
         (self.root / "Cargo.toml").write_text(
             '[workspace]\nmembers = ["crates/server", "crates/ffi"]\n'
             'exclude = ["crates/kani-harness"]\n'

@@ -584,6 +584,7 @@ run_geiger() {
 }
 
 run_supply_chain_stage() {
+	run_step "locked rustls feature graphs" "$security_function_python" -I "$ROOT/scripts/ci/check_rustls_features.py"
 	# Supply-chain checks with optional offline mode.
 	# Set AEG_SECURITY_OFFLINE=1 to skip network-dependent checks in CI.
 	if [ "${AEG_SECURITY_OFFLINE:-0}" = "1" ]; then

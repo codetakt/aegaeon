@@ -73,6 +73,12 @@ pins together. Update the package in both the workspace and fuzz lockfiles
 with `cargo update --manifest-path <manifest> -p rustls --precise <version>`.
 Check the five lockfile diffs and run
 `python3 -m unittest discover -s tests/ci -p test_shared_rustls.py`.
+The supply-chain check also resolves the normal and development graphs for each
+member that directly uses rustls, the combined workspace and the fuzz package
+on all three flake targets. The server and combined graphs enable both providers
+through their dependencies. The client and load-test graphs select ring, and the
+crypto crate selects AWS-LC. Run `python3 scripts/ci/check_rustls_features.py`
+with the pinned Cargo toolchain to check the effective features after an update.
 A new direct user, provider requirement, or independent version line requires
 review of its entry in the group. Keep other packages' own requirements when
 their major versions, dependency kinds, feature defaults or target conditions

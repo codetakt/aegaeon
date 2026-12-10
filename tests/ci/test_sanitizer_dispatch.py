@@ -490,6 +490,15 @@ class SanitizerDispatchTests(unittest.TestCase):
         self.seed_retained_evidence(fixture)
         return fixture, target
 
+    def test_rustls_feature_check_failure_stops_supply_chain_before_sanitizers(self):
+        fixture, target = self.pre_sanitizer_failure_fixture()
+        result = self.run_suite(
+            fixture, stages=("supply-chain", "sanitizers"), RUSTLS_FEATURE_CHECK_EXIT="65"
+        )
+        self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
+        self.assertEqual(self.calls(fixture, "sanitizer"), [])
+        self.assertFalse(target.exists())
+
     def test_blocking_stage_failure_cleans_prepared_target_and_preserves_primary(self):
         for stage, aggregate in (
             ("supply-chain", True),
