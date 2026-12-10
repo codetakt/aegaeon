@@ -31,6 +31,7 @@ from test_notification_adapter import (
     https_server,
     message,
     post,
+    post_response,
     rows,
 )
 
@@ -322,6 +323,45 @@ class BrandedMailTests(unittest.TestCase):
             for row in rows(standby)
         }
         assert subjects == {"Example <&> — 組織への招待", "Example <&> — 組織へのご招待"}
+
+    def test_permanent_refusal_identifies_only_a_known_v4_envelope(self):
+        for purpose in ("contact_verification", "organization_invitation"):
+            value = self.envelope(purpose)
+            key = value["messageId"]
+            value["expiresAt"] = int(time.time()) + 60
+            spool = self.spool(domain=purpose in adapter.SUBJECTS, name=purpose)
+            with https_server(spool) as (port, credential):
+                invalid = {**value, "unexpected": True}
+                raw = json.dumps(invalid).encode()
+                status, media_type, body = post_response(port, credential, raw, key)
+                assert (status, media_type) == (400, "application/json")
+                assert json.loads(body) == {
+                    "version": 4,
+                    "error": "invalid_envelope",
+                    "payloadSha256": hashlib.sha256(raw).hexdigest(),
+                }
+                assert post(port, "wrong", raw, key) == 401
+                unknown_set = {**invalid["presentation"], "templateSetDigest": "0" * 64}
+                for changed in (
+                    {"templateVersion": 2},
+                    {"template": "unknown"},
+                    {"environmentId": str(uuid.uuid4())},
+                    {"messageId": str(uuid.uuid4())},
+                    {"presentation": unknown_set},
+                ):
+                    assert (
+                        post(port, credential, json.dumps(invalid | changed).encode(), key) == 400
+                    )
+                if purpose == "contact_verification":
+                    future_notice = value | {
+                        "template": "contact_changed",
+                        "changedAt": value["expiresAt"],
+                    }
+                    del future_notice["proof"]
+                    assert post(port, credential, json.dumps(future_notice).encode(), key) == 400
+                assert rows(spool) == []
+                assert post(port, credential, json.dumps(value).encode(), key) == 204
+                assert len(rows(spool)) == 1
 
     def test_unavailable_set_preserves_existing_spool_rows(self):
         spool = self.spool()

@@ -120,6 +120,7 @@ impl Producer {
             purpose: template.to_owned(),
             template: template.to_owned(),
             template_version: 2,
+            adapter_wire_version: None,
             expires_at: proof.expires_at,
             authority_revision: Revision::Value(proof.revision),
             contact_revision: Revision::NotApplicable,

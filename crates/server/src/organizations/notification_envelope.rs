@@ -15,6 +15,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod keys;
+mod wire_payload;
 pub(crate) use keys::PrivateKeyError;
 pub use keys::{KeyVersion, PrivateDeliveryKey, PrivateKeyRing, PublicDeliveryKey};
 
@@ -158,6 +159,9 @@ pub struct MessageContext {
     pub purpose: String,
     pub template: String,
     pub template_version: u32,
+    /// Legacy authenticated headers omit this field entirely.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_wire_version: Option<u8>,
     pub expires_at: i64,
     pub authority_revision: Revision,
     pub contact_revision: Revision,
@@ -176,6 +180,43 @@ fn valid_id(value: &str) -> bool {
 }
 
 impl MessageContext {
+    fn matches_payload(&self, plaintext: &[u8]) -> bool {
+        plaintext.len() <= MAX_PAYLOAD_BYTES
+            && sha256_digest(plaintext) == self.payload_digest
+            && match self.adapter_wire_version {
+                None => true,
+                Some(4) => {
+                    self.queue_wire_version() == Some(4) && wire_payload::matches(self, plaintext)
+                }
+                Some(_) => false,
+            }
+    }
+
+    /// The durable queue has a closed scope/format contract. Legacy messages
+    /// retain the exact protected header used by their original producer.
+    pub(crate) fn queue_wire_version(&self) -> Option<i16> {
+        if self.template != self.purpose {
+            return None;
+        }
+        let legacy = match (&self.scope, self.purpose.as_str()) {
+            (
+                Scope::Organization { .. },
+                "organization_invitation"
+                | "organization_recipient_challenge"
+                | "organization_identity_registration"
+                | "organization_identity_recovery",
+            ) => Some((2, 2)),
+            (Scope::Environment { .. }, "contact_verification" | "contact_changed") => Some((3, 1)),
+            (Scope::Environment { .. }, "public_registration" | "password_recovery") => None,
+            _ => return None,
+        };
+        match (self.adapter_wire_version, legacy) {
+            (Some(4), _) if self.template_version == 1 => Some(4),
+            (None, Some((wire, template))) if self.template_version == template => Some(wire),
+            _ => None,
+        }
+    }
+
     fn validate(&self, now: i64) -> Result<(), Error> {
         self.scope.validate()?;
         let generation_valid = match self.scope {
@@ -256,8 +297,7 @@ impl PublicDeliveryKey {
     ) -> Result<String, Error> {
         context.validate(now)?;
         self.version.admit(context, now, true)?;
-        if plaintext.len() > MAX_PAYLOAD_BYTES || sha256_digest(plaintext) != context.payload_digest
-        {
+        if !context.matches_payload(plaintext) {
             return Err(Error::InvalidInput);
         }
         let header = protected(context, &self.version.id, &self.fingerprint)?;
@@ -343,7 +383,7 @@ impl PrivateKeyRing {
             jwe::decrypt_a256gcm(&mut cek, &iv, &ciphertext, &tag, header.as_bytes())
                 .map_err(|_| Error::OpenFailed)?,
         );
-        if sha256_digest(&plaintext) != context.payload_digest {
+        if !context.matches_payload(&plaintext) {
             return Err(Error::OpenFailed);
         }
         Ok(plaintext)

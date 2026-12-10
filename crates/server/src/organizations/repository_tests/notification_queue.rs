@@ -1,5 +1,6 @@
 mod public_capacity;
 mod refusal;
+mod wire_formats;
 
 use super::{Fixture, TestResult};
 use crate::organizations::{
@@ -287,6 +288,37 @@ async fn shared_redis_organizations_notification_retention_waits_for_proof_expir
 }
 
 impl QueueFixture {
+    fn prepare_environment_message(
+        &self,
+        mut context: MessageContext,
+        object_id: Uuid,
+    ) -> Result<Prepared, crate::organizations::repository::RepositoryError> {
+        let payload = if context.adapter_wire_version == Some(4) {
+            serde_json::to_vec(&serde_json::json!({
+                "version": 4,
+                "scope": "environment",
+                "environmentId": self.base.env.environment_id,
+                "messageId": context.message_id,
+                "template": context.template,
+                "templateVersion": context.template_version,
+                "expiresAt": context.expires_at,
+            }))?
+        } else {
+            b"one fixed secret proof".to_vec()
+        };
+        context.payload_digest = sha256_digest(&payload);
+        Prepared::seal(
+            context,
+            Object {
+                id: object_id,
+                parent: None,
+            },
+            &self.public_key,
+            Zeroizing::new(payload),
+            100,
+        )
+    }
+
     async fn new() -> Result<Self, Box<dyn std::error::Error>> {
         Self::with_expiry(4000).await
     }
@@ -322,6 +354,7 @@ impl QueueFixture {
             purpose: "contact_verification".into(),
             template: "contact_verification".into(),
             template_version: 1,
+            adapter_wire_version: None,
             expires_at,
             authority_revision: Revision::Value(1),
             contact_revision: Revision::Value(1),

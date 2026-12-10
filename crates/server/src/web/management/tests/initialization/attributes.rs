@@ -244,10 +244,14 @@ async fn pg_attribute_catalog_rejects_pre_attribute_checker() -> ManagementTestR
             ),
             (
                 crate::organization_schema::component!("hosted_palette_catalog"),
-                Some("unexpected or duplicate Atlas revision"),
+                Some("subject physical schema or trigger definition mismatch"),
             ),
             (
                 crate::organization_schema::component!("hosted_brand_asset_catalog"),
+                Some("subject physical schema or trigger definition mismatch"),
+            ),
+            (
+                crate::organization_schema::component!("notification_wire_catalog"),
                 None,
             ),
         ] {
