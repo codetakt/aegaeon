@@ -212,19 +212,15 @@ class NamespaceTests(unittest.TestCase):
             steps = jobs[name]["steps"]
             wrappers = [s for s in steps if "with_organization_userns.py" in s.get("run", "")]
             if name == "db-integration":
-                wrappers = [
-                    s
-                    for s in steps
-                    if "database_execution.py run --name production" in s.get("run", "")
-                ]
+                assert len(wrappers) == 1
+                assert "database_execution.py run --name recovery" in wrappers[0]["run"]
+                assert "artifacts/organization-userns-db.json" in wrappers[0]["run"]
                 command = owned_command({"suites": {}}, "production")
-                assert command[:4] == [
+                assert command == [
                     "python3",
                     "scripts/ci/with_organization_userns.py",
                     "--report",
                     "artifacts/organization-userns-db.json",
-                ]
-                assert command[4:] == [
                     "--",
                     "nix",
                     "build",

@@ -285,6 +285,37 @@ jobs:
               python3 scripts/ci/run_core_pr_checks.py --all-checks --shard "$CORE_SHARD"
           fi
 
+      - name: Record the packaged production check on its Core database runner
+        if: matrix.shard == 'database'
+        run: |
+          runtime_output=$(nix eval --raw .#checks.x86_64-linux.organizations-production-runtime.outPath)
+          nix-store --check-validity "$runtime_output"
+          python3 scripts/validation/database_production_partition.py produce artifacts/database-production
+          cp "$runtime_output/cleanup.json" artifacts/database-production/postgres.json
+          printf '%s\n' "$runtime_output" > artifacts/database-production/postgres-out-path.txt
+          (cd artifacts/database-production && sha256sum postgres.json > postgres.sha256)
+
+      - name: Preserve the production receipt from this attempt
+        if: always() && matrix.shard == 'database'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: database-production-${{ github.run_attempt }}
+          path: |
+            artifacts/database-production/plan.json
+            artifacts/database-production/package-binding.json
+            artifacts/database-production/results/production.json
+            artifacts/database-production/results/production.log
+            artifacts/database-production/postgres*
+          if-no-files-found: error
+
+      - name: Preserve the production runner namespace qualification
+        if: always() && matrix.shard == 'database'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: organizations-namespace-production-${{ github.run_attempt }}
+          path: artifacts/organization-userns-db.json
+          if-no-files-found: error
+
       - name: Preserve core shard evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -312,7 +343,7 @@ jobs:
 
   core-check-complete:
     name: Core check completeness
-    needs: [ci, check-shards, db-integration]
+    needs: [ci, check-shards, db-integration, db-complete]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -331,7 +362,7 @@ jobs:
 
       - name: Require successful jobs and exhaustive same-event check evidence
         env:
-          CORE_PRODUCER_RESULTS: '{"ci":"${{ needs.ci.result }}","check-shards":"${{ needs.check-shards.result }}","db-integration":"${{ needs.db-integration.result }}"}'
+          CORE_PRODUCER_RESULTS: '{"ci":"${{ needs.ci.result }}","check-shards":"${{ needs.check-shards.result }}","db-integration":"${{ needs.db-integration.result }}","db-complete":"${{ needs.db-complete.result }}"}'
           DELEGATE_FORMAL_CHECKS: ${{ inputs.delegate-formal-checks || false }}
         run: |
           mode=()
@@ -439,14 +470,6 @@ jobs:
         run: |
           python3 scripts/validation/database_execution.py run --name models
 
-      - name: Run Organizations current-generation startup on isolated PostgreSQL
-        run: |
-          python3 scripts/validation/database_execution.py run --name production
-          runtime_output=$(nix eval --raw .#checks.x86_64-linux.organizations-production-runtime.outPath)
-          cp "$runtime_output/cleanup.json" artifacts/database-supplier-lifecycle/postgres.json
-          printf '%s\n' "$runtime_output" > artifacts/database-supplier-lifecycle/postgres-out-path.txt
-          (cd artifacts/database-supplier-lifecycle && sha256sum postgres.json > postgres.sha256)
-
       - name: Validate real PostgreSQL cleanup on this runner
         timeout-minutes: 4
         run: |
@@ -477,9 +500,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: database-supplier-lifecycle
+          name: database-lane-supplier-lifecycle-${{ github.run_attempt }}
           path: artifacts/database-supplier-lifecycle/
           if-no-files-found: error
+
+      - name: Run Organizations current-generation recovery and shutdown validation
+        timeout-minutes: 15
+        run: |
+          python3 scripts/ci/with_organization_userns.py --report artifacts/organization-userns-db.json -- \
+            python3 scripts/validation/database_execution.py run --name recovery
 
       - name: Upload Organizations namespace qualification
         if: always()
@@ -488,11 +517,6 @@ jobs:
           name: organizations-namespace-db
           path: artifacts/organization-userns-db.json
           if-no-files-found: warn
-
-      - name: Run Organizations current-generation recovery and shutdown validation
-        timeout-minutes: 15
-        run: |
-          python3 scripts/validation/database_execution.py run --name recovery
 
       - name: Upload Organizations recovery results
         if: always()
@@ -522,17 +546,14 @@ jobs:
           path: artifacts/authcode-redis-correspondence/
           if-no-files-found: error
 
-      - name: Require complete database execution inventory and supplier cleanup
-        if: always()
-        run: |
-          python3 scripts/validation/database_execution.py aggregate \
-            --output artifacts/database-execution/aggregate.json
+      - name: Bind the database lanes to the package on this runner
+        run: python3 scripts/validation/database_production_partition.py bind-lanes artifacts/database-execution
 
       - name: Preserve database execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: database-execution
+          name: database-execution-lanes-${{ github.run_attempt }}
           path: artifacts/database-execution/
           if-no-files-found: error
 
@@ -548,4 +569,58 @@ jobs:
         with:
           name: db-integration-disk
           path: ${{ runner.temp }}/db-integration-disk/
+          if-no-files-found: error
+
+  db-complete:
+    name: Database execution completeness
+    needs: [db-integration, check-shards]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download database lane evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: database-execution-lanes-${{ github.run_attempt }}
+          path: artifacts/database-lanes
+
+      - name: Download production evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: database-production-${{ github.run_attempt }}
+          path: artifacts/database-production
+
+      - name: Download live supplier cleanup evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: database-lane-supplier-lifecycle-${{ github.run_attempt }}
+          path: artifacts/database-supplier-lifecycle
+
+      - name: Require complete database execution inventory and supplier cleanup
+        env:
+          DB_LANES_RESULT: ${{ needs.db-integration.result }}
+          DB_CORE_SHARDS_RESULT: ${{ needs.check-shards.result }}
+        run: |
+          jq -e '.passed == true' artifacts/database-supplier-lifecycle/postgres-live/result.json > /dev/null
+          (cd artifacts/database-production && sha256sum postgres.json | cmp - postgres.sha256)
+          cp artifacts/database-production/{postgres.json,postgres.sha256,postgres-out-path.txt} artifacts/database-supplier-lifecycle/
+          python3 scripts/validation/database_production_partition.py join artifacts/database-lanes \
+            --production artifacts/database-production --output artifacts/database-execution
+
+      - name: Preserve database execution evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: database-execution
+          path: artifacts/database-execution/
+          if-no-files-found: error
+
+      - name: Preserve database supplier lifecycle evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: database-supplier-lifecycle
+          path: artifacts/database-supplier-lifecycle/
           if-no-files-found: error

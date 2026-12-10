@@ -168,7 +168,8 @@ def aggregate(
     directory: Path, context: dict[str, str], results: dict[str, Any], *, all_checks: bool
 ) -> dict[str, Any]:
     require(
-        results == {"ci": "success", "check-shards": "success", "db-integration": "success"},
+        results
+        == dict.fromkeys(("ci", "check-shards", "db-integration", "db-complete"), "success"),
         "every producer job must succeed",
     )
     require(

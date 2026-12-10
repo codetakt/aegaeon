@@ -409,8 +409,16 @@ class DatabaseWorkflowTests(unittest.TestCase):
             assert "scripts/validation/" + script in command
             assert "if" not in step
             assert not step.get("continue-on-error", False)
-        aggregate = next(s for s in steps if "database_execution.py aggregate" in s.get("run", ""))
-        assert aggregate["if"] == "always()"
+        join = workflow["jobs"]["db-complete"]
+        assert join["if"] == "always()"
+        assert set(join["needs"]) == {"db-integration", "check-shards"}
+        aggregate = next(
+            s for s in join["steps"] if "database_production_partition.py join" in s.get("run", "")
+        )
+        assert aggregate["env"] == {
+            "DB_LANES_RESULT": "${{ needs.db-integration.result }}",
+            "DB_CORE_SHARDS_RESULT": "${{ needs.check-shards.result }}",
+        }
         assert not aggregate.get("continue-on-error", False)
 
     def test_compilation_failure_or_empty_output_stops_before_live_tests(self):

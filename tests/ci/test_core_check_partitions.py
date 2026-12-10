@@ -29,7 +29,7 @@ CONTEXT = {
     "GITHUB_SHA": "a" * 40,
     "GITHUB_EVENT_NAME": "merge_group",
 }
-RESULTS = {"ci": "success", "check-shards": "success", "db-integration": "success"}
+RESULTS = dict.fromkeys(("ci", "check-shards", "db-integration", "db-complete"), "success")
 
 
 def write_json(path, data):
@@ -119,7 +119,7 @@ def test_full_accounting_preserves_all_checks_and_separate_invocations(tmp_path,
         assert len(row["sha256"]) == 3
 
 
-@pytest.mark.parametrize("job", ["ci", "check-shards", "db-integration"])
+@pytest.mark.parametrize("job", ["ci", "check-shards", "db-integration", "db-complete"])
 @pytest.mark.parametrize("status", ["failure", "cancelled", "skipped", "", None])
 def test_unsuccessful_job_never_passes_even_with_complete_artifacts(tmp_path, job, status):
     fixture(tmp_path)
@@ -299,7 +299,7 @@ def test_workflow_requires_parallel_producers_and_fail_closed_aggregate():
     assert shards["strategy"]["matrix"]["shard"] == ["workspace", "jose", "database"]
     assert not shards.get("continue-on-error", False)
     complete = jobs["core-check-complete"]
-    assert set(complete["needs"]) == {"ci", "check-shards", "db-integration"}
+    assert set(complete["needs"]) == {"ci", "check-shards", "db-integration", "db-complete"}
     assert complete["if"] == "always()"
     assert not complete.get("continue-on-error", False)
     validation = next(s for s in complete["steps"] if "CORE_PRODUCER_RESULTS" in s.get("env", {}))
@@ -341,14 +341,14 @@ def test_database_checks_follow_package_creation_and_keep_all_existing_db_steps(
     assert upload["if"] == "always()"
     assert upload["with"]["if-no-files-found"] == "error"
     production = next(
-        step["run"] for step in steps if "run --name production" in step.get("run", "")
+        s for s in shard["steps"] if "database_production_partition.py produce" in s.get("run", "")
     )
-    assert production.index("run --name production") < production.index(
-        'cp "$runtime_output/cleanup.json"'
-    )
-    assert "organizations-production-runtime.outPath" in production
-    assert "sha256sum postgres.json" in production
-    for name in ("models", "production", "recovery", "jwks", "fingerprint", "grant"):
+    assert production["if"] == "matrix.shard == 'database'"
+    assert shard["steps"].index(consumer) < shard["steps"].index(production)
+    assert "organizations-production-runtime.outPath" in production["run"]
+    assert "sha256sum postgres.json" in production["run"]
+    assert not any("organizations-production-runtime" in s.get("run", "") for s in steps)
+    for name in ("models", "recovery", "jwks", "fingerprint", "grant"):
         assert any(f"run --name {name}" in s.get("run", "") for s in steps)
 
 

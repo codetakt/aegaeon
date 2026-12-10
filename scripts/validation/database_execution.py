@@ -48,6 +48,7 @@ DRIVERS = (
     "scripts/validation/run_required_cargo_test.sh",
     "scripts/tests/run_server_container_integration.sh",
     "scripts/ci/run_database_lanes.py",
+    "scripts/validation/database_production_partition.py",
     "scripts/ci/with_organization_userns.py",
     "scripts/validation/process_cleanup_receipts.py",
     "tests/organizations/current_runtime.py",
@@ -826,6 +827,12 @@ def recorded_libtest(package: Path, target: str, args: list[str]) -> int:
 def aggregate(plan_path: Path, directory: Path, output: Path) -> None:
     plan = load_plan(plan_path)
     bind_package(plan, Path(plan["package"]))
+    aggregate_receipts(plan_path, plan, directory, output)
+
+
+def aggregate_receipts(
+    plan_path: Path, plan: dict[str, Any], directory: Path, output: Path
+) -> None:
     if output.exists():
         raise ValueError("database aggregate already exists")
     expected = set(plan["suites"]) | set(plan["auxiliaries"]) | {f"lane-{x}" for x in LANES}
