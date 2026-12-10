@@ -57,7 +57,7 @@ jobs:
             label: Security / Cargo Geiger
             timeout: 90
             minimum-free-gib: "80"
-            command: nix run .#security-suite -- --stage geiger
+            command: nix run .#security-geiger-stage
           - stage: udeps
             label: Security / Cargo Udeps
             timeout: 45
