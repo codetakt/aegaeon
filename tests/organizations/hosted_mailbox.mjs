@@ -26,29 +26,29 @@ const controls = {
   join: ['button[data-route="join"]', localized('Continue to join', '参加手続きに進む')],
   notNow: ['button[data-action="cancel"]', localized('Not now', '今は参加しない')],
   existing: ['button[data-route="signin"]', localized('I have an account', 'アカウントをお持ちの方')],
-  resumeSaved: ['button[data-action="login"]', localized('Sign in to this invitation', 'この招待にサインイン')],
+  resumeSaved: ['button[data-action="login"]', localized('Sign in to this invitation', 'サインインして招待の手続きを続ける')],
   leaveSaved: leaveInvitation,
   checkStep: ['#view button', localized('Check current step', '現在の手順を確認')],
   login: ['button[data-action="login"]', localized('Sign in', 'サインイン')],
   continueLogin: ['button[data-action="login"]', localized('Continue sign-in', 'サインインを続ける')],
   switchAccount: ['button[data-action="switch"]', localized('Switch account', 'アカウントを切り替える')],
   register: ['button[data-action="identityRequest"][data-purpose="registration"]', localized('Send registration email', '登録メールを送信')],
-  recoverBound: ['#recovery > button', localized('Send recovery email', 'パスワード回復メールを送信')],
+  recoverBound: ['#recovery > button', localized('Send recovery email', 'パスワード再設定メールを送信')],
   registrationChoice: ['button[data-route="register"]', localized('Create an account', '初めての方')],
   recoveryChoice: ['#recovery > summary', localized('Recover your password', 'パスワードを再設定する')],
-  alternateChoice: ['#alternate-login > summary', localized('Use a different sign-in identifier', '別のサインイン識別子を使う')],
-  recover: ['form button[data-action="identityRequest"]', localized('Send recovery email', 'パスワード回復メールを送信')],
-  save: ['button[data-action="identityComplete"]', localized('Save credentials', '認証情報を保存')],
+  alternateChoice: ['#alternate-login > summary', localized('Use a different sign-in identifier', '別のメールアドレスまたはアカウントIDを使う')],
+  recover: ['form button[data-action="identityRequest"]', localized('Send recovery email', 'パスワード再設定メールを送信')],
+  save: ['button[data-action="identityComplete"]', localized('Save credentials', 'パスワードを保存')],
   allow: ['button[name="decision"][value="approve"]', localized('Allow access', 'アクセスを許可')],
   deny: ['button[name="decision"][value="deny"]', localized('Deny access', 'アクセスを拒否')],
   budget: ['button[data-action="status"]', localized('Review participation', '参加内容を確認する')],
-  remaining: ['button[data-action="status"]', localized('Check remaining requests', '残りの要求回数を確認')],
+  remaining: ['button[data-action="status"]', localized('Check remaining requests', 'メールをあと何回送れるか確認')],
   replacement: ['button[data-action="status"]', localized('Review a replacement request', '確認メールの再発行内容を確認')],
   send: ['button[data-action="send"]', localized('Send verification email', '確認メールを送信')],
-  retrySend: ['button[data-action="send"]', localized('Retry the same send', '同じ送信要求を再試行')],
+  retrySend: ['button[data-action="send"]', localized('Retry the same send', '同じメールの送信をもう一度試す')],
   preview: ['button[data-action="preview"]', localized('Show invitation details', '招待の詳細を表示')],
   accept: ['button[data-action="confirm"]', localized('Accept and join organization', '招待を承諾して組織に参加')],
-  retryAccept: ['button[data-action="confirm"]', localized('Retry the same acceptance', '同じ承諾要求を再試行')],
+  retryAccept: ['button[data-action="confirm"]', localized('Retry the same acceptance', '同じ参加手続きをもう一度試す')],
   cancel: leaveInvitation,
   restart: ['button[data-action="restart"]', localized('Restart invitation', '招待をやり直す')],
   back: ['button[data-action="return"]', localized('Return to application', 'アプリに戻る')],
@@ -464,8 +464,8 @@ async function checkInvitationConsent(accountLabel) {
     };
   })()`);
   assert.equal(page.lang, locale);
-  assert.equal(page.heading, localized('Allow application access', 'アプリケーションへのアクセス許可'));
-  assert.equal(page.fields[localized('Application (client ID)', 'アプリケーション（クライアント ID）')], hostedClientId);
+  assert.equal(page.heading, localized('Allow application access', 'アプリに次の操作を許可しますか？'));
+  assert.equal(page.fields[localized('Application (client ID)', 'アプリ（クライアントID）')], hostedClientId);
   assert.equal(page.fields[localized('Signed-in account', 'サインイン中のアカウント')], accountLabel);
   assert.equal(page.fields[localized('Resource', 'リソース')], issuer + '/userinfo');
   assert.ok(Object.hasOwn(page.fields, localized('Requested permissions', '要求された権限')));
@@ -479,11 +479,11 @@ async function checkInvitationConsent(accountLabel) {
   const endpoint = issuer + '/organization-invitations';
   assert.ok(page.notice.includes(localized(
     'Allow this client to verify your invitation at ' + endpoint + ' with permission organization.invitation.accept',
-    'このクライアントが ' + endpoint + ' で招待を確認することを、権限 organization.invitation.accept により')));
+    'このアプリに、' + endpoint + ' で招待を確認する権限 organization.invitation.accept を')));
   assert.match(page.notice, locale === 'ja' ? /最長 [0-9]+ 秒間/ : /for up to [0-9]+ seconds/);
   assert.ok(page.notice.endsWith(localized(
     'It never uses it to renew access. You will review the organization and roles before choosing whether to join.',
-    'アクセスの更新には使用しません。参加するかどうかを決める前に、組織とロールを確認できます。')));
+    'アクセスの延長には使いません。参加を決める前に、組織と役割を確認できます。')));
   assert.deepEqual(page.actions, [['approve', controls.allow[1]], ['deny', controls.deny[1]]]);
 }
 async function loginAs(identifier, value, accountLabel = identifier) {
@@ -695,10 +695,13 @@ async function openApplicationPage(expected, navigate) {
 }
 async function checkSignOutLanguage() {
   const other = locale === 'ja' ? 'en' : 'ja';
-  const heading = localized('Sign out of this browser?', 'このブラウザからサインアウトしますか？');
+  const heading = localized('Sign out of this browser?', 'このブラウザーからサインアウトしますか？');
+  const guidance = localized('Other connected applications may ask you to sign in again. Choose “Cancel” to stay signed in.',
+    'ほかの連携アプリでも、次に使うときにサインインを求められることがあります。サインアウトしない場合は「キャンセル」を選んでください。');
+  const signedOutNotice = localized('There is no active sign-in in this browser.', 'このブラウザーではサインインしていません。');
   const confirm = ['button[value="confirm"]', localized('Confirm sign-out', 'サインアウトする')];
   const cancel = ['button[value="cancel"]', localized('Cancel', 'キャンセル')];
-  const destination = localized('Application you will return to (client ID)', 'サインアウト後に戻るアプリケーション（クライアント ID）');
+  const destination = localized('Application you will return to (client ID)', 'サインアウト後に戻るアプリ（クライアントID）');
   for (const target of [null, returnUrl, returnUrl + '/unregistered']) {
     const url = new URL('/logout', issuer);
     url.searchParams.set('client_id', returnClientId);
@@ -712,12 +715,14 @@ async function checkSignOutLanguage() {
       continue;
     }
     await waitText(heading);
-    await waitText(localized('account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+    await waitText(guidance);
     const visible = await evaluate('document.body.innerText');
+    assert.equal(visible.includes(localized('check or switch accounts', 'アカウントを確認したい場合や切り替えたい場合')), false);
     assert.equal(visible.includes(destination), target === returnUrl);
     assert.equal(visible.includes(returnClientId), target === returnUrl);
     await click(cancel);
     await waitText(localized('Sign-out cancelled', 'サインアウトをキャンセルしました'));
+    await waitText(localized('You are still signed in to this browser.', 'このブラウザーではサインインしたままです。'));
   }
   const appSignOut = new URL('/sign-out/' + locale, returnUrl);
   const state = 'signed out / + done';
@@ -725,7 +730,7 @@ async function checkSignOutLanguage() {
   await waitText('Sign out of the application');
   await click(['form button', 'Sign out of the application']);
   await waitText(heading);
-  await waitText(localized('account signed in to this browser', 'このブラウザーでサインイン中のアカウント'));
+  await waitText(guidance);
   await openApplicationPage(new URL(returnUrl), () => click(confirm));
   await waitText('Back at the application after sign-out');
   const landed = new URL(await evaluate('location.href'));
@@ -741,12 +746,16 @@ async function checkSignOutLanguage() {
     await protocol.send('Page.navigate', {url: url.href}, session);
     await waitText(heading);
     assert.equal(await evaluate('document.documentElement.lang'), locale);
+    await waitText(signedOutNotice);
+    assert.equal((await evaluate('document.body.innerText')).includes(guidance), false);
     await setBrowserLanguage(session, other);
     await protocol.send('Page.reload', {}, session);
     await waitText(heading);
     await click(explicit ? cancel : confirm);
     await waitText(explicit ? localized('Sign-out cancelled', 'サインアウトをキャンセルしました')
-      : localized('You are signed out of this browser.', 'このブラウザからサインアウトしました。'));
+      : localized('Signed out', 'このブラウザーからサインアウトしました'));
+    await waitText(explicit ? signedOutNotice
+      : localized('You are signed out of this browser.', 'この画面は閉じてかまいません。'));
     assert.equal(await evaluate('document.documentElement.lang'), locale);
   }
 }
@@ -1135,7 +1144,7 @@ async function acceptInvitation() {
   }
   await click(controls.accept);
   if (!delegated) {
-    await waitText(localized('Check acceptance', '承諾の結果を確認'));
+    await waitText(localized('Check acceptance', '参加できたか確認'));
     await click(controls.retryAccept);
   }
   await waitText(accepted);

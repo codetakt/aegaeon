@@ -1,7 +1,7 @@
 use super::Browser;
 use crate::web::{
     local_auth_support::local_auth_response,
-    presentation::{escape, text, Page, Presentation},
+    presentation::{escape, fill, text, Page, Presentation},
 };
 use axum::{
     http::{header::REFERRER_POLICY, HeaderValue, StatusCode},
@@ -16,7 +16,10 @@ pub(super) fn form(
 ) -> Response {
     let messages = presentation.messages();
     let session = if browser.subject().is_some() {
-        messages.browser_account_notice(messages.cancel)
+        fill(
+            messages.sign_out_guidance,
+            &[("cancel", &text(messages.cancel))],
+        )
     } else {
         text(messages.no_active_sign_in)
     };
@@ -49,16 +52,26 @@ pub(super) fn form(
     response
 }
 
-pub(super) fn result(presentation: Presentation<'_>, cancelled: bool) -> Response {
+pub(super) fn cancelled(presentation: Presentation<'_>, browser: &Browser) -> Response {
     let messages = presentation.messages();
-    let (heading, body) = if cancelled {
-        (
-            messages.sign_out_cancelled_heading,
-            messages.sign_out_cancelled,
-        )
+    let body = if browser.subject().is_some() {
+        messages.sign_out_cancelled
     } else {
-        (messages.signed_out_heading, messages.signed_out)
+        messages.no_active_sign_in
     };
+    result(presentation, messages.sign_out_cancelled_heading, body)
+}
+
+pub(super) fn signed_out(presentation: Presentation<'_>) -> Response {
+    let messages = presentation.messages();
+    result(
+        presentation,
+        messages.signed_out_heading,
+        messages.signed_out,
+    )
+}
+
+fn result(presentation: Presentation<'_>, heading: &str, body: &str) -> Response {
     let main = format!("<h1>{}</h1><p>{}</p>", text(heading), text(body));
     local_auth_response(
         StatusCode::OK,

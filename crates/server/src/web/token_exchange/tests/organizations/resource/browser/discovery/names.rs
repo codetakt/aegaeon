@@ -31,7 +31,7 @@ async fn check_names(f: &Fixture, state: &AppState) -> TestResult {
     assert!(first_named.contains("North &amp; South") && !first_named.contains("Allow access"));
     for (locale, id_label, fallback) in [
         ("en", "Organization ID", "Organization name unavailable"),
-        ("ja", "組織 ID", "組織名が設定されていません"),
+        ("ja", "組織ID", "組織名を表示できません"),
     ] {
         let (status, html) = page(state, &sid, &format!("{uri}&ui_locales={locale}"), None).await?;
         assert_eq!(status, StatusCode::OK);

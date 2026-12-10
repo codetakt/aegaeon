@@ -109,6 +109,12 @@ async fn journey(
         .await?;
     assert_eq!(consent.status, StatusCode::OK, "{}", consent.body);
     assert!(consent.body.contains(&lang), "consent language");
+    let account_guidance = if expected == "ja" {
+        "「アクセスを拒否」を選んでアプリに戻ってください。"
+    } else {
+        "choose “Deny access” and return to your application."
+    };
+    assert!(consent.body.contains(account_guidance), "consent guidance");
     let messages = if expected == "ja" {
         crate::web::Locale::Ja.messages()
     } else {
@@ -321,7 +327,7 @@ async fn pg_hosted_password_errors_preserve_status_and_message_id_in_both_langua
     let result = async {
         let state = test_app_state(pool.clone(), &env).await?;
         for (language, detail) in [
-            ("ja", "return_to には相対パスを指定してください。"),
+            ("ja", "サインイン後の戻り先が正しくありません。サインインを始めたアプリからやり直してください。"),
             ("en", "return_to must be a relative path"),
         ] {
             let mut browser = Browser {
