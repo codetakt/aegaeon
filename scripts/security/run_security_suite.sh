@@ -656,54 +656,81 @@ run_runtime_tests_stage() {
 }
 
 collect_resource_metrics_snapshot() (
-	set -euo pipefail
 	local dir="$ARTIFACT_BASE/resource"
-	mkdir -p "$dir"
-	local port="${SECURITY_RESOURCE_PORT:-19180}"
-	local wait_secs="${SECURITY_RESOURCE_WAIT_SECS:-120}"
+	mkdir -p "$dir" || return 1
+	rm -f "$dir/resource-metrics.prom" "$dir/resource-metrics.skipped.txt" \
+		"$dir/bearer_failure.response" "$dir/dpop_failure.response" || return 1
+	local port="${SECURITY_RESOURCE_PORT:-19180}" wait_secs="${SECURITY_RESOURCE_WAIT_SECS:-120}"
 	local runtime_issuer_host="${AEGAEON_RUNTIME_ISSUER_HOST:-${SECURITY_RUNTIME_ISSUER_HOST:-}}"
-	local database_url="${AEGAEON_DATABASE_URL:-}"
-	if [ -z "$database_url" ] || [ -z "$runtime_issuer_host" ]; then
+	if [[ -z ${AEGAEON_DATABASE_URL:-} || -z $runtime_issuer_host ]]; then
 		{
 			echo "resource metrics snapshot skipped"
 			echo "reason: AEGAEON_DATABASE_URL and AEGAEON_RUNTIME_ISSUER_HOST/SECURITY_RUNTIME_ISSUER_HOST are required"
-		} >"$dir/resource-metrics.skipped.txt"
+		} >"$dir/resource-metrics.skipped.txt" || return 1
 		echo "[security] skipping resource metrics snapshot; PostgreSQL runtime config and issuer host selector are required"
 		return 0
 	fi
-	echo "[security] launching server for metrics snapshot on port $port"
-	env -u BASE_URL \
-		AEGAEON_RUNTIME_ISSUER_HOST="$runtime_issuer_host" \
-		AEGAEON_EXPOSE_METRICS_ON_MAIN=1 \
-		cargo run --bin aegaeon-server -- --host 127.0.0.1 --port "$port" \
-		>"$dir/server.log" 2>&1 &
-	local server_pid=$!
-	# shellcheck disable=SC2329 # invoked by trap.
+	local key="${AEGAEON_OBSERVABILITY_API_KEY:-}"
+	unset AEGAEON_OBSERVABILITY_API_KEY
+	if [[ $key != aeg_* || ${#key} -lt 12 || $key == *[[:cntrl:][:space:]]* ]]; then
+		echo "[security] a managed metrics-read key from the test fixture is required" >&2
+		return 1
+	fi
+	if [[ ! $port =~ ^[1-9][0-9]{0,4}$ || $port -gt 65535 || ! $wait_secs =~ ^[1-9][0-9]{0,3}$ ]]; then
+		echo "[security] invalid runtime metrics port or readiness deadline" >&2
+		return 1
+	fi
+	local server
+	server=$(cargo build --locked --bin aegaeon-server --message-format=json-render-diagnostics |
+		"$security_function_python" -I -c 'import json, sys
+rows = (json.loads(line) for line in sys.stdin)
+path, = (r["executable"] for r in rows if r.get("reason") == "compiler-artifact" and
+         r["target"]["name"] == "aegaeon-server" and r["target"]["kind"] == ["bin"])
+print(path)') || return 1
+	local tmp server_pid
+	tmp=$(mktemp "$dir/.resource-metrics.XXXXXX") || return 1
+	env -u BASE_URL AEGAEON_RUNTIME_ISSUER_HOST="$runtime_issuer_host" \
+		"$server" --host 127.0.0.1 --port "$port" >"$dir/server.log" 2>&1 &
+	server_pid=$!
+	# shellcheck disable=SC2329 # invoked by trap
 	cleanup() {
-		if kill "$server_pid" 2>/dev/null; then
-			wait "$server_pid" 2>/dev/null || true
-		else
-			wait "$server_pid" 2>/dev/null || true
-		fi
+		kill "$server_pid" 2>/dev/null || :
+		wait "$server_pid" 2>/dev/null || :
+		rm -f "$tmp"
 	}
-	trap cleanup EXIT INT TERM
-
-	for _ in $(seq 1 "$wait_secs"); do
-		if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-			break
+	trap cleanup EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	local base="http://127.0.0.1:$port" deadline=$((SECONDS + wait_secs))
+	local -a http=(curl -q --noproxy '*' --proto '=http' --connect-timeout 2 --max-time 10 -sS)
+	while ! lsof -nP -a -p "$server_pid" -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; do
+		if ! kill -0 "$server_pid" 2>/dev/null || ((SECONDS >= deadline)); then
+			echo "[security] test server failed to bind its metrics listener" >&2
+			return 1
 		fi
 		sleep 1
 	done
-
-	curl -sv -o "$dir/bearer_failure.response" \
-		-H "Authorization: Bearer invalid-token" \
-		"http://127.0.0.1:${port}/resource" || true
-	curl -sv -o "$dir/dpop_failure.response" \
-		-H "Authorization: DPoP invalid-token" \
-		-H "DPoP: invalid-proof" \
-		"http://127.0.0.1:${port}/resource" || true
-	curl -sf "http://127.0.0.1:${port}/metrics" \
-		>"$dir/resource-metrics.prom"
+	"${http[@]}" -f "$base/health" >/dev/null || return 1
+	# Test the protected route after the fixture's HTTPS proxy boundary.
+	resource_failure_sample() {
+		local name=$1 expected=$2 status
+		shift 2
+		status=$("${http[@]}" -H 'Forwarded: for=127.0.0.1;proto=https' \
+			-o "$dir/${name}_failure.response" -w '%{http_code}' "$@" "$base/resource") || return 1
+		if [[ $status != 401 ]]; then
+			echo "[security] $name resource sample returned HTTP $status" >&2
+			return 1
+		fi
+		"$security_function_python" -I -c 'import json, pathlib, sys
+reply = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+if not isinstance(reply, dict) or reply.get("error") != sys.argv[2]:
+    sys.exit("unexpected resource error in the metrics fixture")' "$dir/${name}_failure.response" "$expected"
+	}
+	resource_failure_sample bearer invalid_token -H 'Authorization: Bearer invalid-token' || return 1
+	resource_failure_sample dpop invalid_dpop_proof -H 'Authorization: DPoP invalid-token' -H 'DPoP: invalid-proof' || return 1
+	printf '%s\n' "$key" | "$security_function_python" -I scripts/security/scrape_local_runtime_metrics.py \
+		--pid "$server_pid" --port "$port" --output "$tmp" || return 1
+	mv "$tmp" "$dir/resource-metrics.prom"
 )
 
 run_jose_boundaries_stage() {

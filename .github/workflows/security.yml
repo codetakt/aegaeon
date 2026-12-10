@@ -31,7 +31,7 @@ jobs:
           - stage: runtime-tests
             label: Security / Runtime Tests
             timeout: 45
-            command: nix run .#security-suite -- --stage runtime-tests
+            command: nix run .#security-runtime-tests
           - stage: jose-boundaries
             label: Security / JOSE Boundaries
             timeout: 45
