@@ -59,4 +59,4 @@ runs:
 
     - name: Enable FlakeHub cache
       if: ${{ inputs.enable-flakehub-cache == 'true' }}
-      uses: DeterminateSystems/flakehub-cache-action@599f4b231216aed692532bc717021b9b0aafb35d # v3.24.3
+      uses: DeterminateSystems/flakehub-cache-action@c06e3f8bbeba5b1490ec55614d991c4940c95aee # v3.24.4
