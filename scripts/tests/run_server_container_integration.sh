@@ -18,12 +18,13 @@ mapfile -t NAMESPACE_TEST_SKIPS <<<"$SKIP_ARGUMENTS"
 
 usage() {
 	cat <<'USAGE'
-usage: run_server_container_integration.sh [all|redis|postgres|mixed|--no-run]
+usage: run_server_container_integration.sh [all|redis|postgres|mixed|mixed-other|mixed-organizations|--no-run]
 
 Runs ignored aegaeon-server Redis/Postgres integration tests against the
 repository Docker Compose services. The positional scope overrides
 AEGAEON_SERVER_CONTAINER_TEST_SCOPE when both are set.
 Tests marked shared_redis_ require both services and run in all or mixed scope.
+The two mixed subgroups can run independently on separate service instances.
 Use --no-run to compile the two test executables without starting services.
 USAGE
 }
@@ -45,13 +46,13 @@ if [[ ${1:-} == "--no-run" ]]; then
 fi
 
 case "$SCOPE" in
-all | redis | postgres | mixed) ;;
+all | redis | postgres | mixed | mixed-other | mixed-organizations) ;;
 pg)
 	SCOPE="postgres"
 	;;
 *)
 	echo "unknown server container integration scope: $SCOPE" >&2
-	echo "expected all, redis, postgres, or mixed" >&2
+	echo "expected all, redis, postgres, mixed, mixed-other, or mixed-organizations" >&2
 	exit 2
 	;;
 esac
@@ -130,9 +131,25 @@ run_redis_tests() {
 	with_test_redis bash scripts/validation/run_required_cargo_test.sh -p aegaeon-server redis_ --lib -- --ignored --test-threads=1 --skip shared_redis_ "${NAMESPACE_TEST_SKIPS[@]}"
 }
 
+run_mixed_selection() {
+	local filter="$1"
+	shift
+	with_test_redis bash scripts/validation/run_required_cargo_test.sh -p aegaeon-server "$filter" --lib -- --ignored --test-threads=1 "$@" "${NAMESPACE_TEST_SKIPS[@]}"
+}
+
 run_mixed_tests() {
-	echo "running combined Postgres/Redis aegaeon-server ignored tests"
-	with_test_redis bash scripts/validation/run_required_cargo_test.sh -p aegaeon-server shared_redis_ --lib -- --ignored --test-threads=1 "${NAMESPACE_TEST_SKIPS[@]}"
+	case "$SCOPE" in
+	mixed-organizations) run_mixed_selection shared_redis_organizations_ ;;
+	mixed-other) run_mixed_selection shared_redis_ --skip shared_redis_organizations_ ;;
+	*)
+		if [[ -n ${AEGAEON_DATABASE_EXECUTION_PLAN:-} ]]; then
+			run_mixed_selection shared_redis_ --skip shared_redis_organizations_
+			run_mixed_selection shared_redis_organizations_
+		else
+			run_mixed_selection shared_redis_
+		fi
+		;;
+	esac
 }
 
 confirm_recorded_process_cleanup() {
@@ -191,7 +208,7 @@ run_postgres_tests() {
 
 compose_services_for_scope() {
 	case "$SCOPE" in
-	all | postgres | mixed)
+	all | postgres | mixed | mixed-other | mixed-organizations)
 		printf '%s\n' postgres redis
 		;;
 	redis)
@@ -213,7 +230,7 @@ if [[ ${AEGAEON_SERVER_CONTAINER_SKIP_UP:-0} != "1" ]]; then
 fi
 
 case "$SCOPE" in
-all | postgres | mixed)
+all | postgres | mixed | mixed-other | mixed-organizations)
 	wait_for_postgres
 	wait_for_redis
 	;;
@@ -244,7 +261,7 @@ redis)
 postgres)
 	run_postgres_tests
 	;;
-mixed)
+mixed | mixed-other | mixed-organizations)
 	prepare_subject_database_fixture prepare-runtime
 	run_mixed_tests
 	;;

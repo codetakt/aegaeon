@@ -31,7 +31,8 @@
   "lanes": [
     "redis",
     "postgres",
-    "mixed"
+    "mixed-other",
+    "mixed-organizations"
   ],
   "max_workers": 3,
   "suppliers": {
@@ -42,7 +43,11 @@
       "postgres",
       "redis"
     ],
-    "mixed": [
+    "mixed-other": [
+      "postgres",
+      "redis"
+    ],
+    "mixed-organizations": [
       "postgres",
       "redis"
     ]
