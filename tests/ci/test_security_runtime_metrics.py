@@ -4,6 +4,10 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from email.message import Message
 from http import HTTPStatus
@@ -123,6 +127,63 @@ class RuntimeMetricsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^invalid fixture management key$"):
             metrics.scrape(PID, SERVER_PORT, FIXTURE_KEY + "\r")
         self.connection.connect.assert_not_called()
+
+
+class TestRuntimeReadiness(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bash = shutil.which("bash")
+        assert self.bash
+        self.calls = self.directory / "calls"
+        self.tool("lsof", "exit 0")
+
+    def tool(self, name: str, body: str) -> None:
+        path = self.directory / name
+        path.write_text(f"#!{self.bash}\nset -eu\n{body}\n")
+        path.chmod(0o755)
+
+    def probe(self, seconds: int) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - fixed script, local fixture tools
+            [
+                self.bash,
+                str(ROOT / "scripts/security/wait_runtime_health.sh"),
+                str(os.getpid()),
+                str(SERVER_PORT),
+                str(seconds),
+            ],
+            cwd=self.directory,
+            env=os.environ | {"PATH": str(self.directory) + os.pathsep + os.environ["PATH"]},
+            capture_output=True,
+            text=True,
+            timeout=seconds + 5,
+            check=False,
+        )
+
+    def test_retries_bound_listener_after_timeout_and_http_error(self) -> None:
+        self.tool(
+            "curl",
+            "if [[ ! -e calls ]]; then echo timeout >calls; exit 28; fi\n"
+            "if [[ ! -e unavailable ]]; then touch unavailable; echo 503; exit; fi\n"
+            "echo ready >>calls; echo 200",
+        )
+        self.assertEqual(self.probe(15).returncode, 0)
+        self.assertEqual(self.calls.read_text().splitlines(), ["timeout", "ready"])
+
+    def test_bounds_probe_to_time_left_and_refuses_unhealthy_listener(self) -> None:
+        self.tool(
+            "curl",
+            'while [[ $1 != --max-time ]]; do shift; done\necho "$2" >>calls; sleep "$2"; exit 28',
+        )
+        self.assertNotEqual(self.probe(2).returncode, 0)
+        limits = [int(value) for value in self.calls.read_text().splitlines()]
+        self.assertTrue(limits)
+        self.assertTrue(all(0 < limit <= 2 for limit in limits))
+
+    def test_probes_only_the_fixture_process_listener(self) -> None:
+        self.tool("lsof", "exit 1")
+        self.tool("curl", "touch calls; echo 200")
+        self.assertNotEqual(self.probe(2).returncode, 0)
+        self.assertFalse(self.calls.exists())
 
 
 if __name__ == "__main__":

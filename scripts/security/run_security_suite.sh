@@ -701,16 +701,9 @@ print(path)') || return 1
 	trap cleanup EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
-	local base="http://127.0.0.1:$port" deadline=$((SECONDS + wait_secs))
+	local base="http://127.0.0.1:$port"
+	bash "$ROOT/scripts/security/wait_runtime_health.sh" "$server_pid" "$port" "$wait_secs" || return 1
 	local -a http=(curl -q --noproxy '*' --proto '=http' --connect-timeout 2 --max-time 10 -sS)
-	while ! lsof -nP -a -p "$server_pid" -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; do
-		if ! kill -0 "$server_pid" 2>/dev/null || ((SECONDS >= deadline)); then
-			echo "[security] test server failed to bind its metrics listener" >&2
-			return 1
-		fi
-		sleep 1
-	done
-	"${http[@]}" -f "$base/health" >/dev/null || return 1
 	# Test the protected route after the fixture's HTTPS proxy boundary.
 	resource_failure_sample() {
 		local name=$1 expected=$2 status
