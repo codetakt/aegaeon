@@ -46,8 +46,21 @@ class DatabaseReceiptStateTests(unittest.TestCase):
 
     def test_all_planned_states_exist_and_missing_is_never_unstarted(self):
         self.initialize()
-        expected = set(self.plan["suites"]) | set(self.plan["auxiliaries"])
-        self.assertEqual(len(expected), 12)
+        expected = {
+            "redis",
+            "pre-migration",
+            "postgres",
+            "dcr",
+            "mixed-organizations",
+            "mixed-other",
+            "jwks",
+            "fingerprint",
+            "fixture-guards",
+            "models",
+            "production",
+            "recovery",
+            "grant",
+        }
         self.assertEqual({p.stem for p in self.results.glob("*.json")}, expected)
         with execution.pinned_results_directory(self.results) as identity:
             execution.confirm_lane_cleanup(

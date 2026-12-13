@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run three bounded, independently owned service groups using one native package."""
+"""Run bounded, independently owned service groups using one native package."""
 
 from __future__ import annotations
 

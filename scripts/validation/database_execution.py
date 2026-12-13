@@ -28,13 +28,18 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
-LANES = ("redis", "postgres", "mixed")
-SUPPLIERS = {"redis": ("redis",), "postgres": ("postgres", "redis"), "mixed": ("postgres", "redis")}
+MIXED_LANES = ("mixed-other", "mixed-organizations")
+LANES = ("redis", "postgres", *MIXED_LANES)
+SUPPLIERS = {
+    "redis": ("redis",),
+    **dict.fromkeys(("postgres", *MIXED_LANES), ("postgres", "redis")),
+}
+ORGANIZATIONS_FILTER = "shared_redis_organizations_"
 AUXILIARIES = ("fixture-guards", "models", "production", "recovery", "grant")
 LANE_OBLIGATIONS = {
     "redis": ("redis",),
     "postgres": ("fixture-guards", "pre-migration", "postgres", "dcr"),
-    "mixed": ("mixed",),
+    **{lane: (lane,) for lane in MIXED_LANES},
 }
 IDENTITY = re.compile(r"[A-Za-z0-9_:]+")
 LIBTEST_TIMING = ("-Z", "unstable-options", "--report-time")
@@ -208,7 +213,11 @@ def selectors() -> dict[str, tuple[str, list[str]]]:
             [*serial, "--skip", "redis_", "--skip", "pre_migration_", *excluded],
         ),
         "dcr": ("dcr_database_test", serial),
-        "mixed": ("aegaeon_server", ["shared_redis_", *serial, *excluded]),
+        "mixed-other": (
+            "aegaeon_server",
+            ["shared_redis_", *serial, "--skip", ORGANIZATIONS_FILTER, *excluded],
+        ),
+        "mixed-organizations": ("aegaeon_server", [ORGANIZATIONS_FILTER, *serial, *excluded]),
         "jwks": (
             "aegaeon_server",
             [
@@ -262,6 +271,23 @@ def discover(package: Path, destination: Path) -> None:
             [str(package / "libexec" / target), *args, "--list"], text=True, timeout=60
         )
         suites[name] = {"target": target, "args": args, "tests": listing(output)}
+    # Compare the two independent executions to the unpartitioned selector on the
+    # same binary. A missing or duplicated occurrence must fail before services start.
+    original_mixed = subprocess.check_output(
+        [
+            str(package / "libexec/aegaeon_server"),
+            "shared_redis_",
+            "--ignored",
+            "--test-threads=1",
+            *skips(),
+            "--list",
+        ],
+        text=True,
+        timeout=60,
+    )
+    mixed_cases = Counter(test for lane in MIXED_LANES for test in suites[lane]["tests"])
+    if mixed_cases != Counter(listing(original_mixed)):
+        raise ValueError("mixed database selections differ from the unpartitioned inventory")
     # Discovery records occurrences by suite: an intentional occurrence in a
     # different owned runner is never silently deduplicated.
     record = {
@@ -491,7 +517,7 @@ def confirm_lane_cleanup(
     names = (
         tuple(name for group in LANE_OBLIGATIONS.values() for name in group)
         if lane == "all"
-        else LANE_OBLIGATIONS[lane]
+        else (MIXED_LANES if lane == "mixed" else LANE_OBLIGATIONS[lane])
     )
     # Pin a real directory; a missing parent or symlink must never turn all
     # missing receipts into supposedly unstarted work.
@@ -615,7 +641,7 @@ def with_libtest_log(command: list[str], directory: Path, name: str) -> list[str
 def owned_cwd(name: str) -> Path:
     return (
         ROOT / "crates/server"
-        if name in ("redis", "pre-migration", "postgres", "dcr", "mixed")
+        if name in ("redis", "pre-migration", "postgres", "dcr", *MIXED_LANES)
         else ROOT
     )
 
@@ -930,7 +956,7 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--name")
-    parser.add_argument("--lane", choices=(*LANES, "all"))
+    parser.add_argument("--lane", choices=(*LANES, "mixed", "all"))
     parser.add_argument("--require-all", action="store_true")
     args = parser.parse_args()
     try:

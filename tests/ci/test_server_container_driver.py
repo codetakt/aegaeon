@@ -228,7 +228,11 @@ finally:
             return []
         index = args.index("--")
         front, back = args[:index], args[index + 1 :]
-        patterns = [arg for arg in front if arg in ("redis_", "shared_redis_", "pre_migration_")]
+        patterns = [
+            arg
+            for arg in front
+            if arg in ("redis_", "shared_redis_", "shared_redis_organizations_", "pre_migration_")
+        ]
         skips = [back[i + 1] for i, arg in enumerate(back) if arg == "--skip"]
         return [
             case
@@ -343,6 +347,21 @@ finally:
         up = [r["args"] for r in records if r["tool"] == "docker" and "up" in r["args"]]
         self.assertEqual(up[0][-2:], ["postgres", "redis"])
         self.assertTrue(any(r["tool"] == "atlas" for r in records))
+
+    def test_mixed_subgroups_cover_the_standalone_selector(self) -> None:
+        cases = (*CASES, "new_module::shared_redis_organizations_case", "future_shared_redis_case")
+        groups = {}
+        for scope in ("mixed", "mixed-other", "mixed-organizations"):
+            rows = self.run_scope(scope)
+            groups[scope] = [test for row in rows for test in self.selected(row, cases)]
+            self.assertTrue(any(row["tool"] == "atlas" for row in rows))
+        self.assertEqual(
+            groups["mixed-organizations"], ["new_module::shared_redis_organizations_case"]
+        )
+        self.assertCountEqual(
+            groups["mixed"], groups["mixed-other"] + groups["mixed-organizations"]
+        )
+        self.assertIn("future_shared_redis_case", groups["mixed-other"])
 
     def test_scopes_keep_their_selection_and_required_suppliers(self) -> None:
         for scope, expected in (("redis", [CASES[0]]), ("postgres", [PRE_MIGRATION, CASES[1]])):

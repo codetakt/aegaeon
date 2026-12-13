@@ -162,7 +162,7 @@ def successful_output(names, *, timed=False):
     )
 
 
-def make_inventory(tmp_path, monkeypatch):
+def make_inventory(tmp_path, monkeypatch, *, other_mixed=None):
     for key in list(os.environ):
         if key.startswith("GITHUB_"):
             monkeypatch.delenv(key)
@@ -172,6 +172,9 @@ def make_inventory(tmp_path, monkeypatch):
         name: [name.replace("-", "_") + "::first", name.replace("-", "_") + "::second"]
         for name in execution.selectors()
     }
+    original_mixed = ["new_module::shared_redis_case", "web::shared_redis_organizations_case"]
+    cases["mixed-organizations"] = original_mixed[1:]
+    cases["mixed-other"] = original_mixed[:1] if other_mixed is None else other_mixed
     receipt = {
         "schema_version": 1,
         "scope": "database-test-compilation-v1",
@@ -184,6 +187,9 @@ def make_inventory(tmp_path, monkeypatch):
             for name, (selected_target, args) in execution.selectors().items()
             if target == selected_target
         }
+        if target == "aegaeon_server":
+            original = ["shared_redis_", "--ignored", "--test-threads=1", *execution.skips()]
+            selections[json.dumps(original)] = original_mixed
         binary = package / "libexec" / target
         binary.write_text(
             f"#!{sys.executable}\n"
@@ -305,8 +311,14 @@ def check_exact_occurrences_and_auxiliaries_are_required(inventory):
     result = collect(inventory)
     assert result["complete"] is True
     assert result["occurrences"] == 14
-    assert len(result["results"]) == 15
-    assert set(result["test_elapsed_ms"]) == {"redis", "pre-migration", "postgres", "dcr", "mixed"}
+    assert len(result["results"]) == 17
+    assert set(result["test_elapsed_ms"]) == {
+        "redis",
+        "pre-migration",
+        "postgres",
+        "dcr",
+        *execution.MIXED_LANES,
+    }
     for name, timings in result["test_elapsed_ms"].items():
         assert timings == dict.fromkeys(inventory[1]["suites"][name]["tests"], 125)
     with pytest.raises(ValueError, match="already exists"):
@@ -339,7 +351,7 @@ def check_failed_cancelled_or_foreign_result_never_admits(inventory, field, valu
 
 def check_isolation_and_cleanup_are_obligations(inventory, fault):
     complete_receipts(inventory)
-    path = inventory[2] / "lane-mixed.json"
+    path = inventory[2] / "lane-mixed-other.json"
     row = json.loads(path.read_text())
     if fault == "cleanup":
         row["cleanup"] = False
@@ -684,7 +696,7 @@ class DatabaseExecutionTests(unittest.TestCase):
             (downloaded / "results/production.json", (exported / "production.json").read_text()),
             (downloaded / "results/production.log", "duplicate"),
             (exported / "unexpected.json", "{}"),
-            (downloaded / "results/lane-mixed.json", "{}"),
+            (downloaded / "results/lane-mixed-other.json", "{}"),
         ):
             with self.subTest(filename=filename):
                 old = filename.read_bytes() if filename.exists() else None
@@ -741,8 +753,22 @@ class DatabaseExecutionTests(unittest.TestCase):
     def test_exact_occurrences_and_auxiliaries_are_required(self):
         self.run_case(check_exact_occurrences_and_auxiliaries_are_required)
 
+    def test_mixed_selections_must_match_the_unsplit_binary_listing(self):
+        for other in (["unrelated"], ["web::shared_redis_organizations_case"]):
+            with self.subTest(other=other), tempfile.TemporaryDirectory() as directory:
+                with (
+                    pytest.MonkeyPatch.context() as patch,
+                    pytest.raises(ValueError, match="mixed database selections"),
+                ):
+                    make_inventory(Path(directory), patch, other_mixed=other)
+                assert not (Path(directory) / "plan.json").exists()
+
     def test_omission_fails_even_when_other_results_pass(self):
-        for missing in [*execution.selectors(), *execution.AUXILIARIES, "lane-mixed"]:
+        for missing in [
+            *execution.selectors(),
+            *execution.AUXILIARIES,
+            *("lane-" + lane for lane in execution.LANES),
+        ]:
             with self.subTest(missing=missing):
                 self.run_case(check_omission_fails_even_when_other_results_pass, missing=missing)
 

@@ -99,7 +99,8 @@ class DatabaseLaneCleanupConfirmationTests(unittest.TestCase):
         expected = {
             "redis": ("redis",),
             "postgres": ("fixture-guards", "pre-migration", "postgres", "dcr"),
-            "mixed": ("mixed",),
+            "mixed-other": ("mixed-other",),
+            "mixed-organizations": ("mixed-organizations",),
         }
         for names in expected.values():
             for name in names:
