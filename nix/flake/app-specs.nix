@@ -62,7 +62,29 @@ let
     security-suite = mkAppSpec {
       binName = "aegaeon-security";
       description = "Run the security suite.";
-      runtimeInputs = verificationRuntimeInputs ++ (with pkgs; [ stdenv.cc ]);
+      runtimeInputs =
+        verificationRuntimeInputs
+        ++ (with pkgs; [
+          stdenv.cc
+          lsof
+        ]);
+      script = ../../scripts/flake/security_suite.sh;
+    };
+    security-runtime-tests = mkAppSpec {
+      binName = "aegaeon-security-runtime-tests";
+      description = "Run the security suite's runtime tests and resource metrics check.";
+      runtimeInputs = cargoStageRuntimeInputs (
+        with pkgs;
+        [
+          karamel
+          pkg-config
+          llvmPackages.bintools
+          gnugrep
+          gnused
+          curl
+          lsof
+        ]
+      );
       script = ../../scripts/flake/security_suite.sh;
     };
     security-supply-chain = mkAppSpec {

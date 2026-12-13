@@ -35,40 +35,38 @@ This document is part of the split security-review snapshot.
 - **Resource metrics monitoring**: the `/resource` handler calls
   `MetricsIntegration::record_resource_access` to record per-mode outcomes (DPoP/mTLS/Bearer) under
   `oauth_resource_requests_total` and `oauth_request_latency_seconds{endpoint="/resource"}`
-  (`crates/server/src/endpoints/resource.rs:60`, `crates/server/src/metrics_integration.rs:135`).
-  CI runs the consolidated suite (`nix run .#security-suite`) and collects failure responses plus a
-  metrics snapshot under `artifacts/security/latest/resource/` (including
-  `artifacts/security/latest/resource/resource-metrics.prom`).
+  (`crates/server/src/web/resource_endpoint.rs`, `crates/server/src/metrics_integration.rs:135`).
+  With a configured test issuer, the runtime stage saves the two failure responses and the
+  authenticated Prometheus snapshot under `artifacts/security/latest/resource/`.
+  Ordinary CI records `resource-metrics.skipped.txt` when the database or issuer selector is absent.
 - **Sender / refresh failure metrics**: added `oauth_sender_binding_failures_total{reason}` and
   `oauth_refresh_policy_violations_total{reason}` to `OAuthMetrics`, emitted via `MetricsIntegration`
   from `TokenValidator::enforce_policies` and refresh-chain enforcement
   (`crates/observability/src/metrics.rs`, `crates/server/src/metrics_integration.rs`).
-  The security suite runs `sender_and_refresh_failures_increment_separate_counters` and writes
-  the resource metrics snapshot to `artifacts/security/latest/resource/resource-metrics.prom`.
+  The security suite runs `sender_and_refresh_failures_increment_separate_counters` on every
+  runtime stage. A successful live scrape also produces `resource-metrics.prom`.
 
 ### Bearer Hardening — Monitoring & Test Playbook
 
 | Scenario | Check | How to Reproduce | Evidence |
 |----------|-------|------------------|----------|
-| **Sender mismatch (DPoP)** | Counter `oauth_resource_requests_total{mode="dpop",status="sender_binding_mismatch"}` increments | `cargo test -p aegaeon-server --test resource_integration_test -- --nocapture`, or `curl -H "Authorization: DPoP <token>" -H "DPoP: invalid-proof" http://127.0.0.1:19180/resource` (CI runs this via the security suite) | `crates/server/tests/resource_integration_test.rs`, `artifacts/security/latest/resource/dpop_failure.response`, `artifacts/security/latest/resource/resource-metrics.prom` |
-| **Sender missing (mTLS)** | Counter `oauth_resource_requests_total{mode="mtls",status="sender_binding_missing"}` increments; response body contains `"sender_binding_missing"` | Call `/resource` with only `Authorization: Bearer <token>` and omit `x-forwarded-client-cert` (CI runs this via the security suite) | `crates/server/src/endpoints/resource.rs`, `artifacts/security/latest/resource/bearer_failure.response`, `artifacts/security/latest/resource/resource-metrics.prom` |
+| **Rejected DPoP proof** | HTTP 401 with `invalid_dpop_proof` | The configured runtime stage submits its DPoP fixture to the protected resource. Proof validation rejects the request before resource accounting. | `artifacts/security/latest/resource/dpop_failure.response` |
+| **Invalid bearer token** | HTTP 401 with `invalid_token` and an incremented bearer resource counter | The same stage requests the protected resource with its bearer fixture and collects the authenticated metrics. | `artifacts/security/latest/resource/bearer_failure.response`, `artifacts/security/latest/resource/resource-metrics.prom` |
 | **Refresh chain violation** | With `retain_refresh_chain` enabled, `TokenValidator::validate_with_policy` returns `"refresh_parent_revoked"` and `oauth_refresh_policy_violations_total{reason="refresh_parent_revoked"}` increments | Run unit test `crates/server/tests/bearer_policy_test.rs::retain_refresh_chain_blocks_revoked_parent` | `crates/server/tests/bearer_policy_test.rs`, `artifacts/security/latest/summary/security.log`, `artifacts/security/latest/resource/resource-metrics.prom` |
 | **Happy path (DPoP)** | `/resource` returns 200; response includes `\"status\":\"granted\"` and `iss` | Run `resource_integration_test::resource_allows_dpop_sender` | `crates/server/tests/resource_integration_test.rs`, `artifacts/security/latest/summary/security.log` |
 | **Happy path (mTLS)** | `TokenValidator::validate_with_policy` accepts the mTLS fingerprint match | Run `resource_integration_test::resource_allows_mtls_sender` (same file) | `crates/server/tests/resource_integration_test.rs`, `artifacts/security/latest/summary/security.log` |
 
 #### CI / monitoring procedure
-1. After `nix run .#security-suite`, GitHub Actions (`.github/workflows/security.yml`) uploads
-   `artifacts/security/latest/**`. The suite collects the `/resource` failure responses and the
-   metrics snapshot under `artifacts/security/latest/resource/` and records step outputs under
-   `artifacts/security/latest/summary/security.log`.
-2. Download CI artefacts and inspect `artifacts/security/latest/resource/resource-metrics.prom`. Verify
-   the `mode`, `status`, and `reason` labels match expectations. If anything looks off, rerun the
-   `/resource` scenarios and compare logs.
-3. On-call should follow the same procedure: check `resource-metrics.prom` labels (`mode`, `status`,
-   `reason`) first, then corroborate with the suite logs.
-4. To reproduce locally or in staging, run the server with the normal PostgreSQL and Redis-backed
-   runtime prerequisites, authenticate to the management API, scrape `/api/v1/operations/metrics`,
-   and reuse the curl commands above.
+1. For a live collection, prepare a disposable runtime database and issuer as in the observability
+   workflow. Supply the restricted `AEGAEON_DATABASE_URL`, the `AEGAEON_RUNTIME_ISSUER_HOST`
+   selector and its runtime configuration. Set `AEGAEON_OBSERVABILITY_API_KEY` to a fixture
+   management key with audit-read capability. Keep the key and database credentials out of logs.
+2. Run `nix run .#security-suite -- --stage runtime-tests`. The stage starts the server on loopback,
+   checks the two distinct HTTP 401 OAuth errors and scrapes `/api/v1/operations/metrics` with the fixture key.
+   A missing key, startup failure or rejected scrape fails a configured collection.
+3. Inspect `artifacts/security/latest/resource/resource-metrics.prom` and both response files.
+   Check the `mode`, `status` and `reason` labels against the exercised requests.
+   A skip marker records that the live collection was omitted.
 
 ### Sprint 7 — Load & Observability Baseline
 
@@ -76,7 +74,7 @@ This document is part of the split security-review snapshot.
 |----------|-------------|--------------------|----------------------------|
 | `/token` | `oauth_token_issuance_total{result=*}` (success/failure counts), `oauth_request_latency_seconds{endpoint="/token"}`, `oauth_refresh_rotation_conflicts_total` | Investigate if failure rate > 1% or p95 latency > 500ms. If refresh-conflict counters keep increasing, corroborate with logs (typically `bearer_policy_test`). | Collected via MetricsIntegration. Record baseline via `nix run .#perf-load` (Sprint 7 LOAD-01) in `docs/performance/load-baseline-auth-code.md`. |
 | `/authorize` | `oauth_auth_attempt_total{grant_type=*}`, `oauth_request_latency_seconds{endpoint="/authorize"}`, trace spans (`authorize_flow` / `pkce_validation`) | Alert if latency > 1s. If failure ratio spikes, compare `tracing` logs with baseline values under `docs/performance/`. | `tracing` instrumentation (`crates/server/src/endpoints/authorization.rs`) and perf tooling. Structured-log integration tests planned in Sprint 7 OBS-02. |
-| `/resource` | `oauth_resource_requests_total{mode,status}`, `oauth_request_latency_seconds{endpoint="/resource"}` | Alert if per-mode error rate > 0.5%. If sender-binding mismatches occur continuously, inspect evidence under `artifacts/security/latest/resource/*.response`. | CI (`.github/workflows/security.yml`) uploads responses and metrics on every run. See `docs/operations/monitoring/README.md`. |
+| `/resource` | `oauth_resource_requests_total{mode,status}`, `oauth_request_latency_seconds{endpoint="/resource"}` | Alert if per-mode error rate > 0.5%. If sender-binding mismatches occur continuously, inspect evidence under `artifacts/security/latest/resource/*.response`. | The configured Runtime Tests stage uploads the live responses and metrics. The ordinary run records the skip. See `docs/operations/monitoring/README.md`. |
 
 #### Dashboards & Runbooks
 - Grafana: dashboards for `/token` / `/authorize` / `/resource` (Dashboard IDs: `oauth-tokens`,

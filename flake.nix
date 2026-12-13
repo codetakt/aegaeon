@@ -756,6 +756,7 @@
           security-suite = null;
           security-sanitizers = "sanitizers";
           security-cargo-vet = "cargo-vet";
+          security-runtime-tests = "runtime-tests";
           security-supply-chain = "supply-chain";
           security-jose-boundaries = "jose-boundaries";
           security-geiger-stage = "geiger";
