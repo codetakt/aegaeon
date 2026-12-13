@@ -10,6 +10,15 @@ mod context;
 mod key;
 pub use key::BudgetKey;
 
+#[cfg(test)]
+pub(super) fn test_address_bucket(
+    key: &BudgetKey,
+    environment: Uuid,
+    normalized: &str,
+) -> [u8; 32] {
+    key.slot(environment, b"address", normalized.as_bytes())
+}
+
 const SLOTS: u16 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
