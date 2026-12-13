@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
+import subprocess
 import zipfile
 
 import check_group_base_changes as group
+import check_retarget_recovery as recovery
 import pytest
+import request_retarget_validation as actuator
 from check_merge_readiness import check_candidate_checks
 from check_preview_ci import REPOSITORY, latest_attempt
+from check_retarget_recovery import original_retarget
 from pr_run_event import (
     INFRASTRUCTURE,
     PRODUCT,
@@ -854,6 +859,163 @@ def delayed_return(monkeypatch):
     return reader, a, b, associated, parent
 
 
+def test_recovery_requires_the_latest_automatic_return_and_only_stale_parent_failures(
+    delayed_return, monkeypatch, subtests
+):
+    reader, product, infra, _, parent = delayed_return
+    failed_runs = {
+        f"actions/runs/{r['id']}": r | {"conclusion": "failure"} for r in (product, infra)
+    }
+    get = reader.get
+    monkeypatch.setattr(
+        reader, "get", lambda path: failed_runs[path] if path in failed_runs else get(path)
+    )
+    reader.native(infra, "infrastructure", updated_at="2026-11-27T03:47:25Z")
+
+    def job(name, *steps):
+        return {
+            "name": name,
+            "status": "completed",
+            "conclusion": "failure",
+            "steps": [{"name": step, "conclusion": "failure"} for step in steps],
+        }
+
+    prod_endpoint = "actions/runs/1/attempts/1/jobs"
+    infra_endpoint = "actions/runs/2/attempts/1/jobs"
+    aggregate = job("Required checks", "Require a validated protected base")
+    select = "Validate event, signatures and protected base policy"
+    check = "Check the PR merge parents before infrastructure validation"
+    infra_name = "OpenTofu modules and template contracts"
+    for plan_steps, infra_steps in (
+        ([select], [check]),
+        ([select, "Preserve validation evidence"], [check, "Preserve infrastructure diagnostics"]),
+    ):
+        reader.listings[prod_endpoint] = [job("Select checks", *plan_steps), aggregate]
+        reader.listings[infra_endpoint] = [job(infra_name, *infra_steps)]
+        proof = original_retarget(reader, PR, 1, 2)
+        assert (proof["base"], proof["original_merge"], proof["merged_parent"]) == (
+            BASE,
+            MERGE,
+            parent["number"],
+        )
+    for endpoint, extra, message in (
+        (
+            prod_endpoint,
+            job("core / DB Integration Tests", "Run database integration tests"),
+            "outside plan selection",
+        ),
+        (
+            prod_endpoint,
+            job("Required checks", "Require a validated protected base"),
+            "Duplicate failed job",
+        ),
+        (infra_endpoint, job("another job", "Run checks"), "outside the merge-parent check"),
+        (
+            infra_endpoint,
+            job("elsewhere") | {"conclusion": "cancelled"},
+            "did not complete normally",
+        ),
+    ):
+        with subtests.test(endpoint=endpoint, job=extra):
+            reader.listings[endpoint].append(extra)
+            with pytest.raises(ValueError, match=message):
+                original_retarget(reader, PR, 1, 2)
+            reader.listings[endpoint].pop()
+    reader.commit["parents"][0] = {"sha": BASE}
+    with pytest.raises(ValueError, match="previous parent"):
+        original_retarget(reader, PR, 1, 2)
+    reader.history.append(RETURN | {"__typename": "ReopenedEvent", "id": "later"})
+    with pytest.raises(ValueError, match="No current automatic"):
+        original_retarget(reader, PR, 1, 2)
+
+
+def test_recovery_requires_both_full_jobs_and_the_matching_plan_on_legacy_success(
+    delayed_return, monkeypatch
+):
+    reader, product, infra, _, _ = delayed_return
+    runs = {f"actions/runs/{r['id']}": r for r in (product, infra)}
+    get = reader.get
+    monkeypatch.setattr(reader, "get", lambda path: runs[path] if path in runs else get(path))
+    reader.native(infra, "infrastructure", updated_at="2026-11-27T03:47:25Z")
+    reader.store(product, "pr-ci-plan", "ci-transport-admission.json", plan(product))
+    assert original_retarget(reader, PR, 1, 2)["original_merge"] == MERGE
+
+    reader.listings["actions/runs/2/attempts/1/jobs"] = []
+    with pytest.raises(ValueError, match="unpack"):
+        original_retarget(reader, PR, 1, 2)
+    reader.successful_job(infra, "OpenTofu modules and template contracts")
+    product["pull_requests"] = []
+    assert original_retarget(reader, PR, 1, 2)["head"] == HEAD
+    product["pull_requests"] = [{"number": 99}]
+    with pytest.raises(ValueError, match="Unexpected original workflow"):
+        original_retarget(reader, PR, 1, 2)
+    product["pull_requests"] = []
+
+    mismatched = plan(product)
+    mismatched["producer"]["event_payload_sha256"] = "1" * 64
+    reader.store(product, "pr-ci-plan", "ci-transport-admission.json", mismatched)
+    with pytest.raises(ValueError, match="another GitHub delivery"):
+        original_retarget(reader, PR, 1, 2)
+
+
+def test_recovery_after_one_stale_reopen_matches_both_attempts_and_timeline(
+    delayed_return, monkeypatch, subtests
+):
+    reader, first_product, first_infra, _, _ = delayed_return
+    second_product, second_infra = run(PRODUCT, 3), run(INFRASTRUCTURE, 4)
+    runs = {
+        f"actions/runs/{r['id']}": r
+        for r in (first_product, first_infra, second_product, second_infra)
+    }
+    get = reader.get
+    monkeypatch.setattr(reader, "get", lambda path: runs[path] if path in runs else get(path))
+    reader.native(first_infra, "infrastructure", updated_at="2026-11-27T03:47:25Z")
+    reader.store(first_product, "pr-ci-plan", "ci-transport-admission.json", plan(first_product))
+    changes = {
+        "action": "reopened",
+        "previous_base": None,
+        "change_keys": [],
+        "updated_at": "2026-11-27T03:50:00Z",
+        "event_sha256": "8" * 64,
+    }
+    recorded = plan(second_product)
+    recorded["producer"]["event_payload_sha256"] = changes["event_sha256"]
+    reader.native(second_product, "required", **changes)
+    reader.store(second_product, "pr-ci-plan", "ci-transport-admission.json", recorded)
+    reader.native(second_infra, "infrastructure", **changes)
+    reopen = {
+        "__typename": "ReopenedEvent",
+        "createdAt": changes["updated_at"],
+        "id": "renewal",
+        "actor": {"login": "owner"},
+    }
+    reader.history.append(reopen)
+    proof = original_retarget(reader, PR, 1, 2, (3, 4))
+    assert (proof["reopen"], proof["reopen_runs"], proof["reopen_event"]) == (
+        "renewal",
+        [3, 4],
+        "8" * 64,
+    )
+    assert (proof["transition"], proof["original_merge"]) == (RETURN["id"], MERGE)
+    for override in (
+        {"event_sha256": "7" * 64},
+        {"test_sha": TREE},
+        {"base_sha": TREE},
+        {"base": "other"},
+        {"action": "edited"},
+        {"sender": "different"},
+    ):
+        with subtests.test(override=override):
+            reader.native(second_infra, "infrastructure", **(changes | override))
+            reason = "full validation on main" if "base" in override else "reopen"
+            with pytest.raises(ValueError, match=reason):
+                original_retarget(reader, PR, 1, 2, (3, 4))
+    reader.native(second_infra, "infrastructure", **changes)
+    reader.history.append(reopen | {"id": "another"})
+    with pytest.raises(ValueError, match="No current automatic"):
+        original_retarget(reader, PR, 1, 2, (3, 4))
+
+
 def test_delayed_automatic_return_recovers_only_the_original_source(delayed_return, monkeypatch):
     reader, a, b, _, parent = delayed_return
     parent_head = parent["head"]["sha"]
@@ -973,3 +1135,466 @@ def test_delayed_return_rejects_ambiguous_history_and_receipts(delayed_return, s
             reader.native(a, "required", **(updated | mismatch))
             with pytest.raises(ValueError, match=r"identify the source|Conflicting receipts"):
                 original_return_source(reader, PR, reader.history)
+
+
+@pytest.fixture
+def local_merge_graph(tmp_path):
+    # Distinct files ensure that either single parent's tree is the wrong result.
+    git_exe = shutil.which("git")
+    assert git_exe is not None
+
+    def git(*args):
+        # The fixture supplies every argument and operates only on its temporary repository.
+        return subprocess.check_output([git_exe, "-C", str(tmp_path), *args], text=True).strip()  # noqa: S603
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "CI fixture")
+    git("config", "user.email", "ci@example.invalid")
+    git("config", "commit.gpgSign", "false")
+    git("commit", "--no-verify", "--allow-empty", "-qm", "base")
+    common = git("rev-parse", "HEAD")
+    git("checkout", "-qb", "source")
+    (tmp_path / "source").touch()
+    git("add", "source")
+    git("commit", "--no-verify", "-qm", "source")
+    head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "main")
+    (tmp_path / "unrelated").touch()
+    git("add", "unrelated")
+    git("commit", "--no-verify", "-qm", "advance")
+    main = git("rev-parse", "HEAD")
+    tree = git("merge-tree", "--write-tree", main, head)
+    merge = git("commit-tree", tree, "-p", main, "-p", head, "-m", "preview")
+    git("remote", "add", "origin", str(tmp_path))
+    return common, head, main, merge, tree, git("rev-parse", "main^{tree}")
+
+
+def test_recovery_waits_for_published_parents_and_the_exact_git_merge(
+    tmp_path, monkeypatch, local_merge_graph
+):
+    common, head, main, merge, tree, single_parent_tree = local_merge_graph
+    monkeypatch.setattr(recovery, "ROOT", tmp_path)
+    pr = {"number": 21, "head": {"sha": head}, "base": {"sha": main}, "merge_commit_sha": merge}
+    ref = {"ref": "refs/pull/21/merge", "object": {"type": "commit", "sha": merge}}
+    commit = {"sha": merge, "tree": {"sha": tree}, "parents": [{"sha": main}, {"sha": head}]}
+    reader = {
+        "git/ref/heads/main": {"ref": "refs/heads/main", "object": {"type": "commit", "sha": main}},
+        "git/ref/pull/21/merge": ref,
+        f"git/commits/{merge}": commit,
+    }
+    assert recovery.refreshed_merge(reader, pr, common) == merge
+    assert recovery.refreshed_merge(reader, pr | {"merge_commit_sha": None}, common) is None
+    commit["parents"][0]["sha"] = common
+    assert recovery.refreshed_merge(reader, pr, common) is None
+    commit["parents"] = [{"sha": head}, {"sha": main}]
+    with pytest.raises(ValueError, match="source head"):
+        recovery.refreshed_merge(reader, pr, common)
+    commit["parents"] = [{"sha": main}, {"sha": head}]
+    commit["tree"]["sha"] = single_parent_tree
+    with pytest.raises(ValueError, match="merge tree differs"):
+        recovery.refreshed_merge(reader, pr, common)
+
+
+def test_recovery_rechecks_the_validated_base_after_it_moves(monkeypatch):
+    first, second = "2" * 40, "3" * 40
+    pr = PR | {"base": {"sha": first}, "merge_commit_sha": MERGE}
+    second_pr = pr | {"base": {"sha": second}}
+    observations = iter([pr, pr, second_pr, second_pr, second_pr])
+    reader = Reader()
+    reader.history = [RETURN | {"__typename": "AutomaticBaseChangeSucceededEvent"}]
+    monkeypatch.setattr(recovery, "Reader", lambda record: reader)
+    monkeypatch.setattr(recovery, "candidate", lambda *_: next(observations))
+    monkeypatch.setattr(
+        recovery, "original_retarget", lambda *_: {"base": BASE, "transition": RETURN["id"]}
+    )
+    checked = []
+
+    def published_merge(reader, candidate, original):
+        checked.append(candidate["base"]["sha"])
+        return MERGE
+
+    monkeypatch.setattr(recovery, "refreshed_merge", published_merge)
+    monkeypatch.setattr(recovery, "main_revision", lambda _: second)
+    monkeypatch.setattr(recovery.time, "sleep", lambda _: None)
+    result = recovery.wait_for_merge(21, HEAD, (1, 2), 30)
+    assert checked == [first, second]
+    assert (result["refreshed_base"], result["refreshed_merge"]) == (second, MERGE)
+
+
+def test_recovery_with_a_stale_reference_stops_at_the_deadline(monkeypatch):
+    reader = Reader()
+    reader.history = [RETURN | {"__typename": "AutomaticBaseChangeSucceededEvent"}]
+    monkeypatch.setattr(recovery, "Reader", lambda record: reader)
+    monkeypatch.setattr(recovery, "candidate", lambda *_: PR)
+    monkeypatch.setattr(
+        recovery, "original_retarget", lambda *_: {"base": BASE, "transition": RETURN["id"]}
+    )
+    monkeypatch.setattr(recovery, "refreshed_merge", lambda *_: None)
+    result = recovery.wait_for_merge(21, HEAD, (1, 2), 0)
+    assert result["refreshed_merge"] is None
+    reader.history[0]["id"] = "another-return"
+    with pytest.raises(ValueError, match="superseded"):
+        recovery.wait_for_merge(21, HEAD, (1, 2), 0)
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_absent_merge_ref_can_be_polled_while_permission_errors_surface(status):
+    class RefReader:
+        def get(self, path):
+            if path == "git/ref/heads/main":
+                return {"ref": "refs/heads/main", "object": {"type": "commit", "sha": BASE}}
+            assert path == "git/ref/pull/21/merge"
+            raise subprocess.CalledProcessError(
+                1, ["gh", "api"], stderr=f"gh: request failed (HTTP {status})"
+            )
+
+    pr = PR | {"base": {"sha": BASE}, "merge_commit_sha": MERGE}
+    if status == 404:
+        assert recovery.refreshed_merge(RefReader(), pr, BASE) is None
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            recovery.refreshed_merge(RefReader(), pr, BASE)
+
+
+@pytest.fixture
+def recovery_journal(monkeypatch):
+    pr = PR | {
+        "base": {"ref": "main", "repo": {"full_name": REPOSITORY}, "sha": BASE},
+        "draft": False,
+        "merged": False,
+        "state": "open",
+    }
+    events = []
+    writes = []
+
+    def api(*arguments):
+        if arguments[0] == "--method":
+            assert arguments[1:4] == ("PATCH", f"repos/{REPOSITORY}/pulls/21", "-f")
+            new = arguments[4].split("=")[1]
+            writes.append(new)
+            pr["state"] = new
+            events.append(
+                {
+                    "id": 10 + len(events),
+                    "node_id": f"node-{len(events)}",
+                    "event": "closed" if new == "closed" else "reopened",
+                    "actor": {"login": "operator"},
+                }
+            )
+        return dict(pr)
+
+    monkeypatch.setattr(actuator, "api", api)
+    monkeypatch.setattr(actuator, "lifecycle", lambda *_: list(events))
+    monkeypatch.setattr(actuator, "check_before_close", lambda _: 0)
+    monkeypatch.setattr(actuator.time, "sleep", lambda _: None)
+    record = {
+        "actor": "operator",
+        "source": {"head": HEAD, "number": 21, "run_id": 1, "infrastructure_run_id": 2},
+    }
+    return pr, record, events, writes
+
+
+def test_native_request_is_once_per_journal(tmp_path, recovery_journal):
+    _, record, _, writes = recovery_journal
+    path = tmp_path / "recovery.json"
+    done = actuator.request_once(path, record)
+    assert "finished" in done
+    assert actuator.request_once(path, record) == done == json.loads(path.read_bytes())
+    assert writes == ["closed", "open"]
+    with pytest.raises(ValueError, match="another candidate"):
+        actuator.request_once(path, record | {"source": record["source"] | {"number": 22}})
+
+
+@pytest.mark.parametrize("actor", ["operator", "another-operator"])
+def test_recovery_resumes_only_its_close(tmp_path, recovery_journal, actor):
+    pr, record, events, writes = recovery_journal
+    path = tmp_path / "recovery.json"
+    record["after_event"] = 9
+    actuator.persist(path, record)
+    pr["state"] = "closed"
+    events.append({"id": 10, "event": "closed", "actor": {"login": actor}})
+    if actor == "operator":
+        assert actuator.request_once(path, record)["finished"]
+        assert writes == ["open"]
+    else:
+        with pytest.raises(ValueError, match="Another operator"):
+            actuator.request_once(path, record)
+        assert writes == []
+
+
+def test_uncompleted_journal_does_not_close_again_or_reopen_new_source(tmp_path, recovery_journal):
+    pr, record, events, writes = recovery_journal
+    path = tmp_path / "recovery.json"
+    record["after_event"] = 11
+    actuator.persist(path, record)
+    with pytest.raises(ValueError, match="not been confirmed"):
+        actuator.request_once(path, record)
+    events.append({"id": 12, "event": "closed", "actor": {"login": "operator"}})
+    pr.update(state="closed", head=pr["head"] | {"sha": BASE})
+    with pytest.raises(ValueError, match="identity"):
+        actuator.request_once(path, record)
+    assert writes == []
+
+
+def test_new_native_work_prevents_another_request():
+    class Runs:
+        def __init__(self):
+            self.jobs = [
+                dict(run(PRODUCT, 1), created_at="2026-12-10T01:00:03Z"),
+                dict(run(INFRASTRUCTURE, 2), created_at="2026-12-10T01:00:00Z"),
+            ]
+
+        def get(self, endpoint):
+            return self.jobs[int(endpoint.rsplit("/", 1)[-1]) - 1]
+
+        def pages(self, *_):
+            return self.jobs
+
+    reader = Runs()
+    source = {"head": HEAD, "run_id": 1, "infrastructure_run_id": 2}
+    actuator.completed_deliveries(reader, source)
+    reader.jobs[-1]["status"] = "in_progress"
+    with pytest.raises(ValueError, match="still running"):
+        actuator.completed_deliveries(reader, source)
+    reader.jobs[-1]["status"] = "completed"
+    reader.jobs.append(reader.jobs[0] | {"id": 3})
+    with pytest.raises(ValueError, match="Another native validation"):
+        actuator.completed_deliveries(reader, source)
+
+
+def test_open_children_or_queue_membership_prevent_close(monkeypatch):
+    class Children:
+        def __init__(self):
+            self.items = [{"number": 22}]
+
+        def pages(self, *_):
+            return self.items
+
+    reader = Children()
+    with pytest.raises(ValueError, match="child"):
+        actuator.eligible_leaf(reader, PR)
+    reader.items = []
+    live = {"headRefOid": HEAD, "isInMergeQueue": False}
+    monkeypatch.setattr(actuator, "api", lambda *_: {"data": {"repository": {"pullRequest": live}}})
+    actuator.eligible_leaf(reader, PR)
+    live["isInMergeQueue"] = True
+    with pytest.raises(ValueError, match="merge queue"):
+        actuator.eligible_leaf(reader, PR)
+
+
+def test_recovery_directory_requires_private_access(tmp_path):
+    directory = tmp_path / "state"
+    actuator.state_directory(directory)
+    directory.chmod(0o750)
+    with pytest.raises(ValueError, match="private"):
+        actuator.state_directory(directory)
+
+
+@pytest.fixture
+def tested_reopen(monkeypatch):
+    pr = PR
+    original = "1" * 40
+    record = {
+        "actor": "operator",
+        "reopen_node": "reopen-id",
+        "base": BASE,
+        "tree": TREE,
+        "source": {"number": 21, "head": HEAD, "base": BASE, "original_merge": original},
+    }
+    events = [
+        receipt(run(PRODUCT, 3), "required"),
+        receipt(run(INFRASTRUCTURE, 4), "infrastructure"),
+    ]
+    for e in events:
+        e.update(action="reopened", change_keys=[], previous_base=None, sender="operator")
+    latest = {
+        "id": "reopen-id",
+        "__typename": "ReopenedEvent",
+        "createdAt": SOURCE,
+        "actor": {"login": "operator"},
+    }
+    timeline = {"pageInfo": {"hasPreviousPage": False}, "nodes": [RETURN, latest]}
+    commit = {"sha": MERGE, "parents": [{"sha": BASE}, {"sha": HEAD}], "tree": {"sha": TREE}}
+
+    class Registry:
+        def get(self, path):
+            if path.startswith("actions/runs/"):
+                return {"id": int(path.split("/")[-1])}
+            assert path == "git/commits/" + events[0]["test_sha"]
+            return commit
+
+        def timeline(self, *_):
+            return timeline
+
+    monkeypatch.setattr(actuator, "Reader", lambda _: Registry())
+    monkeypatch.setattr(actuator, "candidate", lambda *_: pr)
+    monkeypatch.setattr(
+        actuator, "original_delivery", lambda reader, pr, number, *_: events[number - 3]
+    )
+    monkeypatch.setattr(actuator, "full_validation_job", lambda _reader, run, _pr: 100 + run["id"])
+    return record, events, commit, timeline
+
+
+def test_verified_native_pair_identifies_both_full_jobs(tested_reopen):
+    record, _, _, _ = tested_reopen
+    result = actuator.validation_result(record, (3, 4))
+    assert result == {
+        "stale": False,
+        "merge": MERGE,
+        "tree": TREE,
+        "runs": (3, 4),
+        "jobs": [103, 104],
+    }
+
+
+def test_only_the_original_stale_commit_can_trigger_followup(tested_reopen):
+    record, events, commit, _ = tested_reopen
+    commit["parents"][0]["sha"] = "2" * 40
+    with pytest.raises(ValueError, match="unexpected stale merge"):
+        actuator.validation_result(record, (3, 4))
+    commit["sha"] = record["source"]["original_merge"]
+    for e in events:
+        e["test_sha"] = commit["sha"]
+    assert actuator.validation_result(record, (3, 4)) == {"stale": True, "runs": (3, 4)}
+
+
+@pytest.mark.parametrize(
+    "fault", ["event", "sender", "source", "base", "tree", "superseded", "truncated"]
+)
+def test_inconsistent_native_results_cannot_establish_recovery(tested_reopen, fault):
+    record, events, commit, timeline = tested_reopen
+    if fault == "event":
+        events[1]["event_sha256"] = "1" * 64
+    elif fault == "sender":
+        for e in events:
+            e["sender"] = "another-operator"
+    elif fault == "source":
+        commit["parents"][1]["sha"] = BASE
+    elif fault == "base":
+        record["base"] = "0" * 40
+    elif fault == "tree":
+        commit["tree"]["sha"] = HEAD
+    elif fault == "superseded":
+        timeline["nodes"][-1]["id"] = "another"
+    else:
+        timeline["pageInfo"]["hasPreviousPage"] = True
+    with pytest.raises(
+        ValueError, match=r"reopened event|source changed|another base or tree|superseded"
+    ):
+        actuator.validation_result(record, (3, 4))
+
+
+@pytest.mark.parametrize("states", [("fresh",), ("stale", "fresh"), ("stale", "stale")])
+@pytest.mark.parametrize("discover", [False, True])
+def test_trusted_supervisor_finishes_or_stops_after_two_requests(
+    tmp_path, monkeypatch, states, discover
+):
+    if discover:
+        run_arguments = ["--discover-original-runs"]
+        monkeypatch.setattr(actuator, "discover_original_pair", lambda *_: (1, 2))
+    else:
+        run_arguments = ["--product-run", "1", "--infrastructure-run", "2"]
+    monkeypatch.setattr(
+        actuator.sys,
+        "argv",
+        [
+            "request_retarget_validation.py",
+            "--pr",
+            "21",
+            "--head",
+            HEAD,
+            *run_arguments,
+            "--state-directory",
+            str(tmp_path / "state"),
+        ],
+    )
+    monkeypatch.setattr(actuator, "api", lambda *_: {"login": "operator"})
+    calls = []
+
+    def stage(args, path, actor, first):
+        assert actor == "operator"
+        assert (args.product_run, args.infrastructure_run) == (1, 2)
+        assert (first is None) == (len(calls) == 0)
+        calls.append(path.name)
+        return {"stage": len(calls) - 1}
+
+    monkeypatch.setattr(actuator, "request_stage", stage)
+    monkeypatch.setattr(
+        actuator, "await_results", lambda rec: {"stale": states[rec["stage"]] == "stale"}
+    )
+    if states[-1] == "fresh":
+        assert actuator.main() == 0
+    else:
+        with pytest.raises(ValueError, match="Two native reopen"):
+            actuator.main()
+    assert len(set(calls)) == len(states)
+
+
+def test_delivery_discovery_waits_for_both_jobs_and_rejects_ambiguity(monkeypatch):
+    rows = [run(PRODUCT, 1), run(INFRASTRUCTURE, 2)]
+    source = {"run_id": 1, "infrastructure_run_id": 2, "head": HEAD}
+    monkeypatch.setattr(actuator, "retarget_deliveries", lambda *_: rows)
+    assert actuator.new_deliveries({"source": source}) is None
+    rows.extend([run(PRODUCT, 3), run(INFRASTRUCTURE, 4)])
+    rows[-1]["status"] = "in_progress"
+    assert actuator.new_deliveries({"source": source}) is None
+    rows[-1]["status"] = "completed"
+    assert actuator.new_deliveries({"source": source}) == (3, 4)
+    rows.append(run(PRODUCT, 5))
+    with pytest.raises(ValueError, match="Multiple deliveries"):
+        actuator.new_deliveries({"source": source})
+
+
+def test_original_pair_discovery_uses_the_current_automatic_return(monkeypatch):
+    reader = Reader()
+    reader.history = [RETURN | {"__typename": "AutomaticBaseChangeSucceededEvent"}]
+    pr = PR | {
+        "base": PR["base"] | {"repo": {"full_name": REPOSITORY}},
+        "state": "open",
+        "merged": False,
+        "draft": False,
+    }
+    monkeypatch.setattr(reader, "get", {"pulls/21": pr}.__getitem__)
+    endpoint = (
+        f"actions/runs?event=pull_request&head_sha={HEAD}&created=%3E%3D2026-11-27T03%3A47%3A24Z"
+    )
+    product = run(PRODUCT, 11) | {"created_at": SOURCE}
+    infra = run(INFRASTRUCTURE, 12) | {"created_at": SOURCE}
+    rows = [infra, product | {"id": 8, "created_at": "2026-11-27T03:47:23Z"}]
+    reader.listings[endpoint] = rows
+    assert actuator.discover_original_pair(reader, 21, HEAD) is None
+    rows.append(product | {"status": "in_progress"})
+    assert actuator.discover_original_pair(reader, 21, HEAD) is None
+    rows[-1] = product
+    rows.append(product | {"id": 13, "path": ".github/workflows/pr-title.yml"})
+    assert actuator.discover_original_pair(reader, 21, HEAD) == (11, 12)
+    rows.append(product | {"id": 14})
+    with pytest.raises(ValueError, match="Multiple deliveries"):
+        actuator.discover_original_pair(reader, 21, HEAD)
+    reader.history.append(RETURN | {"__typename": "ReopenedEvent"})
+    with pytest.raises(ValueError, match="No current automatic"):
+        actuator.discover_original_pair(reader, 21, HEAD)
+    with pytest.raises(ValueError, match="changed head"):
+        actuator.discover_original_pair(reader, 21, TREE)
+
+
+def test_pending_original_pair_does_not_create_a_journal_or_request_a_reopen(tmp_path, monkeypatch):
+    journal = tmp_path / "state"
+    monkeypatch.setattr(
+        actuator.sys,
+        "argv",
+        [
+            "request_retarget_validation.py",
+            "--pr",
+            "21",
+            "--head",
+            HEAD,
+            "--discover-original-runs",
+            "--state-directory",
+            str(journal),
+        ],
+    )
+    monkeypatch.setattr(actuator, "discover_original_pair", lambda *_: None)
+    monkeypatch.setattr(actuator, "api", lambda *_: pytest.fail("unexpected GitHub request"))
+    assert actuator.main() == 1
+    assert not journal.exists()
