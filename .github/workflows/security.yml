@@ -44,7 +44,7 @@ jobs:
             label: Security / Fuzz Smoke
             timeout: 40
             minimum-free-gib: "80"
-            command: nix run .#security-suite -- --stage fuzz
+            command: nix run .#security-fuzz
           - stage: sanitizers
             label: Security / Sanitizers
             timeout: 45

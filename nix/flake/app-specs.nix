@@ -89,6 +89,25 @@ let
       );
       script = ../../scripts/flake/security_suite.sh;
     };
+    security-fuzz = mkAppSpec {
+      binName = "aegaeon-security-fuzz";
+      description = "Run the security suite's fuzz smoke tests.";
+      runtimeInputs = with pkgs; [
+        rustToolchain
+        cargo-fuzz
+        llvmPackages_20.clang
+        karamel
+        pkg-config
+        bash
+        python3
+        git
+        coreutils
+        findutils
+        gnugrep
+        gnused
+      ];
+      script = ../../scripts/flake/security_suite.sh;
+    };
     security-cargo-vet = mkAppSpec {
       binName = "aegaeon-security-cargo-vet";
       description = "Run the Cargo Vet stage of the security suite.";

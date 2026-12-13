@@ -753,6 +753,7 @@
           };
 
         securitySuiteStages = {
+          security-fuzz = "fuzz";
           security-suite = null;
           security-cargo-vet = "cargo-vet";
           security-supply-chain = "supply-chain";
