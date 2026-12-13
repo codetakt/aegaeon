@@ -367,25 +367,25 @@ class SecurityAppLauncherProgramTests(unittest.TestCase):
         nix = shutil.which("nix")
         if nix is None:
             self.fail("The supported test environment requires Nix")
-        expression = (
-            "let flake = builtins.getFlake "
-            + json.dumps(str(ROOT))
-            + "; app = flake.apps.${builtins.currentSystem}.security-suite; "
-            "in { program = app.program; context = builtins.getContext app.program; }"
-        )
+        # A fresh docs runner may still need locked source inputs to evaluate the real app.
         evaluation = subprocess.run(
             [
                 nix,
                 "--extra-experimental-features",
                 "nix-command flakes",
                 "eval",
-                "--offline",
+                "--no-update-lock-file",
                 "--impure",
                 "--json",
-                "--expr",
-                expression,
+                ".#apps",
+                "--apply",
+                (
+                    "apps: let app = apps.${builtins.currentSystem}.security-suite; "
+                    "in { program = app.program; context = builtins.getContext app.program; }"
+                ),
             ],
-            capture_output=True,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
             text=True,
             check=True,
         )
@@ -401,7 +401,7 @@ class SecurityAppLauncherProgramTests(unittest.TestCase):
                 "show",
                 derivation_path,
             ],
-            capture_output=True,
+            stdout=subprocess.PIPE,
             text=True,
             check=True,
         )
