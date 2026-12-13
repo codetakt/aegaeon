@@ -33,9 +33,9 @@ GROUPS = ("sanitizer", "security-fuzz", "dudect", "other")
 # exceptions move complete modules; discovery, fixture order and accounting stay
 # unchanged. New modules still use the prefix rules below.
 MODULE_GROUP_OVERRIDES = {
-    "test_dudect_runner": "other",
     "test_perf_source_manifest": "dudect",
     "test_sanitizer_boundaries": "security-fuzz",
+    "test_server_container_driver": "security-fuzz",
 }
 ROOT = Path(__file__).resolve().parents[2]
 PATTERN = "test_*.py"

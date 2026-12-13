@@ -3,7 +3,7 @@ use crate::organizations::{
     lifecycle::{tests::wait_runtime_release, Limits, Runtime, Selection},
     request_work::CapacityClass,
 };
-use crate::password_recovery::budgets::{consume, Attempt};
+use crate::password_recovery::budgets::{consume, test_address_bucket, Attempt};
 use crate::web::test_support::{
     setup_test_environment, test_admin_pool, test_pg_pool, TestEnvironment, TestResult,
 };
@@ -199,13 +199,30 @@ async fn cases(pool: &PgPool, admin: &PgPool, environment: Uuid, pass: u32) -> T
     let mut verify = request(environment, address);
     verify.stage = Stage::Verification;
     assert!(consume(pool, &key, verify).await?);
-    cancelled_charge(pool, admin, environment, &key).await?;
+    // Distinct addresses can intentionally share a bounded request bucket. These
+    // cases each need a fresh bucket in this randomly generated Environment.
+    let mut used = std::collections::BTreeSet::from([test_address_bucket(
+        &key,
+        environment,
+        &crate::contact_primitives::comparison_key(address)?,
+    )]);
+    let mut addresses = (0..4096)
+        .map(|index| format!("budget-{index}@example.test"))
+        .filter(|candidate| used.insert(test_address_bucket(&key, environment, candidate)));
+    let cancelled = addresses
+        .next()
+        .ok_or("missing cancellation fixture bucket")?;
+    let parallel = addresses
+        .next()
+        .ok_or("missing concurrent fixture bucket")?;
+    cancelled_charge(pool, admin, environment, &key, &cancelled).await?;
     for _ in 0..9 {
-        assert!(consume(pool, &key, request(environment, "parallel@example.test")).await?);
+        assert!(consume(pool, &key, request(environment, &parallel)).await?);
     }
+    let parallel_uppercase = parallel.to_ascii_uppercase();
     let (left, right) = tokio::join!(
-        consume(pool, &key, request(environment, "parallel@example.test")),
-        consume(pool, &key, request(environment, "Parallel@EXAMPLE.test"))
+        consume(pool, &key, request(environment, &parallel)),
+        consume(pool, &key, request(environment, &parallel_uppercase))
     );
     assert_eq!(
         u8::from(left?) + u8::from(right?),
@@ -221,6 +238,7 @@ async fn cancelled_charge(
     admin: &PgPool,
     environment: Uuid,
     key: &BudgetKey,
+    address: &str,
 ) -> TestResult {
     // Hold the actual aggregate row, cancel while PostgreSQL waits, and verify
     // rollback. The fixture never substitutes an in-memory/mock supplier.
@@ -253,7 +271,7 @@ async fn cancelled_charge(
     // Dropping the pending charge here cancels it while we still hold the row.
     let observed = tokio::select! {
         biased;
-        _ = consume(pool, key, request(environment, "another@example.test")) => false,
+        _ = consume(pool, key, request(environment, address)) => false,
         result = tokio::time::timeout(Duration::from_secs(5), wait_for_lock) => {
             result??;
             true
@@ -267,7 +285,7 @@ async fn cancelled_charge(
     // Await cleanup through a subsequent real query; admitted cleanup retains
     // its owner and runtime.close also drains it before the next restart.
     assert_eq!(count(admin, environment).await?, before);
-    assert!(consume(pool, key, request(environment, "another@example.test")).await?);
+    assert!(consume(pool, key, request(environment, address)).await?);
     assert_eq!(count(admin, environment).await?, before + 3);
     Ok(())
 }
