@@ -3,17 +3,28 @@
 
 from __future__ import annotations
 
+import importlib.util
 import unittest
 from email.message import Message
 from http import HTTPStatus
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from scripts.security import scrape_local_runtime_metrics as metrics
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "scrape_local_runtime_metrics", ROOT / "scripts/security/scrape_local_runtime_metrics.py"
+)
+assert SPEC is not None
+assert SPEC.loader is not None
+metrics = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(metrics)
 
 FIXTURE_KEY = "aeg_fixture_only"
 SERVER_PORT = 19180
 CLIENT_PORT = 41234
 PID = 23
+COUNTER_TYPE = b"# TYPE oauth_resource_requests_total counter\n"
+BEARER_REJECTION = b'oauth_resource_requests_total{mode="bearer",status="Invalid or expired token"}'
 
 
 class RuntimeMetricsTests(unittest.TestCase):
@@ -24,7 +35,7 @@ class RuntimeMetricsTests(unittest.TestCase):
         self.health.read.return_value = b"OK"
         self.response = Mock(status=HTTPStatus.OK, headers=Message())
         self.response.headers["Content-Type"] = "text/plain; charset=utf-8"
-        self.response.read.return_value = b"# TYPE oauth_resource_requests_total counter\n"
+        self.response.read.return_value = COUNTER_TYPE + BEARER_REJECTION + b" 1\n"
         self.connection.getresponse.side_effect = [self.health, self.response]
         self.enterContext(patch.object(metrics.shutil, "which", return_value="/fixture/bin/lsof"))
         self.endpoints = self.enterContext(patch.object(metrics.subprocess, "check_output"))
@@ -79,6 +90,34 @@ class RuntimeMetricsTests(unittest.TestCase):
         self.response.read.return_value = b"# TYPE unrelated counter\nunrelated 1\n"
         with self.assertRaisesRegex(ValueError, "invalid Prometheus metrics"):
             metrics.scrape(PID, SERVER_PORT, FIXTURE_KEY)
+
+    def test_snapshot_requires_a_positive_finite_bearer_rejection(self) -> None:
+        samples = [
+            b"",
+            BEARER_REJECTION + b" 0",
+            BEARER_REJECTION + b" -1",
+            BEARER_REJECTION + b" NaN",
+            BEARER_REJECTION + b" +Inf",
+            BEARER_REJECTION + b" 1e999",
+            BEARER_REJECTION + b" 1_0",
+            BEARER_REJECTION.replace(b'"bearer"', b'"mtls"') + b" 1",
+            BEARER_REJECTION.replace(b'"Invalid or expired token"', b'"ok"') + b" 1",
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.connection.getresponse.side_effect = [self.health, self.response]
+                self.response.read.return_value = COUNTER_TYPE + sample + b"\n"
+                with self.assertRaisesRegex(ValueError, "bearer rejection"):
+                    metrics.scrape(PID, SERVER_PORT, FIXTURE_KEY)
+
+    def test_snapshot_accepts_reordered_labels_and_exponent(self) -> None:
+        self.response.read.return_value = (
+            COUNTER_TYPE + b'oauth_resource_requests_total{status="Invalid or expired token",'
+            b'mode="bearer"} 2e0\n'
+        )
+        self.assertEqual(
+            metrics.scrape(PID, SERVER_PORT, FIXTURE_KEY), self.response.read.return_value
+        )
 
     def test_invalid_key_rejected_before_opening_connection(self) -> None:
         with self.assertRaisesRegex(ValueError, "^invalid fixture management key$"):

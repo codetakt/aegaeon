@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import math
+import re
 import shutil
 import subprocess
 import sys
@@ -12,6 +14,12 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 MAX_METRICS_BYTES = 16 * 1024 * 1024
+BEARER_REJECTION_SAMPLE = re.compile(
+    rb'^oauth_resource_requests_total\{(?:mode="bearer",status="Invalid or expired token"'
+    rb'|status="Invalid or expired token",mode="bearer")\}[ \t]+'
+    rb"([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[ \t]*\r?$",
+    re.MULTILINE,
+)
 
 
 def verify_connection_owner(connection: HTTPConnection, pid: int, port: int) -> None:
@@ -66,6 +74,10 @@ def scrape(pid: int, port: int, key: str) -> bytes:
             or b"# TYPE oauth_resource_requests_total counter" not in data.splitlines()
         ):
             message = "invalid Prometheus metrics response"
+            raise ValueError(message)
+        sample = BEARER_REJECTION_SAMPLE.search(data)
+        if sample is None or not (0 < float(sample[1]) < math.inf):
+            message = "missing positive finite bearer rejection counter"
             raise ValueError(message)
         return data
 
