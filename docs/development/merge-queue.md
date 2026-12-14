@@ -71,14 +71,16 @@ ref persists, it may close and reopen that leaf once to request recomputation.
 If the native event still carried the stale merge, a second request is allowed
 only after the resulting workflows have completed, their receipts identify
 the original stale commit, and the refreshed ref has the expected parents
-and tree. Each pair has a two-hour observation window. A fresh result requires
+and tree. Each pair's two-hour observation window starts at GitHub's confirmed
+reopen time and continues across operator restarts. A fresh result requires
 the full protected product plan, the executed infrastructure job and matching
 native events. Other workflow failures require investigation.
 
 After an interruption, replace `--discover-original-runs` with
 `--product-run PRODUCT_RUN_ID --infrastructure-run INFRASTRUCTURE_RUN_ID`
 using the printed IDs and the same journal directory. The journal records the
-operator and confirmed native reopen.
+operator and confirmed native reopen. Before reporting a previously completed
+pair, the command rechecks the live head, base, reopen event and native results.
 It permits restoring a PR the operator closed and prevents issuing the same
 close twice. The command ends after validating the candidate. Queue admission
 continues through the existing review, signature and required-check procedure.

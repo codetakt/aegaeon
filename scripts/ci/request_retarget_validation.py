@@ -184,8 +184,11 @@ def reconcile(record: dict[str, Any], route: str) -> bool:
         raise ValueError("Another operator changed the PR state")
     events = [e["event"] for e in actions]
     if events == ["closed", "reopened"]:
+        if state != "open":
+            return False
         record["reopen_node"] = actions[-1]["node_id"]
-        return state == "open"
+        record["finished"] = actions[-1]["created_at"]
+        return True
     if events == ["closed"] and state == "closed":
         checked_state(api("--method", "PATCH", route, "-f", "state=open"), record)
     elif events not in ([], ["closed"]):
@@ -203,7 +206,6 @@ def finish(path: Path, record: dict[str, Any], route: str) -> None:
                 raise
             continue
         if done:
-            record["finished"] = datetime.now(UTC).isoformat()
             persist(path, record)
             return
     raise ValueError("The native close/reopen has not been confirmed; resume from the journal")
@@ -243,6 +245,15 @@ def request_once(path: Path, record: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Existing recovery record belongs to another candidate or operator")
         if "finished" not in prior:
             finish(path, prior, route)
+        elif "result" not in prior:
+            # Older journals timestamped local confirmation, which could follow a restart.
+            events = lifecycle(Reader({"observations": []}), source["number"])
+            if not events or (events[-1]["event"], events[-1]["node_id"]) != (
+                "reopened",
+                prior["reopen_node"],
+            ):
+                raise ValueError("The recovery reopen was superseded")
+            prior["finished"] = events[-1]["created_at"]
         return prior
     record["after_event"] = check_before_close(record)
     record["started"] = datetime.now(UTC).isoformat()
@@ -312,6 +323,8 @@ def validation_result(record: dict[str, Any], runs: tuple[int, int]) -> dict[str
     source = record["source"]
     reader = Reader({"observations": []})
     pr = candidate(reader, source["number"], source["head"])
+    if pr["base"]["sha"] != record["base"]:
+        raise ValueError("The live PR base changed since the confirmed reopen")
     events = [
         original_delivery(reader, pr, runs[0], PRODUCT, "required"),
         original_delivery(reader, pr, runs[1], INFRASTRUCTURE, "infrastructure"),
@@ -352,12 +365,21 @@ def validation_result(record: dict[str, Any], runs: tuple[int, int]) -> dict[str
 
 
 def await_results(record: dict[str, Any]) -> dict[str, Any]:
-    deadline = time.monotonic() + 2 * 60 * 60
-    while time.monotonic() <= deadline:
+    reopened = datetime.fromisoformat(record["finished"])
+    now = datetime.now(UTC)
+    if reopened.tzinfo is None or reopened > now:
+        raise ValueError("Invalid confirmed reopen time in the journal")
+    deadline = time.monotonic() + 2 * 60 * 60 - (now - reopened).total_seconds()
+    while time.monotonic() < deadline:
         runs = new_deliveries(record)
         if runs:
-            return validation_result(record, runs)
-        time.sleep(30)
+            result = validation_result(record, runs)
+            if time.monotonic() < deadline:
+                return result
+            break
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(30, remaining))
     raise ValueError("Both native workflows must complete before recovery can continue")
 
 
@@ -436,6 +458,11 @@ def main() -> int:
             if "result" not in record:
                 record["result"] = await_results(record)
                 persist(path, record)
+            elif not record["result"]["stale"]:
+                product, infrastructure = record["result"]["runs"]
+                record["result"] = validation_result(record, (product, infrastructure))
+                if record["result"]["stale"]:
+                    raise ValueError("The recorded successful pair now identifies a stale merge")
             if not record["result"]["stale"]:
                 print(json.dumps(record, sort_keys=True))
                 return 0

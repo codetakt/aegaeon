@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import zipfile
+from datetime import UTC, datetime, timedelta
 
 import check_group_base_changes as group
 import check_retarget_recovery as recovery
@@ -1277,6 +1278,7 @@ def recovery_journal(monkeypatch):
                 {
                     "id": 10 + len(events),
                     "node_id": f"node-{len(events)}",
+                    "created_at": SOURCE,
                     "event": "closed" if new == "closed" else "reopened",
                     "actor": {"login": "operator"},
                 }
@@ -1298,11 +1300,31 @@ def test_native_request_is_once_per_journal(tmp_path, recovery_journal):
     _, record, _, writes = recovery_journal
     path = tmp_path / "recovery.json"
     done = actuator.request_once(path, record)
-    assert "finished" in done
+    assert done["finished"] == SOURCE
     assert actuator.request_once(path, record) == done == json.loads(path.read_bytes())
     assert writes == ["closed", "open"]
     with pytest.raises(ValueError, match="another candidate"):
         actuator.request_once(path, record | {"source": record["source"] | {"number": 22}})
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_pending_journal_uses_native_time_after_late_confirmation(
+    tmp_path, recovery_journal, superseded
+):
+    _, record, events, writes = recovery_journal
+    path = tmp_path / "recovery.json"
+    saved = actuator.request_once(path, record)
+    # The original journal stored when the operator noticed the reopen.
+    saved["finished"] = (datetime.fromisoformat(SOURCE) + timedelta(hours=3)).isoformat()
+    actuator.persist(path, saved)
+    if superseded:
+        events.append(events[-1] | {"id": 15, "node_id": "later-reopen"})
+        with pytest.raises(ValueError, match="superseded"):
+            actuator.request_once(path, record)
+    else:
+        resumed = actuator.request_once(path, record)
+        assert resumed["finished"] == SOURCE
+    assert writes == ["closed", "open"]
 
 
 @pytest.mark.parametrize("actor", ["operator", "another-operator"])
@@ -1392,7 +1414,12 @@ def test_recovery_directory_requires_private_access(tmp_path):
 
 @pytest.fixture
 def tested_reopen(monkeypatch):
-    pr = PR
+    pr = PR | {
+        "base": PR["base"] | {"repo": {"full_name": REPOSITORY}, "sha": BASE},
+        "state": "open",
+        "draft": False,
+        "merged": False,
+    }
     original = "1" * 40
     record = {
         "actor": "operator",
@@ -1418,6 +1445,8 @@ def tested_reopen(monkeypatch):
 
     class Registry:
         def get(self, path):
+            if path == "pulls/21":
+                return pr
             if path.startswith("actions/runs/"):
                 return {"id": int(path.split("/")[-1])}
             assert path == "git/commits/" + events[0]["test_sha"]
@@ -1427,7 +1456,6 @@ def tested_reopen(monkeypatch):
             return timeline
 
     monkeypatch.setattr(actuator, "Reader", lambda _: Registry())
-    monkeypatch.setattr(actuator, "candidate", lambda *_: pr)
     monkeypatch.setattr(
         actuator, "original_delivery", lambda reader, pr, number, *_: events[number - 3]
     )
@@ -1445,6 +1473,115 @@ def test_verified_native_pair_identifies_both_full_jobs(tested_reopen):
         "runs": (3, 4),
         "jobs": [103, 104],
     }
+
+
+@pytest.mark.parametrize("change", ["unchanged", "head", "base", "reopen"])
+def test_finished_journal_rechecks_native_pair_without_another_request(
+    tested_reopen, tmp_path, monkeypatch, change, capsys
+):
+    record, _, _, timeline = tested_reopen
+    record["source"].update(run_id=1, infrastructure_run_id=2)
+    record.update(finished=SOURCE, result=actuator.validation_result(record, (3, 4)))
+    journal = tmp_path / "state"
+    actuator.state_directory(journal)
+    path = journal / f"21-{HEAD}-1-2-initial.json"
+    actuator.persist(path, record)
+    saved = path.read_bytes()
+    pr = actuator.Reader({}).get("pulls/21")
+    if change == "head":
+        pr["head"] = pr["head"] | {"sha": TREE}
+    elif change == "base":
+        pr["base"]["sha"] = TREE
+    elif change == "reopen":
+        timeline["nodes"][-1]["id"] = "later-reopen"
+
+    def user_read(*args):
+        assert args == ("user",)
+        return {"login": "operator"}
+
+    monkeypatch.setattr(actuator, "api", user_read)
+    monkeypatch.setattr(
+        actuator.sys,
+        "argv",
+        [
+            "recover",
+            "--pr",
+            "21",
+            "--head",
+            HEAD,
+            "--product-run",
+            "1",
+            "--infrastructure-run",
+            "2",
+            "--state-directory",
+            str(journal),
+        ],
+    )
+    if change == "unchanged":
+        assert actuator.main() == 0
+        assert json.loads(capsys.readouterr().out)["result"] == json.loads(saved)["result"]
+    else:
+        with pytest.raises(ValueError, match=r"changed head|base|superseded"):
+            actuator.main()
+        assert not capsys.readouterr().out
+    assert path.read_bytes() == saved
+
+
+@pytest.fixture
+def observed_at(monkeypatch):
+    now = datetime.fromisoformat(SOURCE)
+
+    class FrozenTime(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz == UTC
+            return now
+
+    monkeypatch.setattr(actuator, "datetime", FrozenTime)
+    return now
+
+
+@pytest.mark.parametrize("age", [7175, 7200, 10800, -60])
+def test_pending_journal_shares_the_original_observation_window(monkeypatch, observed_at, age):
+    elapsed = [0.0]
+    polls = []
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        assert len(waits) == 1
+        elapsed[0] += seconds
+
+    monkeypatch.setattr(actuator.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(actuator.time, "sleep", sleep)
+    monkeypatch.setattr(actuator, "new_deliveries", lambda _: polls.append(elapsed[0]))
+    with pytest.raises(ValueError, match=r"complete|reopen time"):
+        actuator.await_results({"finished": (observed_at - timedelta(seconds=age)).isoformat()})
+    assert polls == ([0.0] if age == 7175 else [])
+    assert waits == ([25.0] if age == 7175 else [])
+
+
+@pytest.mark.parametrize("validation_seconds", [1, 3])
+def test_pending_journal_accepts_only_within_remaining_time(
+    monkeypatch, observed_at, validation_seconds
+):
+    clock = [0.0]
+    record = {"finished": (observed_at - timedelta(hours=2) + timedelta(seconds=2)).isoformat()}
+    monkeypatch.setattr(actuator.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(actuator, "new_deliveries", lambda _: (3, 4))
+
+    def validate(saved, runs):
+        assert saved is record
+        assert runs == (3, 4)
+        clock[0] += validation_seconds
+        return {"runs": runs}
+
+    monkeypatch.setattr(actuator, "validation_result", validate)
+    if validation_seconds == 1:
+        assert actuator.await_results(record) == {"runs": (3, 4)}
+    else:
+        with pytest.raises(ValueError, match="complete"):
+            actuator.await_results(record)
 
 
 def test_only_the_original_stale_commit_can_trigger_followup(tested_reopen):
@@ -1479,7 +1616,8 @@ def test_inconsistent_native_results_cannot_establish_recovery(tested_reopen, fa
     else:
         timeline["pageInfo"]["hasPreviousPage"] = True
     with pytest.raises(
-        ValueError, match=r"reopened event|source changed|another base or tree|superseded"
+        ValueError,
+        match=r"reopened event|source changed|another base or tree|base changed|superseded",
     ):
         actuator.validation_result(record, (3, 4))
 
