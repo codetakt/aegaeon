@@ -161,7 +161,8 @@ async fn shared_redis_refresh_parent_introspection_counts_final_application_stat
             .max_connections(2)
             .after_connect(|connection, _| {
                 Box::pin(async move {
-                    sqlx::query("SET statement_timeout='200ms'")
+                    // Only the deliberately blocked application lookup needs a short deadline.
+                    sqlx::query("SET lock_timeout='200ms'")
                         .execute(connection)
                         .await?;
                     Ok(())
