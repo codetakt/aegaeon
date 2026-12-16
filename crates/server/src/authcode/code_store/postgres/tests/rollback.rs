@@ -78,6 +78,5 @@ async fn pg_code_transaction_rollback_and_expiry_after_lock() -> anyhow::Result<
         anyhow::ensure!(available);
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
