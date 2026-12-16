@@ -54,6 +54,24 @@ rec {
     ];
   };
 
+  # Only the helper workers run native compiler fixtures. Keep the same
+  # Python interpreter and Git in the jobs that produce and join receipts.
+  ci-helper-accounting = pkgs.mkShellNoCC {
+    packages = with pkgs; [
+      python3
+      gitMinimal
+      bash
+    ];
+  };
+
+  docs-metadata = pkgs.mkShellNoCC {
+    inputsFrom = [ ci-helper-accounting ];
+    packages = with pkgs; [
+      markdownlint-cli2
+      commitlint
+    ];
+  };
+
   docs = pkgs.mkShellNoCC {
     packages = with pkgs; [
       # Expose the pinned compiler without its setup hook changing the compiler
