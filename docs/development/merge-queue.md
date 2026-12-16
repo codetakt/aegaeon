@@ -68,13 +68,18 @@ parents before any state change. Ambiguous deliveries require investigation.
 The operator checks the current source, base, merge ref, queue position and
 open child PRs. It waits up to 20 minutes for the merge ref. If the original
 ref persists, it may close and reopen that leaf once to request recomputation.
+Before recording the journal marker for either request, it checks that the
+verified base change or reopen is still current and that the issue events
+and PR timeline identify the same last reopen event.
 If the native event still carried the stale merge, a second request is allowed
 only after the resulting workflows have completed, their receipts identify
 the original stale commit, and the refreshed ref has the expected parents
 and tree. Each pair's two-hour observation window starts at GitHub's confirmed
-reopen time and continues across operator restarts. A fresh result requires
-the full protected product plan, the executed infrastructure job and matching
-native events. Other workflow failures require investigation.
+reopen time and continues across operator restarts. The operator tolerates
+a local clock up to five seconds behind that event and caps the remaining
+wait at two hours. A fresh result requires the full protected product plan,
+the executed infrastructure job and matching native events. Other workflow
+failures require investigation.
 
 After an interruption, replace `--discover-original-runs` with
 `--product-run PRODUCT_RUN_ID --infrastructure-run INFRASTRUCTURE_RUN_ID`

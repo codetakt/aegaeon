@@ -1384,6 +1384,66 @@ def test_new_native_work_prevents_another_request():
         actuator.completed_deliveries(reader, source)
 
 
+@pytest.fixture
+def final_lifecycle(monkeypatch):
+    reader = Reader()
+    actions = []
+    monkeypatch.setattr(actuator, "Reader", lambda _: reader)
+    monkeypatch.setattr(actuator, "lifecycle", lambda *_: list(actions))
+    monkeypatch.setattr(actuator, "candidate", lambda *_: PR | {"base": {"sha": BASE}})
+    monkeypatch.setattr(actuator, "eligible_leaf", lambda *_: None)
+    monkeypatch.setattr(actuator, "completed_deliveries", lambda *_: None)
+    monkeypatch.setattr(actuator, "main_revision", lambda _: BASE)
+    monkeypatch.setattr(actuator, "published_ref", lambda *_: MERGE)
+    monkeypatch.setattr(actuator, "api", lambda *_: pytest.fail("Unexpected GitHub request"))
+    return reader, actions
+
+
+def test_first_retarget_without_previous_reopens_has_zero_marker(final_lifecycle):
+    reader, _ = final_lifecycle
+    reader.history = [RETURN | {"__typename": "AutomaticBaseChangeSucceededEvent"}]
+    source = {"number": 21, "head": HEAD, "transition": RETURN["id"]}
+    assert (
+        actuator.check_before_close({"source": source, "base": BASE, "published_merge": MERGE}) == 0
+    )
+
+
+@pytest.mark.parametrize("followup", [False, True])
+@pytest.mark.parametrize(
+    "change", ["unchanged", "both", "rest_only", "timeline_only", "closed", "new_base"]
+)
+def test_final_lifecycle_marker_matches_verified_transition(
+    tmp_path, final_lifecycle, followup, change
+):
+    reader, actions = final_lifecycle
+    old_reopen = RETURN | {"__typename": "ReopenedEvent", "id": "old-reopen"}
+    retarget = RETURN | {"__typename": "AutomaticBaseChangeSucceededEvent"}
+    reader.history = [old_reopen, retarget]
+    actions.append({"event": "reopened", "node_id": "old-reopen", "id": 10})
+    source = {"number": 21, "head": HEAD, "transition": retarget["id"]}
+    if followup:
+        source["reopen"] = "verified-reopen"
+        reader.history.append(old_reopen | {"id": source["reopen"]})
+        actions.append({"event": "reopened", "node_id": source["reopen"], "id": 20})
+    expected_marker = actions[-1]["id"]
+    if change in {"both", "timeline_only"}:
+        reader.history.append(old_reopen | {"id": "concurrent-reopen"})
+    if change in {"both", "rest_only", "closed"}:
+        actions.append({"event": "closed", "node_id": "concurrent-close", "id": 30})
+        if change != "closed":
+            actions.append({"event": "reopened", "node_id": "concurrent-reopen", "id": 31})
+    if change == "new_base":
+        reader.history[1] = retarget | {"id": "another-base-change"}
+    record = {"source": source, "base": BASE, "published_merge": MERGE}
+    if change == "unchanged":
+        assert actuator.check_before_close(record) == expected_marker
+    else:
+        path = tmp_path / "recovery.json"
+        with pytest.raises(ValueError, match=r"automatic base change|superseded|disagree"):
+            actuator.request_once(path, record)
+        assert not path.exists()
+
+
 def test_open_children_or_queue_membership_prevent_close(monkeypatch):
     class Children:
         def __init__(self):
@@ -1582,6 +1642,25 @@ def test_pending_journal_accepts_only_within_remaining_time(
     else:
         with pytest.raises(ValueError, match="complete"):
             actuator.await_results(record)
+
+
+@pytest.mark.parametrize("lead", [0.25, 1, 5])
+def test_small_github_clock_lead_does_not_extend_the_observation_window(
+    monkeypatch, observed_at, lead
+):
+    record = {"finished": (observed_at + timedelta(seconds=lead)).isoformat()}
+    elapsed = [0.0]
+    monkeypatch.setattr(actuator.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(actuator, "new_deliveries", lambda _: (3, 4))
+
+    def validate(*_):
+        elapsed[0] += 7200
+        return {"runs": (3, 4)}
+
+    monkeypatch.setattr(actuator, "validation_result", validate)
+    with pytest.raises(ValueError, match="must complete"):
+        actuator.await_results(record)
+    assert elapsed == [7200]
 
 
 def test_only_the_original_stale_commit_can_trigger_followup(tested_reopen):

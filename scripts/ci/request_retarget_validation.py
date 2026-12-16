@@ -34,6 +34,8 @@ from pr_run_event import (
     match_return,
 )
 
+MAX_CLOCK_SKEW_SECONDS = 5
+
 
 def api(*arguments: str) -> Any:  # noqa: ANN401 - callers verify the GitHub API response
     raw = subprocess.check_output(["gh", "api", *arguments], text=True, timeout=30)
@@ -226,6 +228,18 @@ def check_before_close(record: dict[str, Any]) -> int:
         raise ValueError("The base or native merge changed immediately before the request")
     if [e["id"] for e in lifecycle(reader, source["number"])] != [e["id"] for e in actions]:
         raise ValueError("The PR changed lifecycle during the final check")
+    history = reader.timeline(BASE_HISTORY, source["number"])
+    nodes = history["nodes"]
+    base = automatic_base_history(history, after_reopen="reopen" in source)[-1]
+    if base["id"] != source["transition"] or (
+        "reopen" in source and nodes[-1]["id"] != source["reopen"]
+    ):
+        raise ValueError("The verified base change or reopen was superseded")
+    # REST supplies the numeric journal marker; both views must identify the same reopen.
+    reopens = [node["id"] for node in nodes if node["__typename"] == "ReopenedEvent"]
+    last_action = (actions[-1]["event"], actions[-1]["node_id"]) if actions else None
+    if last_action != (("reopened", reopens[-1]) if reopens else None):
+        raise ValueError("The PR lifecycle and base timeline disagree")
     return actions[-1]["id"] if actions else 0
 
 
@@ -366,10 +380,12 @@ def validation_result(record: dict[str, Any], runs: tuple[int, int]) -> dict[str
 
 def await_results(record: dict[str, Any]) -> dict[str, Any]:
     reopened = datetime.fromisoformat(record["finished"])
-    now = datetime.now(UTC)
-    if reopened.tzinfo is None or reopened > now:
+    if reopened.tzinfo is None:
         raise ValueError("Invalid confirmed reopen time in the journal")
-    deadline = time.monotonic() + 2 * 60 * 60 - (now - reopened).total_seconds()
+    age = (datetime.now(UTC) - reopened).total_seconds()
+    if age < -MAX_CLOCK_SKEW_SECONDS:
+        raise ValueError("Invalid confirmed reopen time in the journal")
+    deadline = time.monotonic() + 2 * 60 * 60 - max(0, age)
     while time.monotonic() < deadline:
         runs = new_deliveries(record)
         if runs:
