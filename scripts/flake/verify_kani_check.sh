@@ -16,7 +16,7 @@ export XDG_CACHE_HOME="$GATE_TMP/xdg/cache"
 OUTPUT="${AEG_KANI_EVIDENCE_DIR:-artifacts/kani-evidence}"
 
 status=0
-python3 scripts/validation/run_kani_evidence.py --scope full --output "$OUTPUT" || status=$?
+python3 scripts/validation/run_kani_evidence.py --scope full --workers 2 --output "$OUTPUT" || status=$?
 if [ "$status" -ne 0 ]; then
 	echo "KANI-ADMISSION {\"event\":\"gate\",\"status\":\"rejected\",\"exit\":$status}"
 	exit "$status"

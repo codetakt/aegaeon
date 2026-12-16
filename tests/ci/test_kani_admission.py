@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from typing import TYPE_CHECKING, Any
 from unittest import mock
@@ -1024,6 +1025,22 @@ if args and args[0] == "kani":
     target_root = pathlib.Path(os.environ["CARGO_TARGET_DIR"])
     target = target_root / "kani/x86_64-unknown-linux-gnu/debug/deps"
     target.mkdir(parents=True, exist_ok=True)
+    if knobs.get("wait_for_cancel") and "--only-codegen" in args:
+        import time
+        receipt = pathlib.Path(knobs["wait_for_cancel"]) / package
+        receipt.with_suffix(".tmp").write_text(str(os.getpgrp()))
+        receipt.with_suffix(".tmp").replace(receipt)
+        time.sleep(25)
+        sys.exit("expected the coordinator to cancel both workers")
+    if knobs.get("discovery_barrier") and "--only-codegen" in args:
+        import time
+        barrier = pathlib.Path(knobs["discovery_barrier"])
+        (barrier / package).touch()
+        deadline = time.monotonic() + 12
+        while not all((barrier / name).exists() for name in ("alpha-pkg", "beta-pkg")):
+            if time.monotonic() > deadline:
+                sys.exit("both workers did not enter discovery")
+            time.sleep(0.02)
     if knobs.get("target_log"):
         existing = sorted(p.name for p in target.glob("*.kani-metadata.json"))
         dependency_present = (target / "dependency.rmeta").exists()
@@ -1565,6 +1582,95 @@ sys.exit(2)
         source.write_bytes(original_source)
         (output / "gate.json").unlink()
         assert self.hosted().returncode != 0
+
+    def test_two_workers_overlap_with_isolated_targets_and_replay_in_registry_order(self) -> None:
+        self.registry["groups"][1]["id"] = "server-regressions"
+        self.write_registry(self.registry)
+        serial = self.invoke()
+        assert serial.returncode == 0, serial.stdout + serial.stderr
+        gate = json.loads((self.output / "gate.json").read_text())
+        serial_results = json.loads((self.output / gate["run"] / "evaluation.json").read_text())
+        shutil.rmtree(self.output)
+        barrier = self.root / "discoveries"
+        barrier.mkdir()
+        self.target_log = self.root / "targets.jsonl"
+        self.fake(discovery_barrier=str(barrier))
+        concurrent = self.invoke("--workers", "2")
+        assert concurrent.returncode == 0, concurrent.stdout + concurrent.stderr
+        observations = [json.loads(line) for line in self.target_log.read_text().splitlines()]
+        targets: dict[str, set[pathlib.Path]] = {}
+        for observation in observations:
+            argv = observation["argv"]
+            package = argv[argv.index("-p") + 1]
+            targets.setdefault(package, set()).add(pathlib.Path(observation["target"]).parent)
+        assert targets.keys() == {"alpha-pkg", "beta-pkg"}
+        assert len(targets["alpha-pkg"]) == len(targets["beta-pkg"]) == 1
+        assert targets["alpha-pkg"].isdisjoint(targets["beta-pkg"])
+        gate = json.loads((self.output / "gate.json").read_text())
+        parallel_results = json.loads((self.output / gate["run"] / "evaluation.json").read_text())
+        fields = ("group", "harness", "request_dir", "status", "properties")
+        assert [[r[key] for key in fields] for r in parallel_results["results"]] == [
+            [r[key] for key in fields] for r in serial_results["results"]
+        ]
+        assert parallel_results["counts"] == serial_results["counts"]
+        replay = self.replay()
+        assert replay.returncode == 0, replay.stdout + replay.stderr
+
+    def test_two_workers_keep_other_requests_when_required_proof_fails(self) -> None:
+        self.registry["groups"][1]["id"] = "server-regressions"
+        self.write_registry(self.registry)
+        self.fake(mode="fail", fail_suffix="one")
+        result = self.invoke("--workers", "2")
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert not (self.output / "gate.json").exists()
+        summary = self.admissions(result.stdout)[-1]
+        assert summary["counts"]["required_rejected"] == 1
+        assert summary["counts"]["required_accepted"] == 1
+        assert summary["counts"]["diagnostic_accepted"] == 1
+        (run_dir,) = self.output.glob("run-*")
+        assert len(list((run_dir / "requests").glob("*/result.json"))) == 3
+
+    def test_two_workers_cancel_their_active_tool_groups(self) -> None:
+        self.registry["groups"][1]["id"] = "server-regressions"
+        self.write_registry(self.registry)
+        started = self.root / "active"
+        started.mkdir()
+        self.fake(wait_for_cancel=str(started))
+        command = [
+            sys.executable,
+            str(RUNNER),
+            "--root",
+            str(self.root),
+            "--output",
+            str(self.output),
+            "--workers",
+            "2",
+        ]
+        with subprocess.Popen(command, env=self.env) as process:  # noqa: S603 - fixture
+            try:
+                deadline = time.monotonic() + 12
+                markers = [started / "alpha-pkg", started / "beta-pkg"]
+                while not all(path.is_file() for path in markers):
+                    assert process.poll() is None
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+            finally:
+                process.terminate()
+                process.wait(timeout=8)
+        assert process.returncode != 0
+        assert not (self.output / "gate.json").exists()
+        groups = {int(path.read_text()) for path in markers}
+        assert len(groups) == 2
+        for group in groups:
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                try:
+                    os.killpg(group, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail(f"verifier process group {group} survived coordinator cancellation")
 
     def test_full_scope_accepts_and_replays(self) -> None:
         result = self.invoke()
