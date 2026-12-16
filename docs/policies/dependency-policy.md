@@ -1,6 +1,6 @@
 # Dependency Policy & Supply-Chain Checks
 
-Last updated: 2026-11-15
+Last updated: 2026-12-16
 
 Status: current implementation baseline
 
@@ -251,6 +251,19 @@ under existing trust entries. Two new transitive dependencies,
 source review under #220. The frozen product graph has 59 missing versions
 after the update and had 57 before it. Fuzz has the same 57 missing versions
 on both revisions, and all 11 sanitizer dependencies pass the frozen check.
+
+## ECDSA dependency update — 2026-12-16
+
+The workspace and fuzz graphs use `ecdsa` through `p256`. RustSec
+[withdrew RUSTSEC-2026-0675](https://github.com/RustSec/advisory-db/commit/e6a4960f44887d97ef7978baf51dbfcb12c89ef2)
+on December 15. Updating both lockfiles removes the yanked releases
+`ecdsa 0.17.0` and `crypto-bigint 0.7.6`.
+
+The retained Cargo Vet imports leave 59 workspace versions and 57 fuzz
+versions unvetted before and after this change. Security/Verification
+must review `ecdsa 0.17.1`, `elliptic-curve 0.14.3`, `crypto-bigint 0.7.12`
+and `ctutils 0.4.9` for `safe-to-deploy` before the next release under
+[#220](https://github.com/codetakt/aegaeon/issues/220).
 
 ## Human review required before the next release
 
