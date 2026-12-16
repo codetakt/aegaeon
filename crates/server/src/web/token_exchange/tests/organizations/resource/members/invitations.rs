@@ -12,11 +12,14 @@ fn credential() -> String {
     URL_SAFE_NO_PAD.encode([71u8; 32])
 }
 
-async fn configured(f: &Fixture) -> TestResult<AppState> {
-    configured_ttl(f, 300).await
+const INVITER_TTL: u64 = 10;
+
+async fn set_access_ttl(state: &mut AppState, seconds: u64) -> TestResult {
+    Arc::make_mut(&mut state.cfg).access_token_ttl_secs = seconds;
+    super::super::super::invitation_recipient::setup::lifetime(state, seconds).await
 }
 
-async fn configured_ttl(f: &Fixture, ttl: u64) -> TestResult<AppState> {
+async fn configured(f: &Fixture) -> TestResult<AppState> {
     let mut state = setup_members(f).await?;
     let audience = format!("{}/organization-invitations", state.issuer);
     sqlx::query("UPDATE aegaeon.clients SET allowed_scopes=allowed_scopes || $1::text WHERE environment_id=$2 AND client_identifier=$3").bind(ACCEPT).bind(state.environment_id).bind(OWNER).execute(&f.pool).await?;
@@ -35,21 +38,8 @@ async fn configured_ttl(f: &Fixture, ttl: u64) -> TestResult<AppState> {
         .ok_or("targets")?
         .push(json!({"audience":audience,"resourceAliases":[]}));
     policy["rules"].as_array_mut().ok_or("rules")?.push(json!({"clientId":OWNER,"sourceAudience":format!("{}/userinfo",state.issuer),"targetAudience":audience,"scopes":[{"targetScope":ACCEPT,"sourceScopes":["read"]}],"defaultScopes":[ACCEPT]}));
-    let cfg = Arc::make_mut(&mut state.cfg);
-    cfg.access_token_ttl_secs = ttl;
-    cfg.token_exchange = serde_json::from_value(policy)?;
-    let issuer = crate::authcode::TokenIssuer::with_stores(
-        Arc::clone(&state.keys.access_token),
-        state.tokens.issuer.code_store.clone(),
-        state.tokens.store.as_ref().clone(),
-    )
-    .with_oidc(state.oidc.config.as_deref().cloned())
-    .with_issuer(state.issuer.to_string())
-    .with_token_exchange_policy(state.cfg.token_exchange.clone())
-    .with_jwt_access_tokens_enabled(true)
-    .with_runtime_ttls_for_tests(ttl, 3600, 300);
-    state.tokens.issuer = Arc::new(issuer);
-    state.validate_subject_namespace().await?;
+    Arc::make_mut(&mut state.cfg).token_exchange = serde_json::from_value(policy)?;
+    set_access_ttl(&mut state, 300).await?;
     sqlx::query("UPDATE aegaeon.organization_operator_grants SET capabilities='[\"configure\",\"provision\"]',revision=revision+1 WHERE domain_id=$1").bind(f.organization.scope.domain_id).execute(&f.pool).await?;
     let mut tx = f.pool.begin().await?;
     let revision: i64 =
@@ -140,6 +130,12 @@ async fn recipient_token(
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{selected}");
+    assert!(
+        selected["expires_in"]
+            .as_u64()
+            .ok_or("recipient lifetime")?
+            > INVITER_TTL
+    );
     Ok(selected["access_token"].as_str().ok_or("token")?.into())
 }
 
@@ -148,7 +144,11 @@ async fn recipient_token(
 async fn shared_redis_organizations_delegated_invitation_actual_tls_acceptance_and_root_revocation(
 ) -> TestResult {
     let f = Fixture::with_identifier(IDENTIFIER).await?;
-    let state = configured_ttl(&f, 10).await?;
+    let state = configured(&f).await?;
+    // Only the inviter must expire. The recipient needs a live token through
+    // challenge delivery, the concurrent accepts, replay and root revocation.
+    let mut inviter = state.clone();
+    set_access_ttl(&mut inviter, INVITER_TTL).await?;
     let witness = Arc::new(
         crate::organizations::witness::tests::caller_fixture::CallerFixture::with_observed_stores(
             state.environment_id,
@@ -163,7 +163,7 @@ async fn shared_redis_organizations_delegated_invitation_actual_tls_acceptance_a
     );
     let result = fixture::in_witness(&witness, Box::pin(async {
         let key=aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
-        let (parent,token)=issue(&f,&state,&key,MANAGE).await?;
+        let (parent,token)=issue(&f,&inviter,&key,MANAGE).await?;
         let client=MemberClient { app: Some(app.clone()),state:&state,key:&key,read:token.clone(),write:token.clone(),list:String::new()};
         let (_,context_token)=issue(&f,&state,&key,PRIVILEGE).await?;
         let context=client.request(Method::GET,PATH,&context_token,None,None,"").await?;
@@ -186,7 +186,7 @@ async fn shared_redis_organizations_delegated_invitation_actual_tls_acceptance_a
         let deadline=crate::util::unix_epoch_secs(expires)?;
         assert!(created.1["expiresAt"].as_u64().ok_or("invitation deadline")? > deadline);
         let wait=deadline.saturating_add(1).saturating_sub(crate::util::now_unix_epoch_secs()?);
-        assert!(wait<=11);
+        assert!(wait<=INVITER_TTL+1);
         tokio::time::sleep(Duration::from_secs(wait)).await;
         assert_eq!(client.request(Method::GET,&format!("{path}/{id}"),&token,None,None,"").await?.0,StatusCode::UNAUTHORIZED);
         let user=Uuid::new_v4();

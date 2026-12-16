@@ -141,7 +141,7 @@ pub(super) async fn in_witness<T>(
     witness: &crate::organizations::witness::tests::caller_fixture::CallerFixture,
     future: impl std::future::Future<Output = TestResult<T>>,
 ) -> TestResult<T> {
-    witness.run(future).await?
+    observed::run_scoped(witness, future).await?
 }
 
 pub(super) async fn finish_witness(
