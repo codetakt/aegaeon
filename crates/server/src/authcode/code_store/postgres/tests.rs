@@ -54,13 +54,21 @@ impl Fixture {
             Duration::from_secs(300),
         )?)
     }
-    async fn finish(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.name).as_str())
-            .await?;
-        self.admin.close().await;
-        Ok(())
+    async fn finish(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        let cleanup = crate::test_utils::postgres_cleanup::finish_database(
+            &self.admin,
+            &self.pool,
+            &self.name,
+            Duration::from_secs(5),
+        )
+        .await;
+        match (result, cleanup) {
+            (Err(error), Err(cleanup)) => Err(error.context(format!(
+                "additional authorization code fixture cleanup failure: {cleanup}"
+            ))),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), cleanup) => cleanup.map_err(Into::into),
+        }
     }
     fn jti(&self, value: &str) -> anyhow::Result<RequestObjectJtiAuthorizationCodeCommit> {
         let store = crate::request_object_store::RequestObjectJtiStore::from_postgres(
@@ -134,8 +142,7 @@ async fn pg_code_par_atomic_issue_and_binding() -> anyhow::Result<()> {
         anyhow::ensure!(counts==(0,1,2));
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[tokio::test]
@@ -206,6 +213,5 @@ async fn pg_code_jar_collision_rollback_and_single_consume() -> anyhow::Result<(
         Ok(())
     }
     .await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
