@@ -36,13 +36,14 @@ impl Fixture {
         })
     }
 
-    async fn finish(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.database).as_str())
-            .await?;
-        self.admin.close().await;
-        Ok(())
+    async fn finish(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        crate::test_utils::postgres_cleanup::finish_test(
+            &self.admin,
+            &self.pool,
+            &self.database,
+            result,
+        )
+        .await
     }
 }
 
@@ -100,8 +101,7 @@ async fn pg_replay_atomic_concurrency_and_namespace() -> anyhow::Result<()> {
         Ok(())
     }
     .await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[tokio::test]
@@ -137,8 +137,7 @@ async fn pg_replay_expiry_cleanup_and_failure() -> anyhow::Result<()> {
         anyhow::ensure!(matches!(store.check_and_store_async(entry("dpop", b"new")).await, Err(ReplayStoreError::BackendUnavailable(_))));
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[tokio::test]
@@ -183,8 +182,7 @@ async fn pg_replay_transaction_outcomes() -> anyhow::Result<()> {
         Ok(())
     }
     .await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 use crate::organizations::witness::tests::caller_fixture::CallerFixture;
@@ -266,6 +264,5 @@ async fn pg_replay_native_dpop_verification() -> anyhow::Result<()> {
         anyhow::ensure!(count == 1);
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }

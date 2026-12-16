@@ -131,8 +131,7 @@ async fn pg_oidc_delivery_concurrency_and_completion() -> anyhow::Result<()> {
         Ok(())
     }
     .await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[tokio::test]
@@ -157,6 +156,5 @@ async fn pg_oidc_delivery_expiry_while_waiting() -> anyhow::Result<()> {
         anyhow::ensure!(fixture.backend().delivery_transition(&request).await.is_err());
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }

@@ -55,20 +55,13 @@ impl Fixture {
         )?)
     }
     async fn finish(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
-        let cleanup = crate::test_utils::postgres_cleanup::finish_database(
+        crate::test_utils::postgres_cleanup::finish_test(
             &self.admin,
             &self.pool,
             &self.name,
-            Duration::from_secs(5),
+            result,
         )
-        .await;
-        match (result, cleanup) {
-            (Err(error), Err(cleanup)) => Err(error.context(format!(
-                "additional authorization code fixture cleanup failure: {cleanup}"
-            ))),
-            (Err(error), Ok(())) => Err(error),
-            (Ok(()), cleanup) => cleanup.map_err(Into::into),
-        }
+        .await
     }
     fn jti(&self, value: &str) -> anyhow::Result<RequestObjectJtiAuthorizationCodeCommit> {
         let store = crate::request_object_store::RequestObjectJtiStore::from_postgres(

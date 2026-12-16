@@ -34,13 +34,14 @@ impl Fixture {
         })
     }
 
-    async fn finish(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.database).as_str())
-            .await?;
-        self.admin.close().await;
-        Ok(())
+    async fn finish(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        crate::test_utils::postgres_cleanup::finish_test(
+            &self.admin,
+            &self.pool,
+            &self.database,
+            result,
+        )
+        .await
     }
 }
 
@@ -98,8 +99,7 @@ async fn pg_dpop_nonce_concurrency_rotation_and_cleanup() -> anyhow::Result<()> 
         anyhow::ensure!(store.validate(role,&old).await.is_err());
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[tokio::test]
@@ -134,6 +134,5 @@ async fn pg_dpop_nonce_native_proof_before_replay() -> anyhow::Result<()> {
         anyhow::ensure!(matches!(pending(&signed)?.finish_async().await,Err(DpopError::Replay)));
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }

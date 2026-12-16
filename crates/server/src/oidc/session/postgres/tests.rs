@@ -21,8 +21,7 @@ async fn pg_oidc_logout_result_bounds_rollback_all_events() -> anyhow::Result<()
         assert_eq!(row.3.len(),1024);
         Ok::<_,anyhow::Error>(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 struct Fixture {
@@ -66,13 +65,14 @@ impl Fixture {
     fn backend(&self) -> PostgresOidcSessionBackend {
         PostgresOidcSessionBackend::new(self.database.clone())
     }
-    async fn finish(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.name).as_str())
-            .await?;
-        self.admin.close().await;
-        Ok(())
+    async fn finish(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        crate::test_utils::postgres_cleanup::finish_test(
+            &self.admin,
+            &self.pool,
+            &self.name,
+            result,
+        )
+        .await
     }
 }
 
@@ -168,8 +168,7 @@ async fn pg_oidc_binding_and_logout_concurrency() -> anyhow::Result<()> {
         Ok(())
     }
     .await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[tokio::test]
@@ -199,8 +198,7 @@ async fn pg_oidc_rollback_cleanup_and_unavailable_store() -> anyhow::Result<()> 
         anyhow::ensure!(backend.get_or_create(context).await.is_err());anyhow::ensure!(backend.logout_sid(&sid,60).await.is_err());
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
 
 #[path = "tests/cleanup.rs"]
