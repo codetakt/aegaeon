@@ -36,8 +36,7 @@ async fn pg_jwks_native_signed_consumers() -> anyhow::Result<()> {
         anyhow::ensure!(server.count()==1);
         Ok::<_,anyhow::Error>(())
     }.await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 
 #[tokio::test]
@@ -115,8 +114,7 @@ async fn pg_jwks_native_background_and_capacity() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 
 #[tokio::test]
@@ -150,8 +148,7 @@ async fn pg_jwks_native_body_limit() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 
 #[test]

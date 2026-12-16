@@ -117,13 +117,14 @@ impl Fixture {
             runtime: Arc::new(runtime),
         })
     }
-    async fn cleanup(self) -> anyhow::Result<()> {
-        self.pool.close().await;
-        self.admin
-            .execute(format!("DROP DATABASE {}", self.name).as_str())
-            .await?;
-        self.admin.close().await;
-        Ok(())
+    async fn cleanup(self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        crate::test_utils::postgres_cleanup::finish_test(
+            &self.admin,
+            &self.pool,
+            &self.name,
+            result,
+        )
+        .await
     }
 }
 fn body(kid: &str, alg: jsonwebtoken::Algorithm) -> String {
@@ -197,8 +198,7 @@ async fn pg_jwks_native_cache_requires_database() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 #[tokio::test]
 #[ignore = "requires PostgreSQL; conditional downgrade and redirect isolation"]
@@ -241,8 +241,7 @@ async fn pg_jwks_native_conditional_downgrade() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 #[tokio::test]
 #[ignore = "requires PostgreSQL; duplicate JSON and changed retained key refusal"]
@@ -276,8 +275,7 @@ async fn pg_jwks_native_invalid_body_and_kid_change() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 #[tokio::test]
 #[ignore = "requires PostgreSQL; no connection across HTTP and bounded cancellation lease"]
@@ -354,8 +352,7 @@ async fn pg_jwks_native_cancelled_fetch_is_bounded() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    f.cleanup().await?;
-    result
+    f.cleanup(result).await
 }
 
 mod consumers;

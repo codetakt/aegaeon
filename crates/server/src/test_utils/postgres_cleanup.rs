@@ -69,6 +69,23 @@ pub(crate) async fn wait_database_idle(
     }
 }
 
+/// Finish a single-pool test fixture without losing the original failure.
+pub(crate) async fn finish_test(
+    admin: &PgPool,
+    pool: &PgPool,
+    name: &str,
+    result: anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let cleanup = finish_database(admin, pool, name, Duration::from_secs(5)).await;
+    match (result, cleanup) {
+        (Err(error), Err(cleanup)) => {
+            Err(error.context(format!("additional fixture cleanup failure: {cleanup}")))
+        }
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), cleanup) => cleanup.map_err(Into::into),
+    }
+}
+
 /// Close client transports, observe server exit and ordinarily drop the owned DB.
 /// The admin pool is closed independently even when the first phase fails.
 pub(crate) async fn finish_database(

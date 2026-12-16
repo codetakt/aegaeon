@@ -22,6 +22,5 @@ async fn pg_oidc_cleanup_batches_and_locked_backlog() -> anyhow::Result<()> {
         anyhow::ensure!(remaining==[Uuid::parse_str(&live)?]);
         Ok(())
     }.await;
-    fixture.finish().await?;
-    result
+    fixture.finish(result).await
 }
