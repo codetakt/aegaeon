@@ -8,23 +8,33 @@ import copy
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+DB_SCOPES = ("postgres", "mixed-organizations", "redis", "mixed-other")
+DB_TIMEOUT = 3600
 DB_COMMAND = """set -euo pipefail
 coverage_environment=$(cargo llvm-cov show-env --export-prefix)
 eval "$coverage_environment"
+if [[ $1 != --no-run ]]; then
+    # Retain llvm-cov's process and binary identifiers in the report directory.
+    export LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE%.profraw}-$1.profraw"
+fi
 exec bash scripts/tests/run_server_container_integration.sh "$1"
 """
+DB_DRIVER = ("bash", "-c", DB_COMMAND, "coverage-database")
 
 
 def group_running(group: int) -> bool:
@@ -99,10 +109,10 @@ def command(
         stop(process)
 
 
-def configuration() -> dict[str, Any]:
+def configuration(ports: dict[str, int]) -> dict[str, Any]:
     original = yaml.safe_load((ROOT / "tests/docker/docker-compose.yml").read_text())
     services = {}
-    for name, port in (("postgres", 5432), ("redis", 6379)):
+    for name, port in ports.items():
         service = copy.deepcopy(original["services"][name])
         service.pop("container_name", None)
         service["ports"] = [{"target": port, "host_ip": "127.0.0.1", "published": "0"}]
@@ -114,7 +124,7 @@ def configuration() -> dict[str, Any]:
     return {
         "services": services,
         "networks": original["networks"],
-        "volumes": {name: original["volumes"][name] for name in ("postgres-data", "redis-data")},
+        "volumes": {f"{name}-data": original["volumes"][f"{name}-data"] for name in ports},
     }
 
 
@@ -139,43 +149,47 @@ def capture(
         return output.read().decode().strip()
 
 
-def database(env: dict[str, str], cancelled: threading.Event) -> None:
-    directory = ROOT / "artifacts/coverage" / ("suppliers-" + uuid.uuid4().hex)
-    directory.mkdir(parents=True, mode=0o700)
+def configure_connections(env: dict[str, str], addresses: dict[str, str]) -> None:
+    env["AEGAEON_TEST_REDIS_URL"] = f"redis://{addresses['redis']}/0"
+    database_keys = ("AEGAEON_DATABASE_URL", "DATABASE_URL", "AEGAEON_TEST_ADMIN_DATABASE_URL")
+    if "postgres" not in addresses:
+        for key in database_keys:
+            env.pop(key, None)
+        return
+    url = f"postgres://aegaeon:aegaeon@{addresses['postgres']}/aegaeon?sslmode=disable"
+    env.update(dict.fromkeys(database_keys, url))
+
+
+def database_lane(
+    scope: str, env: dict[str, str], cancelled: threading.Event, directory: Path
+) -> None:
+    if cancelled.is_set():
+        raise InterruptedError("coverage execution cancelled")
+    directory.mkdir(mode=0o700)
+    ports = {"redis": 6379} if scope == "redis" else {"postgres": 5432, "redis": 6379}
     config = directory / "compose.json"
-    config.write_text(json.dumps(configuration()))
-    project = "aegaeon-coverage-" + uuid.uuid4().hex
+    config.write_text(json.dumps(configuration(ports)))
+    project = f"aegaeon-coverage-{scope}-{uuid.uuid4().hex}"
     env = {
         **env,
         "COMPOSE_PROJECT_NAME": project,
         "DEV_COMPOSE_FILE": str(config),
-        "AEGAEON_SERVER_CONTAINER_SKIP_UP": "1",
-        "AEGAEON_SERVER_CONTAINER_DOWN": "0",
-        # `show-env` uses this directory directly, whereas the ordinary
-        # `cargo llvm-cov` command uses its llvm-cov-target child.
-        "CARGO_TARGET_DIR": str(Path(env["CARGO_TARGET_DIR"]) / "llvm-cov-target"),
     }
-    # Compile with the same instrumentation, target directory and compiler
-    # settings as the ignored tests. Their execution gets the full hour.
-    covered_database = ["bash", "-c", DB_COMMAND, "coverage-database"]
-    command([*covered_database, "--no-run"], env, cancelled, 3600)
     compose = ["docker", "compose", "--project-name", project, "-f", str(config)]
     try:
         command([*compose, "up", "-d"], env, cancelled, 300)
         addresses = {}
-        for name, port in (("postgres", 5432), ("redis", 6379)):
+        for name, port in ports.items():
             address = capture([*compose, "port", name, str(port)], env, cancelled)
             if not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", address):
                 raise ValueError("coverage supplier lacks an owned loopback port")
             addresses[name] = address
-        database_url = f"postgres://aegaeon:aegaeon@{addresses['postgres']}/aegaeon?sslmode=disable"
-        env.update(
-            AEGAEON_DATABASE_URL=database_url,
-            DATABASE_URL=database_url,
-            AEGAEON_TEST_ADMIN_DATABASE_URL=database_url,
-            AEGAEON_TEST_REDIS_URL=f"redis://{addresses['redis']}/0",
-        )
-        command([*covered_database, "all"], env, cancelled, 3600)
+        configure_connections(env, addresses)
+        with (directory / "tests.log").open("xb") as output:
+            command([*DB_DRIVER, scope], env, cancelled, DB_TIMEOUT, stdout=output)
+        target = Path(env["CARGO_TARGET_DIR"])
+        if not any(p.stat().st_size for p in target.glob(f"*-{scope}.profraw")):
+            raise RuntimeError(f"missing instrumentation counters for {scope}")
     finally:
         # A failed or cancelled test must still tear down only its own suppliers.
         command(
@@ -189,6 +203,53 @@ def database(env: dict[str, str], cancelled: threading.Event) -> None:
                 ["docker", *args, "--filter", f"label=com.docker.compose.project={project}"], env
             ):
                 raise RuntimeError("coverage supplier cleanup is incomplete")
+
+
+def database(env: dict[str, str], cancelled: threading.Event) -> None:
+    env = {
+        **env,
+        "AEGAEON_SERVER_CONTAINER_SKIP_UP": "1",
+        "AEGAEON_SERVER_CONTAINER_DOWN": "0",
+        # show-env uses llvm-cov-target directly, llvm-cov appends it.
+        "CARGO_TARGET_DIR": str(Path(env["CARGO_TARGET_DIR"]) / "llvm-cov-target"),
+    }
+    # Prepare both instrumented targets once before starting any services.
+    command([*DB_DRIVER, "--no-run"], env, cancelled, 3600)
+    work = ROOT / "artifacts/coverage" / ("suppliers-" + uuid.uuid4().hex)
+    work.mkdir(parents=True, mode=0o700)
+    try:
+        run_database_lanes(env, cancelled, work)
+    finally:
+        shutil.rmtree(work)
+
+
+def run_database_lanes(env: dict[str, str], cancelled: threading.Event, work: Path) -> None:
+    errors: list[BaseException] = []
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        jobs = {
+            executor.submit(database_lane, scope, env, cancelled, work / scope): scope
+            for scope in DB_SCOPES
+        }
+        # The queued scope shares the original hour. Teardown runs even after
+        # cancellation, and all projects must finish before the partial report.
+        done, pending = wait(jobs, timeout=DB_TIMEOUT, return_when=FIRST_EXCEPTION)
+        if pending:
+            cancelled.set()
+            if not any(job.exception() for job in done):
+                errors.append(TimeoutError("database coverage exceeded its bound"))
+        for job, scope in jobs.items():
+            error = job.exception()
+            if error is not None:
+                error.add_note(f"Coverage lane: {scope}")
+                errors.append(error)
+            # Keep libtest output together, including partial output on failure.
+            log = work / scope / "tests.log"
+            if log.exists():
+                with log.open("rb") as output:
+                    shutil.copyfileobj(output, sys.stdout.buffer)
+                sys.stdout.buffer.flush()
+    if errors:
+        raise BaseExceptionGroup("database coverage failed", errors)
 
 
 def measure(env: dict[str, str], cancelled: threading.Event) -> None:
