@@ -44,6 +44,10 @@ if [[ ${1:-} == --parallel-build ]]; then
 		echo "Parallel verification requires a disposable source copy in the Nix build directory" >&2
 		exit 2
 	fi
+	if [[ $(uname -s) != Linux ]]; then
+		echo "Parallel verification is supported only in Linux builds" >&2
+		exit 2
+	fi
 fi
 
 if [ ! -d "$FSTAR_DIR" ]; then

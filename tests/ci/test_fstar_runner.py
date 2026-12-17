@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+linux_workers = unittest.skipUnless(sys.platform == "linux", "Parallel F* builds require Linux")
 PASS_IDS = ("1", "1b", "2a-1", "2a-2", "2b")
 PROVIDERS = (
     "HACL_FSTAR_PATH",
@@ -342,6 +343,16 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
                 assert source.stat().st_mode == original_mode
                 assert not self.output.exists()
 
+    def test_parallel_build_rejects_darwin_before_starting_workers(self):
+        self.install_tool("uname", "print('Darwin')")
+        original_mode = (self.root / "fstar").stat().st_mode
+        result = self.invoke("scripts/flake/verify_fstar.sh", "--parallel-build")
+        assert result.returncode == 2
+        assert "only in Linux builds" in result.stderr
+        assert (self.root / "fstar").stat().st_mode == original_mode
+        assert not self.output.exists()
+
+    @linux_workers
     def test_parallel_build_admits_both_workers_in_one_graph(self):
         workers = self.root / "workers"
         workers.mkdir()
@@ -362,6 +373,7 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
             assert raw.read_bytes() in log
         assert not list(self.output.glob("*-console.log"))
 
+    @linux_workers
     def test_failed_parallel_pass_blocks_graph_admission(self):
         for lane in ("2a", "2b", "both"):
             with self.subTest(lane=lane):
@@ -391,12 +403,15 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
                 else:
                     assert (output / "invocations/2a-2/result.json").is_file()
 
+    @linux_workers
     def test_cancellation_stops_both_parallel_provers(self):
         self.check_parallel_cleanup("terminate")
 
+    @linux_workers
     def test_killed_worker_shells_do_not_leave_running_provers(self):
         self.check_parallel_cleanup("kill-both")
 
+    @linux_workers
     def test_failed_second_lane_releases_prover_while_first_lane_is_busy(self):
         self.check_parallel_cleanup("kill-second")
         for pass_id in ("2a-1", "2a-2"):
@@ -404,9 +419,11 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
             assert json.loads(path.read_text())["returncode"] == 0
             assert f"[OK] Pass {pass_id}" in (self.output / "verify.log").read_text()
 
+    @linux_workers
     def test_termination_between_launch_and_registration(self):
         self.check_launch_signal("TERM", 143)
 
+    @linux_workers
     def test_interrupt_between_launch_and_registration(self):
         self.check_launch_signal("INT", 130)
 
