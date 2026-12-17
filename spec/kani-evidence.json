@@ -1625,6 +1625,14 @@
           ]
         },
         {
+          "name": "local_auth::challenge_lifetime_and_consumption",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "All i64 issuance, TTL, persisted expiry, finish and retry times, both consumption states and both equality outcomes for each transaction identifier. Fixed context and bytes. Claim only, before client-data decoding or durable storage.",
+          "rows": [
+            "WEBAUTHN-006"
+          ]
+        },
+        {
           "name": "local_auth::totp_window_exact_domain",
           "file": "crates/kani-harness/src/local_auth.rs",
           "domain": "Every signed 64-bit clock and optional previous step. All three eligible slots are checked against independent widened arithmetic.",

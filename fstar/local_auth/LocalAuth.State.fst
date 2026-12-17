@@ -40,3 +40,41 @@ let accepted_step_cannot_recur (now:nat) (next_now:nat) (prior:option nat) (step
 let current_step_is_reachable (now:nat)
   : Lemma (ensures (totp_step_eligible now None (now / 30)))
   = ()
+
+(* Challenge reservation, before parsing a response. The clock and the stored
+   timestamps are signed seconds. The adapter establishes the transaction.
+   A usable claim is permission to check a response only. *)
+let challenge_live (issued expires now:int) : Tot bool =
+  0 <= issued && 120 <= expires - issued && expires - issued <= 300 &&
+  issued <= now && now < expires
+
+type claim_result = {
+  consumed: bool;
+  may_check: bool
+}
+
+let claim (used bound:bool) (issued expires now:int) : Tot claim_result =
+  if not bound then { consumed = used; may_check = false }
+  else if used then { consumed = true; may_check = false }
+  else { consumed = true; may_check = challenge_live issued expires now }
+
+let bound_claim_is_final (used:bool) (issued expires now retry:int)
+  : Lemma
+    (ensures (
+      let first = claim used true issued expires now in
+      first.consumed /\
+      (first.may_check ==> (not used /\ issued <= now /\ now < expires /\
+                            120 <= expires - issued /\ expires - issued <= 300)) /\
+      not (claim first.consumed true issued expires retry).may_check))
+  = ()
+
+let foreign_transaction_preserves_state (used:bool) (issued expires now:int)
+  : Lemma
+    (ensures (
+      let result = claim used false issued expires now in
+      result.consumed = used /\ not result.may_check))
+  = ()
+
+let fresh_challenge_is_usable (issued:nat) (ttl:nat{120 <= ttl /\ ttl <= 300})
+  : Lemma (ensures ((claim false true issued (issued + ttl) issued).may_check))
+  = ()

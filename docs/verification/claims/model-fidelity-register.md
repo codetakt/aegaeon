@@ -511,3 +511,15 @@ The global matrix records these local policy checks as WEBAUTHN-003,
 WEBAUTHN-004, and 6238-002. Before enabling the ceremonies, record the
 applicable WebAuthn and TOTP editions and server roles in the standards
 baseline and exercise the mounted authentication and storage paths.
+
+For WEBAUTHN-006, `LocalAuth.State.claim` models the transition in
+`crates/pure/src/local_auth/challenge.rs` before verification. The model
+uses mathematical integers. The required Kani harness checks signed
+64-bit deadline arithmetic, invalid stored windows, transaction mismatch
+and replay against a widened arithmetic oracle. It represents identifier
+equality by two choices for each identifier. Unit tests exercise the
+separate checks on purpose, account, RP and decoded client data. A
+successful claim permits verification only. The adapter must supply fresh
+random bytes, canonical issuer settings, a trusted clock and transaction
+identity. Strict decoding, signature verification and atomic, durable
+consumption across replicas remain open under #531.

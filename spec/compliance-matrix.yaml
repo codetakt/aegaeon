@@ -6615,6 +6615,25 @@ global:
   notes:
   - Signed ceremony verification and durable state updates remain open in Issue 531.
 
+- id: WEBAUTHN-006
+  section: 'WebAuthn cryptographic challenges, local lifetime and consumption policy'
+  requirement: Local policy
+  description: Check the persisted challenge window and consume bound finish attempts before response validation.
+  module: crates/pure/src/local_auth/challenge.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: challenge_lifetime_and_consumption
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.State.fst
+    invariant: bound_claim_is_final
+  tests:
+  - crates/pure/src/local_auth/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Unit tests cover purpose, current RP and decoded client data. Storage, browser and signature verification remain open in Issue 531.
+
 - id: 6238-002
   section: 'RFC 6238 §5.2 and §6, local verification window and replay policy'
   requirement: Local policy

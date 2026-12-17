@@ -847,7 +847,7 @@ class RegistryTests(unittest.TestCase):
             if g["class"] == "diagnostic"
             for h in g["harnesses"]
         ]
-        assert len(required) == 64
+        assert len(required) == 65
         organization_groups = {
             g["id"]: g
             for g in kani.executable_groups(registry)
@@ -890,6 +890,7 @@ class RegistryTests(unittest.TestCase):
         assert {harness["name"] for harness in local_auth["harnesses"]} == {
             "local_auth::verify_sign_count_exact_u32_domain",
             "local_auth::authenticator_flags_exact_domain",
+            "local_auth::challenge_lifetime_and_consumption",
             "local_auth::totp_window_exact_domain",
         }
         sites = kani.source_sites(ROOT)
