@@ -71,3 +71,63 @@ fn totp_window_exact_domain() {
         }
     }
 }
+
+#[kani::proof]
+fn challenge_lifetime_and_consumption() {
+    use aegaeon_pure::local_auth::challenge::{
+        challenge_deadline, Binding, Challenge, ClaimError, Purpose, Transaction,
+    };
+    use std::num::NonZeroU128;
+
+    let issued: i64 = kani::any();
+    let ttl: i64 = kani::any();
+    let until = i128::from(issued) + i128::from(ttl);
+    let admissible = issued >= 0 && (120..=300).contains(&ttl) && until <= i128::from(i64::MAX);
+    let deadline = challenge_deadline(issued, ttl);
+    assert_eq!(deadline.is_some(), admissible);
+    if let Some(expiry) = deadline {
+        assert_eq!(i128::from(expiry), until);
+    }
+
+    // Include corrupt/legacy persisted windows, independently of issuance.
+    let expiry: i64 = kani::any();
+    let now: i64 = kani::any();
+    let used: bool = kani::any();
+    let same_environment: bool = kani::any();
+    let same_browser: bool = kani::any();
+    let one = NonZeroU128::MIN;
+    let other = NonZeroU128::MAX;
+    let owner = Transaction {
+        environment: one,
+        browser: one,
+    };
+    let requester = Transaction {
+        environment: if same_environment { one } else { other },
+        browser: if same_browser { one } else { other },
+    };
+    let mut challenge = Challenge {
+        transaction: owner,
+        binding: Binding {
+            rp_id: "example.org",
+            origin: "https://example.org",
+            purpose: Purpose::DiscoverableSignIn,
+        },
+        bytes: [0; 32],
+        issued_at: issued,
+        expires_at: expiry,
+        consumed: used,
+    };
+    let attempt = challenge.claim(requester, now);
+    let bound = same_environment && same_browser;
+    assert_eq!(challenge.consumed, used || bound);
+    let duration = i128::from(expiry) - i128::from(issued);
+    let live = issued >= 0 && (120..=300).contains(&duration) && issued <= now && now < expiry;
+    assert_eq!(attempt.is_ok(), bound && !used && live);
+    if bound || used {
+        let retry_time: i64 = kani::any();
+        assert!(matches!(
+            challenge.claim(owner, retry_time),
+            Err(ClaimError::AlreadyConsumed)
+        ));
+    }
+}
