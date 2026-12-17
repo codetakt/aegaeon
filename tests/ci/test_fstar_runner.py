@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -165,6 +167,23 @@ if '--debug' not in sys.argv and any(
         print('All verification conditions discharged successfully')
     sys.exit(int(os.environ.get('MOCK_CONTROL_FAIL') == control))
 calls = pathlib.Path(os.environ['MOCK_CALLS'])
+lane = pathlib.Path(os.environ.get('TMPDIR', '')).name
+if os.environ.get('MOCK_WORKERS') and lane in ('2a', '2b'):
+    import time
+    work = pathlib.Path(os.environ['MOCK_WORKERS'])
+    calls = work / (lane + '-calls.json')
+    marker = work / lane
+    if not marker.exists():
+        partial = marker.with_suffix('.tmp')
+        partial.write_text(str(os.getpid()))
+        partial.replace(marker)
+        deadline = time.monotonic() + 10
+        while not all((work / name).exists() for name in ('2a', '2b')):
+            if time.monotonic() >= deadline:
+                sys.exit('the two F* passes did not overlap')
+            time.sleep(0.02)
+        if os.environ.get('HOLD_WORKERS'):
+            time.sleep(30)
 entries = json.loads(calls.read_text()) if calls.exists() else []
 entries.append(sys.argv[1:])
 calls.write_text(json.dumps(entries))
@@ -179,7 +198,9 @@ if '--smt' in sys.argv and not os.environ.get('MOCK_NO_SOLVER_START'):
         restart = solver if restart == 'same' else restart
         version = os.environ.get('MOCK_RESTART_VERSION', '4.13.3')
         print(f'Creating new z3proc (cmd=[("{restart}", ["-smt2", "-in"])], version=["{version}"])')
-if len(entries) == int(os.environ.get('FAIL_AT', '0')):
+if os.environ.get('FAIL_WORKER') == 'both' and lane in ('2a', '2b'):
+    sys.exit(23 if lane == '2a' else 24)
+if len(entries) == int(os.environ.get('FAIL_AT', '0')) or lane == os.environ.get('FAIL_WORKER'):
     if os.environ.get('KILL_TOOL'):
         os.kill(os.getpid(), signal.SIGTERM)
     sys.exit(23)
@@ -209,6 +230,7 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
             **os.environ,
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "OUT_DIR": str(self.output),
+            "NIX_BUILD_TOP": str(self.root),
             "MOCK_CALLS": str(self.root / "calls.json"),
             "FSTAR_SOLVER": str(self.bin / "pinned-z3"),
         }
@@ -280,15 +302,150 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
         path.write_text(f"#!{sys.executable}\n" + body)
         path.chmod(0o755)
 
-    def invoke(self, script="scripts/flake/verify_fstar.sh", **environment):
+    def invoke(self, script="scripts/flake/verify_fstar.sh", *arguments, **environment):
         return subprocess.run(  # noqa: S603 - fixed script and fixture environment
-            ["bash", script],  # noqa: S607 - supported shell
+            ["bash", script, *arguments],  # noqa: S607 - supported shell
             cwd=self.root,
             env={**self.environment, **environment},
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def test_parallel_build_requires_disposable_sources(self):
+        source = self.root / "fstar"
+        original_mode = source.stat().st_mode
+        build_top = self.root / "other-build"
+        build_top.mkdir()
+        for directory in (build_top, self.root):
+            if directory == self.root:
+                (self.root / ".git").write_text("gitdir: elsewhere\n")
+            with self.subTest(directory=directory):
+                result = self.invoke(
+                    "scripts/flake/verify_fstar.sh",
+                    "--parallel-build",
+                    NIX_BUILD_TOP=str(directory),
+                )
+                assert result.returncode == 2
+                assert "disposable source copy" in result.stderr
+                assert source.stat().st_mode == original_mode
+                assert not self.output.exists()
+
+    def test_parallel_build_admits_both_workers_in_one_graph(self):
+        workers = self.root / "workers"
+        workers.mkdir()
+        result = self.invoke(
+            "scripts/flake/verify_fstar.sh", "--parallel-build", MOCK_WORKERS=str(workers)
+        )
+        assert result.returncode == 0, result.stderr
+        self.assert_admission_records()
+        low = json.loads((workers / "2a-calls.json").read_text())
+        remaining = json.loads((workers / "2b-calls.json").read_text())
+        for pass_id, argv in zip(PASS_IDS[2:], [*low, *remaining], strict=True):
+            record = json.loads((self.output / "invocations" / pass_id / "inputs.json").read_text())
+            assert record["cwd"] == str(self.root / "fstar")
+            assert argv == record["argv"][1:]
+        log = (self.output / "verify.log").read_bytes()
+        for pass_id in PASS_IDS[2:]:
+            raw = self.output / "invocations" / pass_id / "output.log"
+            assert raw.read_bytes() in log
+        assert not list(self.output.glob("*-console.log"))
+
+    def test_failed_parallel_pass_blocks_graph_admission(self):
+        for lane in ("2a", "2b", "both"):
+            with self.subTest(lane=lane):
+                work = self.root / ("fail-" + lane)
+                work.mkdir()
+                output = self.root / ("output-" + lane)
+                result = self.invoke(
+                    "scripts/flake/verify_fstar.sh",
+                    "--parallel-build",
+                    MOCK_WORKERS=str(work),
+                    FAIL_WORKER=lane,
+                    OUT_DIR=str(output),
+                )
+                assert result.returncode == 23, result.stderr
+                assert not (output / "admission.json").exists()
+                failed_pass = "2b" if lane == "2b" else "2a-1"
+                record = json.loads(
+                    (output / "invocations" / failed_pass / "result.json").read_text()
+                )
+                assert record["returncode"] == 23
+                assert "verifier stderr retained" in (output / "verify.log").read_text()
+                if lane == "both":
+                    peer = json.loads((output / "invocations/2b/result.json").read_text())
+                    assert peer["returncode"] == 24
+                if lane != "2b":
+                    assert not (output / "invocations/2a-2").exists()
+                else:
+                    assert (output / "invocations/2a-2/result.json").is_file()
+
+    def test_cancellation_stops_both_parallel_provers(self):
+        self.check_parallel_cleanup(kill_workers=False)
+
+    def test_killed_worker_shells_do_not_leave_running_provers(self):
+        self.check_parallel_cleanup(kill_workers=True)
+
+    def check_parallel_cleanup(self, *, kill_workers):
+        workers = self.root / "workers"
+        workers.mkdir()
+        markers = [workers / lane for lane in ("2a", "2b")]
+        diagnostics = self.enterContext((self.root / "driver.stderr").open("w+"))
+        with subprocess.Popen(
+            ["bash", "scripts/flake/verify_fstar.sh", "--parallel-build"],  # noqa: S607
+            cwd=self.root,
+            env=self.environment | {"MOCK_WORKERS": str(workers), "HOLD_WORKERS": "1"},
+            stdout=subprocess.DEVNULL,
+            stderr=diagnostics,
+        ) as driver:
+            try:
+                deadline = time.monotonic() + 12
+                while not all(p.exists() for p in markers):
+                    assert driver.poll() is None
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+                if kill_workers:
+                    for marker in markers:
+                        self.kill_worker_shell(int(marker.read_text()), driver.pid)
+                else:
+                    driver.terminate()
+                assert driver.wait(timeout=8) != 0
+            finally:
+                if driver.poll() is None:
+                    driver.terminate()
+                    driver.wait(timeout=8)
+        diagnostics.seek(0)
+        stderr = diagnostics.read()
+        for marker, pass_id in zip(markers, ("2a-1", "2b"), strict=True):
+            prefix = 'FSTAR-EVIDENCE {"event":"start","pass_id":"' + pass_id + '"'
+            assert prefix in stderr
+            self.assert_prover_stopped(int(marker.read_text()))
+        assert not (self.output / "admission.json").exists()
+
+    @staticmethod
+    def kill_worker_shell(prover, driver):
+        group = os.getpgid(prover)
+        descriptor = os.pidfd_open(group)
+        try:
+            fields = Path(f"/proc/{group}/stat").read_text().rsplit(")", 1)[1].split()
+            assert int(fields[1]) == driver
+            signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+        finally:
+            os.close(descriptor)
+
+    @staticmethod
+    def assert_prover_stopped(pid):
+        stat = Path(f"/proc/{pid}/stat")
+        deadline = time.monotonic() + 4
+        while True:
+            try:
+                state = stat.read_text().rsplit(") ", 1)[1].split()[0]
+            except FileNotFoundError:
+                break
+            if state in {"Z", "X"}:
+                break
+            assert time.monotonic() < deadline, f"F* worker process {pid} survived cancellation"
+            time.sleep(0.02)
 
     def test_failure_in_each_required_pass_is_fatal(self):
         for number, pass_id in enumerate(PASS_IDS, 1):

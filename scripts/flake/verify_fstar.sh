@@ -2,6 +2,10 @@
 set -euo pipefail
 
 : "${OUT_DIR:?OUT_DIR not set}"
+if (($# > 1)) || [[ $# == 1 && $1 != --parallel-build ]]; then
+	echo "Usage: verify_fstar.sh [--parallel-build]" >&2
+	exit 2
+fi
 
 if [[ -z ${HACL_FSTAR_PATH:-} ]]; then
 	echo "HACL_FSTAR_PATH is not set" >&2
@@ -31,6 +35,17 @@ fi
 REPO_ROOT="$(pwd)"
 FSTAR_DIR="$REPO_ROOT/fstar"
 
+if [[ ${1:-} == --parallel-build ]]; then
+	# The workers make proof sources read-only. Only change modes in the
+	# disposable source copy used by the Nix builder.
+	build_top=$(realpath -e -- "${NIX_BUILD_TOP:?parallel verification requires a Nix build directory}")
+	source_dir=$(pwd -P)
+	if [[ $build_top == / || ($source_dir != "$build_top" && $source_dir != "$build_top/"*) || -e .git ]]; then
+		echo "Parallel verification requires a disposable source copy in the Nix build directory" >&2
+		exit 2
+	fi
+fi
+
 if [ ! -d "$FSTAR_DIR" ]; then
 	echo "fstar directory not found under $REPO_ROOT" >&2
 	exit 1
@@ -54,7 +69,7 @@ run_pass() {
 	# The separate admitted-SMT probe is diagnostic evidence only.
 	set -- --debug Dep --debug CheckedFiles "$@"
 	if python3 "$REPO_ROOT/scripts/validation/run_fstar_invocation.py" \
-		--out-dir "$OUT_DIR" --pass-id "$pass_id" -- fstar.exe "$@"; then
+		--out-dir "$OUT_DIR" --pass-id "$pass_id" --combined-log "$LOG" -- fstar.exe "$@"; then
 		# Record the verifier's own dependency closure and checked-file load decisions
 		# for the same arguments; these feed the effective-assumption graph and are
 		# never admitted as verification results.
@@ -548,42 +563,109 @@ LOWSTAR_MODULES_JSON="\
 	jose/LowStar/Json/Jose.LowStar.Json.fst \
 	jose/LowStar/Json/Jose.LowStar.Json.Stack.fst"
 
-# Pass 2a-1: Verify LowStar JSON Spec and dependencies (separate invocation to
-# avoid Z3 context pollution from Spec.fst's quantifier-heavy list predicates
-# breaking the simple subtype obligations in Jose.LowStar.Json.fst).
-lowstar_spec_count=$(echo "$LOWSTAR_DEPS $LOWSTAR_MODULES_SPEC" | wc -w)
-echo \
-	"=> Pass 2a-1: Verifying LowStar JSON Spec modules ($lowstar_spec_count files)" |
-	tee -a "$LOG" >&2
-# shellcheck disable=SC2086
-run_pass 2a-1 --detail_errors --query_stats \
-	"${FSTAR_ARGS[@]}" \
-	$LOWSTAR_DEPS \
-	$LOWSTAR_MODULES_SPEC
-echo "[OK] Pass 2a-1: F* invocation succeeded" | tee -a "$LOG" >&2
+verify_lowstar_passes() {
+	# Pass 2a-1: Verify LowStar JSON Spec and dependencies (separate invocation to
+	# avoid Z3 context pollution from Spec.fst's quantifier-heavy list predicates
+	# breaking the simple subtype obligations in Jose.LowStar.Json.fst).
+	lowstar_spec_count=$(echo "$LOWSTAR_DEPS $LOWSTAR_MODULES_SPEC" | wc -w)
+	echo \
+		"=> Pass 2a-1: Verifying LowStar JSON Spec modules ($lowstar_spec_count files)" |
+		tee -a "$LOG" >&2
+	# shellcheck disable=SC2086
+	run_pass 2a-1 --detail_errors --query_stats \
+		"${FSTAR_ARGS[@]}" \
+		$LOWSTAR_DEPS \
+		$LOWSTAR_MODULES_SPEC
+	echo "[OK] Pass 2a-1: F* invocation succeeded" | tee -a "$LOG" >&2
 
-# Pass 2a-2: Verify Jose.LowStar.Json.fst and Stack separately.
-# Spec.fst is listed as a dependency (checked but not reverified).
-lowstar_json_count=$(echo "$LOWSTAR_DEPS $LOWSTAR_MODULES_SPEC $LOWSTAR_MODULES_JSON" | wc -w)
-echo \
-	"=> Pass 2a-2: Verifying LowStar JSON main modules ($lowstar_json_count files)" |
-	tee -a "$LOG" >&2
-# shellcheck disable=SC2086
-run_pass 2a-2 --detail_errors --query_stats \
-	"${FSTAR_ARGS[@]}" \
-	$LOWSTAR_DEPS \
-	$LOWSTAR_MODULES_SPEC \
-	$LOWSTAR_MODULES_JSON
-echo "[OK] Pass 2a-2: F* invocation succeeded" | tee -a "$LOG" >&2
+	# Pass 2a-2: Verify Jose.LowStar.Json.fst and Stack separately.
+	# Spec.fst is listed as a dependency (checked but not reverified).
+	lowstar_json_count=$(echo "$LOWSTAR_DEPS $LOWSTAR_MODULES_SPEC $LOWSTAR_MODULES_JSON" | wc -w)
+	echo \
+		"=> Pass 2a-2: Verifying LowStar JSON main modules ($lowstar_json_count files)" |
+		tee -a "$LOG" >&2
+	# shellcheck disable=SC2086
+	run_pass 2a-2 --detail_errors --query_stats \
+		"${FSTAR_ARGS[@]}" \
+		$LOWSTAR_DEPS \
+		$LOWSTAR_MODULES_SPEC \
+		$LOWSTAR_MODULES_JSON
+	echo "[OK] Pass 2a-2: F* invocation succeeded" | tee -a "$LOG" >&2
+}
 
-# =========================================================================
-# Pass 2b: All other modules
-# =========================================================================
-count=$(echo "$MODULES" | wc -w)
-echo "=> Pass 2b: Verifying remaining F* modules ($count files)" | tee -a "$LOG" >&2
-# shellcheck disable=SC2086 # intentional word-splitting for multi-arg strings
-run_pass 2b --detail_errors --query_stats "${FSTAR_ARGS[@]}" $MODULES
-echo "[OK] Pass 2b: F* invocation succeeded" | tee -a "$LOG" >&2
+verify_remaining_pass() {
+	# Pass 2b: All other modules
+	# =========================================================================
+	count=$(echo "$MODULES" | wc -w)
+	echo "=> Pass 2b: Verifying remaining F* modules ($count files)" | tee -a "$LOG" >&2
+	# shellcheck disable=SC2086 # intentional word-splitting for multi-arg strings
+	run_pass 2b --detail_errors --query_stats "${FSTAR_ARGS[@]}" $MODULES
+	echo "[OK] Pass 2b: F* invocation succeeded" | tee -a "$LOG" >&2
+}
+
+if [[ ${1:-} == --parallel-build ]]; then
+	# The Nix builder owns this disposable source copy. Both provers must resolve
+	# identical paths. --use_hints only reads the shared hints.
+	chmod -R a-w "$FSTAR_DIR" "$REPO_ROOT/generated" "$REPO_ROOT/tests/fstar"
+	worker_tmp=$(mktemp -d)
+	for lane in 2a 2b; do
+		mkdir "$worker_tmp/$lane"
+		: >"$worker_tmp/$lane/verify.log"
+		: >"$worker_tmp/$lane/console.log"
+	done
+	pids=()
+	finish_workers() {
+		local pid lane
+		for pid in "${pids[@]}"; do
+			kill -KILL -- "-$pid" 2>/dev/null || true
+			wait "$pid" 2>/dev/null || true
+		done
+		# Failed Nix builds have no output store path. Replay complete or
+		# partial worker diagnostics to the build log on cancellation as well.
+		for lane in 2a 2b; do
+			cat "$worker_tmp/$lane/console.log" >&2
+			cat "$worker_tmp/$lane/verify.log" >>"$LOG"
+		done
+		rm -rf -- "$worker_tmp"
+	}
+	trap finish_workers EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	# Give each worker a process group so cancellation also stops its solver.
+	set -m
+	for lane in 2a 2b; do
+		(
+			set +m
+			export TMPDIR="$worker_tmp/$lane"
+			LOG="$worker_tmp/$lane/verify.log"
+			if [[ $lane == 2a ]]; then
+				verify_lowstar_passes
+			else
+				verify_remaining_pass
+			fi
+		) >"$worker_tmp/$lane/console.log" 2>&1 &
+		pids+=("$!")
+	done
+	set +m
+	worker_status=0
+	for index in "${!pids[@]}"; do
+		status=0
+		wait "${pids[index]}" || status=$?
+		# A killed shell cannot stop its prover or solver. Reclaim that
+		# group before forgetting it, while still collecting the peer log.
+		if ((status != 0)); then
+			kill -KILL -- "-${pids[index]}" 2>/dev/null || true
+		fi
+		if ((worker_status == 0)); then worker_status=$status; fi
+		unset 'pids[index]'
+	done
+	finish_workers
+	trap - EXIT INT TERM
+	((worker_status == 0)) || exit "$worker_status"
+else
+	verify_lowstar_passes
+	verify_remaining_pass
+fi
 
 echo "[OK] All five required F* invocations succeeded" | tee -a "$LOG" >&2
 

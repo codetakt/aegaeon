@@ -1049,7 +1049,7 @@
               export EVERPARSE_LOWPARSER_PATH="${everparse}/lib/lowparse"
               python3 -m unittest discover -s tests/ci -p 'test_fstar_*.py'
               FSTAR_SOLVER="${verificationFstarSolver}/bin/z3" \
-                OUT_DIR="$out" ${pkgs.bash}/bin/bash ${./scripts/flake/verify_fstar.sh}
+                OUT_DIR="$out" ${pkgs.bash}/bin/bash ${./scripts/flake/verify_fstar.sh} --parallel-build
             '';
 
         verifyTamarin = import ./nix/tamarin-check.nix {
