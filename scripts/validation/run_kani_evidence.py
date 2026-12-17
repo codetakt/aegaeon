@@ -11,6 +11,7 @@ re-decides a retained run without the tool. Nothing here asserts implementation 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import multiprocessing
@@ -788,6 +789,14 @@ def kani_command(
     return command
 
 
+def stop_verifier(group: int) -> None:
+    if group > 0:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def run_process(
     command: list[str],
     cwd: pathlib.Path,
@@ -795,8 +804,17 @@ def run_process(
     log_path: pathlib.Path,
     budget_seconds: int,
     memory_limit: int,
+    active_group: ctypes.c_int | None = None,
 ) -> dict[str, Any]:
+    worker = os.getpid()
+
     def limits() -> None:
+        if active_group is not None:
+            # setsid has run. Publish before exec, even if the worker is killed
+            # inside Popen. If the coordinator already joined it, do not exec.
+            active_group.value = os.getpid()
+            if os.getppid() != worker:
+                os._exit(1)
         resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
 
     wrapped = ["timeout", "--kill-after=10", str(budget_seconds), *command]
@@ -815,15 +833,16 @@ def run_process(
         ) as process,
     ):
         try:
-            process.wait()
+            # Keep the leader unreaped while its group is published.
+            status = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            if status is None or status.si_code != os.CLD_EXITED:
+                stop_verifier(process.pid)
         except BaseException:
-            # GNU timeout and its verifier share the fresh process group. A cancelled
-            # worker must release both before its private build target is removed.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            stop_verifier(process.pid)
             raise
+        finally:
+            if active_group is not None:
+                active_group.value = 0
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     return {
         "argv": wrapped,
@@ -983,6 +1002,7 @@ def discover(
     target: pathlib.Path,
     root: pathlib.Path,
     source_base: str,
+    active_group: ctypes.c_int | None = None,
 ) -> dict[str, Any]:
     """Compile once with the group's exact configuration and read every harness identity."""
     # Even a successful command cannot admit a primary metadata file left by an earlier discovery.
@@ -999,6 +1019,7 @@ def discover(
         group_dir / "discovery.log",
         registry["budgets"]["list_timeout_seconds"],
         registry["budgets"]["memory_limit_bytes"],
+        active_group,
     )
     if record["exit_code"] != 0:
         raise AdmissionError(f"discovery compilation failed with exit {record['exit_code']}")
@@ -1565,12 +1586,13 @@ def selected_groups(
 
 
 GroupSelection = list[tuple[int, dict[str, Any]]]
-PartitionRunner = Callable[[GroupSelection, pathlib.Path], Iterator[int]]
+PartitionRunner = Callable[[GroupSelection, pathlib.Path, ctypes.c_int | None], Iterator[int]]
 
 
 def execute_partition(
     groups: GroupSelection,
     build_root: pathlib.Path,
+    active_group: ctypes.c_int | None,
     *,
     root: pathlib.Path,
     run_dir: pathlib.Path,
@@ -1607,6 +1629,7 @@ def execute_partition(
                 discovery_target,
                 root,
                 meta["source_base"],
+                active_group,
             )
             discovery["primary_outputs_removed"] = removed
             write_json_new(group_dir / "discovery.json", discovery)
@@ -1637,6 +1660,7 @@ def execute_partition(
                 request_dir / "output.log",
                 registry["budgets"]["timeout_seconds"],
                 registry["budgets"]["memory_limit_bytes"],
+                active_group,
             )
             new_files = sorted(metadata_files(target) - before)
             metadata = None
@@ -1688,11 +1712,15 @@ def interrupt_execution(signum: int, _frame: Any) -> None:
 
 
 def send_completed_requests(
-    execute: PartitionRunner, groups: GroupSelection, build: pathlib.Path, sender: Connection
+    execute: PartitionRunner,
+    groups: GroupSelection,
+    build: pathlib.Path,
+    sender: Connection,
+    active_group: ctypes.c_int,
 ) -> None:
     signal.signal(signal.SIGTERM, interrupt_execution)
     with sender:
-        for index in execute(groups, build):
+        for index in execute(groups, build, active_group):
             sender.send(index)
 
 
@@ -1713,24 +1741,27 @@ def completed_requests(
         [entry for entry in indexed if entry[1]["id"] not in heavy],
     ]
     if workers == 1 or not all(lanes):
-        yield from execute(indexed, build)
+        yield from execute(indexed, build, None)
         return
 
     context = multiprocessing.get_context("spawn")
-    processes = []
+    processes = {}
     readers: list[Connection] = []
     with ExitStack() as resources:
         try:
             for lane_number, lane in enumerate(lanes):
                 receiver, sender = context.Pipe(duplex=False)
                 resources.callback(receiver.close)
+                # One aligned PID slot per lane on the admitted x86_64 Linux host.
+                # Read only after joining the worker. No lock can die with it.
+                active_group = context.RawValue(ctypes.c_int, 0)
                 with sender:
                     process = context.Process(
                         target=send_completed_requests,
-                        args=(execute, lane, build / f"worker-{lane_number}", sender),
+                        args=(execute, lane, build / f"worker-{lane_number}", sender, active_group),
                     )
                     process.start()
-                processes.append(process)
+                processes[receiver] = (process, active_group)
                 readers.append(receiver)
             while readers:
                 for reader in wait(readers):
@@ -1739,20 +1770,24 @@ def completed_requests(
                     try:
                         index = reader.recv()
                     except EOFError:
+                        process, active_group = processes[reader]
+                        process.join()
+                        if process.exitcode != 0 or active_group.value:
+                            raise AdmissionError(
+                                "Kani execution worker exited unsuccessfully"
+                            ) from None
                         readers.remove(reader)
                         continue
                     if type(index) is not int:
                         raise AdmissionError("invalid request index from Kani worker")
                     yield index
-            for process in processes:
-                process.join()
-            if any(process.exitcode != 0 for process in processes):
-                raise AdmissionError("Kani execution worker exited unsuccessfully")
         finally:
-            for process in processes:
+            for process, _ in processes.values():
                 if process.is_alive():
-                    process.terminate()
+                    process.kill()
+            for process, active_group in processes.values():
                 process.join()
+                stop_verifier(active_group.value)
                 process.close()
 
 

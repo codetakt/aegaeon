@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1657,6 +1658,12 @@ sys.exit(2)
             )
 
     def test_two_workers_cancel_their_active_tool_groups(self) -> None:
+        self.check_worker_cleanup(kill_worker=False)
+
+    def test_killed_worker_stops_both_verifiers_without_waiting_for_the_peer(self) -> None:
+        self.check_worker_cleanup(kill_worker=True)
+
+    def check_worker_cleanup(self, *, kill_worker: bool) -> None:
         self.registry["groups"][1]["id"] = "server-regressions"
         self.write_registry(self.registry)
         started = self.root / "active"
@@ -1680,11 +1687,36 @@ sys.exit(2)
                     assert process.poll() is None
                     assert time.monotonic() < deadline
                     time.sleep(0.02)
-            finally:
-                process.terminate()
+                if kill_worker:
+                    self.kill_fixture_worker(int(markers[0].read_text()), process.pid)
+                else:
+                    process.terminate()
                 process.wait(timeout=8)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=8)
         assert process.returncode != 0
         assert not (self.output / "gate.json").exists()
+        self.check_stopped_groups(markers)
+
+    @staticmethod
+    def kill_fixture_worker(leader: int, coordinator: int) -> None:
+        def parent(pid: int) -> int:
+            fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return int(fields[1])
+
+        # Follow the real timeout leader to its worker. Pin the PID before
+        # checking ownership so a recycled PID cannot receive the signal.
+        worker = parent(leader)
+        descriptor = os.pidfd_open(worker)
+        try:
+            assert parent(worker) == coordinator
+            signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+        finally:
+            os.close(descriptor)
+
+    def check_stopped_groups(self, markers: list[pathlib.Path]) -> None:
         groups = {int(path.read_text()) for path in markers}
         assert len(groups) == 2
         for group in groups:
@@ -1696,7 +1728,7 @@ sys.exit(2)
                     break
                 time.sleep(0.02)
             else:
-                self.fail(f"verifier process group {group} survived coordinator cancellation")
+                self.fail(f"verifier process group {group} survived worker cleanup")
 
     def test_full_scope_accepts_and_replays(self) -> None:
         result = self.invoke()
