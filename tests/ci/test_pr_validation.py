@@ -942,9 +942,13 @@ class WiringTests(unittest.TestCase):
         ]
         assert docs["jobs"]["helpers"]["strategy"]["fail-fast"] is False
         assert docs["jobs"]["helpers"]["strategy"]["max-parallel"] == 4
-        for job in ("helpers", "complete"):
+        metadata = next(step["run"] for step in docs["jobs"]["metadata"]["steps"] if "run" in step)
+        assert (
+            metadata == "nix develop .#docs-metadata --command bash scripts/ci/run_docs_metadata.sh"
+        )
+        for job, shell in (("helpers", "docs"), ("complete", "ci-helper-accounting")):
             command = next(step["run"] for step in docs["jobs"][job]["steps"] if "run" in step)
-            assert command.index("nix develop .#docs --command bash -c") < command.index(
+            assert command.index(f"nix develop .#{shell} --command bash -c") < command.index(
                 "PYTHONPATH="
             )
         assert "if" not in docs["jobs"]["metadata"]

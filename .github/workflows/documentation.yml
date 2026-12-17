@@ -36,7 +36,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ inputs.base }}
           PR_HEAD_SHA: ${{ inputs.source-head }}
-        run: nix develop .#docs --command bash scripts/ci/run_docs_metadata.sh
+        run: nix develop .#docs-metadata --command bash scripts/ci/run_docs_metadata.sh
 
   helpers:
     name: CI helper tests (${{ matrix.group }})
@@ -102,7 +102,7 @@ jobs:
         run: |
           # Expand variables inside the Nix shell.
           # shellcheck disable=SC2016
-          nix develop .#docs --command bash -c '
+          nix develop .#ci-helper-accounting --command bash -c '
             PYTHONPATH="scripts/ci${PYTHONPATH:+:$PYTHONPATH}" \
               python3 scripts/ci/run_ci_helpers.py aggregate \
               --directory "$RUNNER_TEMP/ci-helper-accounting"
