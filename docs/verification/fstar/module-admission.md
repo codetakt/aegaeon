@@ -14,6 +14,13 @@ enforces, the dispositions it assigns, its cache policy and the records it
 writes. It describes tool executions only; it does not establish assumption
 soundness, model adequacy, implementation refinement or release assurance.
 
+The Linux Nix builder runs the negative controls and passes 1 and 1b before
+starting two workers. One worker verifies 2a-1 followed by 2a-2. The other
+verifies 2b. Both read the same source paths and hints in the disposable
+build copy and have separate temporary directories and logs. Admission and
+graph reconstruction run after both workers succeed. The Darwin Nix build and the plain
+shell entry point run the same five passes serially.
+
 ## Expected-rejection controls
 
 The Redis flag and authorization revision fixtures run through the same

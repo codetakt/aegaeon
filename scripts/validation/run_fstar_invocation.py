@@ -240,12 +240,11 @@ def emit_context(log: Path, pass_id: str, context: dict[str, Any], sha256: str) 
             emit(log, {"event": field, "pass_id": pass_id, "index": index, "source": source})
 
 
-def run(output: Path, pass_id: str, command: list[str]) -> int:
+def run(output: Path, pass_id: str, command: list[str], log: Path) -> int:
     # Reusing a pass directory could make old successful evidence look current.
     directory = output / "invocations" / pass_id
     directory.mkdir(parents=True, exist_ok=False)
     result_path = directory / "result.json"
-    log = output / "verify.log"
     result: dict[str, Any] = {
         "schema_version": 1,
         "pass_id": pass_id,
@@ -315,6 +314,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--pass-id", required=True)
+    parser.add_argument("--combined-log", type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command: list[str] = args.command
@@ -323,7 +323,12 @@ def main() -> int:
     if not command or not args.pass_id.replace("-", "").isalnum():
         parser.error("An argv and an alphanumeric/hyphen pass ID are required")
     try:
-        return run(args.out_dir.resolve(), args.pass_id, command)
+        return run(
+            args.out_dir.resolve(),
+            args.pass_id,
+            command,
+            args.combined_log or args.out_dir / "verify.log",
+        )
     except OSError as error:
         print(f"[FAIL] Cannot record F* invocation: {error}", file=sys.stderr)
         return 1

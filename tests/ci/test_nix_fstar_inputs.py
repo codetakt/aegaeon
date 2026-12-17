@@ -65,6 +65,8 @@ def nix_string(value: object) -> str:
 class FstarInputTests(unittest.TestCase):
     sources: ClassVar[dict[str, str]]
     actual: ClassVar[Path]
+    build_command: ClassVar[str]
+    system: ClassVar[str]
     additions: ClassVar[tuple[str, ...]]
 
     @classmethod
@@ -121,6 +123,8 @@ class FstarInputTests(unittest.TestCase):
           in {{
             fixtures = builtins.mapAttrs (_: path: toString (sourceFor path)) fixtures;
             actual = toString flake.packages.${{builtins.currentSystem}}.verify-fstar.src;
+            system = builtins.currentSystem;
+            buildCommand = flake.packages.${{builtins.currentSystem}}.verify-fstar.buildCommand;
           }}
         """
         nix = shutil.which("nix")
@@ -137,7 +141,15 @@ class FstarInputTests(unittest.TestCase):
         )
         data = json.loads(result.stdout)
         cls.sources = data["fixtures"]
-        cls.actual = Path(data["actual"])
+        cls.actual, cls.system, cls.build_command = (
+            Path(data["actual"]),
+            data["system"],
+            data["buildCommand"],
+        )
+
+    def test_parallel_verification_is_enabled_only_on_linux(self) -> None:
+        self.assertIn("verify_fstar.sh", self.build_command)
+        self.assertEqual("--parallel-build" in self.build_command, self.system.endswith("-linux"))
 
     def test_actual_source_preserves_proofs_controls_and_all_fstar_helpers(self) -> None:
         for path in EXCLUDED:
