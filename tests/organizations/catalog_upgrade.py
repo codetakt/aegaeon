@@ -90,8 +90,14 @@ REMEMBERED = "20261208010000_remembered_consents.sql"
 OFFLINE_CONSENT = "20261208020000_offline_consent_policies.sql"
 PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
 BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
-FINAL = "20261208050000_notification_wire_formats.sql"
+NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
+FINAL = "20261217000000_webauthn_challenges.sql"
 CORRUPTIONS = [
+    "ALTER TABLE aegaeon.runtime_webauthn_challenges DROP CONSTRAINT webauthn_lifetime",
+    "ALTER TABLE aegaeon.runtime_webauthn_challenges ENABLE ROW LEVEL SECURITY",
+    "GRANT UPDATE(challenge) ON aegaeon.runtime_webauthn_challenges TO catalog_runtime",
+    "GRANT TRUNCATE ON aegaeon.runtime_webauthn_challenges TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.runtime_webauthn_challenges TO catalog_maintenance",
     "ALTER TABLE aegaeon.notification_messages DROP CONSTRAINT notification_messages_wire_contract",
     "ALTER TABLE aegaeon.notification_queue_capacity DROP COLUMN public_active_messages CASCADE",
     "DELETE FROM public.atlas_schema_revisions WHERE version='20261126020000'",
@@ -199,7 +205,7 @@ def sql(database, statement, parameters=None):
 
 
 def check_contact_and_logout_revisions(database, previous):
-    expected_tail = sql("fresh", REVISIONS)[-7:]
+    expected_tail = sql("fresh", REVISIONS)[-8:]
     assert [version for version, _ in expected_tail] == [
         migration.split("_", 1)[0]
         for migration in (
@@ -209,6 +215,7 @@ def check_contact_and_logout_revisions(database, previous):
             OFFLINE_CONSENT,
             PALETTE,
             BRAND_ASSETS,
+            NOTIFICATION_WIRE,
             FINAL,
         )
     ]
@@ -417,6 +424,7 @@ class Fixture:
             OFFLINE_CONSENT,
             PALETTE,
             BRAND_ASSETS,
+            NOTIFICATION_WIRE,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -602,6 +610,40 @@ class Fixture:
             ("logout_confirmations_sealed_only", True),
         ]
 
+    def challenge_grants(self):
+        sql("postgres", "CREATE ROLE catalog_writer LOGIN")
+        for database in ("fresh", "upgraded"):
+            for role in ("catalog_runtime", "catalog_writer"):
+                self.run(
+                    [
+                        "psql",
+                        "-X",
+                        "-v",
+                        "ON_ERROR_STOP=1",
+                        "-v",
+                        f"runtime_role={role}",
+                        "-v",
+                        "authority_runtime_role=catalog_runtime",
+                        "-v",
+                        "commit=true",
+                        "-f",
+                        str(self.args.ordinary_provision),
+                    ],
+                    env=os.environ | {"PGDATABASE": database},
+                )
+            assert sql(
+                database,
+                """SELECT grantee,privilege_type FROM information_schema.role_table_grants
+                   WHERE table_schema='aegaeon' AND table_name='runtime_webauthn_challenges'
+                   AND grantee IN ('catalog_runtime','catalog_writer') ORDER BY privilege_type""",
+            ) == [("catalog_runtime", action) for action in ("DELETE", "INSERT", "SELECT")]
+            assert sql(
+                database,
+                """SELECT has_any_column_privilege('catalog_writer',
+                   'aegaeon.runtime_webauthn_challenges','SELECT,INSERT,UPDATE,REFERENCES')""",
+            ) == [(False,)]
+            assert sql(database, PREFLIGHT)
+
     def runtime_activation(self):
         # Actual product provisioning and operator SQL, without fixture-only grants.
         # The pre-PR application login already needs ordinary schema usage.
@@ -675,6 +717,7 @@ class Fixture:
             OFFLINE_CONSENT,
             PALETTE,
             BRAND_ASSETS,
+            NOTIFICATION_WIRE,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -810,6 +853,7 @@ class Fixture:
             OFFLINE_CONSENT.split("_", 1)[0],
             PALETTE.split("_", 1)[0],
             BRAND_ASSETS.split("_", 1)[0],
+            NOTIFICATION_WIRE.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -934,7 +978,7 @@ class Fixture:
         revisions = sql(database, REVISIONS)
         original = sql(database, inventory)
         counts = sql(database, occupancy)
-        shutil.copyfile(self.args.migrations / FINAL, directory / FINAL)
+        shutil.copyfile(self.args.migrations / NOTIFICATION_WIRE, directory / NOTIFICATION_WIRE)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         failure = self.migrate(database, directory, succeeds=False)
         assert "unclassified notification wire format" in failure
@@ -976,6 +1020,37 @@ class Fixture:
             "SELECT wire_version,count(*) FROM aegaeon.notification_messages GROUP BY 1 ORDER BY 1"
         )
         assert sql(database, versions) == [(2, 1), (3, 2)]
+
+        self.challenge_upgrade(database, directory, preserved, occupancy)
+
+    def challenge_upgrade(self, database, directory, preserved, occupancy):
+        known = sql(database, preserved)
+        counts = sql(database, occupancy)
+        # Upgrade a populated predecessor with the original revision hashes.
+        dump = self.args.output / "before-challenges.dump"
+        self.run(["pg_dump", "-Fc", "--file", str(dump), database])
+        physical = sql(database, PHYSICAL)
+        before = sql(database, REVISIONS)
+        shutil.copyfile(self.args.migrations / FINAL, directory / FINAL)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        assert sql(database, REVISIONS)[:-1] == before
+        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)
+        assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
+        assert sql(database, preserved) == known
+        assert sql(database, occupancy) == counts
+
+        # With writers still stopped, recover the complete previous generation
+        # in a separate database. Never delete Atlas revision entries by hand.
+        sql("postgres", "CREATE DATABASE predecessor OWNER catalog_migration")
+        self.run(["pg_restore", "--exit-on-error", "--dbname=predecessor", str(dump)])
+        assert sql("predecessor", PHYSICAL) == physical
+        assert sql("predecessor", REVISIONS) == before
+        assert sql("predecessor", preserved) == known
+        assert sql("predecessor", occupancy) == counts
+        assert sql("predecessor", "SELECT to_regclass('aegaeon.runtime_webauthn_challenges')") == [
+            (None,)
+        ]
 
     def withdrawn_address_upgrade(self, database, directory):
         shutil.copyfile(self.args.migrations / WITHDRAWAL, directory / WITHDRAWAL)
@@ -1289,6 +1364,7 @@ def main():
         "logout-finalizer",
         "notification-wire-inventory",
         "runtime-provision",
+        "ordinary-provision",
         "activation",
         "baseline",
         "output",
@@ -1312,6 +1388,7 @@ def main():
         contact_upgrade(fixture)
         fixture.restore()
         fixture.runtime_activation()
+        fixture.challenge_grants()
         result = {
             "main_baseline": fixture.inventory["revision"],
             "main_migrations": len(fixture.inventory["files"]),
@@ -1339,6 +1416,8 @@ def main():
             "contact_upgrade_preserves_released_address_generations": True,
             "contact_and_budget_installation_failures_roll_back_all_shared_changes": True,
             "actual_runtime_grants_and_maintenance_activation_script": True,
+            "challenge_grants_fresh_and_upgraded": True,
+            "challenge_predecessor_restored_with_ledger_and_data": True,
             "injected_late_failure_rolls_back_and_same_source_retry_succeeds": True,
             "predecessor_checkers_rejected": rejected,
             "corruptions_rejected": CORRUPTIONS,

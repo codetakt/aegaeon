@@ -521,5 +521,8 @@ equality by two choices for each identifier. Unit tests exercise the
 separate checks on purpose, account, RP and decoded client data. A
 successful claim permits verification only. The adapter must supply fresh
 random bytes, canonical issuer settings, a trusted clock and transaction
-identity. Strict decoding, signature verification and atomic, durable
-consumption across replicas remain open under #531.
+identity. The unmounted PostgreSQL adapter commits the deletion before
+calling a verifier. A database integration test exercises two independent
+connection pools and deferred commit failures. The formal model does not
+cover SQL isolation, failover, decoding, credentials or signatures. Browser
+integration and deployment qualification remain open under #531.
