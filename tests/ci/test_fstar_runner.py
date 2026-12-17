@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -175,7 +176,13 @@ if os.environ.get('MOCK_WORKERS') and lane in ('2a', '2b'):
     marker = work / lane
     if not marker.exists():
         partial = marker.with_suffix('.tmp')
-        partial.write_text(str(os.getpid()))
+        import fcntl
+        # Publish the marker only after locking it. Keep this descriptor
+        # open for the lifetime of the simulated prover.
+        receipt = partial.open('x')
+        fcntl.flock(receipt, fcntl.LOCK_EX)
+        receipt.write(str(os.getpid()))
+        receipt.flush()
         partial.replace(marker)
         deadline = time.monotonic() + 10
         while not all((work / name).exists() for name in ('2a', '2b')):
@@ -397,6 +404,7 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
             env=self.environment | {"MOCK_WORKERS": str(workers), "HOLD_WORKERS": "1"},
             stdout=subprocess.DEVNULL,
             stderr=diagnostics,
+            start_new_session=True,
         ) as driver:
             try:
                 deadline = time.monotonic() + 12
@@ -404,6 +412,8 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
                     assert driver.poll() is None
                     assert time.monotonic() < deadline
                     time.sleep(0.02)
+                for marker in markers:
+                    assert self.prover_running(marker)
                 if kill_workers:
                     for marker in markers:
                         self.kill_worker_shell(int(marker.read_text()), driver.pid)
@@ -419,32 +429,34 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
         for marker, pass_id in zip(markers, ("2a-1", "2b"), strict=True):
             prefix = 'FSTAR-EVIDENCE {"event":"start","pass_id":"' + pass_id + '"'
             assert prefix in stderr
-            self.assert_prover_stopped(int(marker.read_text()))
+            self.assert_prover_stopped(marker)
         assert not (self.output / "admission.json").exists()
 
     @staticmethod
     def kill_worker_shell(prover, driver):
         group = os.getpgid(prover)
-        descriptor = os.pidfd_open(group)
-        try:
-            fields = Path(f"/proc/{group}/stat").read_text().rsplit(")", 1)[1].split()
-            assert int(fields[1]) == driver
-            signal.pidfd_send_signal(descriptor, signal.SIGKILL)
-        finally:
-            os.close(descriptor)
+        # The fixture starts a private session. Only signal a worker shell
+        # leading a separate process group within that session.
+        assert group > 1
+        assert group != driver
+        assert os.getsid(prover) == os.getsid(group) == driver
+        os.kill(group, signal.SIGKILL)
 
     @staticmethod
-    def assert_prover_stopped(pid):
-        stat = Path(f"/proc/{pid}/stat")
-        deadline = time.monotonic() + 4
-        while True:
+    def prover_running(marker):
+        # The kernel drops the lock on exit even if the process has yet to
+        # be reaped. No process table or platform-specific PID handle is needed.
+        with marker.open("r+") as receipt:
             try:
-                state = stat.read_text().rsplit(") ", 1)[1].split()[0]
-            except FileNotFoundError:
-                break
-            if state in {"Z", "X"}:
-                break
-            assert time.monotonic() < deadline, f"F* worker process {pid} survived cancellation"
+                fcntl.flock(receipt, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def assert_prover_stopped(self, marker):
+        deadline = time.monotonic() + 4
+        while self.prover_running(marker):
+            assert time.monotonic() < deadline, f"F* prover {marker.name} survived cancellation"
             time.sleep(0.02)
 
     def test_failure_in_each_required_pass_is_fatal(self):
