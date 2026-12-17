@@ -156,6 +156,20 @@ own records through the replay path below. `--scope diagnostic` and
 the bounded log tail of every rejected request, and one `KANI-ADMISSION` summary
 line, so a failed Nix build keeps the reasons in its log.
 
+The full Nix check runs two single-threaded workers within one evaluation.
+One executes `server-regressions` and `server-exchange-lifetime` in registry
+order. The other executes the remaining groups. Each worker owns its Cargo
+targets for discovery and verification. Request directories and the final
+result list follow registry order regardless of which worker finishes first.
+The coordinator prints each completed request's status, evidence and optional
+failure tail together. Output blocks can appear in either completion order.
+The coordinator takes the input snapshots around the entire evaluation and
+replays every request before writing the gate. A worker failure blocks the gate.
+Before running each discovery or proof command, the new session leader
+publishes its process group to the coordinator and checks that the worker
+is still alive. On worker death the coordinator stops the peer and any
+registered verifier groups before releasing the private build targets.
+
 The snapshot omits local `.pyc`/`.pyo` files under `nix/kani/`: imports of the
 packaging checks generate timestamp-dependent bytecode, while execution uses
 the separately digest-bound installed tool. Python sources and other files in

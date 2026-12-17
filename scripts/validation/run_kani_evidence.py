@@ -11,8 +11,10 @@ re-decides a retained run without the tool. Nothing here asserts implementation 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
+import multiprocessing
 import os
 import pathlib
 import platform
@@ -20,12 +22,17 @@ import posixpath
 import re
 import resource
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from datetime import UTC, datetime
+from functools import partial
+from multiprocessing.connection import Connection, wait
 from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -782,6 +789,14 @@ def kani_command(
     return command
 
 
+def stop_verifier(group: int) -> None:
+    if group > 0:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def run_process(
     command: list[str],
     cwd: pathlib.Path,
@@ -789,23 +804,45 @@ def run_process(
     log_path: pathlib.Path,
     budget_seconds: int,
     memory_limit: int,
+    active_group: ctypes.c_int | None = None,
 ) -> dict[str, Any]:
+    worker = os.getpid()
+
     def limits() -> None:
+        if active_group is not None:
+            # setsid has run. Publish before exec, even if the worker is killed
+            # inside Popen. If the coordinator already joined it, do not exec.
+            active_group.value = os.getpid()
+            if os.getppid() != worker:
+                os._exit(1)
         resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
 
     wrapped = ["timeout", "--kill-after=10", str(budget_seconds), *command]
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     started = time.monotonic()
-    with log_path.open("w") as log:
-        process = subprocess.run(
+    with (
+        log_path.open("w") as log,
+        subprocess.Popen(
             wrapped,
             cwd=cwd,
             env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
-            preexec_fn=limits,
-            check=False,
-        )
+            preexec_fn=limits,  # noqa: PLW1509 - each Kani worker is a single-threaded process
+            start_new_session=True,
+        ) as process,
+    ):
+        try:
+            # Keep the leader unreaped while its group is published.
+            status = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            if status is None or status.si_code != os.CLD_EXITED:
+                stop_verifier(process.pid)
+        except BaseException:
+            stop_verifier(process.pid)
+            raise
+        finally:
+            if active_group is not None:
+                active_group.value = 0
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     return {
         "argv": wrapped,
@@ -965,6 +1002,7 @@ def discover(
     target: pathlib.Path,
     root: pathlib.Path,
     source_base: str,
+    active_group: ctypes.c_int | None = None,
 ) -> dict[str, Any]:
     """Compile once with the group's exact configuration and read every harness identity."""
     # Even a successful command cannot admit a primary metadata file left by an earlier discovery.
@@ -981,6 +1019,7 @@ def discover(
         group_dir / "discovery.log",
         registry["budgets"]["list_timeout_seconds"],
         registry["budgets"]["memory_limit_bytes"],
+        active_group,
     )
     if record["exit_code"] != 0:
         raise AdmissionError(f"discovery compilation failed with exit {record['exit_code']}")
@@ -1546,6 +1585,212 @@ def selected_groups(
     return chosen
 
 
+GroupSelection = list[tuple[int, dict[str, Any]]]
+PartitionRunner = Callable[[GroupSelection, pathlib.Path, ctypes.c_int | None], Iterator[int]]
+
+
+def execute_partition(
+    groups: GroupSelection,
+    build_root: pathlib.Path,
+    active_group: ctypes.c_int | None,
+    *,
+    root: pathlib.Path,
+    run_dir: pathlib.Path,
+    registry: dict[str, Any],
+    tools: dict[str, Any],
+    env: dict[str, str],
+    metadata_by_group: dict[str, dict[str, Any]],
+    group_faults: dict[str, str],
+) -> Iterator[int]:
+    """Write each request to its registry-assigned directory before reporting completion."""
+    shared_request_targets: dict[tuple[Any, ...], pathlib.Path] = {}
+    discovery_targets: dict[tuple[Any, ...], pathlib.Path] = {}
+    for offset, group in groups:
+        group_dir = run_dir / "groups" / group["id"]
+        manifest = root / group["package"]["manifest"]
+        try:
+            if group["id"] in group_faults:
+                raise AdmissionError(group_faults[group["id"]])
+            meta = metadata_by_group[group["id"]]
+            discovery_target = build_root / f"discovery-{group['id']}"
+            context = server_compile_context(group, meta)
+            previous = discovery_targets.get(context) if context is not None else None
+            removed = []
+            if previous is not None:
+                discovery_target = previous
+                removed = clear_discovery_primary(discovery_target, build_root, registry["target"])
+            discovery = discover(
+                group,
+                manifest,
+                tools["cargo_kani"]["path"],
+                registry,
+                env,
+                group_dir,
+                discovery_target,
+                root,
+                meta["source_base"],
+                active_group,
+            )
+            discovery["primary_outputs_removed"] = removed
+            write_json_new(group_dir / "discovery.json", discovery)
+            if context is not None:
+                discovery_targets.setdefault(context, discovery_target)
+        except AdmissionError as error:
+            # A runner/preflight fault is typed: it blocks every scope and never counts as
+            # a mathematical rejection of the group's requests.
+            write_json_new(group_dir / "fault.json", {"kind": "preflight", "reason": str(error)})
+            for index, harness in enumerate(group["harnesses"], start=offset + 1):
+                result = fault_result(group, harness, f"group preflight failed: {error}")
+                request_dir = run_dir / "requests" / f"{index:02d}"
+                request_dir.mkdir(parents=True)
+                write_json_new(request_dir / "result.json", result)
+                yield index
+            continue
+        target = request_target(group, meta, build_root, shared_request_targets)
+        for index, harness in enumerate(group["harnesses"], start=offset + 1):
+            request_dir = run_dir / "requests" / f"{index:02d}"
+            request_dir.mkdir(parents=True)
+            before = metadata_files(target)
+            approved = expected_invocation(tools, registry, group, harness, str(root))
+            command = approved[3:]  # run_process adds the timeout prefix back
+            invocation = run_process(
+                command,
+                root,
+                {**env, "CARGO_TARGET_DIR": str(target)},
+                request_dir / "output.log",
+                registry["budgets"]["timeout_seconds"],
+                registry["budgets"]["memory_limit_bytes"],
+                active_group,
+            )
+            new_files = sorted(metadata_files(target) - before)
+            metadata = None
+            if len(new_files) == 1:
+                shutil.copy2(new_files[0], request_dir / "kani-metadata.json")
+                metadata = read_metadata(request_dir / "kani-metadata.json")
+            invocation["harness"] = harness["name"]
+            invocation["new_metadata_files"] = len(new_files)
+            write_json_new(request_dir / "command.json", invocation)
+            result = decide_request(
+                harness,
+                group,
+                registry,
+                (request_dir / "output.log").read_text(errors="replace"),
+                invocation,
+                metadata,
+                len(new_files),
+                discovery["harnesses"].get(harness["name"]),
+                meta["source_base"],
+                approved,
+                str(root),
+            )
+            result["command_sha256"] = digest_file(request_dir / "command.json")
+            result["log_sha256"] = invocation["log_sha256"]
+            if (request_dir / "kani-metadata.json").is_file():
+                result["metadata_sha256"] = digest_file(request_dir / "kani-metadata.json")
+            write_json_new(request_dir / "result.json", result)
+            yield index
+
+
+def report_request(request_dir: pathlib.Path, result: dict[str, Any]) -> None:
+    """Only the coordinator writes request diagnostics, after the worker closes its files."""
+    invoked = "command_sha256" in result
+    invocation = load_json(request_dir / "command.json") if invoked else {}
+    lines = [f"{result['harness']['name']}: {result['status']}", evidence_line(result, invocation)]
+    if invoked and result["status"] != "accepted":
+        lines.extend(
+            [
+                f"--- last lines of {request_dir.name}/output.log ---",
+                log_tail(request_dir / "output.log"),
+                "--- end ---",
+            ]
+        )
+    print("\n".join(lines), flush=True)
+
+
+def interrupt_execution(signum: int, _frame: Any) -> None:
+    raise SystemExit(128 + signum)
+
+
+def send_completed_requests(
+    execute: PartitionRunner,
+    groups: GroupSelection,
+    build: pathlib.Path,
+    sender: Connection,
+    active_group: ctypes.c_int,
+) -> None:
+    signal.signal(signal.SIGTERM, interrupt_execution)
+    with sender:
+        for index in execute(groups, build, active_group):
+            sender.send(index)
+
+
+def completed_requests(
+    execute: PartitionRunner, groups: list[dict[str, Any]], build: pathlib.Path, workers: int
+) -> Iterator[int]:
+    indexed: GroupSelection = []
+    offset = 0
+    for group in groups:
+        indexed.append((offset, group))
+        offset += len(group["harnesses"])
+
+    # These two whole groups accounted for approximately half the observed work.
+    # The remaining groups share compatible server dependencies only within their own worker.
+    heavy = {"server-regressions", "server-exchange-lifetime"}
+    lanes = [
+        [entry for entry in indexed if entry[1]["id"] in heavy],
+        [entry for entry in indexed if entry[1]["id"] not in heavy],
+    ]
+    if workers == 1 or not all(lanes):
+        yield from execute(indexed, build, None)
+        return
+
+    context = multiprocessing.get_context("spawn")
+    processes = {}
+    readers: list[Connection] = []
+    with ExitStack() as resources:
+        try:
+            for lane_number, lane in enumerate(lanes):
+                receiver, sender = context.Pipe(duplex=False)
+                resources.callback(receiver.close)
+                # One aligned PID slot per lane on the admitted x86_64 Linux host.
+                # Read only after joining the worker. No lock can die with it.
+                active_group = context.RawValue(ctypes.c_int, 0)
+                with sender:
+                    process = context.Process(
+                        target=send_completed_requests,
+                        args=(execute, lane, build / f"worker-{lane_number}", sender, active_group),
+                    )
+                    process.start()
+                processes[receiver] = (process, active_group)
+                readers.append(receiver)
+            while readers:
+                for reader in wait(readers):
+                    if not isinstance(reader, Connection):
+                        raise AdmissionError("unexpected Kani worker channel")
+                    try:
+                        index = reader.recv()
+                    except EOFError:
+                        process, active_group = processes[reader]
+                        process.join()
+                        if process.exitcode != 0 or active_group.value:
+                            raise AdmissionError(
+                                "Kani execution worker exited unsuccessfully"
+                            ) from None
+                        readers.remove(reader)
+                        continue
+                    if type(index) is not int:
+                        raise AdmissionError("invalid request index from Kani worker")
+                    yield index
+        finally:
+            for process, _ in processes.values():
+                if process.is_alive():
+                    process.kill()
+            for process, active_group in processes.values():
+                process.join()
+                stop_verifier(active_group.value)
+                process.close()
+
+
 def run(args: argparse.Namespace) -> int:
     root = args.root.resolve()
     output = args.output.resolve()
@@ -1613,114 +1858,36 @@ def run(args: argparse.Namespace) -> int:
         {dep for meta in metadata_by_group.values() for dep in meta["path_dependencies"]}
     )
     record["inputs"] = input_digests(root, groups, path_dependencies)
-    shared_request_targets: dict[tuple[Any, ...], pathlib.Path] = {}
-    discovery_targets: dict[tuple[Any, ...], pathlib.Path] = {}
-    index = 0
-    for group in groups:
-        group_dir = run_dir / "groups" / group["id"]
-        manifest = root / group["package"]["manifest"]
-        try:
-            if group["id"] in group_faults:
-                raise AdmissionError(group_faults[group["id"]])
-            meta = metadata_by_group[group["id"]]
-            discovery_target = build_root / f"discovery-{group['id']}"
-            context = server_compile_context(group, meta)
-            previous = discovery_targets.get(context) if context is not None else None
-            removed = []
-            if previous is not None:
-                discovery_target = previous
-                removed = clear_discovery_primary(discovery_target, build_root, registry["target"])
-            discovery = discover(
-                group,
-                manifest,
-                tools["cargo_kani"]["path"],
-                registry,
-                env,
-                group_dir,
-                discovery_target,
-                root,
-                meta["source_base"],
-            )
-            discovery["primary_outputs_removed"] = removed
-            write_json_new(group_dir / "discovery.json", discovery)
-            if context is not None:
-                discovery_targets.setdefault(context, discovery_target)
-        except AdmissionError as error:
-            # A runner/preflight fault is typed: it blocks every scope and never counts as
-            # a mathematical rejection of the group's requests.
-            write_json_new(group_dir / "fault.json", {"kind": "preflight", "reason": str(error)})
-            for harness in group["harnesses"]:
-                index += 1
-                result = fault_result(group, harness, f"group preflight failed: {error}")
-                request_dir = run_dir / "requests" / f"{index:02d}"
-                request_dir.mkdir(parents=True)
-                write_json_new(request_dir / "result.json", result)
-                record["results"].append(
-                    {**result, "request_dir": str(request_dir.relative_to(run_dir))}
-                )
-                print(f"{harness['name']}: fault", flush=True)
-                print(evidence_line(result, {}), flush=True)
-            continue
-        target = request_target(group, meta, build_root, shared_request_targets)
-        for harness in group["harnesses"]:
-            index += 1
-            request_dir = run_dir / "requests" / f"{index:02d}"
-            request_dir.mkdir(parents=True)
-            before = metadata_files(target)
-            approved = expected_invocation(tools, registry, group, harness, str(root))
-            command = approved[3:]  # run_process adds the timeout prefix back
-            invocation = run_process(
-                command,
-                root,
-                {**env, "CARGO_TARGET_DIR": str(target)},
-                request_dir / "output.log",
-                registry["budgets"]["timeout_seconds"],
-                registry["budgets"]["memory_limit_bytes"],
-            )
-            new_files = sorted(metadata_files(target) - before)
-            metadata = None
-            if len(new_files) == 1:
-                shutil.copy2(new_files[0], request_dir / "kani-metadata.json")
-                metadata = read_metadata(request_dir / "kani-metadata.json")
-            invocation["harness"] = harness["name"]
-            invocation["new_metadata_files"] = len(new_files)
-            write_json_new(request_dir / "command.json", invocation)
-            result = decide_request(
-                harness,
-                group,
-                registry,
-                (request_dir / "output.log").read_text(errors="replace"),
-                invocation,
-                metadata,
-                len(new_files),
-                discovery["harnesses"].get(harness["name"]),
-                meta["source_base"],
-                approved,
-                str(root),
-            )
-            result["command_sha256"] = digest_file(request_dir / "command.json")
-            result["log_sha256"] = invocation["log_sha256"]
-            if (request_dir / "kani-metadata.json").is_file():
-                result["metadata_sha256"] = digest_file(request_dir / "kani-metadata.json")
-            write_json_new(request_dir / "result.json", result)
-            record["results"].append(
-                {**result, "request_dir": str(request_dir.relative_to(run_dir))}
-            )
-            print(f"{harness['name']}: {result['status']}", flush=True)
-            print(evidence_line(result, invocation), flush=True)
-            if result["status"] != "accepted":
-                print(f"--- last lines of {request_dir.name}/output.log ---", flush=True)
-                print(log_tail(request_dir / "output.log"), flush=True)
-                print("--- end ---", flush=True)
-            (run_dir / "evaluation.json").write_text(
-                json.dumps(record, indent=2, sort_keys=True) + "\n"
-            )
+    execute = partial(
+        execute_partition,
+        root=root,
+        run_dir=run_dir,
+        registry=registry,
+        tools=tools,
+        env=env,
+        metadata_by_group=metadata_by_group,
+        group_faults=group_faults,
+    )
+    expected = sum(len(group["harnesses"]) for group in groups)
+    completed: dict[int, dict[str, Any]] = {}
+    for index in completed_requests(execute, groups, build_root, args.workers):
+        if not 1 <= index <= expected or index in completed:
+            raise AdmissionError("duplicate or out-of-range request completion")
+        request = pathlib.Path("requests") / f"{index:02d}"
+        result = load_json(run_dir / request / "result.json")
+        report_request(run_dir / request, result)
+        completed[index] = {**result, "request_dir": request.as_posix()}
+        record["results"] = [completed[i] for i in sorted(completed)]
+        (run_dir / "evaluation.json").write_text(
+            json.dumps(record, indent=2, sort_keys=True) + "\n"
+        )
+    if len(completed) != expected:
+        raise AdmissionError("missing request completion")
     inputs_after = input_digests(root, groups, path_dependencies)
     difference = input_differences(record["inputs"], inputs_after)
     if difference:
         record["inputs_after"] = inputs_after
         record["faults"].append(f"inputs changed during the run: {difference}")
-    expected = sum(len(g["harnesses"]) for g in groups)
     counts, gate_ok, status = derive_outcome(
         args.scope, record["results"], record["faults"], expected
     )
@@ -2105,6 +2272,7 @@ def main() -> int:
     parser.add_argument("--output", type=pathlib.Path, default=None)
     parser.add_argument("--registry", type=pathlib.Path, default=None)
     parser.add_argument("--scope", choices=("full", "diagnostic", "partial"), default="full")
+    parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--groups", nargs="*", default=None, help="group ids for --scope partial")
     parser.add_argument("--verify-records", type=pathlib.Path, default=None, metavar="RUN_DIR")
     parser.add_argument(
@@ -2122,6 +2290,7 @@ def main() -> int:
         if args.verify_records is not None:
             registry_path = (root / REGISTRY) if args.registry is None else args.registry.resolve()
             return verify_records(args.verify_records.resolve(), registry_path, root / SCHEMA, root)
+        signal.signal(signal.SIGTERM, interrupt_execution)
         return run(args)
     except AdmissionError as error:
         print(f"KANI-ADMISSION {json.dumps({'event': 'fault', 'reason': str(error)})}", flush=True)
