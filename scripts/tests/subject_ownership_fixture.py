@@ -289,6 +289,7 @@ AND c.relname NOT IN ('subject_ownership_namespaces','subject_ownership_adoption
 'subject_history_restorations','subject_history_restoration_pages',
 'end_user_registration_generations','verified_contact_states','verified_contacts',
 'contact_verifications','contact_change_notices','password_recovery_budget_keys',
+'runtime_webauthn_challenges',
 'notification_messages','notification_attempts','notification_queue_capacity') LOOP
 IF r.relkind='v' THEN
 EXECUTE format('GRANT SELECT ON aegaeon.%I TO {management}',r.relname);

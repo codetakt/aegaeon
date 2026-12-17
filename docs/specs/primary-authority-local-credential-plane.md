@@ -106,6 +106,44 @@ Common principles:
 - secrets or authenticators are stored in hashed or verifier form only
 - one-time tokens are time-bounded and single-use
 
+### End-user WebAuthn challenges
+
+The [PostgreSQL adapter](../../crates/server/src/local_credentials/challenges.rs)
+stores short-lived challenges separately from credentials and management step-up state.
+No browser route consumes this adapter yet. Each issuance requires a fresh server-side
+browser transaction ID and the serving pool for the selected Environment and generation.
+An outstanding transaction cannot be replaced. The adapter generates 32 random bytes
+and returns them after the insert commits. The issuing flow must enforce canonical
+issuer settings and separation from the management RP.
+
+Recover the transaction from authenticated browser state before processing the response.
+A finish attempt deletes the corresponding row and waits for commit before passing
+a claim to the verifier. Missing, expired or foreign transactions cannot reach the verifier.
+Parsing or verification failure consumes the attempt. An uncertain commit yields no
+result. Start a fresh transaction after a failure. A later implementation must check
+the live binding, credential, signature and account policy before granting authority.
+The cleanup method removes a bounded batch of expired rows. Schedule it before
+enabling the routes. Correctness does not depend on timely cleanup.
+
+#### Upgrade and recovery
+
+1. Stop intake, prevent automatic restarts, and drain all affected writers.
+   Retain a consistent, restorable backup of the selected
+   database, its protected catalog and Atlas history before applying
+   `20261217000000_webauthn_challenges`.
+2. Apply the migration and repeat [role provisioning](../../scripts/operations/provision-runtime.sql)
+   with the primary runtime identity. For a separate management writer set
+   `authority_runtime_role` to the primary runtime. Check that only the end-user
+   runtime has `SELECT`, `INSERT` and `DELETE` among serving roles. Validate the
+   catalog against the matching binaries on every replica before allowing writes.
+3. To roll back before accepting writes, keep writers stopped and restore the full
+   previous backup into an isolated database. Check the previous revisions,
+   protected catalog and retained records with the matching previous binaries.
+   Never edit revision rows or downgrade the checker in place. After writes resume,
+   reconcile intervening state before any restore. Follow the
+   [restore runbook](../design/organizations/restore-runbook.md) and activate a
+   fresh generation so that restored challenges cannot be replayed.
+
 ### Password credential record
 
 Minimum fields:

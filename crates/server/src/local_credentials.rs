@@ -1,5 +1,6 @@
 mod authentication;
 mod authority;
+pub mod challenges;
 mod environment;
 mod fresh;
 mod identity;

@@ -331,6 +331,7 @@
                 "^db/migrations/20261208030000_hosted_palette_acknowledgment\\.sql$"
                 "^db/migrations/20261208040000_hosted_brand_assets\\.sql$"
                 "^db/migrations/20261208050000_notification_wire_formats\\.sql$"
+                "^db/migrations/20261217000000_webauthn_challenges\\.sql$"
                 "^db/organization-witness/catalog-v15\\.json$"
                 "^db/organization-witness/catalog-v16\\.json$"
                 "\\Aci/ci-expected-inventory\\.json\\Z"
