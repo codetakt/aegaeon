@@ -190,7 +190,11 @@ if os.environ.get('MOCK_WORKERS') and lane in ('2a', '2b'):
                 sys.exit('the two F* passes did not overlap')
             time.sleep(0.02)
         if os.environ.get('HOLD_WORKERS'):
-            time.sleep(30)
+            deadline = time.monotonic() + 30
+            while not (work / 'release').exists():
+                if time.monotonic() >= deadline:
+                    sys.exit('worker was not released')
+                time.sleep(0.02)
 entries = json.loads(calls.read_text()) if calls.exists() else []
 entries.append(sys.argv[1:])
 calls.write_text(json.dumps(entries))
@@ -388,12 +392,62 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
                     assert (output / "invocations/2a-2/result.json").is_file()
 
     def test_cancellation_stops_both_parallel_provers(self):
-        self.check_parallel_cleanup(kill_workers=False)
+        self.check_parallel_cleanup("terminate")
 
     def test_killed_worker_shells_do_not_leave_running_provers(self):
-        self.check_parallel_cleanup(kill_workers=True)
+        self.check_parallel_cleanup("kill-both")
 
-    def check_parallel_cleanup(self, *, kill_workers):
+    def test_failed_second_lane_releases_prover_while_first_lane_is_busy(self):
+        self.check_parallel_cleanup("kill-second")
+        for pass_id in ("2a-1", "2a-2"):
+            path = self.output / "invocations" / pass_id / "result.json"
+            assert json.loads(path.read_text())["returncode"] == 0
+            assert f"[OK] Pass {pass_id}" in (self.output / "verify.log").read_text()
+
+    def test_termination_between_launch_and_registration(self):
+        self.check_launch_signal("TERM", 143)
+
+    def test_interrupt_between_launch_and_registration(self):
+        self.check_launch_signal("INT", 130)
+
+    def check_launch_signal(self, signum, status):
+        # Pause the fixture copy after the second launch, before saving $!.
+        path = self.root / "scripts/flake/verify_fstar.sh"
+        script = path.read_text()
+        register = 'pids+=("$!")'
+        assert script.count(register) == 1
+        pause = f"""
+        if [[ $lane == 2b ]]; then
+            while [[ ! -e $MOCK_WORKERS/resume ]]; do sleep 0.02; done
+            kill -{signum} "$$"
+        fi
+        """
+        path.write_text(script.replace(register, pause + register))
+        self.check_parallel_cleanup("launch-signal", status)
+
+    def interrupt_workers(self, driver, markers, action):
+        deadline = time.monotonic() + 12
+        while not all(p.exists() for p in markers):
+            assert driver.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        for marker in markers:
+            assert self.prover_running(marker)
+        if action == "launch-signal":
+            (markers[0].parent / "resume").touch()
+        elif action == "kill-second":
+            self.kill_worker_shell(int(markers[1].read_text()), driver.pid)
+            self.assert_prover_stopped(markers[1])
+            assert self.prover_running(markers[0])
+            (markers[0].parent / "release").touch()
+        elif action == "kill-both":
+            for marker in markers:
+                self.kill_worker_shell(int(marker.read_text()), driver.pid)
+        else:
+            assert action == "terminate"
+            driver.terminate()
+
+    def check_parallel_cleanup(self, action, status=None):
         workers = self.root / "workers"
         workers.mkdir()
         markers = [workers / lane for lane in ("2a", "2b")]
@@ -407,21 +461,13 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
             start_new_session=True,
         ) as driver:
             try:
-                deadline = time.monotonic() + 12
-                while not all(p.exists() for p in markers):
-                    assert driver.poll() is None
-                    assert time.monotonic() < deadline
-                    time.sleep(0.02)
-                for marker in markers:
-                    assert self.prover_running(marker)
-                if kill_workers:
-                    for marker in markers:
-                        self.kill_worker_shell(int(marker.read_text()), driver.pid)
-                else:
-                    driver.terminate()
-                assert driver.wait(timeout=8) != 0
+                self.interrupt_workers(driver, markers, action)
+                assert driver.wait(timeout=12) != 0
+                if status is not None:
+                    assert driver.returncode == status
             finally:
                 if driver.poll() is None:
+                    (workers / "resume").touch()
                     driver.terminate()
                     driver.wait(timeout=8)
         diagnostics.seek(0)

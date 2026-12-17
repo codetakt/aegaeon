@@ -628,9 +628,12 @@ if [[ ${1:-} == --parallel-build ]]; then
 		done
 		rm -rf -- "$worker_tmp"
 	}
-	trap finish_workers EXIT
-	trap 'exit 130' INT
-	trap 'exit 143' TERM
+	trap 'trap "" INT TERM; finish_workers' EXIT
+	# A signal may arrive between starting a job and saving $!. Defer exit
+	# until every launched process group is visible to the cleanup trap.
+	cancel_status=0
+	trap 'cancel_status=130' INT
+	trap 'cancel_status=143' TERM
 	# Give each worker a process group so cancellation also stops its solver.
 	set -m
 	for lane in 2a 2b; do
@@ -645,20 +648,35 @@ if [[ ${1:-} == --parallel-build ]]; then
 			fi
 		) >"$worker_tmp/$lane/console.log" 2>&1 &
 		pids+=("$!")
+		((cancel_status == 0)) || exit "$cancel_status"
 	done
 	set +m
-	worker_status=0
-	for index in "${!pids[@]}"; do
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	((cancel_status == 0)) || exit "$cancel_status"
+
+	# Collect whichever lane exits first. A killed shell cannot clean up
+	# its own group. Preserve the peer's diagnostics and lane-order status.
+	statuses=(0 0)
+	while ((${#pids[@]})); do
 		status=0
-		wait "${pids[index]}" || status=$?
-		# A killed shell cannot stop its prover or solver. Reclaim that
-		# group before forgetting it, while still collecting the peer log.
-		if ((status != 0)); then
-			kill -KILL -- "-${pids[index]}" 2>/dev/null || true
+		wait -n -p completed "${pids[@]}" || status=$?
+		if [[ -z ${completed:-} ]]; then
+			echo "Could not identify a completed F* worker" >&2
+			exit 1
 		fi
-		if ((worker_status == 0)); then worker_status=$status; fi
-		unset 'pids[index]'
+		for index in "${!pids[@]}"; do
+			[[ ${pids[index]} == "$completed" ]] || continue
+			if ((status != 0)); then
+				kill -KILL -- "-$completed" 2>/dev/null || true
+			fi
+			statuses[index]=$status
+			unset 'pids[index]'
+			break
+		done
 	done
+	worker_status=${statuses[0]}
+	if ((worker_status == 0)); then worker_status=${statuses[1]}; fi
 	finish_workers
 	trap - EXIT INT TERM
 	((worker_status == 0)) || exit "$worker_status"
