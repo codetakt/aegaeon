@@ -161,6 +161,8 @@ One executes `server-regressions` and `server-exchange-lifetime` in registry
 order. The other executes the remaining groups. Each worker owns its Cargo
 targets for discovery and verification. Request directories and the final
 result list follow registry order regardless of which worker finishes first.
+The coordinator prints each completed request's status, evidence and optional
+failure tail together. Output blocks can appear in either completion order.
 The coordinator takes the input snapshots around the entire evaluation and
 replays every request before writing the gate. A worker failure blocks the gate.
 

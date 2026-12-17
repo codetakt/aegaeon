@@ -1621,8 +1621,6 @@ def execute_partition(
                 request_dir = run_dir / "requests" / f"{index:02d}"
                 request_dir.mkdir(parents=True)
                 write_json_new(request_dir / "result.json", result)
-                print(f"{harness['name']}: fault", flush=True)
-                print(evidence_line(result, {}), flush=True)
                 yield index
             continue
         target = request_target(group, meta, build_root, shared_request_targets)
@@ -1666,13 +1664,23 @@ def execute_partition(
             if (request_dir / "kani-metadata.json").is_file():
                 result["metadata_sha256"] = digest_file(request_dir / "kani-metadata.json")
             write_json_new(request_dir / "result.json", result)
-            print(f"{harness['name']}: {result['status']}", flush=True)
-            print(evidence_line(result, invocation), flush=True)
-            if result["status"] != "accepted":
-                print(f"--- last lines of {request_dir.name}/output.log ---", flush=True)
-                print(log_tail(request_dir / "output.log"), flush=True)
-                print("--- end ---", flush=True)
             yield index
+
+
+def report_request(request_dir: pathlib.Path, result: dict[str, Any]) -> None:
+    """Only the coordinator writes request diagnostics, after the worker closes its files."""
+    invoked = "command_sha256" in result
+    invocation = load_json(request_dir / "command.json") if invoked else {}
+    lines = [f"{result['harness']['name']}: {result['status']}", evidence_line(result, invocation)]
+    if invoked and result["status"] != "accepted":
+        lines.extend(
+            [
+                f"--- last lines of {request_dir.name}/output.log ---",
+                log_tail(request_dir / "output.log"),
+                "--- end ---",
+            ]
+        )
+    print("\n".join(lines), flush=True)
 
 
 def interrupt_execution(signum: int, _frame: Any) -> None:
@@ -1832,6 +1840,7 @@ def run(args: argparse.Namespace) -> int:
             raise AdmissionError("duplicate or out-of-range request completion")
         request = pathlib.Path("requests") / f"{index:02d}"
         result = load_json(run_dir / request / "result.json")
+        report_request(run_dir / request, result)
         completed[index] = {**result, "request_dir": request.as_posix()}
         record["results"] = [completed[i] for i in sorted(completed)]
         (run_dir / "evaluation.json").write_text(

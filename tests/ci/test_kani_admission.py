@@ -1630,6 +1630,32 @@ sys.exit(2)
         (run_dir,) = self.output.glob("run-*")
         assert len(list((run_dir / "requests").glob("*/result.json"))) == 3
 
+    def test_two_workers_keep_each_failure_with_its_evidence_and_log(self) -> None:
+        self.registry["groups"][1]["id"] = "server-regressions"
+        self.write_registry(self.registry)
+        barrier = self.root / "discoveries"
+        barrier.mkdir()
+        self.fake(mode="fail", fail_suffix="", discovery_barrier=str(barrier))
+        result = self.invoke("--workers", "2")
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert not (self.output / "gate.json").exists()
+        (run_dir,) = self.output.glob("run-*")
+        assert result.stdout.count("KANI-EVIDENCE ") == 3
+        assert result.stdout.count("--- end ---") == 3
+        for request in sorted((run_dir / "requests").iterdir()):
+            record = json.loads((request / "result.json").read_text())
+            assert record["status"] == "rejected"
+            harness = record["harness"]["name"]
+            header = f"{harness}: rejected\nKANI-EVIDENCE "
+            assert result.stdout.count(header) == 1
+            evidence, _, tail = result.stdout.split(header)[1].partition("\n")
+            assert json.loads(evidence)["harness"] == harness
+            assert json.loads(evidence)["log_sha256"] == record["log_sha256"]
+            log = (request / "output.log").read_text().rstrip("\n")
+            assert tail.startswith(
+                f"--- last lines of {request.name}/output.log ---\n{log}\n--- end ---\n"
+            )
+
     def test_two_workers_cancel_their_active_tool_groups(self) -> None:
         self.registry["groups"][1]["id"] = "server-regressions"
         self.write_registry(self.registry)
