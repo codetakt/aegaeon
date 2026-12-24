@@ -9,6 +9,7 @@ license = "Apache-2.0"
 cargo-fuzz = true
 
 [dependencies]
+aegaeon-pure = { path = "../crates/pure", version = "0.1.0" }
 libfuzzer-sys = "0.4"
 aegaeon-server = { path = "../crates/server", version = "0.9.0-beta" }
 base64 = "0.22"
@@ -64,5 +65,11 @@ doc = false
 [[bin]]
 name = "fuzz_hosted_brand_png"
 path = "fuzz_targets/fuzz_hosted_brand_png.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_webauthn"
+path = "fuzz_targets/fuzz_webauthn.rs"
 test = false
 doc = false

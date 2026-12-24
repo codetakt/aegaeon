@@ -6595,7 +6595,7 @@ global:
   ci_check: kani-verification
   status: partial
   notes:
-  - Signed ceremony verification and durable state updates remain open in Issue 531.
+  - Mounted ceremony verification and durable state updates remain open in Issue 531.
 - id: WEBAUTHN-004
   section: 'WebAuthn assertion verification, local signature counter policy'
   requirement: Local policy
@@ -6613,7 +6613,7 @@ global:
   ci_check: kani-verification
   status: partial
   notes:
-  - Signed ceremony verification and durable state updates remain open in Issue 531.
+  - Mounted ceremony verification and durable state updates remain open in Issue 531.
 
 - id: WEBAUTHN-006
   section: 'WebAuthn cryptographic challenges, local lifetime and consumption policy'
@@ -6633,8 +6633,97 @@ global:
   ci_check: kani-verification
   status: partial
   notes:
-  - Unit tests cover purpose, current RP and decoded client data. PostgreSQL tests cover competing finish attempts and commit failure. Browser and signature verification remain open in Issue 531.
+  - Unit tests cover purpose, current RP and decoded client data. PostgreSQL tests cover competing finish attempts and commit failure. The offline verifier remains disconnected from browser ceremonies in Issue 531.
 
+- id: WEBAUTHN-007
+  section: 'WebAuthn collected client data, offline verifier'
+  requirement: Local policy
+  description: Check decoded JSON members, exact HTTPS binding and challenge while retaining the original bytes.
+  module: crates/pure/src/local_auth/client_data.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: client_wire
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: client_utf8_span
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: challenge_encoding
+  tests:
+  - crates/pure/src/local_auth/wire_tests.rs
+  - crates/server/src/local_auth_verifier/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. HTTP ceremonies and durable integration remain open under Issue 531.
+- id: WEBAUTHN-008
+  section: 'WebAuthn authenticator data, offline verifier'
+  requirement: Local policy
+  description: Bind the RP hash, flags, counter, credential and extensions to the requested ceremony.
+  module: crates/pure/src/local_auth/auth_data.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: authenticator_wire
+  tests:
+  - crates/pure/src/local_auth/wire_tests.rs
+  - crates/server/src/local_auth_verifier/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. HTTP ceremonies and durable integration remain open under Issue 531.
+- id: WEBAUTHN-009
+  section: 'WebAuthn credential key admission, offline verifier'
+  requirement: Local policy
+  description: Accept only canonical public EC2 P-256, EC2 P-384 and OKP Ed25519 key shapes.
+  module: crates/pure/src/local_auth/cose.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: cose_wire
+  tests:
+  - crates/pure/src/local_auth/wire_tests.rs
+  - crates/server/src/local_auth_verifier/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. HTTP ceremonies and durable integration remain open under Issue 531.
+- id: WEBAUTHN-010
+  section: 'WebAuthn registration evidence and signatures, offline verifier'
+  requirement: Local policy
+  description: Separate none, self and certificate-backed packed statements and verify the applicable signatures and offline certificate path.
+  module: crates/pure/src/local_auth/attestation.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: attestation_wire
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: attestation_profiles
+  tests:
+  - crates/pure/src/local_auth/wire_tests.rs
+  - crates/server/src/local_auth_verifier/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. HTTP ceremonies and durable integration remain open under Issue 531.
+- id: WEBAUTHN-011
+  section: 'WebAuthn offline metadata and hardware policy, offline verifier'
+  requirement: Local policy
+  description: Verify operator-supplied signed metadata, model authorization, effective status and non-exportability evidence before hardware use.
+  module: crates/pure/src/local_auth/mds.rs
+  proof:
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: metadata_policy
+  tests:
+  - crates/pure/src/local_auth/wire_tests.rs
+  - crates/server/src/local_auth_verifier/tests.rs
+  ci_check: kani-verification
+  status: partial
+  notes:
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. HTTP ceremonies and durable integration remain open under Issue 531.
 - id: 6238-002
   section: 'RFC 6238 §5.2 and §6, local verification window and replay policy'
   requirement: Local policy
@@ -6652,7 +6741,7 @@ global:
   ci_check: kani-verification
   status: partial
   notes:
-  - Signed ceremony verification and durable state updates remain open in Issue 531.
+  - Mounted ceremony verification and durable state updates remain open in Issue 531.
 - id: global-ORG-RECOVERY-HISTORY
   section: Aegaeon recovery history profile
   requirement: project-profile

@@ -51,7 +51,7 @@ pub enum Purpose {
 }
 
 impl Purpose {
-    fn client_data_type(self) -> &'static str {
+    pub(super) fn client_data_type(self) -> &'static str {
         match self {
             Self::Enrollment { .. } | Self::RecoveryEnrollment { .. } => "webauthn.create",
             Self::DiscoverableSignIn
@@ -74,43 +74,45 @@ pub struct Binding<'a> {
 impl Binding<'_> {
     // The issuer adapter provides the canonical DNS hostname and serialized
     // HTTPS origin. Check their relationship again before using stored state.
-    fn consistent(self) -> bool {
+    pub(super) fn consistent(self) -> bool {
         let Some(authority) = self.origin.strip_prefix("https://") else {
             return false;
         };
         // The configured name is already lower-case ASCII (IDNs use A-labels).
         // Reject malformed stored names even when both stored strings agree.
-        if self.rp_id.len() > 253
-            || !self.rp_id.split('.').all(|label| {
-                (1..=63).contains(&label.len())
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
-                    && label
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            })
-        {
+        if self.rp_id.len() > 253 {
             return false;
         }
-        // Reject numeric final labels, including the hexadecimal forms
-        // that the URL host parser can interpret as IPv4 numbers.
-        if self.rp_id.rsplit('.').next().is_some_and(|last| {
-            last.bytes().all(|b| b.is_ascii_digit())
-                || last
-                    .strip_prefix("0x")
-                    .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        }) {
+        let mut last = &[][..];
+        for label in self.rp_id.as_bytes().split(|&b| b == b'.') {
+            if !(1..=63).contains(&label.len())
+                || label.starts_with(b"-")
+                || label.ends_with(b"-")
+                || !label
+                    .iter()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+            {
+                return false;
+            }
+            last = label;
+        }
+        // Reject numeric final labels, including hexadecimal IPv4 forms.
+        if last.iter().all(u8::is_ascii_digit)
+            || last
+                .strip_prefix(b"0x")
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+        {
             return false;
         }
         // Require the exact issuer hostname. A parent-domain RP could share
         // credential scope with the separate management RP (#315).
-        match authority.split_once(':') {
-            None => authority == self.rp_id,
-            Some((host, port)) => {
-                host == self.rp_id
-                    && !port.starts_with(['+', '0'])
+        match authority.strip_prefix(self.rp_id) {
+            Some("") => true,
+            Some(suffix) => suffix.strip_prefix(':').is_some_and(|port| {
+                !port.starts_with(['+', '0'])
                     && port.parse::<u16>().is_ok_and(|n| n != 0 && n != 443)
-            }
+            }),
+            None => false,
         }
     }
 }
@@ -214,9 +216,6 @@ impl Claimed<'_> {
             && data.top_origin.is_none()
             && data.ceremony_type == current.purpose.client_data_type()
             && data.origin == current.origin
-            && data.challenge.len() == self.bytes.len()
-            // Accumulate every byte difference without a mismatch early exit.
-            && data.challenge.iter().zip(&self.bytes)
-                .fold(0u8, |acc, (&a, &b)| acc | (a ^ b)) == 0
+            && super::equal32(data.challenge, &self.bytes)
     }
 }

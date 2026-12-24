@@ -21,6 +21,9 @@ verified-claim = ["ffi/verified-claim", "aegaeon-jose/verified-claim"]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(fuzzing)'] }
 
 [dependencies]
+der = { version = "=0.8.2", default-features = false }
+webpki = { package = "rustls-webpki", version = "=0.103.16", default-features = false, features = ["std", "aws-lc-rs"] }
+rustls-pki-types = "=1.12.0"
 aegaeon-attribute-mapping = { path = "../attribute-mapping", version = "0.9.0-beta" }
 ffi = { path = "../ffi", version = "0.9.0-beta", features = ["everparse_idtoken"] }
 aegaeon-pure = { path = "../pure", version = "0.1.0" }

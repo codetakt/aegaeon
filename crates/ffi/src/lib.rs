@@ -962,6 +962,20 @@ pub const fn rsa_pss_verified_backend_available() -> bool {
     cfg!(all(not(kani), not(test), not(no_mbedtls)))
 }
 
+/// Runtime key admission for WebAuthn. This is distinct from the native
+/// signature verifier and is not part of its verification claim.
+#[must_use]
+pub fn valid_ed25519_credential(bytes: &[u8]) -> bool {
+    let Ok(encoded) = <&[u8; 32]>::try_from(bytes) else {
+        return false;
+    };
+    let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(encoded) else {
+        return false;
+    };
+    let point = key.to_edwards();
+    !key.is_weak() && point.is_torsion_free() && point.compress().as_bytes() == encoded
+}
+
 /// Safe wrapper around the C `jws_ed25519_verify` function.
 ///
 /// In production builds this routes to `EverCrypt_Ed25519_verify` (HACL*/`EverCrypt`,

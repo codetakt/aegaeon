@@ -1,0 +1,321 @@
+//! Offline fixtures generated independently with Python cryptography. No
+//! private keys. Fixed UTC clock, synthetic root, issuer and metadata signer.
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+const NOW: i64 = 1798761600;
+const ID: Aaguid = [
+    0x12, 0x34, 0x56, 0x78, 0x12, 0x34, 0x56, 0x78, 0xab, 0xcd, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc,
+];
+const CHALLENGE: [u8; 32] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31,
+];
+fn v(name: &str) -> &'static [u8] {
+    static VECTORS: LazyLock<BTreeMap<String, Vec<u8>>> = LazyLock::new(|| {
+        let fields: BTreeMap<String, String> =
+            serde_json::from_str(include_str!("vectors.json")).unwrap();
+        fields
+            .into_iter()
+            .map(|(k, value)| (k, STANDARD.decode(value).unwrap()))
+            .collect()
+    });
+    &VECTORS[name]
+}
+
+fn ordinary(admin: bool) -> Context<'static> {
+    Context {
+        binding: Binding {
+            rp_id: if admin {
+                "admin.example.org"
+            } else {
+                "example.org"
+            },
+            origin: if admin {
+                "https://admin.example.org"
+            } else {
+                "https://example.org"
+            },
+            purpose: Purpose::Enrollment {
+                account: 1.try_into().unwrap(),
+                session: 2.try_into().unwrap(),
+            },
+        },
+        challenge: &CHALLENGE,
+        require_uv: true,
+        now: NOW,
+        policy: Policy::Ordinary(Trust {
+            roots: &[],
+            crls: &[],
+        }),
+    }
+}
+
+fn assertion<'a>(host: &str, raw: &'a [u8], signature: &'a [u8]) -> Assertion<'a> {
+    Assertion {
+        credential_id: b"id",
+        client_data: v(&format!("{host}_get")),
+        authenticator_data: raw,
+        signature,
+    }
+}
+fn stored<'a>(reg: &'a Registration<'a>) -> Stored<'a> {
+    Stored {
+        id: reg.credential.id,
+        key: reg.credential.key,
+        eligible: reg.state.backup.eligible,
+        counter: reg.state.counter,
+        hardware: reg.hardware.as_ref(),
+    }
+}
+
+#[test]
+fn same_adapter_for_both_rps_and_all_algorithms() {
+    for label in ["p256", "p384", "ed", "admin"] {
+        let mut context = ordinary(label == "admin");
+        let host = context.binding.rp_id;
+        let client = v(&format!("{host}_create"));
+        let object = v(&format!("{label}_self"));
+        let reg = context
+            .register(client, object, Conveyance::Direct)
+            .unwrap();
+        assert!(reg.hardware.is_none());
+        let mut altered = client.to_vec();
+        altered.push(b' ');
+        assert!(context
+            .register(&altered, object, Conveyance::Direct)
+            .is_none());
+        assert!(ordinary(label != "admin")
+            .register(client, object, Conveyance::None)
+            .is_none());
+        context.binding.purpose = Purpose::DiscoverableSignIn;
+        let raw = [&sha256_digest(host.as_bytes())[..], &[5, 0, 0, 0, 1]].concat();
+        let sig = v(&format!("{label}_get"));
+        let state = context
+            .authenticate(&stored(&reg), assertion(host, &raw, sig))
+            .unwrap();
+        assert_eq!(state.counter, 1);
+        assert!(state.user_verified);
+        let mut changed = sig.to_vec();
+        changed[0] ^= 1;
+        assert!(context
+            .authenticate(&stored(&reg), assertion(host, &raw, &changed))
+            .is_none());
+        assert!(context
+            .authenticate(&stored(&reg), assertion(host, &raw, v("fixed")))
+            .is_none());
+        let mut previous = stored(&reg);
+        previous.counter = 1;
+        assert!(context
+            .authenticate(&previous, assertion(host, &raw, sig))
+            .is_none());
+    }
+}
+
+fn append(out: &mut Vec<u8>, value: &[u8]) {
+    if value.len() < 256 {
+        out.extend([0x58, value.len() as u8]);
+    } else {
+        out.push(0x59);
+        out.extend((value.len() as u16).to_be_bytes());
+    }
+    out.extend(value);
+}
+fn packed(leaf: &str, issuer: &str, backup: bool) -> Vec<u8> {
+    let mut object = b"\xa3cfmtfpackedgattStmt\xa3calg\x26csig".to_vec();
+    append(
+        &mut object,
+        v(if backup { "backup_sig" } else { "full_sig" }),
+    );
+    object.extend(b"cx5c\x82");
+    append(&mut object, v(leaf));
+    append(&mut object, v(issuer));
+    object.extend(b"hauthData");
+    let mut data = v("auth").to_vec();
+    if backup {
+        data[32] |= 8;
+    }
+    append(&mut object, &data);
+    object
+}
+
+#[test]
+fn full_signature_profile_chain_and_revocation_are_independent_requirements() {
+    let verify = |raw: &[u8], root: &str, crls: &[&[u8]]| {
+        let mut context = ordinary(false);
+        let roots = [v(root)];
+        context.policy = Policy::Ordinary(Trust {
+            roots: &roots,
+            crls,
+        });
+        context
+            .register(v("example.org_create"), raw, Conveyance::Direct)
+            .is_some_and(|r| r.hardware.is_none())
+    };
+    let lists = [v("root_crl"), v("issuer_crl")];
+    let mut full = packed("leaf", "ca", false);
+    assert!(verify(&full, "root", &lists));
+    assert!(verify(&packed("plain", "ca", false), "root", &lists));
+    for name in [
+        "bad_ou",
+        "bad_id",
+        "critical",
+        "bad_der",
+        "swapped",
+        "expired",
+        "bad_usage",
+        "no_bc",
+    ] {
+        assert!(
+            !verify(&packed(name, "ca", false), "root", &lists),
+            "{name}"
+        );
+    }
+    assert!(!verify(&packed("leaf", "not_ca", false), "root", &lists));
+    assert!(!verify(&full, "pathlen", &lists));
+    assert!(!verify(&full, "mds_root", &lists));
+    for list in ["revoked", "stale", "future"] {
+        assert!(!verify(&full, "root", &[lists[0], v(list)]));
+    }
+    assert!(!verify(&full, "root", &[v("revoked_ca"), lists[1]]));
+    assert!(!verify(&full, "root", &lists[1..]));
+    assert!(!verify(&full, "root", &[]));
+    let mut broken = lists[1].to_vec();
+    *broken.last_mut().unwrap() ^= 1;
+    assert!(!verify(&full, "root", &[lists[0], &broken]));
+    let pos = full
+        .windows(v("full_sig").len())
+        .position(|s| s == v("full_sig"))
+        .unwrap();
+    full[pos + 6] ^= 1;
+    assert!(!verify(&full, "root", &lists));
+}
+
+#[test]
+fn offline_signed_metadata_profile_and_exact_cutoff() {
+    let roots = [v("mds_root")];
+    let crls = [v("mds_crl")];
+    let trust = Trust {
+        roots: &roots,
+        crls: &crls,
+    };
+    let cutoff = NOW + 31 * 86400;
+    for name in ["blob", "es384", "ps256", "rs256"] {
+        let snapshot =
+            Snapshot::verify(v(name), 6, cutoff - 1, trust).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(snapshot.serial(), 7);
+        assert_eq!(snapshot.digest(), sha256_digest(v(name)));
+        assert!(snapshot.evidence(&ID, cutoff).is_none_or(|m| !m.current));
+    }
+    for (name, serial, now) in [
+        ("url", 6, NOW),
+        ("blob", 7, NOW),
+        ("blob", 8, NOW),
+        ("blob", 6, cutoff),
+        ("blob", 6, cutoff + 1),
+    ] {
+        assert!(Snapshot::verify(v(name), serial, now, trust).is_none());
+    }
+    let mut blob = v("blob").to_vec();
+    let offset = blob.len() - 5;
+    blob[offset] = if blob[offset] == b'A' { b'B' } else { b'A' };
+    assert!(Snapshot::verify(&blob, 0, NOW, trust).is_none());
+    assert!(Snapshot::verify(
+        v("blob"),
+        0,
+        NOW,
+        Trust {
+            roots: &roots,
+            crls: &[v("revoked_signer")]
+        }
+    )
+    .is_none());
+    assert!(Snapshot::verify(
+        v("blob"),
+        0,
+        NOW,
+        Trust {
+            roots: &[v("root")],
+            crls: &crls
+        }
+    )
+    .is_none());
+}
+
+#[test]
+fn hardware_requires_positive_evidence_at_both_ceremonies() {
+    let trust = Trust {
+        roots: &[v("mds_root")],
+        crls: &[v("mds_crl")],
+    };
+    let crls = [v("root_crl"), v("issuer_crl")];
+    let full = packed("leaf", "ca", false);
+    let client = v("example.org_create");
+    let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
+    for name in [
+        "REVOKED",
+        "USER_VERIFICATION_BYPASS",
+        "ATTESTATION_KEY_COMPROMISE",
+        "USER_KEY_REMOTE_COMPROMISE",
+        "USER_KEY_PHYSICAL_COMPROMISE",
+        "software",
+    ] {
+        let snapshot = Snapshot::verify(v(name), 6, NOW, trust).unwrap();
+        assert!(snapshot.evidence(&[1; 16], NOW).is_none());
+        let qualification = Qualification {
+            model: ID,
+            digest: snapshot.digest(),
+            non_exportable: true,
+        };
+        let mut context = ordinary(false);
+        context.policy = Policy::RequireHardware(HardwarePolicy {
+            snapshot: &snapshot,
+            qualification: &qualification,
+            attestation_crls: &crls,
+            models: Models {
+                allow: &[ID],
+                deny: &[],
+            },
+        });
+        let result = context.register(client, &full, Conveyance::Direct);
+        if name == "software" {
+            assert!(result.is_none());
+            continue;
+        }
+        let reg = result.unwrap();
+        assert!(reg.hardware.is_some());
+        assert!(context.register(client, &full, Conveyance::None).is_none());
+        assert!(context
+            .register(client, &packed("leaf", "ca", true), Conveyance::Direct)
+            .is_none());
+        assert!(context
+            .register(client, v("ed_self"), Conveyance::Direct)
+            .is_none());
+        let mut none = b"\xa3cfmtdnonegattStmt\xa0hauthData".to_vec();
+        append(&mut none, v("auth"));
+        assert!(context
+            .register(client, &none, Conveyance::Direct)
+            .is_none());
+        assert!(ordinary(false)
+            .register(client, &none, Conveyance::None)
+            .unwrap()
+            .hardware
+            .is_none());
+        context.now += 86400;
+        assert!(context
+            .register(client, &full, Conveyance::Direct)
+            .is_none());
+        context.binding.purpose = Purpose::DiscoverableSignIn;
+        let verify = |c: &Context<'_>| {
+            c.authenticate(&stored(&reg), assertion("example.org", &raw, v("ed_get")))
+        };
+        assert!(verify(&context).is_none());
+        context.now -= 1;
+        assert!(verify(&context).is_some());
+        if let Policy::RequireHardware(ref mut policy) = context.policy {
+            policy.models.deny = &[ID];
+        }
+        assert!(verify(&context).is_none());
+    }
+}

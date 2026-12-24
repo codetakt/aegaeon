@@ -8,6 +8,8 @@ extend-glob = ["fragment-vectors.json"]
 extend-ignore-re = ['"fragment"\s*:\s*"#aegaeon=[A-Za-z0-9_-]+"']
 
 [default.extend-words]
+# CBOR Object Signing and Encryption (RFC 9052), including the Rust module.
+cose = "cose"
 # GnuPG --with-colons fingerprint record type.
 fpr = "fpr"
 aegaeon = "aegaeon"

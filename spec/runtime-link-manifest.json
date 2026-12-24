@@ -22,7 +22,7 @@
       "critical": true
     },
     "crates/ffi/src/lib.rs": {
-      "sha256": "157ce4ede3ad227423106a6cf8a5a8f4637409496becf2c808dbf8d86d64af74",
+      "sha256": "fb4d99e01aeb90929db9cfa793c46053266471a651085b1287a6e2b9f83bd5b1",
       "entries": [
         "9449-001",
         "9449-002"
@@ -447,7 +447,7 @@
       "critical": true
     },
     "crates/crypto/src/mac.rs": {
-      "sha256": "b9006743bb2cefb4fe846eeb5bb64215bcb554dc03ce6b7f76a3582de99c67e6",
+      "sha256": "80581ea25aed101e21c001d015fef487b13db1dad14ec2b3e730200f029af7e4",
       "sources": [
         "monitored:crates/crypto/src/**/*.rs"
       ],
@@ -468,7 +468,7 @@
       "critical": true
     },
     "crates/crypto/src/signature.rs": {
-      "sha256": "b096b05407f614f8fd25cfc6d270c31f3cf42b0874b12135426694c6c1e147ac",
+      "sha256": "8b11436f13eddad70df92b10a34dc19accd0686f97357c6e2c1fac8452f3572e",
       "sources": [
         "monitored:crates/crypto/src/**/*.rs"
       ],
