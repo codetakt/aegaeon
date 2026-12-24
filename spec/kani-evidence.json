@@ -1643,16 +1643,25 @@
         {
           "name": "local_auth::client_wire",
           "file": "crates/kani-harness/src/local_auth.rs",
-          "domain": "Complete fixed get document with nested array, object, escapes, number and literals. Every 32-byte expected challenge. Covers the full 43-byte encoded field and four container levels at most. Does not enumerate 4096 bytes or 64 values. Unwind 46.",
+          "domain": "Complete fixed 182-byte get document including nested containers, Unicode escapes, numbers and literals. Scan and verify with every 32-byte expected challenge. Does not enumerate 4096 bytes or 64 values. Unwind 184.",
           "rows": [
             "WEBAUTHN-007"
           ],
-          "unwind": 46
+          "unwind": 184
+        },
+        {
+          "name": "local_auth::client_wire_mutations",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "Every single-byte substitution and prefix length of a 23-byte object with an escaped surrogate pair, number, array and nested object. Check the production syntax scanner and completion of unchanged prefixes. UTF-8, key uniqueness and ceremony checks run separately. Unwind 24.",
+          "rows": [
+            "WEBAUTHN-007"
+          ],
+          "unwind": 24
         },
         {
           "name": "local_auth::client_utf8_span",
           "file": "crates/kani-harness/src/local_auth.rs",
-          "domain": "All one- and two-byte chunks between JSON escapes including malformed UTF-8. Production admits longer UTF-8 spans within the 4096-byte document limit. Unwind 4.",
+          "domain": "All one- and two-byte inputs to the document UTF-8 check, including malformed sequences. Longer documents are outside this harness. Unwind 4.",
           "rows": [
             "WEBAUTHN-007"
           ],
@@ -1688,7 +1697,7 @@
         {
           "name": "local_auth::attestation_wire",
           "file": "crates/kani-harness/src/local_auth.rs",
-          "domain": "Every single-octet substitution and truncation of a complete short packed chain envelope. Covers length and type boundaries, opaque contents sampled within the 65535-byte cap. Unwind 34.",
+          "domain": "Every single-octet substitution and prefix length of a short packed envelope with authData before fmt and attStmt, and x5c before sig and alg. Certificate bytes are opaque. Unwind 34.",
           "rows": [
             "WEBAUTHN-010"
           ],
@@ -1697,7 +1706,7 @@
         {
           "name": "local_auth::attestation_profiles",
           "file": "crates/kani-harness/src/local_auth.rs",
-          "domain": "Complete none, self and full inputs, including the maximum six opaque certificate slots and three container levels. No cryptographic provider or large certificate proof. Unwind 34.",
+          "domain": "Complete none, self and full inputs with distinct map orders, including attStmt before fmt, sig before alg and a six-slot chain. No cryptographic provider or large certificate proof. Unwind 34.",
           "rows": [
             "WEBAUTHN-010"
           ],

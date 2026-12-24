@@ -6638,12 +6638,15 @@ global:
 - id: WEBAUTHN-007
   section: 'WebAuthn collected client data, offline verifier'
   requirement: Local policy
-  description: Check decoded JSON members, exact HTTPS binding and challenge while retaining the original bytes.
+  description: Scan bounded JSON, check UTF-8 and unique decoded keys, and verify the exact HTTPS binding and challenge while retaining the original bytes.
   module: crates/pure/src/local_auth/client_data.rs
   proof:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: client_wire
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: client_wire_mutations
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: client_utf8_span
@@ -6692,7 +6695,7 @@ global:
 - id: WEBAUTHN-010
   section: 'WebAuthn registration evidence and signatures, offline verifier'
   requirement: Local policy
-  description: Separate none, self and certificate-backed packed statements and verify the applicable signatures and offline certificate path.
+  description: Accept any order of the unique attestation keys, enforce offered credential algorithms and verify the applicable signatures and offline certificate path. Require a matching leaf AAGUID extension for hardware qualification.
   module: crates/pure/src/local_auth/attestation.rs
   proof:
   - type: kani

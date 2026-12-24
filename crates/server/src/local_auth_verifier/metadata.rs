@@ -61,7 +61,8 @@ struct Statement {
 
 #[derive(Deserialize)]
 struct Info {
-    aaguid: String,
+    aaguid: Option<String>,
+    #[serde(default)]
     versions: Vec<String>,
 }
 
@@ -133,12 +134,13 @@ fn model(id: Aaguid, statement: Statement, reports: Vec<Report>) -> Option<Model
             .all(|v| matches!(v.as_str(), "hardware" | "tee" | "secure_element"))
         && statement.authenticator_get_info.is_some_and(|info| {
             let uuid = Uuid::from_bytes(id);
-            (info.aaguid.eq_ignore_ascii_case(&uuid.simple().to_string())
-                || model_id(&info.aaguid) == Some(id))
-                && info
-                    .versions
-                    .iter()
-                    .any(|v| matches!(v.as_str(), "FIDO_2_0" | "FIDO_2_1" | "FIDO_2_2"))
+            info.aaguid.as_deref().is_some_and(|value| {
+                value.eq_ignore_ascii_case(&uuid.simple().to_string())
+                    || model_id(value) == Some(id)
+            }) && info
+                .versions
+                .iter()
+                .any(|v| matches!(v.as_str(), "FIDO_2_0" | "FIDO_2_1" | "FIDO_2_2"))
         });
     let roots = certificates(&statement.attestation_root_certificates, 64)?;
     let reports = reports

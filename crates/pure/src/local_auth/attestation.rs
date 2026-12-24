@@ -1,4 +1,4 @@
-//! Canonical registration envelope. Certificate and signature bytes are
+//! Bounded registration envelope with unordered maps. Certificate and signature bytes are
 //! untrusted until the separate verification adapter accepts them.
 use super::{auth_data, cbor::Cursor, cose::Algorithm};
 pub const MAX_BYTES: usize = 65535;
@@ -36,22 +36,7 @@ pub struct Object<'a> {
     pub statement: Statement<'a>,
 }
 
-fn packed<'a>(c: &mut Cursor<'a>) -> Option<Statement<'a>> {
-    let map = c.byte()?;
-    if !matches!(map, 0xa2 | 0xa3) {
-        return None;
-    }
-    c.literal(b"\x63alg")?;
-    let algorithm = Algorithm::read(c)?;
-    c.literal(b"\x63sig")?;
-    let signature = c.bytes(MAX_SIGNATURE)?;
-    if map == 0xa2 {
-        return Some(Statement::SelfSigned {
-            algorithm,
-            signature,
-        });
-    }
-    c.literal(b"\x63x5c")?;
+fn certificates<'a>(c: &mut Cursor<'a>) -> Option<Chain<'a>> {
     let n = usize::from(c.byte()?.checked_sub(0x80)?);
     if !(1..=MAX_CERTS).contains(&n) {
         return None;
@@ -60,13 +45,65 @@ fn packed<'a>(c: &mut Cursor<'a>) -> Option<Statement<'a>> {
         certs: [&[]; MAX_CERTS],
         len: n,
     };
-    for slot in &mut chain.certs[..n] {
+    for (i, slot) in chain.certs.iter_mut().enumerate() {
+        if i == n {
+            break;
+        }
         *slot = c.bytes(MAX_CERT_BYTES)?;
     }
-    Some(Statement::Full {
-        algorithm,
-        signature,
-        chain,
+    Some(chain)
+}
+
+fn statement<'a>(c: &mut Cursor<'a>) -> Option<Statement<'a>> {
+    let full = match c.byte()? {
+        0xa0 => return Some(Statement::None),
+        0xa2 => false,
+        0xa3 => true,
+        _ => return None,
+    };
+    // There are exactly two scalar fields. In a full statement, x5c can
+    // precede, separate or follow them. Decode the chain only once.
+    let (mut algorithm, mut signature) = (None, None);
+    let mut scalar = |c: &mut Cursor<'a>| {
+        match c.take(4)? {
+            b"\x63alg" if algorithm.is_none() => algorithm = Some(Algorithm::read(c)?),
+            b"\x63sig" if signature.is_none() => signature = Some(c.bytes(MAX_SIGNATURE)?),
+            _ => return None,
+        }
+        Some(())
+    };
+    let mut read = 0;
+    for _ in 0..2 {
+        if full && matches!(c.0, [0x63, b'x', b'5', b'c', ..]) {
+            break;
+        }
+        scalar(c)?;
+        read += 1;
+    }
+    let chain = if full {
+        c.literal(b"\x63x5c")?;
+        let chain = certificates(c)?;
+        for i in 0..2 {
+            if i < read {
+                continue;
+            }
+            scalar(c)?;
+        }
+        Some(chain)
+    } else {
+        None
+    };
+    let (algorithm, signature) = (algorithm?, signature?);
+    Some(match chain {
+        Some(chain) => Statement::Full {
+            algorithm,
+            signature,
+            chain,
+        },
+        None => Statement::SelfSigned {
+            algorithm,
+            signature,
+        },
     })
 }
 
@@ -75,23 +112,43 @@ pub fn parse<'a>(raw: &'a [u8], rp_hash: &[u8; 32], require_uv: bool) -> Option<
         return None;
     }
     let mut c = Cursor(raw);
-    c.literal(b"\xa3\x63fmt")?;
-    let statement = match c.byte()? {
-        0x64 => {
-            c.literal(b"none\x67attStmt\xa0")?;
-            Statement::None
+    c.literal(b"\xa3")?;
+    let (mut packed, mut stmt, mut auth) = (None, None, None);
+    // The three keys have distinct lengths. Require minimal text headers and
+    // the exact key bytes, but defer fmt / attStmt agreement until both exist.
+    for _ in 0..MAX_PAIRS {
+        match c.byte()? {
+            0x63 if packed.is_none() => {
+                c.literal(b"fmt")?;
+                packed = Some(match c.byte()? {
+                    0x64 => {
+                        c.literal(b"none")?;
+                        false
+                    }
+                    0x66 => {
+                        c.literal(b"packed")?;
+                        true
+                    }
+                    _ => return None,
+                });
+            }
+            0x67 if stmt.is_none() => {
+                c.literal(b"attStmt")?;
+                stmt = Some(statement(&mut c)?);
+            }
+            0x68 if auth.is_none() => {
+                c.literal(b"authData")?;
+                auth = Some(c.bytes(auth_data::MAX_BYTES)?);
+            }
+            _ => return None,
         }
-        0x66 => {
-            c.literal(b"packed\x67attStmt")?;
-            packed(&mut c)?
-        }
-        _ => return None,
-    };
-    c.literal(b"\x68authData")?;
-    let bytes = c.bytes(auth_data::MAX_BYTES)?;
-    if !c.0.is_empty() {
+    }
+    let statement = stmt?;
+    let is_packed = !matches!(statement, Statement::None);
+    if !c.0.is_empty() || packed? != is_packed {
         return None;
     }
+    let bytes = auth?;
     let data = auth_data::parse(bytes, rp_hash, require_uv, auth_data::Ceremony::Create).ok()?;
     if let Statement::SelfSigned { algorithm, .. } = &statement {
         if *algorithm != data.credential?.key.algorithm() {

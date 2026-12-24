@@ -44,6 +44,7 @@ fn ordinary(admin: bool) -> Context<'static> {
         },
         challenge: &CHALLENGE,
         require_uv: true,
+        allowed_algorithms: &[Algorithm::Es256, Algorithm::Es384, Algorithm::Ed25519],
         now: NOW,
         policy: Policy::Ordinary(Trust {
             roots: &[],
@@ -93,22 +94,43 @@ fn same_adapter_for_both_rps_and_all_algorithms() {
         let raw = [&sha256_digest(host.as_bytes())[..], &[5, 0, 0, 0, 1]].concat();
         let sig = v(&format!("{label}_get"));
         let state = context
-            .authenticate(&stored(&reg), assertion(host, &raw, sig))
+            .authenticate(&stored(&reg), &assertion(host, &raw, sig))
             .unwrap();
         assert_eq!(state.counter, 1);
         assert!(state.user_verified);
         let mut changed = sig.to_vec();
         changed[0] ^= 1;
         assert!(context
-            .authenticate(&stored(&reg), assertion(host, &raw, &changed))
+            .authenticate(&stored(&reg), &assertion(host, &raw, &changed))
             .is_none());
         assert!(context
-            .authenticate(&stored(&reg), assertion(host, &raw, v("fixed")))
+            .authenticate(&stored(&reg), &assertion(host, &raw, v("fixed")))
             .is_none());
         let mut previous = stored(&reg);
         previous.counter = 1;
         assert!(context
-            .authenticate(&previous, assertion(host, &raw, sig))
+            .authenticate(&previous, &assertion(host, &raw, sig))
+            .is_none());
+    }
+}
+
+#[test]
+fn registration_enforces_offered_credential_algorithms() {
+    let client = v("example.org_create");
+    let mut context = ordinary(false);
+    context.allowed_algorithms = &[Algorithm::Ed25519];
+    for label in ["p256_self", "p384_self", "ed_self"] {
+        assert_eq!(
+            context
+                .register(client, v(label), Conveyance::Direct)
+                .is_some(),
+            label == "ed_self"
+        );
+    }
+    context.allowed_algorithms = &[];
+    for label in ["p256_self", "p384_self", "ed_self"] {
+        assert!(context
+            .register(client, v(label), Conveyance::Direct)
             .is_none());
     }
 }
@@ -123,11 +145,13 @@ fn append(out: &mut Vec<u8>, value: &[u8]) {
     out.extend(value);
 }
 fn packed(leaf: &str, issuer: &str, backup: bool) -> Vec<u8> {
+    let signature = v(if backup { "backup_sig" } else { "full_sig" });
+    packed_with_signature(leaf, issuer, backup, signature)
+}
+
+fn packed_with_signature(leaf: &str, issuer: &str, backup: bool, signature: &[u8]) -> Vec<u8> {
     let mut object = b"\xa3cfmtfpackedgattStmt\xa3calg\x26csig".to_vec();
-    append(
-        &mut object,
-        v(if backup { "backup_sig" } else { "full_sig" }),
-    );
+    append(&mut object, signature);
     object.extend(b"cx5c\x82");
     append(&mut object, v(leaf));
     append(&mut object, v(issuer));
@@ -138,6 +162,27 @@ fn packed(leaf: &str, issuer: &str, backup: bool) -> Vec<u8> {
     }
     append(&mut object, &data);
     object
+}
+
+#[test]
+fn packed_printable_subject_keeps_the_same_profile_checks() {
+    let mut context = ordinary(false);
+    let roots = [v("printable_root")];
+    let crls = [v("printable_crl")];
+    context.policy = Policy::Ordinary(Trust {
+        roots: &roots,
+        crls: &crls,
+    });
+    let accepts = |leaf| {
+        let object = packed_with_signature(leaf, "printable_root", false, v("printable_sig"));
+        context
+            .register(v("example.org_create"), &object, Conveyance::Direct)
+            .is_some()
+    };
+    assert!(accepts("printable"));
+    assert!(!accepts("printable_wrong_ou"));
+    assert!(!accepts("printable_blank"));
+    assert!(!accepts("printable_invalid"));
 }
 
 #[test]
@@ -190,6 +235,85 @@ fn full_signature_profile_chain_and_revocation_are_independent_requirements() {
         .unwrap();
     full[pos + 6] ^= 1;
     assert!(!verify(&full, "root", &lists));
+}
+
+#[test]
+fn unrelated_incomplete_models_never_qualify_or_block_a_complete_model() {
+    let trust = Trust {
+        roots: &[v("mixed_root")],
+        crls: &[v("mixed_crl")],
+    };
+    let snapshot = Snapshot::verify(v("mixed"), 6, NOW, trust).unwrap();
+    for missing in [[1; 16], [2; 16]] {
+        let evidence = snapshot.evidence(&missing, NOW).unwrap();
+        assert!(evidence.current && !evidence.protected);
+    }
+    let qualification = Qualification {
+        model: ID,
+        digest: snapshot.digest(),
+        non_exportable: true,
+    };
+    let mut context = ordinary(false);
+    context.allowed_algorithms = &[Algorithm::Ed25519];
+    let lists = [v("root_crl"), v("issuer_crl")];
+    context.policy = Policy::RequireHardware(HardwarePolicy {
+        snapshot: &snapshot,
+        qualification: &qualification,
+        attestation_crls: &lists,
+        models: Models {
+            allow: &[ID],
+            deny: &[],
+        },
+    });
+    // The attestation signature is ES256. The credential itself is Ed25519.
+    let full = packed("leaf", "ca", false);
+    let client = v("example.org_create");
+    let mut reg = context.register(client, &full, Conveyance::Direct).unwrap();
+    let proof = reg.hardware.as_mut().unwrap();
+    assert_eq!(proof.aaguid(), &ID);
+    assert_eq!(proof.certificates(), &[v("leaf"), v("ca")]);
+    assert!(proof.requested() == Conveyance::Direct);
+
+    // Simulate a stored chain that lost the model binding. The plain leaf
+    // is valid under the same issuer and key, but cannot renew provenance.
+    let plain = packed("plain", "ca", false);
+    let parsed = attestation::parse(&plain, &sha256_digest(b"example.org"), true).unwrap();
+    let Statement::Full { chain, .. } = parsed.statement else {
+        panic!("expected full packed")
+    };
+    context.binding.purpose = Purpose::DiscoverableSignIn;
+    let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
+    let signed = assertion("example.org", &raw, v("ed_get"));
+    assert!(context.authenticate(&stored(&reg), &signed).is_some());
+    reg.hardware.as_mut().unwrap().chain = chain;
+    assert!(context.authenticate(&stored(&reg), &signed).is_none());
+}
+
+#[test]
+fn unusable_anchor_does_not_hide_a_later_trusted_root() {
+    // Leave TBSCertificate intact but invalidate the outer signature tag.
+    let mut bad = v("mds_root").to_vec();
+    let marker = b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02\x03";
+    let pos = bad.windows(marker.len()).position(|w| w == marker).unwrap();
+    bad[pos + marker.len() - 1] = 4;
+    assert!(
+        webpki::anchor_from_trusted_cert(&rustls_pki_types::CertificateDer::from(bad.as_slice()))
+            .is_err()
+    );
+    let accepts = |roots: &[&[u8]]| {
+        Snapshot::verify(
+            v("blob"),
+            6,
+            NOW,
+            Trust {
+                roots,
+                crls: &[v("mds_crl")],
+            },
+        )
+        .is_some()
+    };
+    assert!(!accepts(&[bad.as_slice(), v("root")]));
+    assert!(accepts(&[bad.as_slice(), v("root"), v("mds_root")]));
 }
 
 #[test]
@@ -283,6 +407,16 @@ fn hardware_requires_positive_evidence_at_both_ceremonies() {
             assert!(result.is_none());
             continue;
         }
+        // These leaves use the same trusted issuer and attestation key.
+        // Only an authenticated matching extension identifies the model.
+        for leaf in ["plain", "bad_id", "critical", "bad_der"] {
+            assert!(
+                context
+                    .register(client, &packed(leaf, "ca", false), Conveyance::Direct)
+                    .is_none(),
+                "{leaf}"
+            );
+        }
         let reg = result.unwrap();
         assert!(reg.hardware.is_some());
         assert!(context.register(client, &full, Conveyance::None).is_none());
@@ -308,7 +442,7 @@ fn hardware_requires_positive_evidence_at_both_ceremonies() {
             .is_none());
         context.binding.purpose = Purpose::DiscoverableSignIn;
         let verify = |c: &Context<'_>| {
-            c.authenticate(&stored(&reg), assertion("example.org", &raw, v("ed_get")))
+            c.authenticate(&stored(&reg), &assertion("example.org", &raw, v("ed_get")))
         };
         assert!(verify(&context).is_none());
         context.now -= 1;

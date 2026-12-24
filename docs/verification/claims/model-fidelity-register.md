@@ -535,18 +535,22 @@ in `crates/pure/src/local_auth` directly. No parser stub is involved. The
 
 | Input | Production boundary | Checked domain and remaining limits |
 |---|---|---|
-| Client data | 4096 bytes, four container levels, 64 values including the root | `client_wire` runs a complete get document with a symbolic expected challenge and nested JSON, numbers and escaped Unicode at unwind 46. `client_utf8_span` checks all one- and two-byte raw UTF-8 spans at unwind 4. `challenge_encoding` covers every 43-byte encoding at unwind 45. Other JSON layouts, repetitions and total lengths are sampled by tests and fuzzing. |
+| Client data | 4096 bytes, four container levels, 64 values including the root | `client_wire` scans and verifies one 182-byte get document with a symbolic expected challenge at unwind 184. `client_wire_mutations` checks the syntax scanner on every single-byte substitution and prefix length of a 23-byte object with a surrogate pair, a number, an array and an inner object at unwind 24. These mutations stop before UTF-8, duplicate and binding checks. `client_utf8_span` checks all one- and two-byte inputs to the UTF-8 check at unwind 4. `challenge_encoding` covers every 43-byte encoding at unwind 45. Other JSON layouts, repetitions and total lengths are sampled by tests and fuzzing. |
 | Authenticator data | 1189 bytes, 1023-byte credential ID, no negotiated extension pairs, one CBOR map level | `authenticator_wire` checks arbitrary strings through 167 bytes at unwind 34, with both modes, fixed expected hash and symbolic policy and previous state. This fits the complete header, a short ID, longest key and empty extension map. Longer IDs use the same checked slice. Unit tests cover the ID limit and truncations. |
 | COSE key | 110 bytes, one map, at most five pairs | `cose_wire` covers all lengths through the maximum, all byte values and provider key serialization at unwind 4. Point validation is external. |
-| Attestation | 65535 bytes, three container levels, three pairs per map, six certificates of at most 16384 bytes each, signature at most 104 bytes | `attestation_wire` checks all single-byte substitutions and prefix lengths of a short packed envelope. `attestation_profiles` covers all three subtypes and a full six-slot array. Both use unwind 34. These checks do not enumerate all simultaneous mutations, arbitrary chain sizes or DER internals. |
+| Attestation | 65535 bytes, three container levels, three pairs per map, six certificates of at most 16384 bytes each, signature at most 104 bytes | `attestation_wire` checks all single-byte substitutions and prefix lengths of a short packed envelope with `authData` first and `x5c` first in the statement. `attestation_profiles` covers all three subtypes, other key orders including `attStmt` before `fmt`, and a full six-slot array. Both use unwind 34. These checks do not enumerate all simultaneous mutations, arbitrary chain sizes or DER internals. |
 | Metadata decisions | 32 MiB compact input, 192 KiB encoded header, 16384 entries | `metadata_policy` checks full-width serial and instant comparisons, a fixed leap-day transition, deny precedence, all five adverse statuses and hardware decision bits at unwind 18. The signed payload, date grammar as a whole and certificate validation remain outside this model. |
 
 The adapter hashes original client bytes and verifies original authenticator
-bytes. A missing or unrecognized authenticator extension fails when its
+bytes. Registration requires the credential algorithm to be among those offered
+for this ceremony. A missing or unrecognized authenticator extension fails when its
 presence is asserted without a complete canonical map. Only an empty map is
 accepted. Full packed statements always require a verified leaf signature,
-a path to an authorized root and current offline issuer CRLs. The hardware
-profile also requires direct conveyance, model authorization, a matching
+a path to an authorized root and current offline issuer CRLs. The ordinary
+profile checks the leaf AAGUID extension when present. The hardware profile
+requires a noncritical leaf AAGUID extension matching the signed authenticator
+data at registration and on each recheck, even when a root is shared.
+It also requires direct conveyance, model authorization, a matching
 signed metadata entry, hardware protection, positive non-exportability
 qualification and no backup eligibility. An adverse report applies at its
 effective date even if version or certificate scope cannot be established.

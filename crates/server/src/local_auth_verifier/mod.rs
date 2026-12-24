@@ -47,6 +47,8 @@ pub struct Context<'a> {
     pub binding: Binding<'a>,
     pub challenge: &'a [u8; 32],
     pub require_uv: bool,
+    /// Credential algorithms offered by this RP in pubKeyCredParams.
+    pub allowed_algorithms: &'a [Algorithm],
     pub now: i64,
     pub policy: Policy<'a>,
 }
@@ -64,6 +66,20 @@ pub struct HardwareProvenance<'a> {
     credential: Credential<'a>,
     chain: attestation::Chain<'a>,
     requested: Conveyance,
+}
+
+impl<'a> HardwareProvenance<'a> {
+    pub fn aaguid(&self) -> &Aaguid {
+        self.credential.aaguid
+    }
+
+    pub fn certificates(&self) -> &[&'a [u8]] {
+        self.chain.certificates()
+    }
+
+    pub fn requested(&self) -> Conveyance {
+        self.requested
+    }
 }
 
 pub struct Registration<'a> {
@@ -139,8 +155,13 @@ impl HardwarePolicy<'_> {
         backup_eligible: bool,
     ) -> Option<PublicKey<'c>> {
         let metadata = self.snapshot.evidence(id, now)?;
-        let leaf =
-            certificate::verify(chain, &metadata.roots, self.attestation_crls, now, Some(id));
+        let leaf = certificate::verify(
+            chain,
+            &metadata.roots,
+            self.attestation_crls,
+            now,
+            Some(certificate::Packed::Hardware(id)),
+        );
         let qualified = self.qualification.model == *id
             && self.qualification.digest == self.snapshot.digest()
             && self.qualification.non_exportable;
@@ -176,10 +197,16 @@ impl Context<'_> {
         if !self.creating() {
             return None;
         }
-        let client = client_data::parse(client, self.binding, self.challenge)?;
+        let client = client_data::parse(client)?.verify(self.binding, self.challenge)?;
         let rp_hash = sha256_digest(self.binding.rp_id.as_bytes());
         let object = attestation::parse(object, &rp_hash, self.require_uv)?;
         let credential = object.data.credential?;
+        if !self
+            .allowed_algorithms
+            .contains(&credential.key.algorithm())
+        {
+            return None;
+        }
         let key = credential.key.verification_key();
         if !valid_key(credential.key.algorithm(), &key) {
             return None;
@@ -212,9 +239,13 @@ impl Context<'_> {
                 let certs = chain.certificates();
                 let id = credential.aaguid;
                 let leaf = match policy {
-                    Policy::Ordinary(trust) => {
-                        certificate::verify(certs, trust.roots, trust.crls, self.now, Some(id))?
-                    }
+                    Policy::Ordinary(trust) => certificate::verify(
+                        certs,
+                        trust.roots,
+                        trust.crls,
+                        self.now,
+                        Some(certificate::Packed::Ordinary(id)),
+                    )?,
                     Policy::RequireHardware(policy) => {
                         policy.check(id, certs, self.now, requested, state.backup.eligible)?
                     }
@@ -244,14 +275,15 @@ impl Context<'_> {
         })
     }
 
-    pub fn authenticate(&self, stored: &Stored<'_>, assertion: Assertion<'_>) -> Option<State> {
+    pub fn authenticate(&self, stored: &Stored<'_>, assertion: &Assertion<'_>) -> Option<State> {
         if self.creating()
             || stored.id != assertion.credential_id
             || !(1..=auth_data::MAX_ID).contains(&stored.id.len())
         {
             return None;
         }
-        let client = client_data::parse(assertion.client_data, self.binding, self.challenge)?;
+        let client =
+            client_data::parse(assertion.client_data)?.verify(self.binding, self.challenge)?;
         let rp_hash = sha256_digest(self.binding.rp_id.as_bytes());
         let data = auth_data::parse(
             assertion.authenticator_data,

@@ -7,7 +7,7 @@ use aegaeon_pure::local_auth::{
     mds::Aaguid,
 };
 use der::{
-    asn1::{AnyRef, BitStringRef, GeneralizedTime, UtcTime},
+    asn1::{AnyRef, BitStringRef, GeneralizedTime, PrintableStringRef, UtcTime},
     Decode, Reader, SliceReader,
 };
 use rustls_pki_types::{CertificateDer, UnixTime};
@@ -39,6 +39,17 @@ impl<'a> Fields<'a> {
     }
     fn seq(&mut self) -> Option<Self> {
         Self::new(self.pop(0x30)?)
+    }
+    fn directory_string(&mut self) -> Option<&'a [u8]> {
+        match self.0.peek_byte()? {
+            0x0c => self.pop(0x0c),
+            0x13 => {
+                let value = self.pop(0x13)?;
+                PrintableStringRef::new(value).ok()?;
+                Some(value)
+            }
+            _ => None,
+        }
     }
     fn time(&mut self) -> Option<u64> {
         let time = match self.0.peek_byte()? {
@@ -101,13 +112,13 @@ fn subject_name(mut subject: Fields<'_>) -> Option<()> {
                 country
             }
             [0x55, 4, 11] => {
-                let ou = attr.pop(12)?;
+                let ou = attr.directory_string()?;
                 if ou != b"Authenticator Attestation" {
                     return None;
                 }
                 ou
             }
-            [0x55, 4, 3 | 10] => attr.pop(12)?,
+            [0x55, 4, 3 | 10] => attr.directory_string()?,
             _ => continue,
         };
         let text = std::str::from_utf8(value).ok()?;
@@ -122,9 +133,17 @@ fn subject_name(mut subject: Fields<'_>) -> Option<()> {
     (found.len() == 4).then_some(())
 }
 
+/// Only ordinary attestation permits a missing model identifier. A trusted
+/// issuer may certify multiple models with different security status.
+#[derive(Clone, Copy)]
+pub(super) enum Packed<'a> {
+    Ordinary(&'a Aaguid),
+    Hardware(&'a Aaguid),
+}
+
 #[derive(Clone, Copy)]
 enum Role<'a> {
-    Packed(&'a Aaguid),
+    Packed(Packed<'a>),
     Metadata,
     Authority(usize),
 }
@@ -147,6 +166,7 @@ fn constraints(bytes: &[u8], role: Role<'_>) -> Option<()> {
 
 fn extensions(bytes: &[u8], role: Role<'_>) -> Option<()> {
     let mut outer = Fields::new(bytes)?;
+    const AAGUID_OID: &[u8] = &[0x2b, 6, 1, 4, 1, 0x82, 0xe5, 0x1c, 1, 1, 4];
     let mut extensions = outer.seq()?;
     if !outer.done() {
         return None;
@@ -179,8 +199,8 @@ fn extensions(bytes: &[u8], role: Role<'_>) -> Option<()> {
                     return None;
                 }
             }
-            [0x2b, 6, 1, 4, 1, 0x82, 0xe5, 0x1c, 1, 1, 4] => {
-                let Role::Packed(id) = role else {
+            AAGUID_OID => {
+                let Role::Packed(Packed::Ordinary(id) | Packed::Hardware(id)) = role else {
                     return None;
                 };
                 if critical || value.strip_prefix(&[4, 16])? != id {
@@ -189,6 +209,9 @@ fn extensions(bytes: &[u8], role: Role<'_>) -> Option<()> {
             }
             _ => (),
         }
+    }
+    if matches!(role, Role::Packed(Packed::Hardware(_))) && !seen.contains(AAGUID_OID) {
+        return None;
     }
     (matches!(role, Role::Metadata) || seen.contains(&[0x55u8, 0x1d, 0x13][..])).then_some(())
 }
@@ -244,7 +267,7 @@ pub(super) fn verify<'a>(
     roots: &[&[u8]],
     crls: &[&[u8]],
     now: i64,
-    packed: Option<&Aaguid>,
+    packed: Option<Packed<'_>>,
 ) -> Option<PublicKey<'a>> {
     if chain.len() > MAX_CERTS || chain.iter().any(|c| c.len() > MAX_CERT_BYTES) {
         return None;
@@ -281,7 +304,9 @@ pub(super) fn verify<'a>(
             continue;
         }
         let root = CertificateDer::from(root);
-        let anchor = webpki::anchor_from_trusted_cert(&root).ok()?;
+        let Ok(anchor) = webpki::anchor_from_trusted_cert(&root) else {
+            continue;
+        };
         let anchors = [anchor];
         let Ok(path) = end.verify_for_usage(
             &[
@@ -312,4 +337,20 @@ pub(super) fn verify<'a>(
         }
     }
     None
+}
+
+#[cfg(test)]
+#[test]
+fn directory_string_validates_the_printable_alphabet() {
+    for (input, expected) in [
+        (&b"\x13\x03A+B"[..], Some(&b"A+B"[..])),
+        (b"\x13\x03A@B", None),
+        (b"\x13\x03A_B", None),
+        (b"\x13\x03A\nB", None),
+        (b"\x13\x03A\xc3\xa9", None),
+        (b"\x0c\x03A@B", Some(b"A@B")),
+        (b"\x16\x03A+B", None),
+    ] {
+        assert_eq!(Fields::new(input).unwrap().directory_string(), expected);
+    }
 }

@@ -16,7 +16,9 @@ fn binding() -> Binding<'static> {
 const CLIENT: &str = r#"{"type":"webauthn.get","origin":"https://example.org","challenge":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","crossOrigin":false}"#;
 
 fn accepts(input: &[u8]) -> bool {
-    client_data::parse(input, binding(), &[0; 32]).is_some()
+    client_data::parse(input)
+        .and_then(|doc| doc.verify(binding(), &[0; 32]))
+        .is_some()
 }
 
 #[test]
@@ -29,7 +31,9 @@ fn client_data_exact_decoded_members_and_original_message() {
             r#"false,"other":[1,-1.2E-3,{"🙂":"\uD83D\uDE42"},true,false,null]}"#,
         );
     assert_eq!(
-        client_data::parse(good.as_bytes(), binding(), &[0; 32])
+        client_data::parse(good.as_bytes())
+            .unwrap()
+            .verify(binding(), &[0; 32])
             .unwrap()
             .raw(),
         good.as_bytes()
@@ -97,7 +101,70 @@ fn client_data_exact_decoded_members_and_original_message() {
         assert_eq!(accepts(raw.as_bytes()), ok);
     }
     assert!(!accepts(CLIENT.replace("AAAA", "AAA=").as_bytes()));
-    assert!(client_data::parse(CLIENT.as_bytes(), binding(), &[1; 32]).is_none());
+    assert!(client_data::parse(CLIENT.as_bytes())
+        .unwrap()
+        .verify(binding(), &[1; 32])
+        .is_none());
+}
+
+#[test]
+fn client_structure_does_not_establish_the_ceremony_binding() {
+    let raw = br#"{"\uD800\uDC00":[1,{}]}"#;
+    for n in 0..=raw.len() {
+        let doc = client_data::parse(&raw[..n]).unwrap();
+        assert_eq!(doc.check_structure(), n == raw.len());
+    }
+    assert!(!accepts(raw));
+    let duplicate = CLIENT.replace('}', r#","ty\u0070e":"webauthn.get"}"#);
+    assert!(client_data::parse(duplicate.as_bytes())
+        .unwrap()
+        .check_structure());
+    assert!(!accepts(duplicate.as_bytes()));
+    assert!(client_data::parse(&[b' '; client_data::MAX_BYTES + 1]).is_none());
+}
+
+#[test]
+fn client_data_nested_limits_and_scalar_boundaries() {
+    for extra in [
+        r#"[null,[],{},{"type":null},{"type":"other"}]"#,
+        r#"{"x":{"x":{"x":true}}}"#,
+        r#"{"a":0,"A":-0,"b":1.25,"c":0.1e-9,"d":-1E+3}"#,
+        r#"["\b\f\n\r\t\\\/\"","\u0000","\ud800\udc00","\udbff\udfff"]"#,
+    ] {
+        assert!(
+            accepts(CLIENT.replace('}', &format!(",\"x\":{extra}}}")).as_bytes()),
+            "{extra}"
+        );
+    }
+    for extra in [
+        r#"{"🙂":1,"\uD83D\uDE42":2}"#,
+        r#"{"k":[],"k":{}}"#,
+        r#"[{"a":1,}]"#,
+        r#"[[[{}]]]"#,
+        r#""\uD800\uDD0""#,
+        "-",
+        "-.1",
+        "0.e1",
+        "2e",
+        "1E--3",
+        "2e- ",
+        "2.3.4",
+        "false0",
+        "nulltrue",
+        &"true"[..3],
+        "[1}",
+        "{]",
+        "[,1]",
+    ] {
+        assert!(
+            !accepts(CLIENT.replace('}', &format!(",\"x\":{extra}}}")).as_bytes()),
+            "{extra}"
+        );
+    }
+    let mut raw = CLIENT.replace('}', r#","x":"?"}"#).into_bytes();
+    let i = raw.iter().position(|&b| b == b'?').unwrap();
+    raw[i] = 0xff;
+    assert!(!accepts(&raw));
 }
 
 fn ed() -> Vec<u8> {
@@ -254,5 +321,68 @@ fn metadata_times_are_checked_as_utc_days() {
         "2024+01-01",
     ] {
         assert!(mds::midnight(bad).is_none());
+    }
+}
+
+#[test]
+fn attestation_members_accept_every_order_without_losing_unique_keys() {
+    let auth = create(1);
+    let data = [&b"hauthData\x58"[..], &[auth.len() as u8], &auth].concat();
+    let parse = |bytes: &[u8]| attestation::parse(bytes, &[0; 32], true).is_some();
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let members = [&b"calg\x27"[..], b"csigAX", b"cx5c\x81AY"];
+    for [i, j, k] in orders {
+        let stmt = [&b"gattStmt\xa3"[..], members[i], members[j], members[k]].concat();
+        let envelope = [&b"cfmtfpacked"[..], &stmt, &data];
+        for [x, y, z] in orders {
+            let raw = [&b"\xa3"[..], envelope[x], envelope[y], envelope[z]].concat();
+            let object = attestation::parse(&raw, &[0; 32], true).unwrap();
+            assert_eq!(object.data.raw, auth);
+            let attestation::Statement::Full {
+                chain,
+                signature,
+                algorithm,
+            } = object.statement
+            else {
+                panic!("expected certificate-backed statement");
+            };
+            assert_eq!(signature, b"X");
+            assert_eq!(chain.certificates(), &[&b"Y"[..]]);
+            assert_eq!(algorithm, cose::Algorithm::Ed25519);
+        }
+    }
+    let envelope = |prefix: &[u8], suffix: &[u8]| [prefix, &data, suffix].concat();
+    assert!(parse(&envelope(b"\xa3gattStmt\xa0", b"cfmtdnone")));
+    assert!(parse(&envelope(
+        b"\xa3cfmtfpacked",
+        b"gattStmt\xa2csigAXcalg\x27"
+    )));
+    for raw in [
+        envelope(b"\xa3gattStmt\xa2csigAXcalg\x27", b"cfmtdnone"),
+        envelope(b"\xa3gattStmt\xa0", b"cfmtfpacked"),
+        envelope(b"\xa3gattStmt\xa0", b"gattStmt\xa0"),
+        envelope(b"\xa3cfmtdnone", b"cfmtdnone"),
+        envelope(b"\xa3cfmtdnone", &data),
+        envelope(b"\xa2cfmtdnone", b""),
+        envelope(b"\xa3gattStmt\xa2csigAXcsigAX", b"cfmtfpacked"),
+        envelope(b"\xa3gattStmt\xa2cx5c\x81AXcalg\x27", b"cfmtfpacked"),
+        envelope(
+            b"\xa3gattStmt\xa3cx5c\x81AXcalg\x27cx5c\x81AX",
+            b"cfmtfpacked",
+        ),
+        envelope(b"\xa3gattStmt\xa2calg\x27", b"cfmtfpacked"),
+        envelope(b"\xa3gattStmt\xa0", b"cfmtdnone\x00"),
+        envelope(b"\xa3gattStmt\xa0", b"eotherdnone"),
+        envelope(b"\xa3gattStmt\xa0", b"\x78\x03fmtdnone"),
+        envelope(b"\xa3gattStmt\xa0", b"cfmt\xc0dnone"),
+    ] {
+        assert!(!parse(&raw), "{raw:?}");
     }
 }

@@ -13,7 +13,7 @@ fuzz_target!(|raw: &[u8]| {
         origin: "https://example.org",
         purpose: Purpose::DiscoverableSignIn,
     };
-    let _ = client_data::parse(raw, binding, &[0; 32]);
+    let _ = client_data::parse(raw).and_then(|doc| doc.verify(binding, &[0; 32]));
     let _ = client_data::decode_challenge(raw);
     if let Some(key) = cose::parse(raw) {
         let _ = key.verification_key();
