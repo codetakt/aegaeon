@@ -291,6 +291,21 @@ def verify_roles(database_url, names):
     with psycopg.connect(database_url, autocommit=True) as db:
         preflight = sql.SQL("SELECT aegaeon.subject_history_preflight({})").format(runtime)
         db.execute(preflight)
+        # The primary runtime alone issues and consumes end-user challenges.
+        assert db.execute(
+            """SELECT privilege_type FROM information_schema.role_table_grants
+               WHERE table_schema='aegaeon' AND table_name='runtime_webauthn_challenges'
+               AND grantee=%s ORDER BY privilege_type""",
+            (names["runtime"],),
+        ).fetchall() == [("DELETE",), ("INSERT",), ("SELECT",)]
+        for kind in ("management", "maintenance"):
+            assert db.execute(
+                """SELECT has_table_privilege(%s,'aegaeon.runtime_webauthn_challenges',
+                   'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'),
+                   has_any_column_privilege(%s,'aegaeon.runtime_webauthn_challenges',
+                   'SELECT,INSERT,UPDATE,REFERENCES')""",
+                (names[kind], names[kind]),
+            ).fetchone() == (False, False)
         # No elevated rights were assigned to either application identity.
         for kind in ("runtime", "maintenance"):
             assert db.execute(

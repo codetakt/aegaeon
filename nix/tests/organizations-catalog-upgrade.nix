@@ -35,6 +35,7 @@ let
           --notification-wire-inventory ${../../scripts/operations/inventory-notification-wire-formats.sql} \
           --management-evaluator ${../../tests/management/grants.sql} \
           --runtime-provision ${../../scripts/operations/provision-organizations.sql} \
+          --ordinary-provision ${../../scripts/operations/provision-runtime.sql} \
           --activation ${../../scripts/operations/activate-organizations-runtime.sql} \
           --baseline ${baseline} --output "$out"
         timeout 180 python3 ${restrictedSuite}/non_superuser_provision.py \

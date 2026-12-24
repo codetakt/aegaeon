@@ -53,7 +53,8 @@ REMEMBERED = "20261208010000_remembered_consents.sql"
 OFFLINE_CONSENT = "20261208020000_offline_consent_policies.sql"
 PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
 BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
-FINAL = "20261208050000_notification_wire_formats.sql"
+NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
+FINAL = "20261217000000_webauthn_challenges.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -221,6 +222,7 @@ class Fixture:
             OFFLINE_CONSENT,
             PALETTE,
             BRAND_ASSETS,
+            NOTIFICATION_WIRE,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()

@@ -87,6 +87,12 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON
   aegaeon.team_memberships,
   aegaeon.teams,
   aegaeon.tenants TO :"runtime_role";
+-- End-user WebAuthn uses insert and consume only. Do not grant these
+-- capabilities to a separate management writer.
+SELECT :'runtime_role' = :'authority_runtime_role' AS local_auth_writer \gset
+\if :local_auth_writer
+GRANT SELECT, INSERT, DELETE ON aegaeon.runtime_webauthn_challenges TO :"runtime_role";
+\endif
 GRANT SELECT, INSERT, UPDATE (enabled,revision,configuration_version_id,configuration_revision,
     selection_revision,client_revision,profile_id,profile_revision,environment_revision,condition_reference,
     condition_description,allowed_scopes,allowed_privileges,lifetime_seconds)
