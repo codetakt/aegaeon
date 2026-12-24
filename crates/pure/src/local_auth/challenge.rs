@@ -78,30 +78,7 @@ impl Binding<'_> {
         let Some(authority) = self.origin.strip_prefix("https://") else {
             return false;
         };
-        // The configured name is already lower-case ASCII (IDNs use A-labels).
-        // Reject malformed stored names even when both stored strings agree.
-        if self.rp_id.len() > 253 {
-            return false;
-        }
-        let mut last = &[][..];
-        for label in self.rp_id.as_bytes().split(|&b| b == b'.') {
-            if !(1..=63).contains(&label.len())
-                || label.starts_with(b"-")
-                || label.ends_with(b"-")
-                || !label
-                    .iter()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-            {
-                return false;
-            }
-            last = label;
-        }
-        // Reject numeric final labels, including hexadecimal IPv4 forms.
-        if last.iter().all(u8::is_ascii_digit)
-            || last
-                .strip_prefix(b"0x")
-                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
-        {
+        if !canonical_host(self.rp_id) {
             return false;
         }
         // Require the exact issuer hostname. A parent-domain RP could share
@@ -218,4 +195,44 @@ impl Claimed<'_> {
             && data.origin == current.origin
             && super::equal32(data.challenge, &self.bytes)
     }
+}
+
+fn canonical_host(host: &str) -> bool {
+    if host.len() > 253 {
+        return false;
+    }
+    let mut last = &[][..];
+    for label in host.as_bytes().split(|&b| b == b'.') {
+        if !(1..=63).contains(&label.len())
+            || label.starts_with(b"-")
+            || label.ends_with(b"-")
+            || !label
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        {
+            return false;
+        }
+        last = label;
+    }
+    // Reject numeric final labels, including hexadecimal IPv4 forms.
+    if last.iter().all(u8::is_ascii_digit)
+        || last
+            .strip_prefix(b"0x")
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    {
+        return false;
+    }
+    true
+}
+
+/// Callers supply IDNA-validated, lower-case ASCII names, without a final
+/// dot. Treat malformed host syntax as a conflict. Only a full DNS label
+/// boundary can extend the scope of a parent RP to the other host.
+#[must_use]
+pub fn rp_ids_overlap(a: &str, b: &str) -> bool {
+    fn child(name: &str, parent: &str) -> bool {
+        name.strip_suffix(parent)
+            .is_some_and(|left| left.ends_with('.'))
+    }
+    !canonical_host(a) || !canonical_host(b) || a == b || child(a, b) || child(b, a)
 }

@@ -93,6 +93,7 @@ pub struct Snapshot<'a> {
     signing_chain: Vec<Vec<u8>>,
     trust: Trust<'a>,
     models: BTreeMap<Aaguid, Model>,
+    owners: Option<BTreeMap<certificate::AnchorId, Option<Aaguid>>>,
 }
 
 fn certificates(encoded: &[String], limit: usize) -> Option<Vec<Vec<u8>>> {
@@ -115,6 +116,28 @@ fn slices(input: &[Vec<u8>]) -> Vec<&[u8]> {
 fn model_id(s: &str) -> Option<Aaguid> {
     let id = Uuid::parse_str(s).ok()?;
     (s.eq_ignore_ascii_case(&id.hyphenated().to_string()) && !id.is_nil()).then_some(*id.as_bytes())
+}
+
+// Run before filtering by protocol, protection, status or support. A
+// missing owner or conflicting claim makes this anchor shared. An unreadable
+// inventory cannot establish exclusivity, but does not hide a valid path
+// whose leaf carries the model identifier.
+fn anchor_owners(entries: &[Entry]) -> Option<BTreeMap<certificate::AnchorId, Option<Aaguid>>> {
+    let mut owners = BTreeMap::new();
+    for entry in entries {
+        let Some(statement) = &entry.metadata_statement else {
+            continue;
+        };
+        let id = entry.aaguid.as_deref().and_then(model_id);
+        for encoded in &statement.attestation_root_certificates {
+            let anchor = certificate::anchor_id(&STANDARD.decode(encoded).ok()?)?;
+            let owner = owners.entry(anchor).or_insert(id);
+            if *owner != id {
+                *owner = None;
+            }
+        }
+    }
+    Some(owners)
 }
 
 fn model(id: Aaguid, statement: Statement, reports: Vec<Report>) -> Option<Model> {
@@ -195,9 +218,9 @@ impl<'a> Snapshot<'a> {
             return None;
         }
         let chain = certificates(&header.x5c, MAX_CERTS)?;
-        let key = certificate::verify(&slices(&chain), trust.roots, trust.crls, now, None)?;
+        let verified = certificate::verify(&slices(&chain), trust.roots, trust.crls, now, None)?;
         jws(
-            key,
+            verified.key,
             &header.alg,
             input.as_bytes(),
             &URL_SAFE_NO_PAD.decode(signature).ok()?,
@@ -210,6 +233,7 @@ impl<'a> Snapshot<'a> {
         {
             return None;
         }
+        let owners = anchor_owners(&payload.entries);
         let mut models = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
         for entry in payload.entries {
@@ -239,7 +263,12 @@ impl<'a> Snapshot<'a> {
             signing_chain: chain,
             trust,
             models,
+            owners,
         })
+    }
+
+    pub(super) fn exclusive(&self, anchor: &certificate::AnchorId, id: &Aaguid) -> bool {
+        self.owners.as_ref().and_then(|owners| owners.get(anchor)) == Some(&Some(*id))
     }
 
     pub fn serial(&self) -> u64 {

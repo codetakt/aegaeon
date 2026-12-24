@@ -66,6 +66,7 @@ pub struct HardwareProvenance<'a> {
     credential: Credential<'a>,
     chain: attestation::Chain<'a>,
     requested: Conveyance,
+    registered_at: i64,
 }
 
 impl<'a> HardwareProvenance<'a> {
@@ -75,6 +76,10 @@ impl<'a> HardwareProvenance<'a> {
 
     pub fn certificates(&self) -> &[&'a [u8]] {
         self.chain.certificates()
+    }
+
+    pub fn registered_at(&self) -> i64 {
+        self.registered_at
     }
 
     pub fn requested(&self) -> Conveyance {
@@ -148,26 +153,28 @@ fn signed(data: &Data<'_>, client: &client_data::Verified<'_>) -> Vec<u8> {
 impl HardwarePolicy<'_> {
     fn check<'c>(
         &self,
-        id: &Aaguid,
+        packed: certificate::Packed<'_>,
         chain: &[&'c [u8]],
         now: i64,
         requested: Conveyance,
         backup_eligible: bool,
     ) -> Option<PublicKey<'c>> {
+        let id = packed.id;
         let metadata = self.snapshot.evidence(id, now)?;
         let leaf = certificate::verify(
             chain,
             &metadata.roots,
             self.attestation_crls,
             now,
-            Some(certificate::Packed::Hardware(id)),
-        );
+            Some(packed),
+        )?;
+        let bound = leaf.has_aaguid || self.snapshot.exclusive(&leaf.anchor, id);
         let qualified = self.qualification.model == *id
             && self.qualification.digest == self.snapshot.digest()
             && self.qualification.non_exportable;
         if !mds::hardware_allowed(
             requested == Conveyance::Direct,
-            leaf.is_some(),
+            bound,
             self.models.allows(id),
             backup_eligible,
             metadata.protected,
@@ -176,7 +183,7 @@ impl HardwarePolicy<'_> {
         ) {
             return None;
         }
-        leaf
+        Some(leaf.key)
     }
 }
 
@@ -238,16 +245,17 @@ impl Context<'_> {
             ) => {
                 let certs = chain.certificates();
                 let id = credential.aaguid;
+                let packed = certificate::Packed {
+                    id,
+                    registered_at: self.now,
+                };
                 let leaf = match policy {
-                    Policy::Ordinary(trust) => certificate::verify(
-                        certs,
-                        trust.roots,
-                        trust.crls,
-                        self.now,
-                        Some(certificate::Packed::Ordinary(id)),
-                    )?,
+                    Policy::Ordinary(trust) => {
+                        certificate::verify(certs, trust.roots, trust.crls, self.now, Some(packed))?
+                            .key
+                    }
                     Policy::RequireHardware(policy) => {
-                        policy.check(id, certs, self.now, requested, state.backup.eligible)?
+                        policy.check(packed, certs, self.now, requested, state.backup.eligible)?
                     }
                 };
                 let PublicKey::Web(actual, bytes) = leaf else {
@@ -261,6 +269,7 @@ impl Context<'_> {
                     Policy::Ordinary(_) => None,
                     Policy::RequireHardware(_) => Some(HardwareProvenance {
                         requested,
+                        registered_at: self.now,
                         rp_hash,
                         credential,
                         chain,
@@ -311,7 +320,10 @@ impl Context<'_> {
                 return None;
             }
             policy.check(
-                proof.credential.aaguid,
+                certificate::Packed {
+                    id: proof.aaguid(),
+                    registered_at: proof.registered_at(),
+                },
                 proof.chain.certificates(),
                 self.now,
                 proof.requested,

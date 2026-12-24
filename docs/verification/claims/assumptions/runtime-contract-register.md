@@ -98,7 +98,10 @@ contract confirmation. A test result grants neither.
 
 Supply pinned signing roots separately from attestation roots, one current
 complete CRL per issuer, an authenticated clock and the durable serial floor.
-Maintain replica agreement on the accepted digest and serial. Qualify
+Protect the original chain and registration instant with the credential.
+Revalidate the path at that instant and check current issuer CRLs and model
+status on each hardware assertion. Maintain replica agreement on the
+accepted digest and serial. Qualify
 non-exportability independently for the specific model and snapshot.
 Provider checks and the caller's obligations remain outside the general
 verified allowlist and the paused product-wide assurance scope.

@@ -235,7 +235,7 @@ The same inputs and checks apply under each separately configured RP.
 | Ed25519 | The native `ffi::verify_ed25519` dispatch reaches EverCrypt in production. Only the linked native primitive has that assurance. The `ed25519-dalek` 3.0.0 key checks, fallback code and adapter remain runtime dependencies. |
 | X.509, offline CRLs and signed metadata | The non-TLS path uses `rustls-webpki` 0.103.16 with AWS-LC verification algorithms and mandatory issuer revocation coverage. Certificate profile checks use `der` 0.8.2. JSON, dates, model selection and offline trust provisioning remain outside the provider guarantee. |
 | SHA-256 and HMAC-SHA-256 | `sha2` 0.10.9 and `hmac` 0.12.1 are runtime providers here. The TOTP default requires at least 32 seed bytes. |
-| Legacy TOTP HMAC-SHA-1 | `ring` 0.17.14 is disabled for this purpose by default. Admission requires both explicit environment opt-in and contract confirmation, plus at least 20 seed bytes. Verification uses the provider MAC comparison. |
+| Legacy TOTP HMAC-SHA-1 | `ring` 0.17.14 is disabled for this purpose by default. Admission requires both explicit environment opt-in and contract confirmation, plus at least 20 seed bytes. Full MAC verification uses the provider comparison. The pure TOTP module truncates SHA-1 or SHA-256 tags and compares all six ASCII digits without a mismatch exit. Compiled timing remains unqualified. |
 
 The raw signed message follows [WebAuthn](https://www.w3.org/TR/webauthn-3/#sctn-packed-attestation).
 The [metadata import](https://fidoalliance.org/specs/mds/fido-metadata-service-v3.1-ps-20250521.html)

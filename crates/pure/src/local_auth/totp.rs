@@ -28,3 +28,32 @@ pub fn eligible_totp_steps(
 
     Ok([filter(prev), filter(Some(current)), filter(next)])
 }
+
+/// RFC 4226 dynamic truncation for a provider's SHA-1 or SHA-256 HMAC.
+/// The calling policy selects the provider and the eligible time steps.
+#[must_use]
+pub fn truncate_six(mac: &[u8]) -> Option<u32> {
+    if !matches!(mac.len(), 20 | 32) {
+        return None;
+    }
+    let offset = usize::from(mac.last()? & 0x0f);
+    let word = u32::from_be_bytes(mac.get(offset..offset + 4)?.try_into().ok()?);
+    Some((word & 0x7fff_ffff) % 1_000_000)
+}
+
+/// Compare exactly six ASCII digits, including leading zeros. Visit every
+/// digit regardless of mismatches. The length is public.
+#[must_use]
+pub fn code_matches(mut expected: u32, supplied: &[u8]) -> bool {
+    let Ok(digits) = <&[u8; 6]>::try_from(supplied) else {
+        return false;
+    };
+    let mut difference = 0u8;
+    for &byte in digits.iter().rev() {
+        let digit = b'0' + (expected % 10) as u8;
+        difference |= digit ^ byte;
+        difference |= u8::from(!byte.is_ascii_digit());
+        expected /= 10;
+    }
+    (expected == 0) & (difference == 0)
+}

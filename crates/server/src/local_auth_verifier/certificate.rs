@@ -133,17 +133,38 @@ fn subject_name(mut subject: Fields<'_>) -> Option<()> {
     (found.len() == 4).then_some(())
 }
 
-/// Only ordinary attestation permits a missing model identifier. A trusted
-/// issuer may certify multiple models with different security status.
 #[derive(Clone, Copy)]
-pub(super) enum Packed<'a> {
-    Ordinary(&'a Aaguid),
-    Hardware(&'a Aaguid),
+pub(super) struct Packed<'a> {
+    pub id: &'a Aaguid,
+    pub registered_at: i64,
+}
+
+/// Subject and SPKI each use a DER sequence. Comparing their contents
+/// separately preserves the boundary and ignores serial/validity changes.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct AnchorId(Vec<u8>, Vec<u8>);
+
+pub(super) fn anchor_id(der: &[u8]) -> Option<AnchorId> {
+    let mut tbs = Fields::tbs(der)?;
+    if tbs.0.peek_byte() == Some(0xa0) {
+        tbs.pop(0xa0)?;
+    }
+    tbs.pop(2)?; // serial
+    tbs.pop(0x30)?; // signature
+    tbs.pop(0x30)?; // issuer
+    tbs.pop(0x30)?; // validity
+    Some(AnchorId(tbs.pop(0x30)?.to_vec(), tbs.pop(0x30)?.to_vec()))
+}
+
+pub(super) struct Verified<'a> {
+    pub key: PublicKey<'a>,
+    pub anchor: AnchorId,
+    pub has_aaguid: bool,
 }
 
 #[derive(Clone, Copy)]
 enum Role<'a> {
-    Packed(Packed<'a>),
+    Packed(&'a Aaguid),
     Metadata,
     Authority(usize),
 }
@@ -164,7 +185,7 @@ fn constraints(bytes: &[u8], role: Role<'_>) -> Option<()> {
     (bytes == [0x30, 0]).then_some(())
 }
 
-fn extensions(bytes: &[u8], role: Role<'_>) -> Option<()> {
+fn extensions(bytes: &[u8], role: Role<'_>) -> Option<bool> {
     let mut outer = Fields::new(bytes)?;
     const AAGUID_OID: &[u8] = &[0x2b, 6, 1, 4, 1, 0x82, 0xe5, 0x1c, 1, 1, 4];
     let mut extensions = outer.seq()?;
@@ -200,7 +221,7 @@ fn extensions(bytes: &[u8], role: Role<'_>) -> Option<()> {
                 }
             }
             AAGUID_OID => {
-                let Role::Packed(Packed::Ordinary(id) | Packed::Hardware(id)) = role else {
+                let Role::Packed(id) = role else {
                     return None;
                 };
                 if critical || value.strip_prefix(&[4, 16])? != id {
@@ -210,13 +231,11 @@ fn extensions(bytes: &[u8], role: Role<'_>) -> Option<()> {
             _ => (),
         }
     }
-    if matches!(role, Role::Packed(Packed::Hardware(_))) && !seen.contains(AAGUID_OID) {
-        return None;
-    }
-    (matches!(role, Role::Metadata) || seen.contains(&[0x55u8, 0x1d, 0x13][..])).then_some(())
+    (matches!(role, Role::Metadata) || seen.contains(&[0x55u8, 0x1d, 0x13][..]))
+        .then(|| seen.contains(AAGUID_OID))
 }
 
-fn profile<'a>(der: &'a [u8], role: Role<'_>, now: u64) -> Option<Fields<'a>> {
+fn profile<'a>(der: &'a [u8], role: Role<'_>, now: u64) -> Option<(Fields<'a>, bool)> {
     let mut tbs = Fields::tbs(der)?;
     if tbs.pop(0xa0)? != [2, 1, 2] {
         return None;
@@ -233,10 +252,12 @@ fn profile<'a>(der: &'a [u8], role: Role<'_>, now: u64) -> Option<Fields<'a>> {
         subject_name(subject)?;
     }
     let spki = tbs.seq()?;
-    if !tbs.done() || !matches!(role, Role::Metadata) {
-        extensions(tbs.pop(0xa3)?, role)?;
-    }
-    tbs.done().then_some(spki)
+    let has_aaguid = if tbs.done() && matches!(role, Role::Metadata) {
+        false
+    } else {
+        extensions(tbs.pop(0xa3)?, role)?
+    };
+    tbs.done().then_some((spki, has_aaguid))
 }
 
 fn offline_crls<'a>(input: &[&'a [u8]], now: u64) -> Option<Vec<CertRevocationList<'a>>> {
@@ -268,22 +289,30 @@ pub(super) fn verify<'a>(
     crls: &[&[u8]],
     now: i64,
     packed: Option<Packed<'_>>,
-) -> Option<PublicKey<'a>> {
+) -> Option<Verified<'a>> {
     if chain.len() > MAX_CERTS || chain.iter().any(|c| c.len() > MAX_CERT_BYTES) {
         return None;
     }
     let (leaf, mut intermediates) = chain.split_first()?;
+    // Reconstruct a packed path at registration, even after the batch
+    // certificate expires. Always check CRL windows at the current time.
+    let registered_at = packed.map_or(now, |p| p.registered_at);
+    if registered_at > now {
+        return None;
+    }
+    let path_time = u64::try_from(registered_at).ok()?;
     let now = u64::try_from(now).ok()?;
     let leaf_der = CertificateDer::from(*leaf);
     let end = EndEntityCert::try_from(&leaf_der).ok()?;
-    let role = packed.map_or(Role::Metadata, Role::Packed);
-    let key = public_key(profile(leaf, role, now)?)?;
+    let role = packed.map_or(Role::Metadata, |p| Role::Packed(p.id));
+    let (spki, has_aaguid) = profile(leaf, role, path_time)?;
+    let key = public_key(spki)?;
     let supplied_root = intermediates.last().copied().filter(|v| roots.contains(v));
     if supplied_root.is_some() {
         intermediates = intermediates.split_last()?.1;
     }
     for (index, cert) in intermediates.iter().enumerate() {
-        profile(cert, Role::Authority(index), now)?;
+        profile(cert, Role::Authority(index), path_time)?;
     }
     let cas: Vec<_> = intermediates
         .iter()
@@ -299,12 +328,12 @@ pub(super) fn verify<'a>(
         .build();
     for &root in roots {
         if supplied_root.is_some_and(|r| r != root)
-            || profile(root, Role::Authority(cas.len()), now).is_none()
+            || profile(root, Role::Authority(cas.len()), path_time).is_none()
         {
             continue;
         }
-        let root = CertificateDer::from(root);
-        let Ok(anchor) = webpki::anchor_from_trusted_cert(&root) else {
+        let root_der = CertificateDer::from(root);
+        let Ok(anchor) = webpki::anchor_from_trusted_cert(&root_der) else {
             continue;
         };
         let anchors = [anchor];
@@ -320,7 +349,7 @@ pub(super) fn verify<'a>(
             ],
             &anchors,
             &cas,
-            UnixTime::since_unix_epoch(Duration::from_secs(now)),
+            UnixTime::since_unix_epoch(Duration::from_secs(path_time)),
             // No TLS purpose. An EKU restriction must permit anyExtendedKeyUsage.
             KeyUsage::required_if_present(&[0x55, 0x1d, 0x25, 0]),
             Some(revocation),
@@ -333,7 +362,11 @@ pub(super) fn verify<'a>(
             .map(|c| c.der())
             .eq(cas.iter().cloned())
         {
-            return Some(key);
+            return Some(Verified {
+                key,
+                anchor: anchor_id(root)?,
+                has_aaguid,
+            });
         }
     }
     None

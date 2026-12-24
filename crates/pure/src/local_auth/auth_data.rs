@@ -7,9 +7,9 @@ use super::{
     LocalAuthError,
 };
 pub const MAX_ID: usize = 1023;
-pub const MAX_BYTES: usize = 37 + 18 + MAX_ID + cose::MAX_BYTES + 1;
+pub const MAX_BYTES: usize = 37 + 18 + MAX_ID + cose::MAX_BYTES + 14;
 pub const MAX_DEPTH: usize = cose::MAX_DEPTH;
-pub const MAX_EXTENSION_PAIRS: usize = 0;
+pub const MAX_EXTENSION_PAIRS: usize = 1;
 
 #[derive(Clone, Copy)]
 pub struct Credential<'a> {
@@ -82,10 +82,19 @@ pub fn parse<'a>(
     } else {
         None
     };
-    // No authenticator extension is negotiated in this profile, including
-    // appid and appidExclude. ED permits exactly the canonical empty map.
+    // Ignore credProtect only in its canonical, single-pair encoding.
+    // Neither this output nor the empty map changes the RP or UV policy.
     if flags & 0x80 != 0 {
-        c.literal(&[0xa0]).ok_or(Encoding)?;
+        match c.byte() {
+            Some(0xa0) => (),
+            Some(0xa1) => {
+                c.literal(b"\x6bcredProtect").ok_or(Encoding)?;
+                if !matches!(c.byte(), Some(1..=3)) {
+                    return Err(Encoding);
+                }
+            }
+            _ => return Err(Encoding),
+        }
     }
     if !c.0.is_empty() {
         return Err(Encoding);

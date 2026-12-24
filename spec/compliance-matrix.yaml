@@ -6695,7 +6695,7 @@ global:
 - id: WEBAUTHN-010
   section: 'WebAuthn registration evidence and signatures, offline verifier'
   requirement: Local policy
-  description: Accept any order of the unique attestation keys, enforce offered credential algorithms and verify the applicable signatures and offline certificate path. Require a matching leaf AAGUID extension for hardware qualification.
+  description: Accept any order of the unique attestation keys, enforce offered credential algorithms and verify the applicable signatures and offline certificate path. Check any leaf AAGUID extension and require an exclusive metadata anchor for hardware qualification without one.
   module: crates/pure/src/local_auth/attestation.rs
   proof:
   - type: kani
@@ -6728,19 +6728,23 @@ global:
   notes:
   - Bounded parser or policy evidence only. Provider checks use runtime vectors. HTTP ceremonies and durable integration remain open under Issue 531.
 - id: 6238-002
-  section: 'RFC 6238 §5.2 and §6, local verification window and replay policy'
+  section: 'RFC 6238 §4.2, §5.2 and §6, local code, window and replay policy'
   requirement: Local policy
-  description: Admit only unused candidate steps in the bounded verification window for one enrollment.
+  description: Truncate the provider MAC to six digits, compare all six ASCII digits and admit only unused candidate steps in the bounded verification window for one enrollment.
   module: crates/pure/src/local_auth/totp.rs
   proof:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: totp_window_exact_domain
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: totp_six_digits
   - type: fstar
     file: fstar/local_auth/LocalAuth.State.fst
     invariant: accepted_step_cannot_recur
   tests:
   - crates/pure/src/local_auth/tests.rs
+  - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:

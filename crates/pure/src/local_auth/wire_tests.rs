@@ -251,13 +251,32 @@ fn flags_lengths_extensions_and_counters() {
         assert!(parse(&data).is_err());
     }
     data[32] = 133;
+    let mut enrollment = create(1023);
+    enrollment[32] |= 0x80;
+    for value in 1..=3 {
+        let ext = [&b"\xa1\x6bcredProtect"[..], &[value]].concat();
+        assert!(registration(&[&enrollment[..], &ext].concat()));
+        assert_eq!(parse(&[&data[..], &ext].concat()), Ok(2));
+        let mut no_ed = data.clone();
+        no_ed[32] &= !0x80;
+        assert!(parse(&[&no_ed[..], &ext].concat()).is_err());
+    }
     for bytes in [
         &b"\xa1eappid\xf5"[..],
         b"\xa1lappidExclude\xf5",
         b"\xa1ax\x01",
+        b"\xa1\x6bcredProtect",
+        b"\xa1\x6bcredProtect\x00",
+        b"\xa1\x6bcredProtect\x04",
+        b"\xa1\x6bcredProtect\xf5",
+        b"\xa1\x6bcredProtect\x18\x02",
+        b"\xa1\x6bcredProtect\x02\x00",
+        b"\xa1\x78\x0bcredProtect\x01",
+        b"\xa2\x6bcredProtect\x01\x6bcredProtect\x02",
         b"\xbf\xff",
         b"\xa0\x00",
     ] {
+        assert!(!registration(&[&enrollment[..], bytes].concat()));
         assert!(parse(&[&data[..], bytes].concat()).is_err());
     }
     data.push(0xa0);

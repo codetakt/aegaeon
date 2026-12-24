@@ -277,6 +277,9 @@ fn unrelated_incomplete_models_never_qualify_or_block_a_complete_model() {
     // Simulate a stored chain that lost the model binding. The plain leaf
     // is valid under the same issuer and key, but cannot renew provenance.
     let plain = packed("plain", "ca", false);
+    assert!(context
+        .register(client, &plain, Conveyance::Direct)
+        .is_none());
     let parsed = attestation::parse(&plain, &sha256_digest(b"example.org"), true).unwrap();
     let Statement::Full { chain, .. } = parsed.statement else {
         panic!("expected full packed")
@@ -407,9 +410,8 @@ fn hardware_requires_positive_evidence_at_both_ceremonies() {
             assert!(result.is_none());
             continue;
         }
-        // These leaves use the same trusted issuer and attestation key.
-        // Only an authenticated matching extension identifies the model.
-        for leaf in ["plain", "bad_id", "critical", "bad_der"] {
+        // A dedicated anchor never excuses an invalid extension.
+        for leaf in ["bad_id", "critical", "bad_der"] {
             assert!(
                 context
                     .register(client, &packed(leaf, "ca", false), Conveyance::Direct)
@@ -451,5 +453,154 @@ fn hardware_requires_positive_evidence_at_both_ceremonies() {
             policy.models.deny = &[ID];
         }
         assert!(verify(&context).is_none());
+    }
+}
+
+#[test]
+fn rfc6238_appendix_b_six_digit_suffixes() {
+    use aegaeon_crypto::mac::{HmacSha1CompatKey, TotpCompatibility, TotpKey};
+    use aegaeon_pure::local_auth::totp::{code_matches, truncate_six};
+    let policy = TotpCompatibility::from_policy(true, true);
+    let compat = HmacSha1CompatKey::new(b"12345678901234567890", &policy).unwrap();
+    let normal = TotpKey::new(b"12345678901234567890123456789012").unwrap();
+    for (seconds, sha1, sha256) in [
+        (59, b"287082", b"119246"),
+        (1_111_111_109, b"081804", b"084774"),
+        (1_111_111_111, b"050471", b"062674"),
+        (1_234_567_890, b"005924", b"819424"),
+        (2_000_000_000, b"279037", b"698825"),
+        (20_000_000_000, b"353130", b"737706"),
+    ] {
+        let step = seconds / 30;
+        assert!(code_matches(truncate_six(&compat.tag(step)).unwrap(), sha1));
+        assert!(code_matches(
+            truncate_six(&normal.tag(step)).unwrap(),
+            sha256
+        ));
+    }
+}
+
+fn batch_snapshot(name: &str) -> Snapshot<'static> {
+    static ROOTS: LazyLock<[&[u8]; 1]> = LazyLock::new(|| [v("batch_mds_root")]);
+    static CRLS: LazyLock<[&[u8]; 1]> = LazyLock::new(|| [v("batch_mds_crl")]);
+    let trust = Trust {
+        roots: &*ROOTS,
+        crls: &*CRLS,
+    };
+    Snapshot::verify(v(name), 6, NOW, trust).unwrap()
+}
+
+fn batch_context<'a>(
+    snapshot: &'a Snapshot<'a>,
+    qualification: &'a Qualification,
+    crls: &'a [&'a [u8]],
+) -> Context<'a> {
+    Context {
+        policy: Policy::RequireHardware(HardwarePolicy {
+            snapshot,
+            qualification,
+            attestation_crls: crls,
+            models: Models {
+                allow: &[ID],
+                deny: &[],
+            },
+        }),
+        ..ordinary(false)
+    }
+}
+
+#[test]
+fn only_the_terminating_anchor_can_establish_exclusivity() {
+    let lists = [v("batch_root_crl"), v("batch_issuer_crl")];
+    let plain = packed_with_signature("batch_plain", "batch_ca", false, v("batch_sig"));
+    let full = packed_with_signature("batch_leaf", "batch_ca", false, v("batch_sig"));
+    let client = v("example.org_create");
+    let ordinary = Context {
+        policy: Policy::Ordinary(Trust {
+            roots: &[v("batch_root")],
+            crls: &lists,
+        }),
+        ..ordinary(false)
+    };
+    assert!(ordinary
+        .register(client, &plain, Conveyance::Direct)
+        .unwrap()
+        .hardware
+        .is_none());
+
+    // The U2F entry has no AAGUID. Its reissued CA has a different
+    // serial and expiry but the same subject and public key. An unrelated
+    // dedicated anchor in the claimed model must not authorize this path.
+    for (name, exclusive) in [
+        ("batch_dedicated", true),
+        ("batch_intermediate", true),
+        ("batch_u2f", false),
+        ("batch_reissued", false),
+        ("batch_unreadable", false),
+    ] {
+        let snapshot = batch_snapshot(name);
+        let qualification = Qualification {
+            model: ID,
+            digest: snapshot.digest(),
+            non_exportable: true,
+        };
+        let context = batch_context(&snapshot, &qualification, &lists);
+        let register = |object| {
+            context
+                .register(client, object, Conveyance::Direct)
+                .and_then(|r| r.hardware)
+        };
+        assert!(register(&full).is_some(), "{name}");
+        assert_eq!(register(&plain).is_some(), exclusive, "{name}");
+    }
+}
+
+#[test]
+fn batch_expiry_is_distinct_from_current_revocation_and_metadata() {
+    let client = v("example.org_create");
+    let short = packed_with_signature("batch_short", "batch_ca", false, v("batch_sig"));
+    let snapshot = batch_snapshot("batch_dedicated");
+    let qualification = Qualification {
+        model: ID,
+        digest: snapshot.digest(),
+        non_exportable: true,
+    };
+    let lists = [v("batch_root_crl"), v("batch_issuer_crl")];
+    let mut context = batch_context(&snapshot, &qualification, &lists);
+    let reg = context
+        .register(client, &short, Conveyance::Direct)
+        .unwrap();
+    assert_eq!(reg.hardware.as_ref().unwrap().registered_at(), NOW);
+    let later = NOW + 2 * 86_400;
+    context.now = later;
+    assert!(context
+        .register(client, &short, Conveyance::Direct)
+        .is_none());
+
+    let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
+    let signed = assertion("example.org", &raw, v("ed_get"));
+    for (blob, issuer_crl, accepted) in [
+        ("batch_dedicated", "batch_late_crl", true),
+        ("batch_dedicated", "batch_serial_revoked", false),
+        ("batch_dedicated", "batch_elapsed_crl", false),
+        ("batch_dedicated", "batch_not_yet_crl", false),
+        ("batch_revoked_mds", "batch_late_crl", false),
+        ("batch_elapsed_mds", "batch_late_crl", false),
+    ] {
+        let current = batch_snapshot(blob);
+        let qualified = Qualification {
+            model: ID,
+            digest: current.digest(),
+            non_exportable: true,
+        };
+        let crls = [v("batch_root_crl"), v(issuer_crl)];
+        let mut get = batch_context(&current, &qualified, &crls);
+        get.binding.purpose = Purpose::DiscoverableSignIn;
+        get.now = later;
+        assert_eq!(
+            get.authenticate(&stored(&reg), &signed).is_some(),
+            accepted,
+            "{blob} {issuer_crl}"
+        );
     }
 }

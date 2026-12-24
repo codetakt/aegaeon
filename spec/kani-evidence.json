@@ -1679,7 +1679,7 @@
         {
           "name": "local_auth::authenticator_wire",
           "file": "crates/kani-harness/src/local_auth.rs",
-          "domain": "All byte strings through 167 bytes including both ceremonies, UV and previous state. Fixed expected hash. Fits the 37-byte header and registration with a short ID, longest key and empty map. Larger IDs through 1023 bytes use the same checked slice, tested separately. Production cap 1189 bytes. Unwind 34.",
+          "domain": "All byte strings through 167 bytes including both ceremonies, UV and previous state. Fixed expected hash. Fits the 37-byte header and registration with a short ID, longest key and empty map. Larger IDs through 1023 bytes use the same checked slice, tested separately. Also check every one-byte credProtect value in a fixed assertion and reject an unknown name. Production cap 1202 bytes. Unwind 34.",
           "rows": [
             "WEBAUTHN-008"
           ],
@@ -1720,6 +1720,15 @@
             "WEBAUTHN-011"
           ],
           "unwind": 18
+        },
+        {
+          "name": "local_auth::totp_six_digits",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "Every 20- or 32-byte digest for safe truncation and six-digit range. Compare every u32 and six-byte input against decimal decoding. No MAC, timing or persistence proof. Unwind 8.",
+          "rows": [
+            "6238-002"
+          ],
+          "unwind": 8
         }
       ]
     }

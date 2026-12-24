@@ -173,6 +173,21 @@ fn authenticator_wire() {
             assert_ne!(data.counter, u32::MAX);
         }
     }
+
+    let mut assertion = [0u8; 51];
+    assertion[32] = 0x85;
+    assertion[37..].copy_from_slice(b"\xa1\x6bcredProtect\x01");
+    let value = kani::any::<u8>();
+    assertion[50] = value;
+    let get = auth_data::Ceremony::Get {
+        eligible: false,
+        stored: 0,
+    };
+    let accepted = auth_data::parse(&assertion, &[0; 32], true, get).is_ok();
+    assert_eq!(accepted, (1..=3).contains(&value));
+    assertion[39] = b'x';
+    let unknown = auth_data::parse(&assertion, &[0; 32], true, get);
+    assert!(unknown.is_err());
 }
 
 #[kani::proof]
@@ -317,4 +332,26 @@ fn client_wire_mutations() {
             assert_eq!(complete, n == raw.len());
         }
     }
+}
+
+#[kani::proof]
+fn totp_six_digits() {
+    use aegaeon_pure::local_auth::totp::{code_matches, truncate_six};
+
+    let short: [u8; 20] = kani::any();
+    let long: [u8; 32] = kani::any();
+    let digest: &[u8] = if kani::any() { &short } else { &long };
+    let code = truncate_six(digest).unwrap();
+    assert!(code <= 999_999);
+
+    let expected: u32 = kani::any();
+    let digits: [u8; 6] = kani::any();
+    let mut value = 0u32;
+    let mut valid = true;
+    for digit in digits {
+        valid &= digit.is_ascii_digit();
+        value = value * 10 + u32::from(digit.wrapping_sub(b'0'));
+    }
+    let matches = code_matches(expected, &digits);
+    assert_eq!(matches, valid && value == expected);
 }
