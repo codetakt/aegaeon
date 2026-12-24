@@ -166,7 +166,7 @@ impl HardwarePolicy<'_> {
             &metadata.roots,
             self.attestation_crls,
             now,
-            Some(packed),
+            certificate::Usage::Hardware(packed, self.snapshot),
         )?;
         let bound = leaf.has_aaguid || self.snapshot.exclusive(&leaf.anchor, id);
         let qualified = self.qualification.model == *id
@@ -251,8 +251,14 @@ impl Context<'_> {
                 };
                 let leaf = match policy {
                     Policy::Ordinary(trust) => {
-                        certificate::verify(certs, trust.roots, trust.crls, self.now, Some(packed))?
-                            .key
+                        certificate::verify(
+                            certs,
+                            trust.roots,
+                            trust.crls,
+                            self.now,
+                            certificate::Usage::Ordinary(packed),
+                        )?
+                        .key
                     }
                     Policy::RequireHardware(policy) => {
                         policy.check(packed, certs, self.now, requested, state.backup.eligible)?

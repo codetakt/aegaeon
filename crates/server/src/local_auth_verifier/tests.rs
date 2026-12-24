@@ -562,6 +562,62 @@ fn only_the_terminating_anchor_can_establish_exclusivity() {
 }
 
 #[test]
+fn hardware_anchor_order_preserves_model_binding_and_revocation() {
+    // Both paths verify the same leaf without an AAGUID extension. Only
+    // the intermediate is exclusive: a U2F entry also lists the root.
+    let trust = Trust {
+        roots: &[v("order_mds_root")],
+        crls: &[v("order_mds_crl")],
+    };
+    let plain = packed_with_chain(
+        &["batch_plain", "batch_ca", "batch_root"],
+        false,
+        v("batch_sig"),
+    );
+    let client = v("example.org_create");
+    let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
+    let signed = assertion("example.org", &raw, v("ed_get"));
+    let root_crl = v("batch_root_crl");
+    let lists = [root_crl, v("batch_issuer_crl")];
+    for order in ["shared_first", "exclusive_first"] {
+        let snapshot = Snapshot::verify(v(order), 6, NOW, trust).unwrap();
+        let qualification = Qualification {
+            model: ID,
+            digest: snapshot.digest(),
+            non_exportable: true,
+        };
+        let reg = batch_context(&snapshot, &qualification, &lists)
+            .register(client, &plain, Conveyance::Direct)
+            .expect(order);
+        let credential = stored(&reg);
+        for (issuer, accepted) in [
+            (Some("batch_late_crl"), true),
+            (Some("batch_serial_revoked"), false),
+            (Some("batch_elapsed_crl"), false),
+            (None, false),
+        ] {
+            let mut crls = vec![root_crl];
+            crls.extend(issuer.map(v));
+            let mut context = batch_context(&snapshot, &qualification, &crls);
+            context.now = NOW + 2 * 86_400;
+            assert_eq!(
+                context
+                    .register(client, &plain, Conveyance::Direct)
+                    .is_some(),
+                accepted,
+                "{order} {issuer:?}"
+            );
+            context.binding.purpose = Purpose::DiscoverableSignIn;
+            assert_eq!(
+                context.authenticate(&credential, &signed).is_some(),
+                accepted,
+                "{order} {issuer:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn batch_expiry_is_distinct_from_current_revocation_and_metadata() {
     let client = v("example.org_create");
     let short = packed_with_signature("batch_short", "batch_ca", false, v("batch_sig"));

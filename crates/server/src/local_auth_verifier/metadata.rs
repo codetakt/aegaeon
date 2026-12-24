@@ -218,7 +218,13 @@ impl<'a> Snapshot<'a> {
             return None;
         }
         let chain = certificates(&header.x5c, MAX_CERTS)?;
-        let verified = certificate::verify(&slices(&chain), trust.roots, trust.crls, now, None)?;
+        let verified = certificate::verify(
+            &slices(&chain),
+            trust.roots,
+            trust.crls,
+            now,
+            certificate::Usage::Metadata,
+        )?;
         jws(
             verified.key,
             &header.alg,
@@ -290,7 +296,7 @@ impl<'a> Snapshot<'a> {
             self.trust.roots,
             self.trust.crls,
             now,
-            None,
+            certificate::Usage::Metadata,
         )?;
         Some(())
     }

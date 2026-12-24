@@ -155,6 +155,13 @@ pub(super) struct Packed<'a> {
     pub registered_at: i64,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Usage<'a> {
+    Metadata,
+    Ordinary(Packed<'a>),
+    Hardware(Packed<'a>, &'a super::Snapshot<'a>),
+}
+
 /// Subject and SPKI each use a DER sequence. Comparing their contents
 /// separately preserves the boundary and ignores serial/validity changes.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -304,7 +311,7 @@ pub(super) fn verify<'a>(
     roots: &[&[u8]],
     crls: &[&[u8]],
     now: i64,
-    packed: Option<Packed<'_>>,
+    usage: Usage<'_>,
 ) -> Option<Verified<'a>> {
     if chain.len() > MAX_CERTS || chain.iter().any(|c| c.len() > MAX_CERT_BYTES) {
         return None;
@@ -312,7 +319,10 @@ pub(super) fn verify<'a>(
     let (leaf, supplied) = chain.split_first()?;
     // Reconstruct a packed path at registration, even after the batch
     // certificate expires. Always check CRL windows at the current time.
-    let registered_at = packed.map_or(now, |p| p.registered_at);
+    let (registered_at, role) = match usage {
+        Usage::Metadata => (now, Role::Metadata),
+        Usage::Ordinary(p) | Usage::Hardware(p, _) => (p.registered_at, Role::Packed(p.id)),
+    };
     if registered_at > now {
         return None;
     }
@@ -320,7 +330,6 @@ pub(super) fn verify<'a>(
     let now = u64::try_from(now).ok()?;
     let leaf_der = CertificateDer::from(*leaf);
     let end = EndEntityCert::try_from(&leaf_der).ok()?;
-    let role = packed.map_or(Role::Metadata, |p| Role::Packed(p.id));
     let (spki, has_aaguid) = profile(leaf, role, path_time)?;
     let key = public_key(spki)?;
     let supplied_ids: Vec<_> = supplied.iter().map(|cert| anchor_id(cert)).collect();
@@ -336,6 +345,15 @@ pub(super) fn verify<'a>(
         let Some(id) = anchor_id(root) else {
             continue;
         };
+        // Without a matching leaf extension, hardware policy needs an
+        // exclusive anchor. A shared root must not hide a later eligible CA.
+        if matches!(
+            usage,
+            Usage::Hardware(packed, snapshot)
+                if !has_aaguid && !snapshot.exclusive(&id, packed.id)
+        ) {
+            continue;
+        }
         // x5c may continue above a trusted intermediate. Only its prefix
         // below this particular anchor participates in this path. Always
         // take the anchor and its constraints from the trusted inventory.
