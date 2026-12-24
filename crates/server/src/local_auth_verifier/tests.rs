@@ -150,11 +150,17 @@ fn packed(leaf: &str, issuer: &str, backup: bool) -> Vec<u8> {
 }
 
 fn packed_with_signature(leaf: &str, issuer: &str, backup: bool, signature: &[u8]) -> Vec<u8> {
+    packed_with_chain(&[leaf, issuer], backup, signature)
+}
+
+fn packed_with_chain(chain: &[&str], backup: bool, signature: &[u8]) -> Vec<u8> {
     let mut object = b"\xa3cfmtfpackedgattStmt\xa3calg\x26csig".to_vec();
     append(&mut object, signature);
-    object.extend(b"cx5c\x82");
-    append(&mut object, v(leaf));
-    append(&mut object, v(issuer));
+    object.extend(b"cx5c");
+    object.push(0x80 + u8::try_from(chain.len()).unwrap());
+    for name in chain {
+        append(&mut object, v(name));
+    }
     object.extend(b"hauthData");
     let mut data = v("auth").to_vec();
     if backup {
@@ -603,4 +609,151 @@ fn batch_expiry_is_distinct_from_current_revocation_and_metadata() {
             "{blob} {issuer_crl}"
         );
     }
+}
+
+#[test]
+fn packed_subject_allows_multiple_attributes_per_rdn() {
+    let context = Context {
+        policy: Policy::Ordinary(Trust {
+            roots: &[v("renew_root")],
+            crls: &[v("renew_root_crl"), v("renew_issuer_crl")],
+        }),
+        ..ordinary(false)
+    };
+    for (leaf, valid) in [
+        ("renew_rdn", true),
+        ("renew_duplicate", false),
+        ("renew_wrong", false),
+    ] {
+        let packed = packed_with_signature(leaf, "renew_issuer", false, v("renew_sig"));
+        let result = context.register(v("example.org_create"), &packed, Conveyance::Direct);
+        assert_eq!(result.is_some(), valid, "{leaf}");
+    }
+}
+
+#[test]
+fn trusted_intermediate_terminates_the_supplied_chain() {
+    let snapshot = batch_snapshot("batch_intermediate");
+    let qualification = Qualification {
+        model: ID,
+        digest: snapshot.digest(),
+        non_exportable: true,
+    };
+    let lists = [v("batch_issuer_crl")];
+    let context = batch_context(&snapshot, &qualification, &lists);
+    let client = v("example.org_create");
+    let full = packed_with_chain(
+        &["batch_plain", "batch_ca", "batch_root"],
+        false,
+        v("batch_sig"),
+    );
+    let reg = context.register(client, &full, Conveyance::Direct).unwrap();
+    assert_eq!(reg.hardware.unwrap().certificates().len(), 3);
+
+    // A certificate below the anchor cannot be ignored. The same chain
+    // under a higher trust point must also have a CRL for the intermediate.
+    let extra = packed_with_chain(
+        &["batch_plain", "ca", "batch_ca", "batch_root"],
+        false,
+        v("batch_sig"),
+    );
+    assert!(context
+        .register(client, &extra, Conveyance::Direct)
+        .is_none());
+    let roots = [v("batch_root")];
+    let ordinary = Context {
+        policy: Policy::Ordinary(Trust {
+            roots: &roots,
+            crls: &lists,
+        }),
+        ..ordinary(false)
+    };
+    assert!(ordinary
+        .register(client, &full, Conveyance::Direct)
+        .is_none());
+
+    let shared = batch_snapshot("batch_reissued");
+    let shared_qualification = Qualification {
+        model: ID,
+        digest: shared.digest(),
+        non_exportable: true,
+    };
+    let both = [v("batch_issuer_crl"), v("batch_root_crl")];
+    let blocked = batch_context(&shared, &shared_qualification, &both);
+    assert!(blocked
+        .register(client, &full, Conveyance::Direct)
+        .is_none());
+}
+
+#[test]
+fn refresh_signing_crls_keeps_the_verified_snapshot_and_serial_floor() {
+    let roots = [v("renew_signing_root")];
+    let early = [v("renew_early")];
+    let trust = Trust {
+        roots: &roots,
+        crls: &early,
+    };
+    let blob = v("renew_blob");
+    let load = || Snapshot::verify(blob, 6, NOW, trust).unwrap();
+    let snapshot = load();
+    let serial = snapshot.serial();
+    let qualification = Qualification {
+        model: ID,
+        digest: snapshot.digest(),
+        non_exportable: true,
+    };
+    let lists = [v("batch_issuer_crl")];
+    let object = packed_with_chain(
+        &["batch_plain", "batch_ca", "batch_root"],
+        false,
+        v("batch_sig"),
+    );
+    let reg = batch_context(&snapshot, &qualification, &lists)
+        .register(v("example.org_create"), &object, Conveyance::Direct)
+        .unwrap();
+    let later = NOW + 2 * 86_400;
+    let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
+    let assertion = assertion("example.org", &raw, v("ed_get"));
+    let accepts = |active: &Snapshot<'_>, now| {
+        let mut get = batch_context(active, &qualification, &lists);
+        get.binding.purpose = Purpose::DiscoverableSignIn;
+        get.now = now;
+        get.authenticate(&stored(&reg), &assertion).is_some()
+    };
+    assert!(accepts(&snapshot, NOW));
+    assert!(!accepts(&snapshot, later));
+    let current = [v("renew_replacement")];
+    assert!(Snapshot::verify(
+        blob,
+        serial,
+        later,
+        Trust {
+            roots: &roots,
+            crls: &current
+        }
+    )
+    .is_none());
+    let refreshed = snapshot.refresh_signing_crls(&current, later).unwrap();
+    assert_eq!(refreshed.serial(), serial);
+    assert_eq!(refreshed.digest(), qualification.digest);
+    assert!(accepts(&refreshed, later));
+    assert!(!accepts(&refreshed, later - 1));
+    assert!(!accepts(&refreshed, NOW + 20 * 86_400));
+    for name in [
+        "renew_early",
+        "renew_future",
+        "renew_revoked",
+        "renew_foreign",
+        "batch_issuer_crl",
+    ] {
+        assert!(
+            load().refresh_signing_crls(&[v(name)], later).is_none(),
+            "{name}"
+        );
+    }
+    assert!(load().refresh_signing_crls(&[], later).is_none());
+    assert!(load().refresh_signing_crls(&early, NOW - 1).is_none());
+    assert!(load()
+        .refresh_signing_crls(&[v("renew_future")], NOW + 31 * 86_400)
+        .is_none());
 }

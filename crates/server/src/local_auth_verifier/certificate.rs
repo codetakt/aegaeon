@@ -98,36 +98,52 @@ fn subject_name(mut subject: Fields<'_>) -> Option<()> {
     let mut found = BTreeSet::new();
     while !subject.done() {
         let mut set = Fields::new(subject.pop(0x31)?)?;
-        let mut attr = set.seq()?;
-        if !set.done() {
+        // A relative distinguished name is a nonempty SET OF attributes.
+        // DER sorts them by their complete encodings, including the length.
+        let mut previous = None;
+        if set.done() {
             return None;
         }
-        let oid = attr.pop(6)?;
-        let value = match oid {
-            [0x55, 4, 6] => {
-                let country = attr.pop(0x13)?;
-                if country.len() != 2 || !country.iter().all(u8::is_ascii_uppercase) {
-                    return None;
-                }
-                country
+        while !set.done() {
+            let encoded = set.0.tlv_bytes().ok()?;
+            if previous.is_some_and(|prev| prev > encoded) {
+                return None;
             }
-            [0x55, 4, 11] => {
-                let ou = attr.directory_string()?;
-                if ou != b"Authenticator Attestation" {
-                    return None;
+            previous = Some(encoded);
+            let mut attr = Fields::new(encoded)?.seq()?;
+            let oid = attr.pop(6)?;
+            let value = match oid {
+                [0x55, 4, 6] => {
+                    let country = attr.pop(0x13)?;
+                    if country.len() != 2 || !country.iter().all(u8::is_ascii_uppercase) {
+                        return None;
+                    }
+                    country
                 }
-                ou
+                [0x55, 4, 11] => {
+                    let ou = attr.directory_string()?;
+                    if ou != b"Authenticator Attestation" {
+                        return None;
+                    }
+                    ou
+                }
+                [0x55, 4, 3 | 10] => attr.directory_string()?,
+                _ => {
+                    attr.0.decode::<AnyRef<'_>>().ok()?;
+                    if !attr.done() {
+                        return None;
+                    }
+                    continue;
+                }
+            };
+            let text = std::str::from_utf8(value).ok()?;
+            if text.trim().is_empty()
+                || text.chars().any(char::is_control)
+                || !attr.done()
+                || !found.insert(oid)
+            {
+                return None;
             }
-            [0x55, 4, 3 | 10] => attr.directory_string()?,
-            _ => continue,
-        };
-        let text = std::str::from_utf8(value).ok()?;
-        if text.trim().is_empty()
-            || text.chars().any(char::is_control)
-            || !attr.done()
-            || !found.insert(oid)
-        {
-            return None;
         }
     }
     (found.len() == 4).then_some(())
@@ -293,7 +309,7 @@ pub(super) fn verify<'a>(
     if chain.len() > MAX_CERTS || chain.iter().any(|c| c.len() > MAX_CERT_BYTES) {
         return None;
     }
-    let (leaf, mut intermediates) = chain.split_first()?;
+    let (leaf, supplied) = chain.split_first()?;
     // Reconstruct a packed path at registration, even after the batch
     // certificate expires. Always check CRL windows at the current time.
     let registered_at = packed.map_or(now, |p| p.registered_at);
@@ -307,17 +323,7 @@ pub(super) fn verify<'a>(
     let role = packed.map_or(Role::Metadata, |p| Role::Packed(p.id));
     let (spki, has_aaguid) = profile(leaf, role, path_time)?;
     let key = public_key(spki)?;
-    let supplied_root = intermediates.last().copied().filter(|v| roots.contains(v));
-    if supplied_root.is_some() {
-        intermediates = intermediates.split_last()?.1;
-    }
-    for (index, cert) in intermediates.iter().enumerate() {
-        profile(cert, Role::Authority(index), path_time)?;
-    }
-    let cas: Vec<_> = intermediates
-        .iter()
-        .map(|&der| CertificateDer::from(der))
-        .collect();
+    let supplied_ids: Vec<_> = supplied.iter().map(|cert| anchor_id(cert)).collect();
     let lists = offline_crls(crls, now)?;
     let refs: Vec<_> = lists.iter().collect();
     let revocation = RevocationOptionsBuilder::new(&refs)
@@ -327,11 +333,29 @@ pub(super) fn verify<'a>(
         .with_expiration_policy(ExpirationPolicy::Enforce)
         .build();
     for &root in roots {
-        if supplied_root.is_some_and(|r| r != root)
-            || profile(root, Role::Authority(cas.len()), path_time).is_none()
+        let Some(id) = anchor_id(root) else {
+            continue;
+        };
+        // x5c may continue above a trusted intermediate. Only its prefix
+        // below this particular anchor participates in this path. Always
+        // take the anchor and its constraints from the trusted inventory.
+        let count = supplied_ids
+            .iter()
+            .position(|candidate| candidate.as_ref() == Some(&id))
+            .unwrap_or(supplied.len());
+        let intermediates = &supplied[..count];
+        if profile(root, Role::Authority(count), path_time).is_none()
+            || intermediates
+                .iter()
+                .enumerate()
+                .any(|(index, cert)| profile(cert, Role::Authority(index), path_time).is_none())
         {
             continue;
         }
+        let cas: Vec<_> = intermediates
+            .iter()
+            .map(|&der| CertificateDer::from(der))
+            .collect();
         let root_der = CertificateDer::from(root);
         let Ok(anchor) = webpki::anchor_from_trusted_cert(&root_der) else {
             continue;
@@ -364,7 +388,7 @@ pub(super) fn verify<'a>(
         {
             return Some(Verified {
                 key,
-                anchor: anchor_id(root)?,
+                anchor: id,
                 has_aaguid,
             });
         }

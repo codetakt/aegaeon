@@ -267,6 +267,34 @@ impl<'a> Snapshot<'a> {
         })
     }
 
+    /// Replace only the signing CRLs on an already authenticated snapshot.
+    /// Consume the old snapshot so a failed refresh cannot silently fall
+    /// back to its lists. The pinned roots, BLOB digest and serial stay fixed.
+    pub fn refresh_signing_crls<'b>(self, crls: &'b [&'b [u8]], now: i64) -> Option<Snapshot<'b>>
+    where
+        'a: 'b,
+    {
+        if now < self.activated || now >= self.until {
+            return None;
+        }
+        let mut refreshed: Snapshot<'b> = self;
+        refreshed.trust.crls = crls;
+        refreshed.verify_signer(now)?;
+        refreshed.activated = now;
+        Some(refreshed)
+    }
+
+    fn verify_signer(&self, now: i64) -> Option<()> {
+        certificate::verify(
+            &slices(&self.signing_chain),
+            self.trust.roots,
+            self.trust.crls,
+            now,
+            None,
+        )?;
+        Some(())
+    }
+
     pub(super) fn exclusive(&self, anchor: &certificate::AnchorId, id: &Aaguid) -> bool {
         self.owners.as_ref().and_then(|owners| owners.get(anchor)) == Some(&Some(*id))
     }
@@ -287,13 +315,7 @@ impl<'a> Snapshot<'a> {
                 .reports
                 .iter()
                 .any(|(status, start)| status.blocks(*start, now));
-        certificate::verify(
-            &slices(&self.signing_chain),
-            self.trust.roots,
-            self.trust.crls,
-            now,
-            None,
-        )?;
+        self.verify_signer(now)?;
         Some(Evidence {
             roots: slices(&model.roots),
             protected: model.hardware,
