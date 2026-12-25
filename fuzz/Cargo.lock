@@ -47,6 +47,7 @@ dependencies = [
 name = "aegaeon-fuzz"
 version = "0.0.0"
 dependencies = [
+ "aegaeon-pure",
  "aegaeon-server",
  "base64",
  "ffi",
@@ -130,6 +131,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "csv-core",
+ "der",
  "ffi",
  "flate2",
  "http",
@@ -148,6 +150,8 @@ dependencies = [
  "ring",
  "rustix",
  "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "serde_urlencoded",

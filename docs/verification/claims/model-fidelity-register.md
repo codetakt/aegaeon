@@ -512,6 +512,15 @@ WEBAUTHN-004, and 6238-002. Before enabling the ceremonies, record the
 applicable WebAuthn and TOTP editions and server roles in the standards
 baseline and exercise the mounted authentication and storage paths.
 
+For 6238-002, the required `totp_six_digits` harness checks safe dynamic
+truncation and range for all 20- and 32-byte digests. At unwind 8 it also
+checks every six-byte input and expected `u32` against decimal decoding.
+RFC 6238 Appendix B vectors exercise the providers and leading zeros.
+Timing, MAC correctness and durable replay prevention remain outside this
+harness. Configuration must supply canonical IDNA names for RP comparisons.
+The Rust predicate rejects malformed host syntax as a conflict and checks
+DNS suffixes at label boundaries.
+
 For WEBAUTHN-006, `LocalAuth.State.claim` models the transition in
 `crates/pure/src/local_auth/challenge.rs` before verification. The model
 uses mathematical integers. The required Kani harness checks signed
@@ -526,3 +535,42 @@ calling a verifier. A database integration test exercises two independent
 connection pools and deferred commit failures. The formal model does not
 cover SQL isolation, failover, decoding, credentials or signatures. Browser
 integration and deployment qualification remain open under #531.
+
+## Offline WebAuthn interpretation and verification
+
+The required local-authenticator-state harnesses call production functions
+in `crates/pure/src/local_auth` directly. No parser stub is involved. The
+[registry](../../../spec/kani-evidence.json) records the individual unwinds.
+
+| Input | Production boundary | Checked domain and remaining limits |
+|---|---|---|
+| Client data | 4096 bytes, four container levels, 64 values including the root | `client_wire` scans and verifies one 182-byte get document with a symbolic expected challenge at unwind 184. `client_wire_mutations` checks the syntax scanner on every single-byte substitution and prefix length of a 23-byte object with a surrogate pair, a number, an array and an inner object at unwind 24. These mutations stop before UTF-8, duplicate and binding checks. `client_utf8_span` checks all one- and two-byte inputs to the UTF-8 check at unwind 4. `challenge_encoding` covers every 43-byte encoding at unwind 45. Other JSON layouts, repetitions and total lengths are sampled by tests and fuzzing. |
+| Authenticator data | 1202 bytes, 1023-byte credential ID, at most one extension pair, one CBOR map level | `authenticator_wire` checks arbitrary strings through 167 bytes at unwind 34, with both modes, fixed expected hash and symbolic policy and previous state. This fits the complete header, a short ID, longest key and empty extension map. A fixed assertion exercises every one-byte `credProtect` value and an unknown name. Longer IDs use the same checked slice. Unit tests cover the ID limit and truncations. |
+| COSE key | 110 bytes, one map, at most five pairs | `cose_wire` covers all lengths through the maximum, all byte values and provider key serialization at unwind 4. Point validation is external. |
+| Attestation | 65535 bytes, three container levels, three pairs per map, six certificates of at most 16384 bytes each, signature at most 104 bytes | `attestation_wire` checks all single-byte substitutions and prefix lengths of a short packed envelope with `authData` first and `x5c` first in the statement. `attestation_profiles` covers all three subtypes, other key orders including `attStmt` before `fmt`, and a full six-slot array. Both use unwind 34. These checks do not enumerate all simultaneous mutations, arbitrary chain sizes or DER internals. |
+| Metadata decisions | 32 MiB compact input, 192 KiB encoded header, 16384 entries | `metadata_policy` checks full-width serial and instant comparisons, a fixed leap-day transition, deny precedence, all five adverse statuses and hardware decision bits at unwind 18. The signed payload, date grammar as a whole and certificate validation remain outside this model. |
+
+The adapter hashes original client bytes and verifies original authenticator
+bytes. Registration requires the credential algorithm to be among those offered
+for this ceremony. With ED set, only a canonical empty map or a single
+`credProtect` value from 1 through 3 is allowed. This output grants no
+additional authority. Full packed statements require a verified signature
+and a path to a trusted anchor. Any leaf AAGUID extension must be noncritical
+and match the signed data. Without it, the hardware profile requires that the
+terminating anchor's DER subject and public key information identify just
+this AAGUID across all entries of the signed snapshot, including excluded
+entries. A root or an intermediate can serve as the anchor. On reuse, the
+adapter checks path validity at registration and evaluates offline CRLs,
+metadata and policy at the current time.
+It also requires direct conveyance, model authorization, a matching
+signed metadata entry, hardware protection, positive non-exportability
+qualification and no backup eligibility. An adverse report applies at its
+effective date even if version or certificate scope cannot be established.
+See [RC-8](assumptions/runtime-contract-register.md#rc-8-runtime-limits).
+
+The fixture suite exercises separate application and management RPs. No
+endpoint invokes the adapter. Credential storage and session integration
+remain under #571, management configuration and replica activation under
+issue #572, and browser ceremonies and protocol evidence under #573. Tamarin,
+full F* correspondence, deployment qualification and the broader product
+claim remain open.

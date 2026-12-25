@@ -131,3 +131,227 @@ fn challenge_lifetime_and_consumption() {
         ));
     }
 }
+
+use aegaeon_pure::local_auth::{attestation, auth_data, cose};
+
+#[kani::proof]
+fn cose_wire() {
+    let raw: [u8; cose::MAX_BYTES] = kani::any();
+    let n = usize::from(kani::any::<u8>());
+    if let Some(input) = raw.get(..n) {
+        if let Some(key) = cose::parse(input) {
+            let expected = match key.algorithm() {
+                cose::Algorithm::Es256 => (77, 65),
+                cose::Algorithm::Es384 => (110, 97),
+                cose::Algorithm::Ed25519 => (42, 32),
+            };
+            assert_eq!(key.raw().len(), expected.0);
+            assert_eq!(key.verification_key().len(), expected.1);
+        }
+    }
+}
+
+#[kani::proof]
+fn authenticator_wire() {
+    let raw: [u8; 167] = kani::any();
+    let n = usize::from(kani::any::<u8>());
+    let ceremony = if kani::any() {
+        auth_data::Ceremony::Create
+    } else {
+        auth_data::Ceremony::Get {
+            eligible: kani::any(),
+            stored: kani::any(),
+        }
+    };
+    if let Some(input) = raw.get(..n) {
+        if let Ok(data) = auth_data::parse(input, &[0; 32], kani::any(), ceremony) {
+            assert!(n >= 37);
+            assert_eq!(
+                data.credential.is_some(),
+                matches!(ceremony, auth_data::Ceremony::Create)
+            );
+            assert_ne!(data.counter, u32::MAX);
+        }
+    }
+
+    let mut assertion = [0u8; 51];
+    assertion[32] = 0x85;
+    assertion[37..].copy_from_slice(b"\xa1\x6bcredProtect\x01");
+    let value = kani::any::<u8>();
+    assertion[50] = value;
+    let get = auth_data::Ceremony::Get {
+        eligible: false,
+        stored: 0,
+    };
+    let accepted = auth_data::parse(&assertion, &[0; 32], true, get).is_ok();
+    assert_eq!(accepted, (1..=3).contains(&value));
+    assertion[39] = b'x';
+    let unknown = auth_data::parse(&assertion, &[0; 32], true, get);
+    assert!(unknown.is_err());
+}
+
+#[kani::proof]
+fn attestation_wire() {
+    // Vary every byte position of a complete envelope, including lengths,
+    // chain, algorithm and the embedded credential. Also check all truncations.
+    let mut raw = *b"\xa3hauthDataXb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01X\xa4\x01\x01\x03\x27 \x06!X \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00cfmtfpackedgattStmt\xa3cx5c\x81AXcsigAXcalg\x27";
+    let i = usize::from(kani::any::<u8>());
+    if let Some(byte) = raw.get_mut(i) {
+        *byte = kani::any();
+    }
+    let n = usize::from(kani::any::<u8>());
+    if let Some(input) = raw.get(..n) {
+        if let Some(object) = attestation::parse(input, &[0; 32], kani::any()) {
+            assert!(object.data.credential.is_some());
+            if let attestation::Statement::Full { chain, .. } = object.statement {
+                let certs = chain.certificates();
+                assert!(!certs.is_empty() && certs.len() <= attestation::MAX_CERTS);
+            }
+        }
+    }
+}
+
+use aegaeon_pure::local_auth::{
+    challenge::{Binding, Purpose},
+    client_data,
+};
+
+#[kani::proof]
+fn challenge_encoding() {
+    let input: [u8; 43] = kani::any();
+    if client_data::decode_challenge(&input).is_some() {
+        assert_ne!(input[42], b'=');
+    }
+}
+
+#[kani::proof]
+fn client_wire() {
+    let raw = br#"{"type":"webauthn.get","origin":"https://a.test","challenge":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","crossOrigin":false,"x":[{"\u006b":-1.0e2},true,false,null,"\uD800\uDC00"]}"#;
+    let expected: [u8; 32] = kani::any();
+    let binding = Binding {
+        rp_id: "a.test",
+        origin: "https://a.test",
+        purpose: Purpose::DiscoverableSignIn,
+    };
+    let parsed = client_data::parse(raw).and_then(|d| d.verify(binding, &expected));
+    assert_eq!(parsed.is_some(), expected == [0; 32]);
+    if let Some(data) = parsed {
+        assert_eq!(data.raw().len(), raw.len());
+        assert_eq!(expected, [0; 32]);
+    }
+}
+
+#[kani::proof]
+fn metadata_policy() {
+    use aegaeon_pure::local_auth::mds::{self, Models, Status};
+    let date = mds::midnight("2024-03-01").unwrap();
+    assert_eq!(date, 1709251200);
+    let serial: u64 = kani::any();
+    let prev: u64 = kani::any();
+    let now: i64 = kani::any();
+    assert_eq!(
+        mds::current(serial, prev, date, now),
+        serial > prev && now <= 1709251199
+    );
+    assert!(mds::current(1, 0, date, date - 1));
+    assert!(!mds::current(1, 0, date, date));
+    assert!(!mds::current(1, 0, date, date + 1));
+    let id: [u8; 16] = kani::any();
+    assert!(!Models {
+        allow: &[id],
+        deny: &[id]
+    }
+    .allows(&id));
+    assert!(!Models {
+        allow: &[],
+        deny: &[]
+    }
+    .allows(&id));
+    let effective: i64 = kani::any();
+    for status in [
+        Status::Revoked,
+        Status::VerificationBypass,
+        Status::AttestationCompromise,
+        Status::RemoteCompromise,
+        Status::PhysicalCompromise,
+    ] {
+        assert_eq!(status.blocks(effective, now), effective <= now);
+    }
+    let bits: u8 = kani::any();
+    let allowed = mds::hardware_allowed(
+        bits & 1 != 0,
+        bits & 2 != 0,
+        bits & 4 != 0,
+        bits & 8 != 0,
+        bits & 16 != 0,
+        bits & 32 != 0,
+        bits & 64 != 0,
+    );
+    assert_eq!(allowed, bits & 127 == 119);
+}
+
+#[kani::proof]
+fn client_utf8_span() {
+    let first: u8 = kani::any();
+    assert_eq!(client_data::valid_utf8_span(&[first]), first.is_ascii());
+    let rest: u8 = kani::any();
+    let valid = first.is_ascii() && rest.is_ascii()
+        || (0xc2..=0xdf).contains(&first) && (0x80..=0xbf).contains(&rest);
+    assert_eq!(client_data::valid_utf8_span(&[first, rest]), valid);
+}
+
+#[kani::proof]
+fn attestation_profiles() {
+    // Exercise every subtype and the maximum certificate count without
+    // attributing cryptographic validity to these opaque byte strings.
+    let none = b"\xa3cfmtdnonehauthDataXb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01X\xa4\x01\x01\x03\x27 \x06!X \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00gattStmt\xa0";
+    let own = b"\xa3hauthDataXb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01X\xa4\x01\x01\x03\x27 \x06!X \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00gattStmt\xa2csigAXcalg\x27cfmtfpacked";
+    let full = b"\xa3cfmtfpackedgattStmt\xa3calg&csigAXcx5c\x86AXAXAXAXAXAXhauthDataXb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01X\xa4\x01\x01\x03\x27 \x06!X \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    use attestation::Statement;
+    let plain = attestation::parse(none, &[0; 32], false).unwrap();
+    assert!(matches!(plain.statement, Statement::None));
+    let own = attestation::parse(own, &[0; 32], false).unwrap();
+    assert!(matches!(own.statement, Statement::SelfSigned { .. }));
+    let full = attestation::parse(full, &[0; 32], false).unwrap();
+    assert!(matches!(full.statement, Statement::Full { .. }));
+}
+
+#[kani::proof]
+fn client_wire_mutations() {
+    // A syntactic fragment with object and array nesting and a surrogate pair.
+    // The unchanged fragment has exactly one complete prefix.
+    let mut raw = *br#"{"\uD800\uDC00":[1,{}]}"#;
+    let i = usize::from(kani::any::<u8>());
+    if let Some(b) = raw.get_mut(i) {
+        *b = kani::any();
+    }
+    let n = usize::from(kani::any::<u8>());
+    if let Some(input) = raw.get(..n) {
+        let complete = client_data::parse(input).unwrap().check_structure();
+        if i >= raw.len() {
+            assert_eq!(complete, n == raw.len());
+        }
+    }
+}
+
+#[kani::proof]
+fn totp_six_digits() {
+    use aegaeon_pure::local_auth::totp::{code_matches, truncate_six};
+
+    let short: [u8; 20] = kani::any();
+    let long: [u8; 32] = kani::any();
+    let digest: &[u8] = if kani::any() { &short } else { &long };
+    let code = truncate_six(digest).unwrap();
+    assert!(code <= 999_999);
+
+    let expected: u32 = kani::any();
+    let digits: [u8; 6] = kani::any();
+    let mut value = 0u32;
+    let mut valid = true;
+    for digit in digits {
+        valid &= digit.is_ascii_digit();
+        value = value * 10 + u32::from(digit.wrapping_sub(b'0'));
+    }
+    let matches = code_matches(expected, &digits);
+    assert_eq!(matches, valid && value == expected);
+}

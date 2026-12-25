@@ -85,7 +85,7 @@ pub fn verify_ecdsa_p256_sha256(
         .map_err(|_| CryptoError::VerificationFailed)
 }
 
-/// Verify an ECDSA P-256 SHA-256 fixed-length signature via `ring`.
+/// Verify an ECDSA P-256 SHA-256 fixed-length signature via `aws-lc-rs`.
 ///
 /// Used for verifying federation signatures (R||S 64-byte format).
 ///
@@ -98,6 +98,57 @@ pub fn verify_ecdsa_p256_fixed(
     sig: &[u8],
 ) -> Result<(), CryptoError> {
     UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, public_key)
+        .verify(message, sig)
+        .map_err(|_| CryptoError::VerificationFailed)
+}
+
+/// Verify a WebAuthn DER signature with an uncompressed P-256 key.
+///
+/// # Errors
+/// Returns `CryptoError::VerificationFailed` for an invalid key or signature.
+pub fn verify_ecdsa_p256_asn1(
+    public_key: &[u8],
+    message: &[u8],
+    sig: &[u8],
+) -> Result<(), CryptoError> {
+    if public_key.len() != 65 || public_key.first() != Some(&4) {
+        return Err(CryptoError::VerificationFailed);
+    }
+    UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, public_key)
+        .verify(message, sig)
+        .map_err(|_| CryptoError::VerificationFailed)
+}
+
+/// Verify a WebAuthn DER signature with an uncompressed P-384 key.
+///
+/// # Errors
+/// Returns `CryptoError::VerificationFailed` for an invalid key or signature.
+pub fn verify_ecdsa_p384_asn1(
+    public_key: &[u8],
+    message: &[u8],
+    sig: &[u8],
+) -> Result<(), CryptoError> {
+    if public_key.len() != 97 || public_key.first() != Some(&4) {
+        return Err(CryptoError::VerificationFailed);
+    }
+    UnparsedPublicKey::new(&signature::ECDSA_P384_SHA384_ASN1, public_key)
+        .verify(message, sig)
+        .map_err(|_| CryptoError::VerificationFailed)
+}
+
+/// Verify a JWS fixed-width R || S signature with an uncompressed P-384 key.
+///
+/// # Errors
+/// Returns `CryptoError::VerificationFailed` for an invalid key or signature.
+pub fn verify_ecdsa_p384_fixed(
+    public_key: &[u8],
+    message: &[u8],
+    sig: &[u8],
+) -> Result<(), CryptoError> {
+    if public_key.len() != 97 || public_key.first() != Some(&4) {
+        return Err(CryptoError::VerificationFailed);
+    }
+    UnparsedPublicKey::new(&signature::ECDSA_P384_SHA384_FIXED, public_key)
         .verify(message, sig)
         .map_err(|_| CryptoError::VerificationFailed)
 }

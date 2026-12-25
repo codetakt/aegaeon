@@ -64,6 +64,7 @@ pub mod key_encryption;
 #[cfg(test)]
 pub mod key_rotation;
 pub mod kms;
+pub mod local_auth_verifier;
 pub mod local_credentials;
 pub mod lti;
 pub mod metrics_integration;

@@ -26,7 +26,7 @@ sound.
 These contracts are distinct from `assume val` declarations: they are not
 visible to the F\* type-checker. They were previously documented across the
 claim definition, the TCB inventory, and the RNG workplan; this register is
-now the canonical index. IDs are stable and citable (RC-1 through RC-7).
+now the canonical index. IDs are stable and citable (RC-1 through RC-8).
 
 ## Contracts
 
@@ -39,6 +39,7 @@ now the canonical index. IDs are stable and citable (RC-1 through RC-7).
 | RC-5 | **Replay-store atomicity.** The DPoP `jti` replay store and nonce state provide atomic check-and-store under concurrency. | Redis-backed fail-closed runtime-state surfaces (`AEGAEON_*_REDIS_URL`) | Server-runtime counterpart of WASM host assumption #12 in [current-register.md](current-register.md); F\*/Tamarin replay-prevention lemmas presuppose atomicity | DPoP proof replay within the race window | Medium |
 | RC-6 | **Time source correctness.** The OS clock supplying `now` is accurate within the modeled skew tolerance. | OS clock via the server runtime | Proofs are parameterized over `now`; skew handling is modeled for specific checks (`is_token_valid_time`, `iat_in_window`) | Expired tokens accepted or valid tokens rejected; TTL bounds unenforced | Low |
 | RC-7 | **Promoted-slice compat crypto correctness.** For the promoted RS256 Required/Interop slices, the underlying RSA PKCS#1 v1.5 + SHA-256 verification implementation is functionally correct and cryptographically sound. | `aws-lc-rs` RSA PKCS#1 v1.5 SHA-256 verification via `aegaeon_crypto::signature::verify_rsa_pkcs1_sha256` (`crates/crypto/src/signature.rs`), reached from `crates/jose/src/jws.rs`; residual `jsonwebtoken` / `ring` paths remain outside the promoted verifier | **Not modeled.** The promoted slices are in scope for protocol logic and boundary conditions only; the RSA/SHA implementation is an unverified but FIPS-lineage TCB dependency | Forged or malformed RS256 signatures accepted on the mandatory OIDC ID-Token surface or promoted interop surfaces | Medium |
+| RC-8 | **Local WebAuthn, signed metadata and TOTP runtime correctness.** Assume faithful point, signature, path, revocation, date, digest and MAC processing, authentic policy and current offline trust inputs. | The [scoped provider inventory](../crypto-allowlist.md#offline-local-credential-verifier) and the offline adapter in `crates/server/src/local_auth_verifier`. | Kani covers bounded parsing and policy decisions. X.509, JWS and provider internals remain trusted. The native primitive boundary is unchanged. | An invalid signature or revoked model could be accepted, or a valid ceremony rejected. | High. Require offline vectors, rollback protection and operator qualification before use. |
 
 ## Direct UUID Boundary
 
@@ -82,3 +83,25 @@ PS256 signing remains a compatibility provider path.
   contract-level (which properties are presupposed).
 - [../../workplans/rng/README.md](../../workplans/rng/README.md) — DRBG and
   entropy-input design detail behind RC-1, RC-2, and RC-3.
+
+## RC-8 runtime limits
+
+The server resolves `rustls-webpki` 0.103.16 with alloc, aws-lc-rs, ring
+and std. The verifier passes an explicit AWS-LC algorithm list.
+`rustls-pki-types` 1.12.0 uses alloc, default and std. `der` 0.8.2 resolves
+alloc, oid, pem, std and zeroize. `aws-lc-rs` 1.18.1 supplies P-256 and
+P-384 point and signature operations and RSA metadata verification.
+The local SHA-256 and TOTP HMAC paths have no EverCrypt credit. Only the
+native Ed25519 signature call uses the linked EverCrypt implementation.
+The optional SHA-1 TOTP key type requires a separate policy decision and
+contract confirmation. A test result grants neither.
+
+Supply pinned signing roots separately from attestation roots, one current
+complete CRL per issuer, an authenticated clock and the durable serial floor.
+Protect the original chain and registration instant with the credential.
+Revalidate the path at that instant and check current issuer CRLs and model
+status on each hardware assertion. Maintain replica agreement on the
+accepted digest and serial. Qualify
+non-exportability independently for the specific model and snapshot.
+Provider checks and the caller's obligations remain outside the general
+verified allowlist and the paused product-wide assurance scope.

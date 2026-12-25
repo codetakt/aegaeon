@@ -438,3 +438,64 @@ mod challenge {
         }
     }
 }
+
+#[test]
+fn rp_scopes_are_symmetric_and_malformed_hosts_conflict() {
+    use super::challenge::rp_ids_overlap;
+    for (a, b, overlap) in [
+        ("example.org", "example.org", true),
+        ("example.org", "admin.example.org", true),
+        ("example.org", "id.admin.example.org", true),
+        ("example.org", "notexample.org", false),
+        ("login.example.org", "admin.example.org", false),
+        ("xn--bcher-kva.example", "id.xn--bcher-kva.example", true),
+        ("xn--bcher-kva.example", "other.example", false),
+    ] {
+        assert_eq!(rp_ids_overlap(a, b), overlap);
+        assert_eq!(rp_ids_overlap(b, a), overlap);
+    }
+    for bad in [
+        "",
+        "A.org",
+        "a.org.",
+        ".a.org",
+        "a..org",
+        "-a.org",
+        "a-.org",
+        "a_b.org",
+        "bücher.org",
+        "a.org:443",
+        "127.0.0.1",
+        "127.1",
+        "0x7f000001",
+        "::1",
+        "[::1]",
+        &"x".repeat(64),
+        &vec!["x".repeat(63); 4].join("."),
+    ] {
+        assert!(rp_ids_overlap(bad, "other.example"));
+        assert!(rp_ids_overlap("other.example", bad));
+    }
+}
+
+#[test]
+fn six_digit_codes_preserve_leading_zeros_and_reject_malformed_inputs() {
+    use super::totp::{code_matches, truncate_six};
+    assert!(code_matches(0, b"000000"));
+    assert!(code_matches(999_999, b"999999"));
+    assert!(!code_matches(1_000_000, b"000000"));
+    assert!(code_matches(123, b"000123"));
+    for bytes in [
+        &b"123"[..],
+        b"0000123",
+        b" 00123",
+        b"00012\xff",
+        b"000124",
+        b"100123",
+    ] {
+        assert!(!code_matches(123, bytes));
+    }
+    for n in 0..=64 {
+        assert_eq!(truncate_six(&[0; 64][..n]).is_some(), matches!(n, 20 | 32));
+    }
+}

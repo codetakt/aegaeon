@@ -186,8 +186,10 @@ def record_target(directory: Path, name: str, phase: str, exit_code: int) -> boo
         name,
     ]
     if phase == "run":
-        if name == "fuzz_hosted_brand_png":
-            command.extend([f"fuzz/corpus/{name}", "fuzz/fuzz_targets/hosted_brand_png_seeds"])
+        if name in {"fuzz_hosted_brand_png", "fuzz_webauthn"}:
+            command.extend(
+                [f"fuzz/corpus/{name}", f"fuzz/fuzz_targets/{name.removeprefix('fuzz_')}_seeds"]
+            )
         command = [
             "timeout",
             "--kill-after=10s",

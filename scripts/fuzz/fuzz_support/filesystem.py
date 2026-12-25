@@ -77,6 +77,7 @@ REQUIRED_TARGETS = (
     "fuzz_introspection",
     "fuzz_par",
     "fuzz_hosted_brand_png",
+    "fuzz_webauthn",
 )
 
 

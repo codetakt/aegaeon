@@ -847,7 +847,7 @@ class RegistryTests(unittest.TestCase):
             if g["class"] == "diagnostic"
             for h in g["harnesses"]
         ]
-        assert len(required) == 65
+        assert len(required) == 75
         organization_groups = {
             g["id"]: g
             for g in kani.executable_groups(registry)
@@ -892,6 +892,16 @@ class RegistryTests(unittest.TestCase):
             "local_auth::authenticator_flags_exact_domain",
             "local_auth::challenge_lifetime_and_consumption",
             "local_auth::totp_window_exact_domain",
+            "local_auth::totp_six_digits",
+            "local_auth::client_wire",
+            "local_auth::client_wire_mutations",
+            "local_auth::client_utf8_span",
+            "local_auth::challenge_encoding",
+            "local_auth::authenticator_wire",
+            "local_auth::cose_wire",
+            "local_auth::attestation_wire",
+            "local_auth::attestation_profiles",
+            "local_auth::metadata_policy",
         }
         sites = kani.source_sites(ROOT)
         assert len(sites) == len(required) + len(diagnostic) + len(kani.excluded_sites(registry))

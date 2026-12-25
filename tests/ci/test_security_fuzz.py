@@ -26,6 +26,7 @@ TARGETS = (
     "fuzz_introspection",
     "fuzz_par",
     "fuzz_hosted_brand_png",
+    "fuzz_webauthn",
 )
 
 RUNTIME_TESTS = (
@@ -653,6 +654,8 @@ class SecurityFuzzTests(SecurityFuzzFixture):
                     "fuzz/corpus/fuzz_hosted_brand_png",
                     "fuzz/fuzz_targets/hosted_brand_png_seeds",
                 ]
+            if row["name"] == "fuzz_webauthn":
+                inputs = ["fuzz/corpus/fuzz_webauthn", "fuzz/fuzz_targets/webauthn_seeds"]
             command = ["fuzz", "run", *command[2:], *inputs, "--", "-max_total_time=30"]
             commands.append(command)
             self.assertEqual(
