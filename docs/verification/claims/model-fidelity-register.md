@@ -621,14 +621,23 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
 - **RFC 9470 proof alignment and Tamarin modeling bounds:**
   `fstar/stepup/StepUp.fst` (retained as `simplified`) and
   `proofs/tamarin/stepup/stepup_acr_enforcement.spthy` (promoted to
-  `ci/tamarin_proofs.sh` with 4 `exists-trace` reachability witnesses and 11
+  `ci/tamarin_proofs.sh` with 5 `exists-trace` reachability witnesses and 11
   security lemmas) encode the five-profile partial order via Environment-keyed
   rule-generated `!Satisfies` facts (`Env_Setup_MfaEligible` /
   `Env_Setup_NotMfaEligible`, aligned with `#575`, rather than global ordering
   restrictions), proving unknown-ACR fail-closed rejection
   (`unknown_acr_fails_closed`), conditional `passkey_uv` multifactor dominance,
   orthogonal `phishing_resistant` enforcement, achieved-ACR preservation, and
-  five-profile step-up downgrade exclusion (`no_acr_downgrade`). In Tamarin,
+  five-profile step-up downgrade exclusion (`no_acr_downgrade`). Initial
+  authentication, both step-up completion modes, and max-age reauthentication
+  consume a linear `AuthCeremony` fact for the actually achieved profile.
+  `achieved_acr_preserved` binds a resource access to that evidence's
+  `Ceremony_Completed` event and its session consumption, not merely to an
+  emitted assurance label. Separate standard and phishing-resistant step-up
+  reachability witnesses guard against vacuous completion paths. These ceremony
+  producers abstract successful profile verification; they do not prove runtime
+  cryptographic verification, factor ownership, or mounted HTTP ceremonies.
+  In Tamarin,
   each session progresses through an acyclic linear stage graph (`Session_Fresh`
   -> at most one `StepUp_Challenge` -> `Session_SteppedUp`, at most one
   `max_age` expiry -> `Session_Reauthed`, and one linear resource access per

@@ -7,6 +7,11 @@ begin
    profile capability facts (!PhishingResistant / !Phishable), with zero
    ordering restrictions assuming any lemma conclusion.
 
+   All initial authentication, step-up completion (both PR modes), and max_age
+   reauthentication consume a linear AuthCeremony fact for the achieved profile.
+   achieved_acr_preserved binds access to that evidence and its producing
+   Ceremony_Completed event, rather than only a session's emitted ACR label.
+
    Explicit modeling bounds (matching docs/verification/claims/model-fidelity-register.md):
    - Session progression is modeled as an acyclic linear stage DAG
      (Session_Fresh -> at most one StepUp_Challenge -> Session_SteppedUp;
@@ -80,19 +85,29 @@ rule Mint_Challenge_Ticket:
     F_Challenge_Redeem_Ticket(~challenge_id) ]
 
 rule Ceremony_Password_Only:
-  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'password_only') ]
+  [ Fr(~ev) ]
+  --[ Ceremony_Completed(~ev, 'password_only') ]->
+  [ AuthCeremony(~ev, 'password_only') ]
 
 rule Ceremony_Password_Plus_Totp:
-  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'password_plus_totp') ]
+  [ Fr(~ev) ]
+  --[ Ceremony_Completed(~ev, 'password_plus_totp') ]->
+  [ AuthCeremony(~ev, 'password_plus_totp') ]
 
 rule Ceremony_Password_Plus_Security_Key:
-  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'password_plus_security_key') ]
+  [ Fr(~ev) ]
+  --[ Ceremony_Completed(~ev, 'password_plus_security_key') ]->
+  [ AuthCeremony(~ev, 'password_plus_security_key') ]
 
 rule Ceremony_Passkey_Uv:
-  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'passkey_uv') ]
+  [ Fr(~ev) ]
+  --[ Ceremony_Completed(~ev, 'passkey_uv') ]->
+  [ AuthCeremony(~ev, 'passkey_uv') ]
 
 rule Ceremony_Attested_Hardware_Key:
-  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'attested_hardware_key') ]
+  [ Fr(~ev) ]
+  --[ Ceremony_Completed(~ev, 'attested_hardware_key') ]->
+  [ AuthCeremony(~ev, 'attested_hardware_key') ]
 
 rule User_Authenticate:
   [ !Env(~env, $mode) [no_precomp],
@@ -100,7 +115,8 @@ rule User_Authenticate:
     Fr(~session_id),
     Fr(~auth_time) ]
   --[ Session_Created($Client, $User, ~session_id, $acr_level, ~auth_time),
-      Session_Achieved($Client, $User, ~session_id, $acr_level) ]->
+      Session_Achieved($Client, $User, ~session_id, $acr_level),
+      Session_Ceremony($Client, $User, ~session_id, $acr_level, ~ev) ]->
   [ Session_Fresh(~env, $Client, $User, ~session_id, $acr_level, ~auth_time) [no_precomp],
     F_Session_Live(~session_id, 'pre_expiry') ]
 
@@ -231,24 +247,28 @@ rule Access_Denied_Need_PR:
 rule StepUp_Complete_Standard:
   [ F_Challenge_Redeem_Ticket(~challenge_id),
     StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $old_acr, ~old_auth_time, $required_acr, 'pr_false') [no_precomp],
+    AuthCeremony(~ev, $target_acr) [no_precomp],
     !Satisfies(~env, $target_acr, $required_acr) [no_precomp],
     Fr(~new_auth_time) ]
   --[ StepUp_Completed($Client, $User, ~challenge_id, ~session_id, $required_acr),
       Session_Upgraded(~session_id, $old_acr, $target_acr),
       Session_Upgraded_Env(~env, ~session_id, $old_acr, $target_acr),
-      Session_Achieved($Client, $User, ~session_id, $target_acr) ]->
+      Session_Achieved($Client, $User, ~session_id, $target_acr),
+      Session_Ceremony($Client, $User, ~session_id, $target_acr, ~ev) ]->
   [ Session_SteppedUp(~env, $Client, $User, ~session_id, $target_acr, ~new_auth_time) [no_precomp] ]
 
 rule StepUp_Complete_Phishing_Resistant:
   [ F_Challenge_Redeem_Ticket(~challenge_id),
     StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $old_acr, ~old_auth_time, $required_acr, 'pr_true') [no_precomp],
+    AuthCeremony(~ev, $target_acr) [no_precomp],
     !Satisfies(~env, $target_acr, $required_acr) [no_precomp],
     !PhishingResistant($target_acr) [no_precomp],
     Fr(~new_auth_time) ]
   --[ StepUp_Completed($Client, $User, ~challenge_id, ~session_id, $required_acr),
       Session_Upgraded(~session_id, $old_acr, $target_acr),
       Session_Upgraded_Env(~env, ~session_id, $old_acr, $target_acr),
-      Session_Achieved($Client, $User, ~session_id, $target_acr) ]->
+      Session_Achieved($Client, $User, ~session_id, $target_acr),
+      Session_Ceremony($Client, $User, ~session_id, $target_acr, ~ev) ]->
   [ Session_SteppedUp(~env, $Client, $User, ~session_id, $target_acr, ~new_auth_time) [no_precomp] ]
 
 rule Auth_Time_Expire_Fresh:
@@ -273,7 +293,8 @@ rule Reauth_After_MaxAge:
     AuthCeremony(~ev, $new_acr) [no_precomp],
     Fr(~new_auth_time) ]
   --[ Reauth_Completed($Client, $User, ~session_id, $new_acr, ~new_auth_time),
-      Session_Achieved($Client, $User, ~session_id, $new_acr) ]->
+      Session_Achieved($Client, $User, ~session_id, $new_acr),
+      Session_Ceremony($Client, $User, ~session_id, $new_acr, ~ev) ]->
   [ Session_Reauthed(~env, $Client, $User, ~session_id, $new_acr, ~new_auth_time) [no_precomp],
     F_Session_Live(~session_id, 'post_reauth') ]
 
@@ -294,6 +315,15 @@ lemma stepup_upgrade_reachable:
      Challenge_Issued(client, user, cid, sid, 'password_plus_security_key')@c &
      StepUp_Completed(client, user, cid, sid, 'password_plus_security_key')@i &
      Access_Granted_Detail(res, sid, 'attested_hardware_key', 'password_plus_security_key', 'pr_true')@j &
+     #t < #c & #c < #i & #i < #j"
+
+lemma stepup_standard_upgrade_reachable:
+  exists-trace
+  "Ex client user t0 cid sid res #t #c #i #j.
+     Session_Created(client, user, sid, 'password_only', t0)@t &
+     Challenge_Issued(client, user, cid, sid, 'password_plus_security_key')@c &
+     StepUp_Completed(client, user, cid, sid, 'password_plus_security_key')@i &
+     Access_Granted_Detail(res, sid, 'attested_hardware_key', 'password_plus_security_key', 'pr_false')@j &
      #t < #c & #c < #i & #i < #j"
 
 lemma reauth_after_max_age_reachable:
@@ -360,7 +390,11 @@ lemma seckey_and_passkey_incomparable:
 lemma achieved_acr_preserved:
   "All client user resource sid emitted_acr #i.
      Access_Granted(client, user, resource, sid, emitted_acr)@i
-     ==> Ex #j. Session_Achieved(client, user, sid, emitted_acr)@j & #j < #i"
+     ==> Ex ev #c #j.
+           Ceremony_Completed(ev, emitted_acr)@c &
+           Session_Ceremony(client, user, sid, emitted_acr, ev)@j &
+           Session_Achieved(client, user, sid, emitted_acr)@j &
+           #c < #j & #j < #i"
 
 lemma challenge_session_binding:
   "All client user challenge_id session_id target_acr #i.

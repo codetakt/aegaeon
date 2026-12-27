@@ -12,7 +12,7 @@ Last updated: 2026-03-10
 > `authcode/refresh_token_rotation.spthy` now quantifies `new_rt` and `count`.
 > Under Issue #579, `stepup/stepup_acr_enforcement.spthy` was refactored to a
 > rule-generated five-profile lattice with bounded per-epoch slots (resolving
-> Session-provenance non-convergence), verified across 4 `exists-trace`
+> Session-provenance non-convergence), verified across 5 `exists-trace`
 > reachability witnesses and 11 all-trace lemmas (`0` wellformedness warnings),
 > promoted into `ci/tamarin_proofs.sh`, and removed from
 > `ci/tamarin_proofs_extended.sh`.
@@ -21,7 +21,7 @@ Last updated: 2026-03-10
 
 - **54 total `.spthy` files** in `proofs/tamarin/`
 - **51 claim-supporting models verified in CI** via `ci/tamarin_proofs.sh` / `scripts/flake/verify_tamarin.sh` (50 from the 2026-03-10 baseline snapshot plus `stepup/stepup_acr_enforcement.spthy` promoted under Issue #579)
-- **215/215 claim-supporting lemmas verified** in the fresh 2026-03-10 baseline rerun (plus 15 lemmas in `stepup/stepup_acr_enforcement.spthy`)
+- **215/215 claim-supporting lemmas verified** in the fresh 2026-03-10 baseline rerun (plus 16 lemmas in `stepup/stepup_acr_enforcement.spthy`)
 - **1 extended model kept outside the blocking CI baseline** (`federation/trust_anchor_rotation.spthy`; `stepup/stepup_acr_enforcement.spthy` promoted to `ci/tamarin_proofs.sh` under Issue #579)
 - **2 shared theory libraries** (included by other models, not verified independently)
 
@@ -59,7 +59,7 @@ Last updated: 2026-03-10
 | resource/ | resource_indicators.spthy | Verified |
 | revocation/ | revocation_auth.spthy | Verified |
 | stepup/ | stepup_soundness.spthy | Verified (reworked 2026-08-05: reachability witness added; previously vacuous) |
-| stepup/ | stepup_acr_enforcement.spthy | Verified (promoted 2026-12-27 under Issue #579: 4 reachability witnesses + 11 five-profile ACR/phishing-resistance/max_age lemmas) |
+| stepup/ | stepup_acr_enforcement.spthy | Verified (promoted 2026-12-27 under Issue #579: 5 reachability witnesses + 11 five-profile ACR/phishing-resistance/max_age lemmas) |
 | token_exchange/ | token_exchange_security.spthy | Verified |
 | federation/ | id_token_chain.spthy | Verified (T-4/T-5/T-7 fixed; 9 lemmas including unforgeability) |
 | federation/ | rp_brokering.spthy | Verified (fixed 2026-02-13; 7 sound lemmas) |
@@ -115,7 +115,18 @@ Models JWT-formatted introspection responses. Extends the existing RFC 7662 mode
 ### stepup/stepup_acr_enforcement.spthy (RFC 9470 + Five-Profile Local ACR Lattice, CI-gated)
 Refines minimal `stepup_soundness.spthy` (2 lemmas) to Aegaeon's fixed-rank five-profile local ACR partial order (`password_only`, `password_plus_totp`, `password_plus_security_key`, `passkey_uv` keyed by Environment `mfa_eligible` / `not_mfa_eligible` policy, `attested_hardware_key`) plus orthogonal `phishing_resistant` enforcement, unknown-ACR fail-closed rejection, achieved-ACR preservation, challenge single-use, five-profile downgrade exclusion (`no_acr_downgrade`), and `max_age` expiry/re-authentication.
 
-**Promoted to `ci/tamarin_proofs.sh` (2026-12-27, Issue #579).** The historical 2026-08-25 backward-search non-convergence was resolved by structuring session stages as a strict acyclic DAG of linear stage facts (`Session_Fresh` -> `StepUp_Challenge` -> `Session_SteppedUp`, `Expired_Session` -> `Session_Reauthed`) and replacing global ordering `restriction`s with Environment-keyed rule-generated `!Satisfies` facts (`Env_Setup_MfaEligible` / `Env_Setup_NotMfaEligible`, aligned with `#575`). All 15 selected lemmas (4 `exists-trace` non-vacuity witnesses + 11 security properties) verify in seconds under `tamarin-prover` 1.12.0 with `0` wellformedness warnings and back `WEBAUTHN-012` (`partial`) alongside `fstar/stepup/StepUp.fst` and `stepup/stepup_soundness.spthy`. Modeling bounds — one linear resource access per terminal stage (`F_Session_Live`), no post-access expiry or post-reauth step-up in the same trace, and `no_acr_downgrade` permitting incomparable resource-requested step-ups while excluding same-profile and strict downward lattice transitions — are recorded in the theory header and `docs/verification/claims/model-fidelity-register.md`.
+**Promoted to `ci/tamarin_proofs.sh` (2026-12-27, Issue #579).** The historical 2026-08-25 backward-search non-convergence was resolved by structuring session stages as a strict acyclic DAG of linear stage facts (`Session_Fresh` -> `StepUp_Challenge` -> `Session_SteppedUp`, `Expired_Session` -> `Session_Reauthed`) and replacing global ordering `restriction`s with Environment-keyed rule-generated `!Satisfies` facts (`Env_Setup_MfaEligible` / `Env_Setup_NotMfaEligible`, aligned with `#575`). All 16 selected lemmas (5 `exists-trace` non-vacuity witnesses + 11 security properties) verify in seconds under `tamarin-prover` 1.12.0 with `0` wellformedness warnings and back `WEBAUTHN-012` (`partial`) alongside `fstar/stepup/StepUp.fst` and `stepup/stepup_soundness.spthy`. Modeling bounds — one linear resource access per terminal stage (`F_Session_Live`), no post-access expiry or post-reauth step-up in the same trace, and `no_acr_downgrade` permitting incomparable resource-requested step-ups while excluding same-profile and strict downward lattice transitions — are recorded in the theory header and `docs/verification/claims/model-fidelity-register.md`.
+
+
+The #579 ceremony-evidence repair requires a linear `AuthCeremony` in both
+step-up completion modes, as in initial authentication and max-age reauthentication.
+`achieved_acr_preserved` now relates access to the ceremony producer event and its
+session-bound consumption. Standard and phishing-resistant step-up each have a
+reachability witness. Ceremony producers remain an abstraction of successful
+profile verification, not proof of runtime factor ownership or cryptographic
+verification. Removing either step-up ceremony premise must invalidate the
+strengthened correspondence; a successful run of the old label-only lemma is
+insufficient evidence for that requirement.
 
 ### federation/op_entity_configuration.spthy (Federation OP)
 Models Aegaeon as OP in federation. Entity Configuration (iss==sub, self-signed), subordinate statement issuance (registered RPs only), fetch/resolve endpoint security. Full chain verification: RP → OP → TA with JWS checks at each level. Key rotation with grace period. Proves unforgeability under Dolev-Yao.
