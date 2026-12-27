@@ -400,7 +400,8 @@ fn policy_lattice_and_amr() {
         .dominates(LocalAuthProfile::PasswordPlusSecurityKey, passkey_mfa);
     assert!(!passkey_dom_seckey);
     if require_pr {
-        let totp_pr = LocalAuthProfile::PasswordPlusTotp.satisfies_requirement(b, true, passkey_mfa);
+        let totp_pr =
+            LocalAuthProfile::PasswordPlusTotp.satisfies_requirement(b, true, passkey_mfa);
         let pwd_pr = LocalAuthProfile::PasswordOnly.satisfies_requirement(b, true, passkey_mfa);
         assert!(!totp_pr);
         assert!(!pwd_pr);
@@ -637,23 +638,27 @@ fn policy_relaxation_soundness() {
         }
     }
 
-    // Converse completeness 2: under an active phishing-resistant policy,
-    // broadening accepted profiles with a profile that does not strictly
-    // dominate every previously accepted profile across both modes always flags
-    // relaxation.
+    // Under an active phishing-resistant policy, a pure accepted-set expansion
+    // is a relaxation. A replacement is tightening only when every added
+    // profile strictly dominates every removed profile across both modes.
+    let added = new_acc & !old_acc;
+    let removed = old_acc & !new_acc;
     if old_acc != 0
         && is_phishing_resistant_active_mask(old_acc, old.require_phishing_resistant)
-        && (new_acc & !old_acc) != 0
-        && (new_acc & candidate.bit()) != 0
+        && added != 0
     {
-        let prev_idx: u8 = kani::any();
-        kani::assume(prev_idx < 5);
-        let prev = LocalAuthProfile::ALL[usize::from(prev_idx)];
-        if (old_acc & prev.bit()) != 0
-            && (!candidate.strictly_dominates(prev, old.passkey_multifactor_eligible)
-                || !candidate.strictly_dominates(prev, new.passkey_multifactor_eligible))
-        {
+        if removed == 0 {
             assert!(relaxed);
+        } else if (added & candidate.bit()) != 0 {
+            let prev_idx: u8 = kani::any();
+            kani::assume(prev_idx < 5);
+            let prev = LocalAuthProfile::ALL[usize::from(prev_idx)];
+            if (removed & prev.bit()) != 0
+                && (!candidate.strictly_dominates(prev, old.passkey_multifactor_eligible)
+                    || !candidate.strictly_dominates(prev, new.passkey_multifactor_eligible))
+            {
+                assert!(relaxed);
+            }
         }
     }
 
@@ -732,4 +737,24 @@ fn policy_relaxation_soundness() {
     };
     let tightened_relaxed = is_scalar_policy_relaxation(with_min, tightened_no_min);
     assert!(!tightened_relaxed);
+    let pr_before = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasswordPlusSecurityKey.bit()
+            | LocalAuthProfile::PasskeyUv.bit(),
+        acr_slots: [None, None, Some(2), Some(3), None],
+        require_phishing_resistant: true,
+        ..legacy
+    };
+    let pr_tightened = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasswordPlusSecurityKey.bit()
+            | LocalAuthProfile::AttestedHardwareKey.bit(),
+        acr_slots: [None, None, Some(2), None, Some(4)],
+        ..pr_before
+    };
+    assert!(!is_scalar_policy_relaxation(pr_before, pr_tightened));
+    let pr_expanded = PolicyRelaxationSnapshot {
+        enabled_mask: pr_before.enabled_mask | LocalAuthProfile::AttestedHardwareKey.bit(),
+        acr_slots: [None, None, Some(2), Some(3), Some(4)],
+        ..pr_before
+    };
+    assert!(is_scalar_policy_relaxation(pr_before, pr_expanded));
 }

@@ -1048,3 +1048,61 @@ fn non_legacy_password_minimum_requires_advertised_acr_and_effective_tightening_
         &new_passkey_single_no_min
     ));
 }
+
+#[test]
+fn phishing_resistant_replacement_preserves_retained_profiles_and_guards_expansion() {
+    let supported = vec![
+        "urn:seckey".to_string(),
+        "urn:passkey".to_string(),
+        "urn:hw".to_string(),
+    ];
+    for require_pr in [false, true] {
+        for passkey_mfa in [false, true] {
+            let make_policy = |mask: u8| {
+                let config = |bit, acr| {
+                    if mask & bit != 0 {
+                        ProfileConfig::enabled_with_acr(acr)
+                    } else {
+                        ProfileConfig::disabled()
+                    }
+                };
+                let mut policy = LocalAuthPolicy {
+                    password_only: ProfileConfig::disabled(),
+                    password_plus_security_key: config(1, "urn:seckey"),
+                    passkey_uv: config(2, "urn:passkey"),
+                    attested_hardware_key: config(4, "urn:hw"),
+                    require_phishing_resistant: require_pr,
+                    passkey: PasskeyPolicy {
+                        multifactor_eligible: passkey_mfa,
+                        disallow_backup_eligible: false,
+                    },
+                    ..LocalAuthPolicy::default()
+                };
+                policy.hardware.allowed_aaguids.insert([1; 16]);
+                policy
+            };
+            // Masks: security key=1, passkey=2, hardware key=4.
+            // Explicit policy transitions separate replacement from expansion.
+            for (old_mask, new_mask, expected) in [
+                (3, 5, false), // Keep security key, replace passkey with hardware.
+                (3, 6, false), // Keep passkey, replace security key with hardware.
+                (3, 7, true),  // Add hardware without retiring any accepted method.
+                (2, 3, true),  // Add an incomparable security-key method.
+                (2, 4, false), // Replace passkey with hardware.
+                (5, 3, true),  // Replace hardware with a weaker passkey.
+                (7, 5, false), // Remove passkey while retaining the other methods.
+                (1, 5, true),  // Add hardware while retaining security key.
+            ] {
+                let old = make_policy(old_mask);
+                let new = make_policy(new_mask);
+                assert_eq!(old.validate(&supported), Ok(()));
+                assert_eq!(new.validate(&supported), Ok(()));
+                assert_eq!(
+                    is_policy_relaxation(&old, &new),
+                    expected,
+                    "old={old_mask} new={new_mask} require_pr={require_pr} mfa={passkey_mfa}"
+                );
+            }
+        }
+    }
+}

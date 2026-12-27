@@ -1380,24 +1380,25 @@ pub const fn is_scalar_policy_relaxation(
         }
 
         // Under an active phishing-resistant policy, disabling phishing
-        // resistance or broadening accepted factors (unless strictly tightening
-        // every accepted profile above every previously accepted profile) is a
-        // relaxation.
+        // resistance or broadening accepted factors is a relaxation. A replacement
+        // is strict tightening when every added profile strictly dominates every
+        // removed profile; retained profiles do not need to dominate themselves.
         if is_phishing_resistant_active_mask(old_accepted, old.require_phishing_resistant) {
             if !is_phishing_resistant_active_mask(new_accepted, new.require_phishing_resistant) {
                 return true;
             }
             let added = new_accepted & !old_accepted;
             if added != 0 {
-                let mut all_strictly_stronger = new_accepted != 0;
+                let removed = old_accepted & !new_accepted;
+                let mut all_strictly_stronger = removed != 0;
                 let mut i = 0usize;
                 while i < LocalAuthProfile::ALL.len() {
                     let candidate = LocalAuthProfile::ALL[i];
-                    if (new_accepted & candidate.bit()) != 0 {
+                    if (added & candidate.bit()) != 0 {
                         let mut j = 0usize;
                         while j < LocalAuthProfile::ALL.len() {
                             let prev = LocalAuthProfile::ALL[j];
-                            if (old_accepted & prev.bit()) != 0
+                            if (removed & prev.bit()) != 0
                                 && !candidate.strictly_dominates(prev, both_mfa)
                             {
                                 all_strictly_stronger = false;
