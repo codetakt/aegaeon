@@ -928,3 +928,123 @@ fn local_bound_session_and_in_place_acr_rename_prevent_two_step_retire_and_reuse
         None
     ));
 }
+
+#[test]
+fn non_legacy_password_minimum_requires_advertised_acr_and_effective_tightening_may_clear_minimum()
+{
+    // Copilot #2: Discovery and empty-ACR exemptions apply ONLY in legacy mode.
+    // Setting `minimum_profile = Some(PasswordOnly)` makes the policy non-legacy,
+    // requiring a nonempty, advertised ACR mapping on every enabled profile.
+    let missing_acr_non_legacy = LocalAuthPolicy {
+        minimum_profile: Some(LocalAuthProfile::PasswordOnly),
+        ..LocalAuthPolicy::default()
+    };
+    assert!(!missing_acr_non_legacy.is_legacy_password_only_mode());
+    assert_eq!(
+        missing_acr_non_legacy.validate(&[]),
+        Err(LocalPolicyValidationError::MissingProfileAcr(
+            LocalAuthProfile::PasswordOnly
+        ))
+    );
+    assert!(!missing_acr_non_legacy.local_session_satisfies(None, None));
+    assert_eq!(
+        missing_acr_non_legacy.evaluate_achieved_acr(LocalAuthProfile::PasswordOnly, None),
+        Err(LocalAcrError::MissingProfileAcr)
+    );
+
+    let unadvertised_non_legacy = LocalAuthPolicy {
+        password_only: ProfileConfig::enabled_with_acr("urn:pwd"),
+        minimum_profile: Some(LocalAuthProfile::PasswordOnly),
+        ..LocalAuthPolicy::default()
+    };
+    assert_eq!(
+        unadvertised_non_legacy.validate(&[]),
+        Err(LocalPolicyValidationError::UnadvertisedProfileAcr {
+            profile: LocalAuthProfile::PasswordOnly,
+            acr: "urn:pwd".to_string(),
+        })
+    );
+    assert_eq!(
+        unadvertised_non_legacy.validate(&["urn:pwd".to_string()]),
+        Ok(())
+    );
+
+    // Copilot #3: Removing `minimum_profile` while disabling weaker profiles so
+    // the effective accepted set strictly tightens ({Totp, SecKey} with min=Totp
+    // -> {SecKey} with min=None, preserving SecKey's ACR) is NOT a relaxation.
+    let supported = vec![
+        "urn:pwd".to_string(),
+        "urn:totp".to_string(),
+        "urn:seckey".to_string(),
+        "urn:passkey".to_string(),
+    ];
+    let totp_and_seckey_with_min = LocalAuthPolicy {
+        password_only: ProfileConfig::disabled(),
+        password_plus_totp: ProfileConfig::enabled_with_acr("urn:totp"),
+        password_plus_security_key: ProfileConfig::enabled_with_acr("urn:seckey"),
+        minimum_profile: Some(LocalAuthProfile::PasswordPlusTotp),
+        ..LocalAuthPolicy::default()
+    };
+    let seckey_only_without_min = LocalAuthPolicy {
+        password_only: ProfileConfig::disabled(),
+        password_plus_totp: ProfileConfig::disabled(),
+        password_plus_security_key: ProfileConfig::enabled_with_acr("urn:seckey"),
+        minimum_profile: None,
+        ..LocalAuthPolicy::default()
+    };
+    assert_eq!(totp_and_seckey_with_min.validate(&supported), Ok(()));
+    assert_eq!(seckey_only_without_min.validate(&supported), Ok(()));
+    assert!(!is_policy_relaxation(
+        &totp_and_seckey_with_min,
+        &seckey_only_without_min
+    ));
+
+    // Conversely, clearing `minimum_profile` while a weaker profile (`PasswordOnly`)
+    // stays enabled widens accepted profiles and MUST return true.
+    let pwd_and_seckey_with_totp_min = LocalAuthPolicy {
+        password_only: ProfileConfig::enabled_with_acr("urn:pwd"),
+        password_plus_security_key: ProfileConfig::enabled_with_acr("urn:seckey"),
+        minimum_profile: Some(LocalAuthProfile::PasswordPlusTotp),
+        ..LocalAuthPolicy::default()
+    };
+    let pwd_and_seckey_without_min = LocalAuthPolicy {
+        password_only: ProfileConfig::enabled_with_acr("urn:pwd"),
+        password_plus_security_key: ProfileConfig::enabled_with_acr("urn:seckey"),
+        minimum_profile: None,
+        ..LocalAuthPolicy::default()
+    };
+    assert!(is_policy_relaxation(
+        &pwd_and_seckey_with_totp_min,
+        &pwd_and_seckey_without_min
+    ));
+
+    // Cross-mode MFA preservation when clearing `minimum_profile`:
+    // {PasskeyUv, min=PasswordPlusTotp, mfa=true} -> {PasskeyUv, min=None, mfa=false}
+    // drops the MFA guarantee and MUST return true.
+    let old_passkey_mfa_with_totp_min = LocalAuthPolicy {
+        password_only: ProfileConfig::disabled(),
+        passkey_uv: ProfileConfig::enabled_with_acr("urn:passkey"),
+        minimum_profile: Some(LocalAuthProfile::PasswordPlusTotp),
+        passkey: PasskeyPolicy {
+            multifactor_eligible: true,
+            disallow_backup_eligible: false,
+        },
+        ..LocalAuthPolicy::default()
+    };
+    let new_passkey_single_no_min = LocalAuthPolicy {
+        password_only: ProfileConfig::disabled(),
+        passkey_uv: ProfileConfig::enabled_with_acr("urn:passkey"),
+        minimum_profile: None,
+        passkey: PasskeyPolicy {
+            multifactor_eligible: false,
+            disallow_backup_eligible: false,
+        },
+        ..LocalAuthPolicy::default()
+    };
+    assert_eq!(old_passkey_mfa_with_totp_min.validate(&supported), Ok(()));
+    assert_eq!(new_passkey_single_no_min.validate(&supported), Ok(()));
+    assert!(is_policy_relaxation(
+        &old_passkey_mfa_with_totp_min,
+        &new_passkey_single_no_min
+    ));
+}

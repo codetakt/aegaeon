@@ -75,7 +75,7 @@ pub(super) fn session_acr_satisfies_required(
         let Some(required) = normalized_acr(required_acr) else {
             return true;
         };
-        return normalized_acr(achieved_acr).as_deref() == Some(required.as_str());
+        return achieved_acr == Some(required.as_str());
     }
     match bound_local_profile {
         Some(achieved_profile) => {
@@ -390,6 +390,15 @@ mod tests {
             false,
             None,
             Some("urn:aegaeon:acr:hw"),
+            Some("urn:aegaeon:acr:hw"),
+        ));
+        // Signed upstream ACR strings are opaque and matched verbatim (no trimming).
+        assert!(!session_acr_satisfies_required(
+            &policy_mfa,
+            upstream,
+            false,
+            None,
+            Some(" urn:aegaeon:acr:hw "),
             Some("urn:aegaeon:acr:hw"),
         ));
         assert!(!session_acr_satisfies_required(

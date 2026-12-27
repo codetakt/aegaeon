@@ -681,7 +681,6 @@ impl LocalAuthPolicy {
         }
 
         let legacy_mode = self.is_legacy_password_only_mode();
-        let extended = self.has_extended_profiles_enabled();
         let mut assigned: [Option<(LocalAuthProfile, &str)>; 5] = [None; 5];
         let mut assigned_len = 0usize;
 
@@ -700,7 +699,7 @@ impl LocalAuthPolicy {
             }
             match cfg.acr.as_deref() {
                 None => {
-                    if extended {
+                    if !legacy_mode {
                         return Err(LocalPolicyValidationError::MissingProfileAcr(profile));
                     }
                 }
@@ -733,7 +732,7 @@ impl LocalAuthPolicy {
                             }
                         }
                     }
-                    let requires_supported_entry = extended || !acr_values_supported.is_empty();
+                    let requires_supported_entry = !legacy_mode || !acr_values_supported.is_empty();
                     if requires_supported_entry
                         && !acr_values_supported
                             .iter()
@@ -945,23 +944,11 @@ impl LocalAuthPolicy {
                 Some(req) => achieved == Some(req),
             };
         }
-        let achieved_profile = match achieved {
-            Some(ach) => {
-                let Some(profile) = self.profile_for_acr(ach) else {
-                    return false;
-                };
-                profile
-            }
-            None => {
-                if !self.has_extended_profiles_enabled()
-                    && self.password_only.enabled
-                    && self.password_only.acr.is_none()
-                {
-                    LocalAuthProfile::PasswordOnly
-                } else {
-                    return false;
-                }
-            }
+        let Some(ach) = achieved else {
+            return false;
+        };
+        let Some(achieved_profile) = self.profile_for_acr(ach) else {
+            return false;
         };
         self.evaluate_achieved_acr(achieved_profile, required)
             .is_ok()
@@ -993,7 +980,7 @@ impl LocalAuthPolicy {
             return Err(LocalAcrError::PolicyNotSatisfied);
         }
         let achieved_acr = self.acr_for_profile(achieved_profile);
-        if self.has_extended_profiles_enabled() && achieved_acr.is_none() {
+        if !self.is_legacy_password_only_mode() && achieved_acr.is_none() {
             return Err(LocalAcrError::MissingProfileAcr);
         }
         match requested_acr {
@@ -1328,17 +1315,6 @@ pub const fn is_scalar_policy_relaxation(
     // the MFA guarantee undetected.
     let both_mfa = old.passkey_multifactor_eligible && new.passkey_multifactor_eligible;
 
-    if let Some(old_min) = old.minimum_profile {
-        match new.minimum_profile {
-            None => return true,
-            Some(new_min) => {
-                if !new_min.dominates(old_min, both_mfa) {
-                    return true;
-                }
-            }
-        }
-    }
-
     let old_accepted = effective_accepted_mask(
         old.enabled_mask,
         old.minimum_profile,
@@ -1351,6 +1327,33 @@ pub const fn is_scalar_policy_relaxation(
         new.require_phishing_resistant,
         new.passkey_multifactor_eligible,
     );
+
+    if let Some(old_min) = old.minimum_profile {
+        if old_accepted == 0 || new_accepted == 0 {
+            match new.minimum_profile {
+                None => return true,
+                Some(new_min) => {
+                    if !new_min.dominates(old_min, both_mfa) {
+                        return true;
+                    }
+                }
+            }
+        } else {
+            // Compare effective accepted profiles before flagging minimum_profile
+            // removal or replacement so strict tightening (e.g. disabling weaker
+            // profiles while clearing a redundant minimum_profile) returns false,
+            // while still preserving old_min across both MFA modes.
+            let mut i = 0usize;
+            while i < LocalAuthProfile::ALL.len() {
+                let candidate = LocalAuthProfile::ALL[i];
+                if (new_accepted & candidate.bit()) != 0 && !candidate.dominates(old_min, both_mfa)
+                {
+                    return true;
+                }
+                i += 1;
+            }
+        }
+    }
 
     if old_accepted != 0 {
         // Every newly accepted profile must dominate at least one previously

@@ -390,22 +390,24 @@ fn policy_lattice_and_amr() {
             assert!(a.emits_mfa(passkey_mfa));
         }
     }
-    assert_eq!(
-        LocalAuthProfile::PasskeyUv.dominates(LocalAuthProfile::PasswordPlusTotp, passkey_mfa),
-        passkey_mfa
-    );
-    assert!(!LocalAuthProfile::PasswordPlusSecurityKey
-        .dominates(LocalAuthProfile::PasskeyUv, passkey_mfa));
-    assert!(!LocalAuthProfile::PasskeyUv
-        .dominates(LocalAuthProfile::PasswordPlusSecurityKey, passkey_mfa));
+    let passkey_dom_totp =
+        LocalAuthProfile::PasskeyUv.dominates(LocalAuthProfile::PasswordPlusTotp, passkey_mfa);
+    assert_eq!(passkey_dom_totp, passkey_mfa);
+    let seckey_dom_passkey = LocalAuthProfile::PasswordPlusSecurityKey
+        .dominates(LocalAuthProfile::PasskeyUv, passkey_mfa);
+    assert!(!seckey_dom_passkey);
+    let passkey_dom_seckey = LocalAuthProfile::PasskeyUv
+        .dominates(LocalAuthProfile::PasswordPlusSecurityKey, passkey_mfa);
+    assert!(!passkey_dom_seckey);
     if require_pr {
-        assert!(!LocalAuthProfile::PasswordPlusTotp.satisfies_requirement(b, true, passkey_mfa));
-        assert!(!LocalAuthProfile::PasswordOnly.satisfies_requirement(b, true, passkey_mfa));
+        let totp_pr = LocalAuthProfile::PasswordPlusTotp.satisfies_requirement(b, true, passkey_mfa);
+        let pwd_pr = LocalAuthProfile::PasswordOnly.satisfies_requirement(b, true, passkey_mfa);
+        assert!(!totp_pr);
+        assert!(!pwd_pr);
     }
-    assert_eq!(
-        a.satisfies_requirement(b, require_pr, passkey_mfa),
-        a.dominates(b, passkey_mfa) && (!require_pr || a.is_phishing_resistant())
-    );
+    let req_sat = a.satisfies_requirement(b, require_pr, passkey_mfa);
+    let req_expected = a.dominates(b, passkey_mfa) && (!require_pr || a.is_phishing_resistant());
+    assert_eq!(req_sat, req_expected);
 
     let pk_policy = PasskeyPolicy {
         multifactor_eligible: passkey_mfa,
@@ -489,10 +491,8 @@ fn policy_lattice_and_amr() {
         && (!require_pr || a.is_phishing_resistant())
         && (!has_min || a.dominates(b, passkey_mfa));
     assert_eq!(sat, expected);
-    assert_eq!(
-        (effective_accepted_mask(mask, opt_min, require_pr, passkey_mfa) & a.bit()) != 0,
-        expected
-    );
+    let in_mask = (effective_accepted_mask(mask, opt_min, require_pr, passkey_mfa) & a.bit()) != 0;
+    assert_eq!(in_mask, expected);
 }
 
 #[kani::proof]
@@ -561,27 +561,6 @@ fn policy_relaxation_soundness() {
     {
         assert!(relaxed);
     }
-    if let Some(old_min) = old.minimum_profile {
-        match new.minimum_profile {
-            None => assert!(relaxed),
-            Some(new_min) => {
-                // Semantic cross-mode requirement check: if any profile `w`
-                // satisfies `new_min` in `new`'s mode without satisfying
-                // `old_min` in BOTH `old`'s and `new`'s modes, `old`'s minimum
-                // assurance was not preserved across the transition.
-                let w_idx: u8 = kani::any();
-                kani::assume(w_idx < 5);
-                let witness = LocalAuthProfile::ALL[usize::from(w_idx)];
-                if witness.dominates(new_min, new.passkey_multifactor_eligible)
-                    && (!witness.dominates(old_min, old.passkey_multifactor_eligible)
-                        || !witness.dominates(old_min, new.passkey_multifactor_eligible))
-                {
-                    assert!(relaxed);
-                }
-            }
-        }
-    }
-
     // Fail-closed on duplicate enabled ACR slots in any changed target policy.
     if old != new && !has_injective_enabled_acr_slots(new.enabled_mask, new.acr_slots) {
         assert!(relaxed);
@@ -599,6 +578,34 @@ fn policy_relaxation_soundness() {
         new.require_phishing_resistant,
         new.passkey_multifactor_eligible,
     );
+
+    if let Some(old_min) = old.minimum_profile {
+        if old_acc == 0 || new_acc == 0 {
+            match new.minimum_profile {
+                None => assert!(relaxed),
+                Some(new_min) => {
+                    if !new_min.dominates(old_min, old.passkey_multifactor_eligible)
+                        || !new_min.dominates(old_min, new.passkey_multifactor_eligible)
+                    {
+                        assert!(relaxed);
+                    }
+                }
+            }
+        } else {
+            // Effective-accepted cross-mode check: if any profile `witness`
+            // actually accepted in `new` fails to satisfy `old_min` in either
+            // `old`'s or `new`'s mode, `old`'s minimum assurance was lowered.
+            let w_idx: u8 = kani::any();
+            kani::assume(w_idx < 5);
+            let witness = LocalAuthProfile::ALL[usize::from(w_idx)];
+            if (new_acc & witness.bit()) != 0
+                && (!witness.dominates(old_min, old.passkey_multifactor_eligible)
+                    || !witness.dominates(old_min, new.passkey_multifactor_eligible))
+            {
+                assert!(relaxed);
+            }
+        }
+    }
     if old_acc != 0
         && is_phishing_resistant_active_mask(old_acc, old.require_phishing_resistant)
         && !is_phishing_resistant_active_mask(new_acc, new.require_phishing_resistant)
@@ -706,4 +713,23 @@ fn policy_relaxation_soundness() {
         ..legacy
     };
     assert!(!is_scalar_policy_relaxation(legacy, initial));
+
+    // Strict tightening that removes a redundant minimum_profile while disabling
+    // weaker profiles (preserving the remaining profile's ACR slot) is never a
+    // relaxation.
+    let with_min = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasswordPlusTotp.bit()
+            | LocalAuthProfile::PasswordPlusSecurityKey.bit(),
+        acr_slots: [None, Some(1), Some(2), None, None],
+        minimum_profile: Some(LocalAuthProfile::PasswordPlusTotp),
+        ..legacy
+    };
+    let tightened_no_min = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasswordPlusSecurityKey.bit(),
+        acr_slots: [None, None, Some(2), None, None],
+        minimum_profile: None,
+        ..legacy
+    };
+    let tightened_relaxed = is_scalar_policy_relaxation(with_min, tightened_no_min);
+    assert!(!tightened_relaxed);
 }
