@@ -500,8 +500,8 @@ fn policy_lattice_and_amr() {
 fn policy_relaxation_soundness() {
     use aegaeon_pure::local_auth::policy::{
         effective_accepted_mask, has_injective_enabled_acr_slots,
-        is_phishing_resistant_active_mask, is_scalar_policy_relaxation, LocalAuthProfile,
-        PolicyRelaxationSnapshot,
+        is_phishing_resistant_active_mask, is_scalar_policy_relaxation, minimal_accepted_mask,
+        LocalAuthProfile, PolicyRelaxationSnapshot,
     };
 
     fn any_min() -> Option<LocalAuthProfile> {
@@ -614,18 +614,57 @@ fn policy_relaxation_soundness() {
         assert!(relaxed);
     }
 
-    // Converse completeness 1: adding or enabling an accepted profile that
-    // dominates NO previously accepted profile across both modes always flags
-    // relaxation (covers cross-mode multifactor_eligible shifts as well).
+    // An independent closed-form oracle for the five-profile minimal set.
+    let pwd = LocalAuthProfile::PasswordOnly.bit();
+    let totp = LocalAuthProfile::PasswordPlusTotp.bit();
+    let seckey = LocalAuthProfile::PasswordPlusSecurityKey.bit();
+    let passkey = LocalAuthProfile::PasskeyUv.bit();
+    let hardware = LocalAuthProfile::AttestedHardwareKey.bit();
+    let mut expected_minimal = old_acc & pwd;
+    if old_acc & pwd == 0 {
+        expected_minimal |= old_acc & totp;
+        if old_acc & totp == 0 {
+            expected_minimal |= old_acc & seckey;
+        }
+        if !old.passkey_multifactor_eligible || old_acc & totp == 0 {
+            expected_minimal |= old_acc & passkey;
+        }
+        if old_acc & !hardware == 0 {
+            expected_minimal |= old_acc & hardware;
+        }
+    }
+    let old_minimal = minimal_accepted_mask(old_acc, old.passkey_multifactor_eligible);
+    assert_eq!(old_minimal, expected_minimal);
+    assert_eq!(old_minimal == 0, old_acc == 0);
+
+    // Converse completeness 1: every newly accepted profile must dominate some
+    // old minimal accepted profile in BOTH modes. The old minimal set is fixed
+    // in the old mode, so a passkey cannot hide loss of the TOTP floor by self-match.
     let cand_idx: u8 = kani::any();
     kani::assume(cand_idx < 5);
     let candidate = LocalAuthProfile::ALL[usize::from(cand_idx)];
+
+    // Check the common MFA guarantee independently through each profile's
+    // evidence-derived capability, not the implementation's bit-mask formula.
+    let mut old_all_mfa = old_acc != 0;
+    for profile in LocalAuthProfile::ALL {
+        if old_acc & profile.bit() != 0 && !profile.emits_mfa(old.passkey_multifactor_eligible) {
+            old_all_mfa = false;
+        }
+    }
+    if old_all_mfa
+        && (new_acc & candidate.bit()) != 0
+        && !candidate.emits_mfa(new.passkey_multifactor_eligible)
+    {
+        assert!(relaxed);
+    }
+
     if old_acc != 0 && (new_acc & candidate.bit()) != 0 {
         let mut dominates_any_old = false;
         let mut j = 0usize;
         while j < 5 {
             let prev = LocalAuthProfile::ALL[j];
-            if (old_acc & prev.bit()) != 0
+            if (old_minimal & prev.bit()) != 0
                 && candidate.dominates(prev, old.passkey_multifactor_eligible)
                 && candidate.dominates(prev, new.passkey_multifactor_eligible)
             {
@@ -718,6 +757,30 @@ fn policy_relaxation_soundness() {
         ..legacy
     };
     assert!(!is_scalar_policy_relaxation(legacy, initial));
+
+    // MFA eligibility removal loses the implicit TOTP minimum even when the
+    // passkey was already accepted, with TOTP either retained or removed.
+    let implicit_totp_floor = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasswordPlusTotp.bit() | LocalAuthProfile::PasskeyUv.bit(),
+        acr_slots: [None, Some(1), None, Some(3), None],
+        passkey_multifactor_eligible: true,
+        ..legacy
+    };
+    let keep_totp: bool = kani::any();
+    let single_factor_passkey = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasskeyUv.bit()
+            | if keep_totp {
+                LocalAuthProfile::PasswordPlusTotp.bit()
+            } else {
+                0
+            },
+        passkey_multifactor_eligible: false,
+        ..implicit_totp_floor
+    };
+    assert!(is_scalar_policy_relaxation(
+        implicit_totp_floor,
+        single_factor_passkey
+    ));
 
     // Strict tightening that removes a redundant minimum_profile while disabling
     // weaker profiles (preserving the remaining profile's ACR slot) is never a

@@ -618,6 +618,21 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   policies) and #572 (remaining gated on #580 and forcing re-authentication
   whenever a session's bound `(achieved_profile, acr)` mapping changes). Raw
   string interning and AAGUID `BTreeSet` diffs are covered by unit tests.
+- **Effective minimum across MFA-mode changes:** The scalar policy classifier
+  fixes the minimal old accepted profiles under the old MFA eligibility mode
+  before checking new accepted profiles in both modes. With TOTP and an
+  MFA-eligible passkey accepted and no explicit minimum, removing eligibility
+  must preserve the old effective TOTP floor; matching the previously accepted
+  passkey to itself does not suffice. Unit regressions cover TOTP retained and
+  removed, and Kani checks the minimal set against an independent closed-form
+  five-profile oracle and the cross-mode preservation condition. This remains a
+  classifier contract; #572 must connect its result to #315 before activation.
+  Common MFA guarantees are also preserved separately from profile-tag
+  reflexivity: if every old accepted ceremony emitted MFA, a new accepted
+  non-MFA ceremony is a relaxation, including passkey-only and mixed
+  security-key/passkey policies. An empty new accepted set introduces no such
+  ceremony; previously accepted password or non-MFA passkey methods do not
+  establish a common MFA guarantee.
 - **RFC 9470 proof alignment and Tamarin modeling bounds:**
   `fstar/stepup/StepUp.fst` (retained as `simplified`) and
   `proofs/tamarin/stepup/stepup_acr_enforcement.spthy` (promoted to

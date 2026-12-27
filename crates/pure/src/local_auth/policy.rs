@@ -1279,6 +1279,38 @@ pub const fn effective_accepted_mask(
     accepted
 }
 
+/// Minimal members of an accepted set under its own policy's MFA mode.
+///
+/// Fix this set before comparing another mode: a formerly stronger accepted
+/// passkey must not mask a loss of the old effective TOTP floor by matching
+/// itself reflexively after its MFA eligibility is removed.
+#[must_use]
+pub const fn minimal_accepted_mask(accepted_mask: u8, passkey_multifactor_eligible: bool) -> u8 {
+    let mut minimal = 0u8;
+    let mut i = 0usize;
+    while i < LocalAuthProfile::ALL.len() {
+        let candidate = LocalAuthProfile::ALL[i];
+        if (accepted_mask & candidate.bit()) != 0 {
+            let mut has_weaker = false;
+            let mut j = 0usize;
+            while j < LocalAuthProfile::ALL.len() {
+                let other = LocalAuthProfile::ALL[j];
+                if (accepted_mask & other.bit()) != 0
+                    && candidate.strictly_dominates(other, passkey_multifactor_eligible)
+                {
+                    has_weaker = true;
+                }
+                j += 1;
+            }
+            if !has_weaker {
+                minimal |= candidate.bit();
+            }
+        }
+        i += 1;
+    }
+    minimal
+}
+
 const PHISHABLE_MASK: u8 =
     LocalAuthProfile::PasswordOnly.bit() | LocalAuthProfile::PasswordPlusTotp.bit();
 
@@ -1355,10 +1387,25 @@ pub const fn is_scalar_policy_relaxation(
         }
     }
 
+    // Preserve guarantees common to every old accepted ceremony, including
+    // MFA carried by a passkey whose profile tag does not change. Reflexive
+    // profile dominance alone cannot express a loss of that conditional bit.
+    let old_guarantees_mfa = old_accepted != 0
+        && (old_accepted & LocalAuthProfile::PasswordOnly.bit()) == 0
+        && (old.passkey_multifactor_eligible
+            || (old_accepted & LocalAuthProfile::PasskeyUv.bit()) == 0);
+    let new_permits_non_mfa = (new_accepted & LocalAuthProfile::PasswordOnly.bit()) != 0
+        || (!new.passkey_multifactor_eligible
+            && (new_accepted & LocalAuthProfile::PasskeyUv.bit()) != 0);
+    if old_guarantees_mfa && new_permits_non_mfa {
+        return true;
+    }
+
     if old_accepted != 0 {
-        // Every newly accepted profile must dominate at least one previously
-        // accepted profile across both modes; otherwise effective minimum
-        // assurance was lowered or an incomparable profile was introduced.
+        // Preserve the old set's minimal profiles, computed in the OLD mode.
+        // Comparing every old accepted profile would let a formerly MFA-eligible
+        // passkey match itself after losing the effective TOTP guarantee.
+        let old_minimal = minimal_accepted_mask(old_accepted, old.passkey_multifactor_eligible);
         let mut i = 0usize;
         while i < LocalAuthProfile::ALL.len() {
             let candidate = LocalAuthProfile::ALL[i];
@@ -1367,7 +1414,7 @@ pub const fn is_scalar_policy_relaxation(
                 let mut j = 0usize;
                 while j < LocalAuthProfile::ALL.len() {
                     let prev = LocalAuthProfile::ALL[j];
-                    if (old_accepted & prev.bit()) != 0 && candidate.dominates(prev, both_mfa) {
+                    if (old_minimal & prev.bit()) != 0 && candidate.dominates(prev, both_mfa) {
                         dominated_existing = true;
                     }
                     j += 1;
