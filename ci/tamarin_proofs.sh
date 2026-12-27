@@ -104,6 +104,13 @@ PROOFS=(
 
 	# --- stepup ---
 	"stepup/stepup_soundness.spthy:token_issuance_reachable,stepup_soundness"
+	"stepup/stepup_acr_enforcement.spthy:"
+	"access_granted_by_dominance_reachable,mfa_passkey_satisfies_totp_reachable,"
+	"stepup_upgrade_reachable,reauth_after_max_age_reachable,"
+	"acr_level_enforcement,unknown_acr_fails_closed,phishing_resistant_enforcement,"
+	"non_mfa_passkey_cannot_satisfy_totp,seckey_and_passkey_incomparable,"
+	"achieved_acr_preserved,challenge_session_binding,no_acr_downgrade,"
+	"step_up_preserves_identity,challenge_single_use,max_age_triggers_reauth"
 
 	"token_exchange/token_exchange_targets.spthy:registered_target,grant_origin,no_write_regrowth,root_revocation,revocation_stops_descendants,revocation_stops_online_use,distinct_target_reachable,repeated_narrowing_reachable"
 	# --- token_exchange ---

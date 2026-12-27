@@ -355,3 +355,355 @@ fn totp_six_digits() {
     let matches = code_matches(expected, &digits);
     assert_eq!(matches, valid && value == expected);
 }
+
+#[kani::proof]
+fn policy_lattice_and_amr() {
+    use aegaeon_pure::local_auth::policy::{
+        derive_local_amr, AmrValue, AttestedHardwarePairing, LocalAuthEvidence, LocalAuthProfile,
+        PasskeyEvidence, PasskeyPolicy,
+    };
+
+    fn pick_profile() -> LocalAuthProfile {
+        let i: u8 = kani::any();
+        kani::assume(i < 5);
+        LocalAuthProfile::ALL[usize::from(i)]
+    }
+
+    let a = pick_profile();
+    let b = pick_profile();
+    let c = pick_profile();
+    let passkey_mfa: bool = kani::any();
+    let require_pr: bool = kani::any();
+
+    assert!(a.dominates(a, passkey_mfa));
+    if a.dominates(b, passkey_mfa) && b.dominates(a, passkey_mfa) {
+        assert_eq!(a, b);
+    }
+    if a.dominates(b, passkey_mfa) && b.dominates(c, passkey_mfa) {
+        assert!(a.dominates(c, passkey_mfa));
+    }
+    if a.dominates(b, passkey_mfa) {
+        if b.is_phishing_resistant() {
+            assert!(a.is_phishing_resistant());
+        }
+        if b.emits_mfa(passkey_mfa) {
+            assert!(a.emits_mfa(passkey_mfa));
+        }
+    }
+    assert_eq!(
+        LocalAuthProfile::PasskeyUv.dominates(LocalAuthProfile::PasswordPlusTotp, passkey_mfa),
+        passkey_mfa
+    );
+    assert!(!LocalAuthProfile::PasswordPlusSecurityKey
+        .dominates(LocalAuthProfile::PasskeyUv, passkey_mfa));
+    assert!(!LocalAuthProfile::PasskeyUv
+        .dominates(LocalAuthProfile::PasswordPlusSecurityKey, passkey_mfa));
+    if require_pr {
+        assert!(!LocalAuthProfile::PasswordPlusTotp.satisfies_requirement(b, true, passkey_mfa));
+        assert!(!LocalAuthProfile::PasswordOnly.satisfies_requirement(b, true, passkey_mfa));
+    }
+    assert_eq!(
+        a.satisfies_requirement(b, require_pr, passkey_mfa),
+        a.dominates(b, passkey_mfa) && (!require_pr || a.is_phishing_resistant())
+    );
+
+    let pk_policy = PasskeyPolicy {
+        multifactor_eligible: passkey_mfa,
+        disallow_backup_eligible: kani::any(),
+    };
+    let ev = PasskeyEvidence {
+        registration_up: kani::any(),
+        registration_uv: kani::any(),
+        assertion_up: kani::any(),
+        assertion_uv: kani::any(),
+        backup_eligible: kani::any(),
+    };
+    let pk_res = derive_local_amr(LocalAuthEvidence::PasskeyUv(ev), pk_policy);
+    let pk_ok = ev.registration_up
+        && ev.registration_uv
+        && ev.assertion_up
+        && ev.assertion_uv
+        && (!pk_policy.disallow_backup_eligible || !ev.backup_eligible);
+    assert_eq!(pk_res.is_ok(), pk_ok);
+    if let Ok(amr) = pk_res {
+        assert!(!amr.contains(AmrValue::Hwk));
+        assert!(amr.contains(AmrValue::User));
+        assert_eq!(amr.contains(AmrValue::Mfa), pk_policy.multifactor_eligible);
+    }
+
+    let sec_up: bool = kani::any();
+    let sec_res = derive_local_amr(
+        LocalAuthEvidence::PasswordPlusSecurityKey {
+            assertion_up: sec_up,
+        },
+        pk_policy,
+    );
+    assert_eq!(sec_res.is_ok(), sec_up);
+    if let Ok(amr) = sec_res {
+        assert!(!amr.contains(AmrValue::Hwk));
+        assert!(amr.contains(AmrValue::Pwd));
+        assert!(amr.contains(AmrValue::User));
+        assert!(amr.contains(AmrValue::Mfa));
+    }
+
+    let proven: bool = kani::any();
+    let be: bool = kani::any();
+    let with_pwd: bool = kani::any();
+    let pairing = if with_pwd {
+        AttestedHardwarePairing::WithPassword
+    } else {
+        AttestedHardwarePairing::PasswordlessUv {
+            registration_up: ev.registration_up,
+            registration_uv: ev.registration_uv,
+            assertion_up: ev.assertion_up,
+            assertion_uv: ev.assertion_uv,
+        }
+    };
+    let hw_res = derive_local_amr(
+        LocalAuthEvidence::AttestedHardwareKey {
+            proven_hardware_attestation: proven,
+            backup_eligible: be,
+            pairing,
+        },
+        pk_policy,
+    );
+    let pairing_ok = with_pwd
+        || (ev.registration_up && ev.registration_uv && ev.assertion_up && ev.assertion_uv);
+    assert_eq!(hw_res.is_ok(), proven && !be && pairing_ok);
+    if let Ok(amr) = hw_res {
+        assert!(amr.contains(AmrValue::Hwk));
+        assert!(amr.contains(AmrValue::Mfa));
+    }
+
+    // Verify allocation-free active-policy session satisfaction (used by
+    // evaluate_achieved_acr / local_session_satisfies when requested_acr is None).
+    use aegaeon_pure::local_auth::policy::{
+        effective_accepted_mask, profile_satisfies_active_policy,
+    };
+    let mask: u8 = kani::any();
+    kani::assume(mask < 32);
+    let has_min: bool = kani::any();
+    let opt_min = if has_min { Some(b) } else { None };
+    let sat = profile_satisfies_active_policy(a, mask, opt_min, require_pr, passkey_mfa);
+    let expected = (mask & a.bit()) != 0
+        && (!require_pr || a.is_phishing_resistant())
+        && (!has_min || a.dominates(b, passkey_mfa));
+    assert_eq!(sat, expected);
+    assert_eq!(
+        (effective_accepted_mask(mask, opt_min, require_pr, passkey_mfa) & a.bit()) != 0,
+        expected
+    );
+}
+
+#[kani::proof]
+fn policy_relaxation_soundness() {
+    use aegaeon_pure::local_auth::policy::{
+        effective_accepted_mask, has_injective_enabled_acr_slots,
+        is_phishing_resistant_active_mask, is_scalar_policy_relaxation, LocalAuthProfile,
+        PolicyRelaxationSnapshot,
+    };
+
+    fn any_min() -> Option<LocalAuthProfile> {
+        let tag: u8 = kani::any();
+        kani::assume(tag <= 5);
+        if tag == 5 {
+            None
+        } else {
+            Some(LocalAuthProfile::ALL[usize::from(tag)])
+        }
+    }
+
+    fn any_slot() -> Option<u8> {
+        let tag: u8 = kani::any();
+        kani::assume(tag <= 10);
+        if tag == 10 {
+            None
+        } else {
+            Some(tag)
+        }
+    }
+
+    fn any_snapshot() -> PolicyRelaxationSnapshot {
+        let mask: u8 = kani::any();
+        kani::assume(mask < 32);
+        let skew: u8 = kani::any();
+        kani::assume(skew <= 2);
+        PolicyRelaxationSnapshot {
+            enabled_mask: mask,
+            acr_slots: [any_slot(), any_slot(), any_slot(), any_slot(), any_slot()],
+            minimum_profile: any_min(),
+            require_phishing_resistant: kani::any(),
+            totp_allow_sha1: kani::any(),
+            totp_skew_steps: skew,
+            passkey_multifactor_eligible: kani::any(),
+            passkey_disallow_backup_eligible: kani::any(),
+            hardware_disallow_backup_eligible: kani::any(),
+            max_failed_attempts: kani::any(),
+            lockout_duration_secs: kani::any(),
+            recovery_permit_ttl_secs: kani::any(),
+            recovery_session_ttl_secs: kani::any(),
+        }
+    }
+
+    let old = any_snapshot();
+    assert!(!is_scalar_policy_relaxation(old, old));
+
+    let new = any_snapshot();
+    let relaxed = is_scalar_policy_relaxation(old, new);
+    if (old.require_phishing_resistant && !new.require_phishing_resistant)
+        || (!old.totp_allow_sha1 && new.totp_allow_sha1)
+        || new.totp_skew_steps > old.totp_skew_steps
+        || (old.hardware_disallow_backup_eligible && !new.hardware_disallow_backup_eligible)
+        || new.max_failed_attempts > old.max_failed_attempts
+        || new.lockout_duration_secs < old.lockout_duration_secs
+        || new.recovery_permit_ttl_secs > old.recovery_permit_ttl_secs
+        || new.recovery_session_ttl_secs > old.recovery_session_ttl_secs
+    {
+        assert!(relaxed);
+    }
+    if let Some(old_min) = old.minimum_profile {
+        match new.minimum_profile {
+            None => assert!(relaxed),
+            Some(new_min) => {
+                // Semantic cross-mode requirement check: if any profile `w`
+                // satisfies `new_min` in `new`'s mode without satisfying
+                // `old_min` in BOTH `old`'s and `new`'s modes, `old`'s minimum
+                // assurance was not preserved across the transition.
+                let w_idx: u8 = kani::any();
+                kani::assume(w_idx < 5);
+                let witness = LocalAuthProfile::ALL[usize::from(w_idx)];
+                if witness.dominates(new_min, new.passkey_multifactor_eligible)
+                    && (!witness.dominates(old_min, old.passkey_multifactor_eligible)
+                        || !witness.dominates(old_min, new.passkey_multifactor_eligible))
+                {
+                    assert!(relaxed);
+                }
+            }
+        }
+    }
+
+    // Fail-closed on duplicate enabled ACR slots in any changed target policy.
+    if old != new && !has_injective_enabled_acr_slots(new.enabled_mask, new.acr_slots) {
+        assert!(relaxed);
+    }
+
+    let old_acc = effective_accepted_mask(
+        old.enabled_mask,
+        old.minimum_profile,
+        old.require_phishing_resistant,
+        old.passkey_multifactor_eligible,
+    );
+    let new_acc = effective_accepted_mask(
+        new.enabled_mask,
+        new.minimum_profile,
+        new.require_phishing_resistant,
+        new.passkey_multifactor_eligible,
+    );
+    if old_acc != 0
+        && is_phishing_resistant_active_mask(old_acc, old.require_phishing_resistant)
+        && !is_phishing_resistant_active_mask(new_acc, new.require_phishing_resistant)
+    {
+        assert!(relaxed);
+    }
+
+    // Converse completeness 1: adding or enabling an accepted profile that
+    // dominates NO previously accepted profile across both modes always flags
+    // relaxation (covers cross-mode multifactor_eligible shifts as well).
+    let cand_idx: u8 = kani::any();
+    kani::assume(cand_idx < 5);
+    let candidate = LocalAuthProfile::ALL[usize::from(cand_idx)];
+    if old_acc != 0 && (new_acc & candidate.bit()) != 0 {
+        let mut dominates_any_old = false;
+        let mut j = 0usize;
+        while j < 5 {
+            let prev = LocalAuthProfile::ALL[j];
+            if (old_acc & prev.bit()) != 0
+                && candidate.dominates(prev, old.passkey_multifactor_eligible)
+                && candidate.dominates(prev, new.passkey_multifactor_eligible)
+            {
+                dominates_any_old = true;
+            }
+            j += 1;
+        }
+        if !dominates_any_old {
+            assert!(relaxed);
+        }
+    }
+
+    // Converse completeness 2: under an active phishing-resistant policy,
+    // broadening accepted profiles with a profile that does not strictly
+    // dominate every previously accepted profile across both modes always flags
+    // relaxation.
+    if old_acc != 0
+        && is_phishing_resistant_active_mask(old_acc, old.require_phishing_resistant)
+        && (new_acc & !old_acc) != 0
+        && (new_acc & candidate.bit()) != 0
+    {
+        let prev_idx: u8 = kani::any();
+        kani::assume(prev_idx < 5);
+        let prev = LocalAuthProfile::ALL[usize::from(prev_idx)];
+        if (old_acc & prev.bit()) != 0
+            && (!candidate.strictly_dominates(prev, old.passkey_multifactor_eligible)
+                || !candidate.strictly_dominates(prev, new.passkey_multifactor_eligible))
+        {
+            assert!(relaxed);
+        }
+    }
+
+    // Converse completeness 3: renaming/clearing an enabled profile's existing
+    // ACR slot while it remains enabled, or reassigning/swapping an enabled
+    // profile's ACR slot onto ANY different enabled profile (weaker,
+    // incomparable, or stronger), always flags relaxation.
+    let old_idx: u8 = kani::any();
+    kani::assume(old_idx < 5);
+    let p_old = LocalAuthProfile::ALL[usize::from(old_idx)];
+    let p_new = candidate;
+    if old != new
+        && (old.enabled_mask & p_old.bit()) != 0
+        && (new.enabled_mask & p_old.bit()) != 0
+        && old.acr_slots[usize::from(old_idx)].is_some()
+        && new.acr_slots[usize::from(old_idx)] != old.acr_slots[usize::from(old_idx)]
+    {
+        assert!(relaxed);
+    }
+    if old != new
+        && (old.enabled_mask & p_old.bit()) != 0
+        && (new.enabled_mask & p_new.bit()) != 0
+        && p_old != p_new
+    {
+        if let (Some(s_old), Some(s_new)) = (
+            old.acr_slots[usize::from(old_idx)],
+            new.acr_slots[usize::from(cand_idx)],
+        ) {
+            if s_old == s_new {
+                assert!(relaxed);
+            }
+        }
+    }
+
+    // Initial non-SHA1 enablement from legacy password-only default with distinct
+    // ACR slots is never a relaxation.
+    let legacy = PolicyRelaxationSnapshot {
+        enabled_mask: LocalAuthProfile::PasswordOnly.bit(),
+        acr_slots: [Some(0), None, None, None, None],
+        minimum_profile: None,
+        require_phishing_resistant: false,
+        totp_allow_sha1: false,
+        totp_skew_steps: 1,
+        passkey_multifactor_eligible: false,
+        passkey_disallow_backup_eligible: false,
+        hardware_disallow_backup_eligible: true,
+        max_failed_attempts: 5,
+        lockout_duration_secs: 900,
+        recovery_permit_ttl_secs: 600,
+        recovery_session_ttl_secs: 86_400,
+    };
+    let extra_mask: u8 = kani::any();
+    kani::assume(extra_mask < 32 && extra_mask != 0);
+    let initial = PolicyRelaxationSnapshot {
+        enabled_mask: extra_mask,
+        acr_slots: [Some(0), Some(1), Some(2), Some(3), Some(4)],
+        ..legacy
+    };
+    assert!(!is_scalar_policy_relaxation(legacy, initial));
+}

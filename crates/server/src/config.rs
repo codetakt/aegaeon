@@ -198,6 +198,10 @@ pub struct ServerConfig {
     pub default_acr: Option<String>,
     /// ACR that the local password credential flow is allowed to assert.
     pub local_password_acr: Option<String>,
+    /// Internal Environment local-authentication policy (fail-closed defaults
+    /// disable all new WebAuthn/TOTP profiles while preserving legacy single-ACR
+    /// password behavior).
+    pub local_auth_policy: aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     /// RFC 9470 Step-Up challenge lifetime in seconds.
     pub stepup_challenge_ttl_secs: u64,
     /// Upstream OIDC authorize callback state lifetime in seconds.
@@ -263,6 +267,28 @@ impl ServerConfig {
         )
     }
 
+    /// Resolve the active local-authentication policy for this Environment.
+    ///
+    /// When no extended profiles or stricter local-policy constraints are
+    /// configured on `local_auth_policy`, falls back to `local_password_acr`
+    /// so existing single-ACR password Environments and config fixtures exhibit
+    /// zero behavioral change.
+    #[must_use]
+    pub fn effective_local_auth_policy(&self) -> aegaeon_pure::local_auth::policy::LocalAuthPolicy {
+        if self.local_auth_policy.has_extended_profiles_enabled()
+            || self.local_auth_policy.require_phishing_resistant
+            || self.local_auth_policy.minimum_profile.is_some()
+            || !self.local_auth_policy.password_only.enabled
+        {
+            return self.local_auth_policy.clone();
+        }
+        let password_acr = self
+            .local_password_acr
+            .clone()
+            .or_else(|| self.local_auth_policy.password_only.acr.clone());
+        aegaeon_pure::local_auth::policy::LocalAuthPolicy::legacy_password_only(password_acr)
+    }
+
     fn baseline_with_database(
         runtime_state_boundary: RuntimeStateBoundaryConfig,
         database: DatabaseConfig,
@@ -299,6 +325,7 @@ impl ServerConfig {
             acr_values_supported: Vec::new(),
             default_acr: None,
             local_password_acr: None,
+            local_auth_policy: aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
             stepup_challenge_ttl_secs: DEFAULT_STEPUP_CHALLENGE_TTL_SECS,
             upstream_auth_ttl_secs: DEFAULT_UPSTREAM_AUTH_TTL_SECS,
             upstream_logout_relay_ttl_secs: DEFAULT_UPSTREAM_LOGOUT_RELAY_TTL_SECS,

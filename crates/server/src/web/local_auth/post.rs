@@ -7,9 +7,9 @@ use std::net::SocketAddr;
 
 use super::super::{
     auth_session_cookie, build_session_set_cookie, clock_error_response,
-    create_local_auth_session_or_error_response_async, local_password_session_acr, now_epoch_secs,
-    render_local_result_page, request_id_from_headers, transport_rejection, AppState,
-    AuthSessionTimes,
+    create_local_auth_session_or_error_response_async, local_password_session_acr_with_policy,
+    now_epoch_secs, render_local_result_page, request_id_from_headers, transport_rejection,
+    AppState, AuthSessionTimes,
 };
 use super::audit::{local_login_failure_audit_data, local_login_success_audit_data};
 use super::submission::{
@@ -36,8 +36,9 @@ async fn local_login_success_response(
     request_id: &str,
 ) -> Response {
     let presentation = state.presentation_for(headers, None);
-    let session_acr = match local_password_session_acr(
-        state.cfg.local_password_acr.as_deref(),
+    let local_auth_policy = state.cfg.effective_local_auth_policy();
+    let session_acr = match local_password_session_acr_with_policy(
+        &local_auth_policy,
         submission.requested_acr.as_deref(),
     ) {
         Ok(acr) => acr,

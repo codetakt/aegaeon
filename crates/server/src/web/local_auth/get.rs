@@ -5,7 +5,7 @@ use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 
 use super::super::{
-    enforce_no_credentials_in_uri, local_password_session_acr, normalized_acr,
+    enforce_no_credentials_in_uri, local_password_session_acr_with_policy, normalized_acr,
     render_local_login_form, render_local_result_page, validate_return_to, AppState,
 };
 use crate::web::local_auth_support::{
@@ -47,11 +47,8 @@ pub(in crate::web) async fn local_login_get(
         }
     };
     let requested_acr = normalized_acr(query.acr.as_deref());
-    if local_password_session_acr(
-        state.cfg.local_password_acr.as_deref(),
-        requested_acr.as_deref(),
-    )
-    .is_err()
+    let local_auth_policy = state.cfg.effective_local_auth_policy();
+    if local_password_session_acr_with_policy(&local_auth_policy, requested_acr.as_deref()).is_err()
     {
         return local_password_acr_error_response(presentation);
     }

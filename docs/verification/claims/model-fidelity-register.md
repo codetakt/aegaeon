@@ -47,7 +47,7 @@ model predicates, not this runtime audience policy or the composed login flow.
 | `fstar/par/Client_auth.fst` | `toy-stub` | Lines 5-14 define a toy in-memory registry for `client_a`; partial rows `9126-002` and `9700-004` may reference it, but verified rows must not. |
 | `fstar/par/Request_uri.fst` | `simplified` | Lines 62-72 model request URI issuance as a sequential counter; this preserves uniqueness reasoning but does not model RFC 9126 entropy. Runtime entropy remains evidenced by tests and runtime code. |
 | `fstar/dpop/Dpop.Htu_validation.fst` | `simplified` | `validate_htu` and `validate_dpop_htu_for_spec_oracle` model exact-string equality. Production DPoP checks call `crates/ffi/src/dpop_uri.rs` to parse and validate HTTP(S) URIs and apply RFC 3986 normalization before comparison, rejecting proof query/fragment and excluding valid request query/fragment. The `9449-006` trace covers only the exact-string oracle; it does not establish correspondence with runtime parsing, normalization, or signature-verification composition. Signed FFI regression tests exercise finite runtime examples. |
-| `fstar/stepup/StepUp.fst` | `simplified` | The F* module is a small pure model that binds a challenge to one immutable `session`. It does not model the runtime successor transfer during login session rotation (`crates/server/src/web/local_auth/post.rs` `complete_stepup_for_local_login`) or authorize-endpoint error responses. Its four lemmas are shallow properties discharged by definition unfolding with `()` proofs. |
+| `fstar/stepup/StepUp.fst` | `simplified` | The F* module is a small pure model that binds a challenge to one immutable `session` and encodes the five-profile local ACR partial order (`profile_dominates`, `acr_satisfies`, `can_issue_token_for_session`). It does not model the runtime successor transfer during login session rotation (`crates/server/src/web/local_auth/post.rs` `complete_stepup_for_local_login`), string ACR mappings, federated attribution separation, or authorize-endpoint error responses. Its lemmas are discharged over the finite/pure model by definition unfolding with `()` proofs. |
 
 ## HMAC placeholder and comparison boundaries
 
@@ -574,3 +574,85 @@ remain under #571, management configuration and replica activation under
 issue #572, and browser ceremonies and protocol evidence under #573. Tamarin,
 full F* correspondence, deployment qualification and the broader product
 claim remain open.
+
+## Local-authentication five-profile ACR/AMR lattice and RFC 9470 alignment
+
+`crates/pure/src/local_auth/policy.rs` defines the internal fail-closed
+`LocalAuthPolicy` (disabling all four new WebAuthn/TOTP profiles by default),
+the five local authentication profiles (`password_only`, `password_plus_totp`,
+`password_plus_security_key`, `passkey_uv`, `attested_hardware_key`), exact
+RFC 8176 `amr` derivation (`derive_local_amr`, never inferring `hwk`, `pin`,
+or `fpt` from UV or `BE=0` alone), injective profile-to-ACR validation aligned
+with `acr_values_supported`, the fixed-rank partial order with conditional
+`passkey_uv > password_plus_totp` dominance (strictly gated on explicit
+`passkey.multifactor_eligible`, matching `"mfa"` emission) and orthogonal
+`phishing_resistant` enforcement, and the deterministic
+`is_policy_relaxation(old, new)` classifier for #572.
+
+- **Kani evidence (`local-authenticator-state`, row `WEBAUTHN-012`):**
+  `local_auth::policy_lattice_and_amr` symbolically checks all 5x5x5 profile
+  triples, both `passkey.multifactor_eligible` modes, orthogonal
+  `phishing_resistant` monotonicity, omitted-`requested_acr` enforcement of
+  `minimum_profile` / `require_phishing_resistant` in `local_session_satisfies`,
+  and all boolean WebAuthn/hardware evidence flags in `derive_local_amr`.
+  `local_auth::policy_relaxation_soundness` symbolically checks both soundness
+  and converse completeness of `is_scalar_policy_relaxation` over all 5-bit
+  profile masks, equivalence-class ACR slot assignments (`0..10`, including
+  fail-closed duplicate-slot detection, in-place renaming or clearing of an
+  enabled profile's existing ACR slot, and bidirectional single-step ACR swaps
+  or reassignments across any two distinct profiles for #315 step-up gating),
+  cross-mode `passkey.multifactor_eligible` minimum-profile and accepted-set
+  requirement preservation, optional minimum profiles, boolean flags, TOTP skew
+  steps, and `u32`/`u64` lockout, recovery-permit, and recovery-session TTL
+  bounds. Because `is_policy_relaxation(old, new)` is a stateless two-policy
+  diff classifier for #315 gating (it does not mutate sessions or track retired
+  ACR history across multi-step disable-then-reuse transitions), preventing
+  existing sessions from being retroactively upgraded is enforced at session
+  evaluation time by `LocalAuthPolicy::local_bound_session_satisfies` (wired via
+  `LocalCredentialAuthority::achieved_profile` for v1 `PasswordOnly` sessions
+  today, requiring `acr_for_profile(achieved_profile) == session_acr` under all
+  non-legacy policies while pure `legacy_password_only` mode preserves pre-#579
+  omitted-request / exact-match compatibility) together
+  with explicit downstream obligations on #580 (binding typed five-profile/factor
+  authority in v2 sessions and rejecting unbound local sessions under non-legacy
+  policies) and #572 (remaining gated on #580 and forcing re-authentication
+  whenever a session's bound `(achieved_profile, acr)` mapping changes). Raw
+  string interning and AAGUID `BTreeSet` diffs are covered by unit tests.
+- **RFC 9470 proof alignment and Tamarin modeling bounds:**
+  `fstar/stepup/StepUp.fst` (retained as `simplified`) and
+  `proofs/tamarin/stepup/stepup_acr_enforcement.spthy` (promoted to
+  `ci/tamarin_proofs.sh` with 4 `exists-trace` reachability witnesses and 11
+  security lemmas) encode the five-profile partial order via Environment-keyed
+  rule-generated `!Satisfies` facts (`Env_Setup_MfaEligible` /
+  `Env_Setup_NotMfaEligible`, aligned with `#575`, rather than global ordering
+  restrictions), proving unknown-ACR fail-closed rejection
+  (`unknown_acr_fails_closed`), conditional `passkey_uv` multifactor dominance,
+  orthogonal `phishing_resistant` enforcement, achieved-ACR preservation, and
+  five-profile step-up downgrade exclusion (`no_acr_downgrade`). In Tamarin,
+  each session progresses through an acyclic linear stage graph (`Session_Fresh`
+  -> at most one `StepUp_Challenge` -> `Session_SteppedUp`, at most one
+  `max_age` expiry -> `Session_Reauthed`, and one linear resource access per
+  terminal stage without post-access expiry or post-reauth step-up) so backward
+  search terminates without `Session` self-loops; `no_acr_downgrade` excludes
+  same-profile and strict downward transitions while permitting step-up to a
+  resource-requested incomparable profile (matching Rust's recording of the
+  newly achieved ACR). Multi-ceremony factor and recovery interleaving is
+  modeled separately under #575. Existing verified
+  `9470-101`..`9470-103` rows keep their narrowed scope without expanding the
+  paused product-wide claim, and `management_policy.rs` continues to hydrate
+  `legacy_password_only` until #572 exposes multi-profile configuration;
+  `WEBAUTHN-012` remains `partial`.
+- **Runtime compatibility and OIDC Core §5.5.1.1 boundary:** For existing
+  single-ACR password-only Environments, `ServerConfig::effective_local_auth_policy`
+  and `session_acr_satisfies_required` preserve bit-identical pre-#579
+  validation and exact-string comparison with zero observable change. Whenever
+  extended profiles, `minimum_profile`, or `require_phishing_resistant` are
+  active, `session_acr_satisfies_required` enforces the Environment's effective
+  minimum assurance on local sessions even when `acr_values` is omitted.
+  Federated/upstream sessions (and legacy rows without explicit local origin)
+  remain separately attributable and exact-match only. Voluntary `acr_values`
+  requests emit the actually achieved session `acr` (OIDC Core §2). Discovery
+  advertises `claims_parameter_supported: false`
+  (`crates/server/src/oidc/discovery/construction.rs`); if OIDC Core §5.5.1.1
+  `claims` parameter support is ever enabled, essential `claims.id_token.acr`
+  `value`/`values` must match an explicitly requested value or fail closed.

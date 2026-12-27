@@ -131,6 +131,11 @@ impl TokenIssuer {
         .map_err(|err| ("server_error".to_string(), Some(err.to_string())))?
         .expiration(id_token_exp);
         builder = builder.auth_time(input.auth_time_epoch_secs);
+        // Emit the actually achieved ACR of the verified authentication (OIDC
+        // Core §2), never downgrading to echo a weaker voluntary `requested_acr`.
+        // Discovery advertises `claims_parameter_supported: false`; if OIDC Core
+        // §5.5.1.1 essential `claims.id_token.acr` `value`/`values` is ever
+        // supported, it must match one of the requested values or fail closed.
         if let Some(acr_value) = input.acr.filter(|value| !value.trim().is_empty()) {
             builder = builder.acr(acr_value.to_string());
         }

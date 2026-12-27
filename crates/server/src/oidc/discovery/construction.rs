@@ -118,6 +118,11 @@ impl OidcDiscovery {
             service_documentation: None,
             claims_locales_supported: None,
             ui_locales_supported: Some(crate::web::Locale::supported_tags()),
+            // Aegaeon does not accept the OIDC Core §5.5 `claims` request parameter.
+            // Voluntary `acr_values` requests emit the actually achieved ACR per
+            // OIDC Core §2. If `claims` parameter support is ever enabled, essential
+            // `claims.id_token.acr` `value`/`values` must either match an explicitly
+            // requested value or fail per OIDC Core §5.5.1.1.
             claims_parameter_supported: Some(false),
             request_parameter_supported: Some(true),
             request_uri_parameter_supported: Some(true),

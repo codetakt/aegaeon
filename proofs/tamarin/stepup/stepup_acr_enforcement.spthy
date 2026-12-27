@@ -1,225 +1,392 @@
 theory StepUp_ACR_Enforcement
 begin
 
-/*
- * Step-Up Authentication ACR Enforcement (RFC 9470)
- *
- * Extends the minimal stepup_soundness model to cover ACR (Authentication
- * Context Class Reference) level enforcement. When a resource requires a
- * higher ACR level than the current session provides, the AS issues an
- * insufficient_user_authentication challenge. The client must complete
- * step-up authentication before accessing the resource.
- *
- * Protocol overview:
- * 1. Client requests resource with current session (ACR level L_session)
- * 2. RS checks required ACR level L_required for the resource
- * 3. If L_session < L_required → RS returns 401 with
- *    WWW-Authenticate: Bearer error="insufficient_user_authentication",
- *    acr_values="<required_acr>"
- * 4. Client initiates new authorization with acr_values=<required_acr>
- * 5. AS performs step-up authentication (MFA, etc.)
- * 6. AS issues new tokens with ACR level ≥ L_required
- * 7. Client retries resource access with upgraded token
- *
- * Security properties:
- * - acr_level_enforcement: resource access requires sufficient ACR level
- * - challenge_session_binding: step-up challenge bound to session/client
- * - no_acr_downgrade: step-up cannot reduce effective ACR level
- * - step_up_preserves_identity: step-up doesn't change authenticated user
- * - challenge_single_use: completed challenge cannot be replayed
- * - max_age_triggers_reauth: expired session auth_time triggers re-authentication
- *
- * Modeling approach:
- * - ACR levels modeled as symbolic constants with ordering restriction
- * - Sessions carry current ACR level
- * - Resources declare minimum required ACR level
- * - Step-up transitions are atomic (challenge → complete → upgrade)
- *
- * Threat model:
- * - Attacker has a valid session at ACR level 'basic'
- * - Attacker wants to access resources requiring ACR level 'mfa'
- * - Attacker can replay step-up completion tokens
- * - Attacker can attempt to downgrade ACR requirements
- *
- * Known limitations:
- * - Two ACR levels modeled ('basic', 'mfa'); generalizable by induction
- * - max_age is symbolic (no real-valued timestamps)
- * - auth_time freshness is modeled via linear facts, not clock comparison
- */
+/* Step-up Authentication & Five-Profile ACR Ordering Model (#579)
+   Aligned with #575 (LocalAuthWebAuthnDowngrade): satisfaction is generated
+   solely by Environment setup rules (!Satisfies(env, achieved, required)) and
+   profile capability facts (!PhishingResistant / !Phishable), with zero
+   ordering restrictions assuming any lemma conclusion.
 
-builtins: hashing
-
-/* ============ Restrictions ============ */
-
-restriction Equality:
-  "All x y #i. Eq(x, y)@i ==> x = y"
+   Explicit modeling bounds (matching docs/verification/claims/model-fidelity-register.md):
+   - Session progression is modeled as an acyclic linear stage DAG
+     (Session_Fresh -> at most one StepUp_Challenge -> Session_SteppedUp;
+      Session_Fresh or Session_SteppedUp -> Expired_Session -> Session_Reauthed).
+   - Each terminal stage carries one linear resource-access token
+     (F_Session_Live); repeated accesses in one stage, expiry after an access
+     in the same trace, and a second step-up after max_age reauthentication are
+     outside this bounded model (max_age_triggers_reauth proves that any access
+     occurring after Session_Expired_MaxAge requires an intervening
+     Reauth_Completed).
+   - no_acr_downgrade excludes same-profile and strict downward lattice
+     transitions across all five profiles, while permitting step-up to a
+     resource-requested incomparable profile (e.g., password_plus_security_key
+     -> passkey_uv, or non-MFA passkey_uv -> password_plus_totp when phishing
+     resistance is not required), matching Rust's recording of the newly
+     achieved ACR. */
 
 restriction Inequality:
   "All x y #i. Neq(x, y)@i ==> not(x = y)"
 
-restriction Unique:
-  "All x #i #j. Unique(x)@i & Unique(x)@j ==> #i = #j"
+rule Env_Setup_MfaEligible:
+  [ Fr(~env) ]
+  --[ EnvPolicy(~env, 'mfa_eligible') ]->
+  [ !Env(~env, 'mfa_eligible') [no_precomp],
+    !Satisfies(~env, 'password_only', 'password_only') [no_precomp],
+    !Satisfies(~env, 'password_plus_totp', 'password_only') [no_precomp],
+    !Satisfies(~env, 'password_plus_totp', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'password_plus_security_key', 'password_only') [no_precomp],
+    !Satisfies(~env, 'password_plus_security_key', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'password_plus_security_key', 'password_plus_security_key') [no_precomp],
+    !Satisfies(~env, 'passkey_uv', 'password_only') [no_precomp],
+    !Satisfies(~env, 'passkey_uv', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'passkey_uv', 'passkey_uv') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'password_only') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'password_plus_security_key') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'passkey_uv') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'attested_hardware_key') [no_precomp] ]
 
-// ACR level ordering: 'mfa' is strictly higher than 'basic'.
-// This encodes the lattice: basic < mfa.
-// A session at level 'mfa' satisfies requirements for both 'mfa' and 'basic'.
-// A session at level 'basic' satisfies only 'basic'.
-restriction ACR_Ordering:
-  "All level #i.
-     ACR_Sufficient(level, 'basic')@i ==> (level = 'basic' | level = 'mfa')"
+rule Env_Setup_NotMfaEligible:
+  [ Fr(~env) ]
+  --[ EnvPolicy(~env, 'not_mfa_eligible') ]->
+  [ !Env(~env, 'not_mfa_eligible') [no_precomp],
+    !Satisfies(~env, 'password_only', 'password_only') [no_precomp],
+    !Satisfies(~env, 'password_plus_totp', 'password_only') [no_precomp],
+    !Satisfies(~env, 'password_plus_totp', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'password_plus_security_key', 'password_only') [no_precomp],
+    !Satisfies(~env, 'password_plus_security_key', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'password_plus_security_key', 'password_plus_security_key') [no_precomp],
+    !Satisfies(~env, 'passkey_uv', 'password_only') [no_precomp],
+    !Satisfies(~env, 'passkey_uv', 'passkey_uv') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'password_only') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'password_plus_totp') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'password_plus_security_key') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'passkey_uv') [no_precomp],
+    !Satisfies(~env, 'attested_hardware_key', 'attested_hardware_key') [no_precomp] ]
 
-restriction ACR_Ordering_MFA:
-  "All level #i.
-     ACR_Sufficient(level, 'mfa')@i ==> level = 'mfa'"
-
-/* ============ Session Management ============ */
-
-// Initial authentication: user logs in with a specific ACR level.
-// auth_time is fresh (models "current time of authentication").
-rule User_Authenticate:
-  [ Fr(~session_id), Fr(~auth_time) ]
-  --[ Session_Created($Client, $User, ~session_id, $acr_level, ~auth_time),
-      Unique(<'session', ~session_id>) ]->
-  [ Session($Client, $User, ~session_id, $acr_level, ~auth_time),
-    !Session_Principal($Client, $User, ~session_id) ]
-
-/* ============ Resource Access Control ============ */
-
-// Resource declares minimum ACR requirement
-rule Resource_ACR_Policy:
+rule Profile_Capabilities:
   [ ]
-  --[ Resource_Requires($Resource, $min_acr),
-      Unique(<'resource_policy', $Resource>) ]->
-  [ !Resource_Policy($Resource, $min_acr) ]
+  -->
+  [ !PhishingResistant('password_plus_security_key') [no_precomp],
+    !PhishingResistant('passkey_uv') [no_precomp],
+    !PhishingResistant('attested_hardware_key') [no_precomp],
+    !Phishable('password_only') [no_precomp],
+    !Phishable('password_plus_totp') [no_precomp] ]
 
-// Access granted: session ACR level meets resource requirement.
-// ACR_Sufficient action fact is checked by restrictions above.
-rule Access_Granted:
-  [ Session($Client, $User, session_id, session_acr, auth_time),
-    !Resource_Policy($Resource, required_acr) ]
-  --[ ACR_Sufficient(session_acr, required_acr),
-      Access_Granted($Client, $User, $Resource, session_id, session_acr),
-      Session_ACR_At_Access(session_id, session_acr) ]->
-  [ // Return session so it can be used again
-    Session($Client, $User, session_id, session_acr, auth_time) ]
+rule Mint_Challenge_Ticket:
+  [ Fr(~challenge_id) ]
+  -->
+  [ Challenge_Issue_Ticket(~challenge_id),
+    F_Challenge_Redeem_Ticket(~challenge_id) ]
 
-// Access denied: session ACR level insufficient → challenge issued.
-// The challenge is bound to the session, client, and required ACR.
-rule Access_Denied_Challenge:
-  [ Session($Client, $User, session_id, session_acr, auth_time),
-    !Resource_Policy($Resource, required_acr),
-    Fr(~challenge_id) ]
-  --[ Neq(session_acr, required_acr),
-      Neq(required_acr, 'basic'),
-      Eq(session_acr, 'basic'),
-      Challenge_Issued($Client, $User, ~challenge_id, session_id, required_acr),
-      Unique(<'challenge', ~challenge_id>) ]->
-  [ // Session persists (not consumed — user still has their basic session)
-    Session($Client, $User, session_id, session_acr, auth_time),
-    // Challenge is a linear fact — single-use
-    StepUp_Challenge($Client, $User, ~challenge_id, session_id, required_acr) ]
+rule Ceremony_Password_Only:
+  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'password_only') ]
 
-/* ============ Step-Up Authentication ============ */
+rule Ceremony_Password_Plus_Totp:
+  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'password_plus_totp') ]
 
-// User completes step-up authentication (e.g., MFA prompt).
-// The challenge is consumed (linear fact — DA-5 style single-use).
-// A new upgraded session is created with the higher ACR level.
-rule StepUp_Complete:
-  [ StepUp_Challenge($Client, $User, challenge_id, session_id, target_acr),
-    !Session_Principal($Client, $User, session_id),
-    // Old session consumed — replaced by upgraded session
-    Session($Client, $User, session_id, old_acr, old_auth_time),
+rule Ceremony_Password_Plus_Security_Key:
+  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'password_plus_security_key') ]
+
+rule Ceremony_Passkey_Uv:
+  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'passkey_uv') ]
+
+rule Ceremony_Attested_Hardware_Key:
+  [ Fr(~ev) ] --> [ AuthCeremony(~ev, 'attested_hardware_key') ]
+
+rule User_Authenticate:
+  [ !Env(~env, $mode) [no_precomp],
+    AuthCeremony(~ev, $acr_level) [no_precomp],
+    Fr(~session_id),
+    Fr(~auth_time) ]
+  --[ Session_Created($Client, $User, ~session_id, $acr_level, ~auth_time),
+      Session_Achieved($Client, $User, ~session_id, $acr_level) ]->
+  [ Session_Fresh(~env, $Client, $User, ~session_id, $acr_level, ~auth_time) [no_precomp],
+    F_Session_Live(~session_id, 'pre_expiry') ]
+
+rule Resource_ACR_Policy_Standard:
+  [ !Env(~env, $mode) [no_precomp], Fr(~resource_id) ]
+  --[ Resource_Requires(~resource_id, $min_acr),
+      Resource_Policy_Detail(~env, ~resource_id, $min_acr, 'pr_false') ]->
+  [ !Resource_Policy(~env, ~resource_id, $min_acr, 'pr_false') [no_precomp] ]
+
+rule Resource_ACR_Policy_Phishing_Resistant:
+  [ !Env(~env, $mode) [no_precomp], Fr(~resource_id) ]
+  --[ Resource_Requires(~resource_id, $min_acr),
+      Resource_Policy_Detail(~env, ~resource_id, $min_acr, 'pr_true') ]->
+  [ !Resource_Policy(~env, ~resource_id, $min_acr, 'pr_true') [no_precomp] ]
+
+rule Access_Granted_Fresh_Standard:
+  [ F_Session_Live(~session_id, 'pre_expiry'),
+    Session_Fresh(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_false') [no_precomp],
+    !Satisfies(~env, $session_acr, $required_acr) [no_precomp] ]
+  --[ Access_Granted($Client, $User, ~resource_id, ~session_id, $session_acr),
+      Access_Granted_Detail(~resource_id, ~session_id, $session_acr, $required_acr, 'pr_false'),
+      Access_Granted_Env(~env, ~resource_id, ~session_id, $session_acr, $required_acr, 'pr_false') ]->
+  [ ]
+
+rule Access_Granted_Fresh_PR:
+  [ F_Session_Live(~session_id, 'pre_expiry'),
+    Session_Fresh(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_true') [no_precomp],
+    !Satisfies(~env, $session_acr, $required_acr) [no_precomp],
+    !PhishingResistant($session_acr) [no_precomp] ]
+  --[ Access_Granted($Client, $User, ~resource_id, ~session_id, $session_acr),
+      Access_Granted_Detail(~resource_id, ~session_id, $session_acr, $required_acr, 'pr_true'),
+      Access_Granted_Env(~env, ~resource_id, ~session_id, $session_acr, $required_acr, 'pr_true') ]->
+  [ ]
+
+rule Access_Granted_SteppedUp_Standard:
+  [ F_Session_Live(~session_id, 'pre_expiry'),
+    Session_SteppedUp(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_false') [no_precomp],
+    !Satisfies(~env, $session_acr, $required_acr) [no_precomp] ]
+  --[ Access_Granted($Client, $User, ~resource_id, ~session_id, $session_acr),
+      Access_Granted_Detail(~resource_id, ~session_id, $session_acr, $required_acr, 'pr_false'),
+      Access_Granted_Env(~env, ~resource_id, ~session_id, $session_acr, $required_acr, 'pr_false') ]->
+  [ ]
+
+rule Access_Granted_SteppedUp_PR:
+  [ F_Session_Live(~session_id, 'pre_expiry'),
+    Session_SteppedUp(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_true') [no_precomp],
+    !Satisfies(~env, $session_acr, $required_acr) [no_precomp],
+    !PhishingResistant($session_acr) [no_precomp] ]
+  --[ Access_Granted($Client, $User, ~resource_id, ~session_id, $session_acr),
+      Access_Granted_Detail(~resource_id, ~session_id, $session_acr, $required_acr, 'pr_true'),
+      Access_Granted_Env(~env, ~resource_id, ~session_id, $session_acr, $required_acr, 'pr_true') ]->
+  [ ]
+
+rule Access_Granted_Reauthed_Standard:
+  [ F_Session_Live(~session_id, 'post_reauth'),
+    Session_Reauthed(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_false') [no_precomp],
+    !Satisfies(~env, $session_acr, $required_acr) [no_precomp] ]
+  --[ Access_Granted($Client, $User, ~resource_id, ~session_id, $session_acr),
+      Access_Granted_Detail(~resource_id, ~session_id, $session_acr, $required_acr, 'pr_false'),
+      Access_Granted_Env(~env, ~resource_id, ~session_id, $session_acr, $required_acr, 'pr_false') ]->
+  [ ]
+
+rule Access_Granted_Reauthed_PR:
+  [ F_Session_Live(~session_id, 'post_reauth'),
+    Session_Reauthed(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_true') [no_precomp],
+    !Satisfies(~env, $session_acr, $required_acr) [no_precomp],
+    !PhishingResistant($session_acr) [no_precomp] ]
+  --[ Access_Granted($Client, $User, ~resource_id, ~session_id, $session_acr),
+      Access_Granted_Detail(~resource_id, ~session_id, $session_acr, $required_acr, 'pr_true'),
+      Access_Granted_Env(~env, ~resource_id, ~session_id, $session_acr, $required_acr, 'pr_true') ]->
+  [ ]
+
+rule Access_Denied_Need_Totp_From_Pwd:
+  [ Challenge_Issue_Ticket(~challenge_id),
+    Session_Fresh(~env, $Client, $User, ~session_id, 'password_only', ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, 'password_plus_totp', $require_pr) [no_precomp] ]
+  --[ Challenge_Issued($Client, $User, ~challenge_id, ~session_id, 'password_plus_totp') ]->
+  [ StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, 'password_only', ~auth_time, 'password_plus_totp', $require_pr) [no_precomp] ]
+
+rule Access_Denied_Need_Totp_From_SinglePasskey:
+  [ Challenge_Issue_Ticket(~challenge_id),
+    !Env(~env, 'not_mfa_eligible') [no_precomp],
+    Session_Fresh(~env, $Client, $User, ~session_id, 'passkey_uv', ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, 'password_plus_totp', $require_pr) [no_precomp] ]
+  --[ Challenge_Issued($Client, $User, ~challenge_id, ~session_id, 'password_plus_totp') ]->
+  [ StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, 'passkey_uv', ~auth_time, 'password_plus_totp', $require_pr) [no_precomp] ]
+
+rule Access_Denied_Need_SecKey:
+  [ Challenge_Issue_Ticket(~challenge_id),
+    Session_Fresh(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, 'password_plus_security_key', $require_pr) [no_precomp] ]
+  --[ Neq($session_acr, 'password_plus_security_key'),
+      Neq($session_acr, 'attested_hardware_key'),
+      Challenge_Issued($Client, $User, ~challenge_id, ~session_id, 'password_plus_security_key') ]->
+  [ StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $session_acr, ~auth_time, 'password_plus_security_key', $require_pr) [no_precomp] ]
+
+rule Access_Denied_Need_Passkey:
+  [ Challenge_Issue_Ticket(~challenge_id),
+    Session_Fresh(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, 'passkey_uv', $require_pr) [no_precomp] ]
+  --[ Neq($session_acr, 'passkey_uv'),
+      Neq($session_acr, 'attested_hardware_key'),
+      Challenge_Issued($Client, $User, ~challenge_id, ~session_id, 'passkey_uv') ]->
+  [ StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $session_acr, ~auth_time, 'passkey_uv', $require_pr) [no_precomp] ]
+
+rule Access_Denied_Need_Hw:
+  [ Challenge_Issue_Ticket(~challenge_id),
+    Session_Fresh(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, 'attested_hardware_key', $require_pr) [no_precomp] ]
+  --[ Neq($session_acr, 'attested_hardware_key'),
+      Challenge_Issued($Client, $User, ~challenge_id, ~session_id, 'attested_hardware_key') ]->
+  [ StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $session_acr, ~auth_time, 'attested_hardware_key', $require_pr) [no_precomp] ]
+
+rule Access_Denied_Need_PR:
+  [ Challenge_Issue_Ticket(~challenge_id),
+    Session_Fresh(~env, $Client, $User, ~session_id, $session_acr, ~auth_time) [no_precomp],
+    !Resource_Policy(~env, ~resource_id, $required_acr, 'pr_true') [no_precomp],
+    !Phishable($session_acr) [no_precomp] ]
+  --[ Challenge_Issued($Client, $User, ~challenge_id, ~session_id, $required_acr) ]->
+  [ StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $session_acr, ~auth_time, $required_acr, 'pr_true') [no_precomp] ]
+
+rule StepUp_Complete_Standard:
+  [ F_Challenge_Redeem_Ticket(~challenge_id),
+    StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $old_acr, ~old_auth_time, $required_acr, 'pr_false') [no_precomp],
+    !Satisfies(~env, $target_acr, $required_acr) [no_precomp],
     Fr(~new_auth_time) ]
-  --[ StepUp_Completed($Client, $User, challenge_id, session_id, target_acr),
-      Session_Upgraded(session_id, old_acr, target_acr),
-      Challenge_Consumed(challenge_id),
-      Unique(<'stepup_complete', challenge_id>) ]->
-  [ // Upgraded session with new ACR level and fresh auth_time
-    Session($Client, $User, session_id, target_acr, ~new_auth_time) ]
+  --[ StepUp_Completed($Client, $User, ~challenge_id, ~session_id, $required_acr),
+      Session_Upgraded(~session_id, $old_acr, $target_acr),
+      Session_Upgraded_Env(~env, ~session_id, $old_acr, $target_acr),
+      Session_Achieved($Client, $User, ~session_id, $target_acr) ]->
+  [ Session_SteppedUp(~env, $Client, $User, ~session_id, $target_acr, ~new_auth_time) [no_precomp] ]
 
-/* ============ max_age Enforcement ============ */
+rule StepUp_Complete_Phishing_Resistant:
+  [ F_Challenge_Redeem_Ticket(~challenge_id),
+    StepUp_Challenge(~env, $Client, $User, ~challenge_id, ~session_id, $old_acr, ~old_auth_time, $required_acr, 'pr_true') [no_precomp],
+    !Satisfies(~env, $target_acr, $required_acr) [no_precomp],
+    !PhishingResistant($target_acr) [no_precomp],
+    Fr(~new_auth_time) ]
+  --[ StepUp_Completed($Client, $User, ~challenge_id, ~session_id, $required_acr),
+      Session_Upgraded(~session_id, $old_acr, $target_acr),
+      Session_Upgraded_Env(~env, ~session_id, $old_acr, $target_acr),
+      Session_Achieved($Client, $User, ~session_id, $target_acr) ]->
+  [ Session_SteppedUp(~env, $Client, $User, ~session_id, $target_acr, ~new_auth_time) [no_precomp] ]
 
-// Session auth_time becomes stale (models max_age expiry).
-// The session's auth_time is consumed, forcing re-authentication.
-rule Auth_Time_Expire:
-  [ Session($Client, $User, session_id, acr_level, auth_time) ]
-  --[ Auth_Time_Expired($Client, session_id, auth_time),
-      Session_Expired_MaxAge(session_id) ]->
-  [ Expired_Session($Client, $User, session_id, acr_level) ]
+rule Auth_Time_Expire_Fresh:
+  [ F_Session_Live(~session_id, 'pre_expiry'),
+    Session_Fresh(~env, $Client, $User, ~session_id, $acr_level, ~auth_time) [no_precomp] ]
+  --[ Auth_Time_Expired($Client, ~session_id, ~auth_time),
+      Session_Expired_MaxAge(~session_id) ]->
+  [ Expired_Session(~env, $Client, $User, ~session_id, $acr_level) [no_precomp],
+    F_Expired_Ticket(~session_id) ]
 
-// Re-authentication after max_age expiry: user must re-authenticate
-// at the required ACR level. This creates a fresh session.
+rule Auth_Time_Expire_SteppedUp:
+  [ F_Session_Live(~session_id, 'pre_expiry'),
+    Session_SteppedUp(~env, $Client, $User, ~session_id, $acr_level, ~auth_time) [no_precomp] ]
+  --[ Auth_Time_Expired($Client, ~session_id, ~auth_time),
+      Session_Expired_MaxAge(~session_id) ]->
+  [ Expired_Session(~env, $Client, $User, ~session_id, $acr_level) [no_precomp],
+    F_Expired_Ticket(~session_id) ]
+
 rule Reauth_After_MaxAge:
-  [ Expired_Session($Client, $User, session_id, old_acr),
-    !Session_Principal($Client, $User, session_id),
+  [ F_Expired_Ticket(~session_id),
+    Expired_Session(~env, $Client, $User, ~session_id, $old_acr) [no_precomp],
+    AuthCeremony(~ev, $new_acr) [no_precomp],
     Fr(~new_auth_time) ]
-  --[ Reauth_Completed($Client, $User, session_id, $new_acr, ~new_auth_time),
-      Unique(<'reauth', session_id>) ]->
-  [ Session($Client, $User, session_id, $new_acr, ~new_auth_time) ]
+  --[ Reauth_Completed($Client, $User, ~session_id, $new_acr, ~new_auth_time),
+      Session_Achieved($Client, $User, ~session_id, $new_acr) ]->
+  [ Session_Reauthed(~env, $Client, $User, ~session_id, $new_acr, ~new_auth_time) [no_precomp],
+    F_Session_Live(~session_id, 'post_reauth') ]
 
-/* ============ Security Properties ============ */
+lemma access_granted_by_dominance_reachable:
+  exists-trace
+  "Ex res sid #i. Access_Granted_Detail(res, sid, 'attested_hardware_key', 'password_only', 'pr_false')@i"
 
-// Core property: Resource access requires sufficient ACR level.
-// If access is granted to a resource requiring 'mfa', the session
-// ACR level MUST be 'mfa'.
+lemma mfa_passkey_satisfies_totp_reachable:
+  exists-trace
+  "Ex env res sid #e #i.
+     EnvPolicy(env, 'mfa_eligible')@e &
+     Access_Granted_Env(env, res, sid, 'passkey_uv', 'password_plus_totp', 'pr_false')@i"
+
+lemma stepup_upgrade_reachable:
+  exists-trace
+  "Ex client user t0 cid sid res #t #c #i #j.
+     Session_Created(client, user, sid, 'password_only', t0)@t &
+     Challenge_Issued(client, user, cid, sid, 'password_plus_security_key')@c &
+     StepUp_Completed(client, user, cid, sid, 'password_plus_security_key')@i &
+     Access_Granted_Detail(res, sid, 'attested_hardware_key', 'password_plus_security_key', 'pr_true')@j &
+     #t < #c & #c < #i & #i < #j"
+
+lemma reauth_after_max_age_reachable:
+  exists-trace
+  "Ex client user t0 res sid new_time #t #i #j #k.
+     Session_Created(client, user, sid, 'password_only', t0)@t &
+     Session_Expired_MaxAge(sid)@i &
+     Reauth_Completed(client, user, sid, 'attested_hardware_key', new_time)@j &
+     Access_Granted(client, user, res, sid, 'attested_hardware_key')@k &
+     #t < #i & #i < #j & #j < #k"
+
 lemma acr_level_enforcement:
   "All client user resource session_id session_acr #i.
      Access_Granted(client, user, resource, session_id, session_acr)@i
      ==> Ex required_acr #j.
            Resource_Requires(resource, required_acr)@j &
-           (Ex #k. ACR_Sufficient(session_acr, required_acr)@k & #k = #i)"
+           #j < #i &
+           ( (required_acr = 'password_only' &
+                ( session_acr = 'password_only'
+                | session_acr = 'password_plus_totp'
+                | session_acr = 'password_plus_security_key'
+                | session_acr = 'passkey_uv'
+                | session_acr = 'attested_hardware_key' ))
+           | (required_acr = 'password_plus_totp' &
+                ( session_acr = 'password_plus_totp'
+                | session_acr = 'password_plus_security_key'
+                | session_acr = 'passkey_uv'
+                | session_acr = 'attested_hardware_key' ))
+           | (required_acr = 'password_plus_security_key' &
+                ( session_acr = 'password_plus_security_key'
+                | session_acr = 'attested_hardware_key' ))
+           | (required_acr = 'passkey_uv' &
+                ( session_acr = 'passkey_uv'
+                | session_acr = 'attested_hardware_key' ))
+           | (required_acr = 'attested_hardware_key' &
+                session_acr = 'attested_hardware_key') )"
 
-// Challenge is bound to session and client: the step-up challenge
-// references the specific session and client that triggered it.
+lemma unknown_acr_fails_closed:
+  "All resource sid session_acr required_acr req_pr #i.
+     Access_Granted_Detail(resource, sid, session_acr, required_acr, req_pr)@i
+     ==> ( required_acr = 'password_only'
+         | required_acr = 'password_plus_totp'
+         | required_acr = 'password_plus_security_key'
+         | required_acr = 'passkey_uv'
+         | required_acr = 'attested_hardware_key' )"
+
+lemma phishing_resistant_enforcement:
+  "All resource sid session_acr required_acr #i.
+     Access_Granted_Detail(resource, sid, session_acr, required_acr, 'pr_true')@i
+     ==> not(session_acr = 'password_only') & not(session_acr = 'password_plus_totp')"
+
+lemma non_mfa_passkey_cannot_satisfy_totp:
+  "All env resource sid req_pr #e #i.
+     EnvPolicy(env, 'not_mfa_eligible')@e &
+     Access_Granted_Env(env, resource, sid, 'passkey_uv', 'password_plus_totp', req_pr)@i
+     ==> F"
+
+lemma seckey_and_passkey_incomparable:
+  "(All resource sid req_pr #i.
+      Access_Granted_Detail(resource, sid, 'passkey_uv', 'password_plus_security_key', req_pr)@i ==> F)
+   & (All resource sid req_pr #i.
+      Access_Granted_Detail(resource, sid, 'password_plus_security_key', 'passkey_uv', req_pr)@i ==> F)"
+
+lemma achieved_acr_preserved:
+  "All client user resource sid emitted_acr #i.
+     Access_Granted(client, user, resource, sid, emitted_acr)@i
+     ==> Ex #j. Session_Achieved(client, user, sid, emitted_acr)@j & #j < #i"
+
 lemma challenge_session_binding:
   "All client user challenge_id session_id target_acr #i.
      StepUp_Completed(client, user, challenge_id, session_id, target_acr)@i
-     ==> Ex #j.
-           Challenge_Issued(client, user, challenge_id, session_id, target_acr)@j
-           & #j < #i"
+     ==> Ex #j. Challenge_Issued(client, user, challenge_id, session_id, target_acr)@j & #j < #i"
 
-// No ACR downgrade: step-up never results in a lower ACR level.
-// If the session was at 'basic' before step-up, the new level is
-// NOT 'basic' (it must be the challenge's target, which was required
-// to be non-basic by Access_Denied_Challenge's Neq constraint).
-// This is non-trivial: the proof must trace new_acr through
-// StepUp_Complete → StepUp_Challenge → Access_Denied_Challenge
-// where Neq(required_acr, 'basic') is enforced.
 lemma no_acr_downgrade:
-  "All session_id old_acr new_acr #i.
-     Session_Upgraded(session_id, old_acr, new_acr)@i &
-     old_acr = 'basic'
-     ==> not(new_acr = 'basic')"
+  "All env session_id old_acr new_acr #i.
+     Session_Upgraded_Env(env, session_id, old_acr, new_acr)@i
+     ==> not(old_acr = new_acr)
+         & not(new_acr = 'password_only')
+         & not(old_acr = 'attested_hardware_key')
+         & not(old_acr = 'password_plus_security_key' & new_acr = 'password_plus_totp')
+         & not(Ex #e. EnvPolicy(env, 'mfa_eligible')@e & old_acr = 'passkey_uv' & new_acr = 'password_plus_totp')"
 
-// Step-up preserves identity: the user associated with a session
-// does not change after step-up. The same (client, user) pair holds.
 lemma step_up_preserves_identity:
   "All client user challenge_id session_id target_acr #i.
      StepUp_Completed(client, user, challenge_id, session_id, target_acr)@i
-     ==> Ex old_acr old_auth_time #j.
-           Session_Created(client, user, session_id, old_acr, old_auth_time)@j
-           & #j < #i"
-  simplify
-  solve( !Session_Principal(client, user, session_id) ▶₁ #i )
-    case User_Authenticate
-    by contradiction /* from formulas */
-  qed
+     ==> Ex old_acr old_auth_time #j. Session_Created(client, user, session_id, old_acr, old_auth_time)@j & #j < #i"
 
-// Challenge single-use: a completed step-up challenge cannot be
-// replayed. This follows from StepUp_Challenge being a linear fact.
 lemma challenge_single_use:
   "All client1 client2 user1 user2 cid sid1 sid2 acr1 acr2 #i #j.
      StepUp_Completed(client1, user1, cid, sid1, acr1)@i &
      StepUp_Completed(client2, user2, cid, sid2, acr2)@j
      ==> #i = #j"
 
-// max_age triggers re-authentication: if a session expired (max_age)
-// and access was subsequently granted, then re-authentication must have
-// occurred in between. This follows from:
-// 1. Auth_Time_Expire consumes Session (linear fact)
-// 2. Access_Granted requires Session
-// 3. Only Reauth_After_MaxAge can produce Session from Expired_Session
-// Therefore any post-expiry access implies re-authentication.
 lemma max_age_triggers_reauth:
   "All client user resource session_id acr #i #j.
      Session_Expired_MaxAge(session_id)@i &
