@@ -1729,6 +1729,24 @@
             "6238-002"
           ],
           "unwind": 8
+        },
+        {
+          "name": "local_auth::policy_lattice_and_amr",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "All 5x5x5 local authentication profile triples, both passkey multifactor-eligibility modes, orthogonal phishing-resistant flag, active-policy session satisfaction mask (profile_satisfies_active_policy and effective_accepted_mask for omitted requested_acr), and all boolean WebAuthn/hardware evidence flags. Proves partial-order axioms, conditional passkey_uv > password_plus_totp dominance, passkey/security-key incomparability, and RFC 8176 amr derivation. Raw string ACR maps and HTTP wiring are tested separately. Unwind 8.",
+          "rows": [
+            "WEBAUTHN-012"
+          ],
+          "unwind": 8
+        },
+        {
+          "name": "local_auth::policy_relaxation_soundness",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "Every pair of PolicyRelaxationSnapshot values over 5-bit profile masks, canonical equivalence-class ACR slots (0..10), optional minimum profiles, phishing-resistant/SHA-1/passkey-MFA/backup-eligibility flags, TOTP skew steps (0..=2), and u32/u64 lockout, recovery-permit, and recovery-session TTL bounds. Proves irreflexivity, forward soundness, cross-mode minimum-profile and old-minimal-accepted-set requirement preservation (fixing old minima in the old MFA mode, with an independent closed-form five-profile oracle, common MFA-guarantee preservation, and retained/removed-TOTP MFA-eligibility regression witnesses), fail-closed duplicate-slot rejection, converse completeness (including in-place ACR-slot rename/clear on still-enabled profiles and bidirectional ACR-slot swap/reassignment across profiles), and non-relaxation of initial non-SHA1 enablement from legacy password-only defaults, strict accepted-set tightening that removes a redundant minimum_profile, and strict profile replacements that retain unchanged accepted profiles while guarding pure expansions. Raw string interning, BTreeSet AAGUID diffs, full server wiring, and deployment are outside this harness. Unwind 8.",
+          "rows": [
+            "WEBAUTHN-012"
+          ],
+          "unwind": 8
         }
       ]
     }

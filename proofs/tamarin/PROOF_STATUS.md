@@ -2,24 +2,30 @@
 
 Last updated: 2026-03-10
 
-> **Status note (2026-09-08):** The counts and exclusion notes below are a
-> historical snapshot. The current required selection is `ci/tamarin_proofs.sh`,
-> and results are admitted per requested lemma by
+> **Status note (2026-12-27):** The counts below are a historical 2026-03-10
+> snapshot. The current required selection is `ci/tamarin_proofs.sh`, and
+> results are admitted per requested lemma by
 > `scripts/validation/admit_tamarin_lemmas.py` (see
 > `docs/verification/runbooks/tamarin-evidence-admission.md`). Six selected
 > theories carry registered wellformedness exceptions recorded in
 > `spec/tamarin-evidence.json`; `no_token_after_revocation` in
 > `authcode/refresh_token_rotation.spthy` now quantifies `new_rt` and `count`.
+> Under Issue #579, `stepup/stepup_acr_enforcement.spthy` was refactored to a
+> rule-generated five-profile lattice with bounded per-epoch slots (resolving
+> Session-provenance non-convergence), verified across 5 `exists-trace`
+> reachability witnesses and 11 all-trace lemmas (`0` wellformedness warnings),
+> promoted into `ci/tamarin_proofs.sh`, and removed from
+> `ci/tamarin_proofs_extended.sh`.
 
 ## Summary
 
 - **54 total `.spthy` files** in `proofs/tamarin/`
-- **50 claim-supporting models verified in CI** via `ci/tamarin_proofs.sh` / `scripts/flake/verify_tamarin.sh`
-- **215/215 claim-supporting lemmas verified** in the fresh 2026-03-10 baseline rerun
-- **2 extended models kept outside the blocking CI baseline** (`stepup/stepup_acr_enforcement.spthy`, `federation/trust_anchor_rotation.spthy`)
+- **51 claim-supporting models verified in CI** via `ci/tamarin_proofs.sh` / `scripts/flake/verify_tamarin.sh` (50 from the 2026-03-10 baseline snapshot plus `stepup/stepup_acr_enforcement.spthy` promoted under Issue #579)
+- **215/215 claim-supporting lemmas verified** in the fresh 2026-03-10 baseline rerun (plus 16 lemmas in `stepup/stepup_acr_enforcement.spthy`)
+- **1 extended model kept outside the blocking CI baseline** (`federation/trust_anchor_rotation.spthy`; `stepup/stepup_acr_enforcement.spthy` promoted to `ci/tamarin_proofs.sh` under Issue #579)
 - **2 shared theory libraries** (included by other models, not verified independently)
 
-## CI-Verified Models (50)
+## CI-Verified Models (51)
 
 | Directory | Model | Status |
 |-----------|-------|--------|
@@ -53,6 +59,7 @@ Last updated: 2026-03-10
 | resource/ | resource_indicators.spthy | Verified |
 | revocation/ | revocation_auth.spthy | Verified |
 | stepup/ | stepup_soundness.spthy | Verified (reworked 2026-08-05: reachability witness added; previously vacuous) |
+| stepup/ | stepup_acr_enforcement.spthy | Verified (promoted 2026-12-27 under Issue #579: 5 reachability witnesses + 11 five-profile ACR/phishing-resistance/max_age lemmas) |
 | token_exchange/ | token_exchange_security.spthy | Verified |
 | federation/ | id_token_chain.spthy | Verified (T-4/T-5/T-7 fixed; 9 lemmas including unforgeability) |
 | federation/ | rp_brokering.spthy | Verified (fixed 2026-02-13; 7 sound lemmas) |
@@ -78,7 +85,6 @@ Last updated: 2026-03-10
 |------|--------|
 | common.spthy | Shared theory library (included by other models) |
 | common/common_model.spthy | Shared theory library (included by other models) |
-| stepup/stepup_acr_enforcement.spthy | Extended RFC 9470 ACR/max_age model. Not referenced by the current compliance-matrix claim set; kept in `ci/tamarin_proofs_extended.sh` and **not** CI-gated because the model is reachability-non-convergent under the blocking CI budget: every exists-trace witness (even a trivial `Access_Granted`) times out, so the fast-"verified" all-trace lemmas carry no machine-checked non-vacuity witness, and `max_age_triggers_reauth` does not converge under any tried heuristic. Gating awaits Session-provenance convergence work (`reuse`/`sources` helpers). See the detailed note under "stepup/stepup_acr_enforcement.spthy (RFC 9470, extended)". |
 | federation/trust_anchor_rotation.spthy | Extended federation trust-anchor lifecycle model. Not referenced by the current compliance-matrix claim set; kept in `ci/tamarin_proofs_extended.sh` because `revoked_anchor_no_trust` / `rollback_prevention` exceed the blocking CI budget. |
 
 ## Fixes Applied
@@ -106,10 +112,20 @@ Models the Device Authorization Grant flow. Device obtains (device_code, user_co
 ### introspection/jwt_introspection_security.spthy (RFC 9701)
 Models JWT-formatted introspection responses. Extends the existing RFC 7662 model with signed responses. Uses builtins: signing for SUF-CMA unforgeability proofs. JWT response binds token identity, audience (RS), and issuer (AS) inside the signed claims. Non-trivial: RS receives JWT via In() (Dolev-Yao attacker can inject forged responses). Covers JI-1 through JI-6 threat model. Note: implementation uses HS256 (HMAC); model uses asymmetric signing — properties hold for both against network attacker.
 
-### stepup/stepup_acr_enforcement.spthy (RFC 9470, extended)
-Extends minimal stepup_soundness (2 lemmas) to full ACR enforcement. Models two ACR levels ('basic', 'mfa') with ordering restrictions. Session upgrade via step-up consumes linear facts (challenge single-use). max_age enforcement via session expiry (Auth_Time_Expire consumes Session). This model is retained as an **extended** proof target outside the blocking CI baseline; the current compliance-matrix claim for RFC 9470 continues to rely on `fstar/stepup/StepUp.fst` and `stepup/stepup_soundness.spthy`.
+### stepup/stepup_acr_enforcement.spthy (RFC 9470 + Five-Profile Local ACR Lattice, CI-gated)
+Refines minimal `stepup_soundness.spthy` (2 lemmas) to Aegaeon's fixed-rank five-profile local ACR partial order (`password_only`, `password_plus_totp`, `password_plus_security_key`, `passkey_uv` keyed by Environment `mfa_eligible` / `not_mfa_eligible` policy, `attested_hardware_key`) plus orthogonal `phishing_resistant` enforcement, unknown-ACR fail-closed rejection, achieved-ACR preservation, challenge single-use, five-profile downgrade exclusion (`no_acr_downgrade`), and `max_age` expiry/re-authentication.
 
-**Not CI-gated — reachability non-convergence (triage 2026-08-25).** A CI-faithful triage (tamarin 1.12.0; 600 s/lemma; derivcheck 180 s) found the all-trace lemmas `acr_level_enforcement`, `challenge_session_binding`, `no_acr_downgrade`, `step_up_preserves_identity`, and `challenge_single_use` verify in 0–1 s, but every exists-trace non-vacuity witness times out: the full step-up→mfa-access witness at ~309 s and even the trivial `Ex … Access_Granted(…)@g` at ~150 s. `max_age_triggers_reauth` does not converge under the default heuristic (~610 s) nor under `S`/`C`/`i`/`I` (≥240 s each). Precomputation is clean (`[Saturating Sources] Done`, no partial-deconstruction warnings), so the blow-up is in proof search: `Access_Granted` re-emits `Session` and several rules produce `Session`, so the backward Session-provenance search does not terminate without a `reuse`/`sources` helper lemma. Consequently the fast all-trace results are **not** backed by a machine-checked reachability witness and could be vacuous, so they are not gated — this is a deliberate, evidence-backed deferral, not a claim. Gating awaits Session-provenance convergence work. The RFC 9470 matrix claim is unaffected: it rests on `fstar/stepup/StepUp.fst` and the gated, reachability-witnessed `stepup/stepup_soundness.spthy`.
+**Promoted to `ci/tamarin_proofs.sh` (2026-12-27, Issue #579).** The historical 2026-08-25 backward-search non-convergence was resolved by structuring session stages as a strict acyclic DAG of linear stage facts (`Session_Fresh` -> `StepUp_Challenge` -> `Session_SteppedUp`, `Expired_Session` -> `Session_Reauthed`) and replacing global ordering `restriction`s with Environment-keyed rule-generated `!Satisfies` facts (`Env_Setup_MfaEligible` / `Env_Setup_NotMfaEligible`, aligned with `#575`). All 16 selected lemmas (5 `exists-trace` non-vacuity witnesses + 11 security properties) verify in seconds under `tamarin-prover` 1.12.0 with `0` wellformedness warnings and back `WEBAUTHN-012` (`partial`) alongside `fstar/stepup/StepUp.fst` and `stepup/stepup_soundness.spthy`. Modeling bounds — one linear resource access per terminal stage (`F_Session_Live`), no post-access expiry or post-reauth step-up in the same trace, and `no_acr_downgrade` permitting incomparable resource-requested step-ups while excluding same-profile and strict downward lattice transitions — are recorded in the theory header and `docs/verification/claims/model-fidelity-register.md`.
+
+The #579 ceremony-evidence repair requires a linear `AuthCeremony` in both
+step-up completion modes, as in initial authentication and max-age reauthentication.
+`achieved_acr_preserved` now relates access to the ceremony producer event and its
+session-bound consumption. Standard and phishing-resistant step-up each have a
+reachability witness. Ceremony producers remain an abstraction of successful
+profile verification, not proof of runtime factor ownership or cryptographic
+verification. Removing either step-up ceremony premise must invalidate the
+strengthened correspondence; a successful run of the old label-only lemma is
+insufficient evidence for that requirement.
 
 ### federation/op_entity_configuration.spthy (Federation OP)
 Models Aegaeon as OP in federation. Entity Configuration (iss==sub, self-signed), subordinate statement issuance (registered RPs only), fetch/resolve endpoint security. Full chain verification: RP → OP → TA with JWS checks at each level. Key rotation with grace period. Proves unforgeability under Dolev-Yao.

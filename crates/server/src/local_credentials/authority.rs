@@ -63,6 +63,11 @@ impl LocalCredentialAuthority {
     pub(crate) fn identity_revision(&self) -> i64 {
         self.identity_revision
     }
+    pub(crate) const fn achieved_profile(
+        &self,
+    ) -> aegaeon_pure::local_auth::policy::LocalAuthProfile {
+        aegaeon_pure::local_auth::policy::LocalAuthProfile::PasswordOnly
+    }
     pub(crate) fn dependency_present(payload: &str) -> Result<bool, serde_json::Error> {
         let value: serde_json::Value = serde_json::from_str(payload)?;
         Ok(value.get("local_authentication").is_some())

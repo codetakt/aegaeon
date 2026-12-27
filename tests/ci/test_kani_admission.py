@@ -847,7 +847,7 @@ class RegistryTests(unittest.TestCase):
             if g["class"] == "diagnostic"
             for h in g["harnesses"]
         ]
-        assert len(required) == 75
+        assert len(required) == 77
         organization_groups = {
             g["id"]: g
             for g in kani.executable_groups(registry)
@@ -902,6 +902,8 @@ class RegistryTests(unittest.TestCase):
             "local_auth::attestation_wire",
             "local_auth::attestation_profiles",
             "local_auth::metadata_policy",
+            "local_auth::policy_lattice_and_amr",
+            "local_auth::policy_relaxation_soundness",
         }
         sites = kani.source_sites(ROOT)
         assert len(sites) == len(required) + len(diagnostic) + len(kani.excluded_sites(registry))

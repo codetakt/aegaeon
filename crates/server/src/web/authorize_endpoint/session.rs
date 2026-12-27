@@ -7,7 +7,10 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use crate::authcode::types::AuthorizationRequest as AuthzReq;
 use crate::upstream::UpstreamClaimReleasePolicy;
 
-use super::super::auth_session::AuthSession;
+use super::super::auth_session::{AuthSession, AuthenticationOrigin};
+use super::super::auth_session_flow::{
+    auth_session_acr_satisfies_required, session_acr_satisfies_required,
+};
 use super::super::authorize_context::AuthorizeRequestContext;
 use super::super::form_helpers::auth_session_cookie;
 use super::super::oauth_errors::{
@@ -30,6 +33,7 @@ pub(super) struct AuthorizeDecision {
 
 pub(super) struct AuthorizeSessionState {
     pub(super) local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+    pub(super) session_origin: Option<AuthenticationOrigin>,
     pub(super) session_id: Option<String>,
     pub(super) set_cookie: Option<String>,
     pub(super) auth_time_epoch_secs: i64,
@@ -134,11 +138,12 @@ pub(super) async fn authorize_decide_session(
     let session_acr = current_session
         .as_ref()
         .and_then(|session| session.acr.clone());
-    let acr_mismatch = match (selected_acr.as_deref(), session_acr.as_deref()) {
-        (Some(requested), Some(existing)) => requested != existing,
-        (Some(_), None) => true,
-        _ => false,
-    };
+    let local_auth_policy = state.cfg.effective_local_auth_policy();
+    let acr_mismatch = !auth_session_acr_satisfies_required(
+        &local_auth_policy,
+        current_session.as_ref(),
+        selected_acr.as_deref(),
+    );
     let max_age_exceeded = match (max_age, current_session.as_ref()) {
         (Some(max_age_secs), Some(session)) => {
             if max_age_secs == 0 {
@@ -215,6 +220,7 @@ pub(super) async fn resolve_authorize_session_state(
         ));
     };
     Ok(AuthorizeSessionState {
+        session_origin: session.origin,
         session_id: decision.cookie_session_id.clone(),
         set_cookie: None,
         auth_time_epoch_secs: session.auth_time_epoch_secs.cast_signed(),
@@ -239,18 +245,27 @@ pub(super) async fn resolve_authorize_session_state(
     })
 }
 
-fn authorize_session_satisfies_stepup(
-    ctx: &AuthorizeRequestContext,
+fn session_satisfies_stepup_requirements(
+    local_auth_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    req: &AuthzReq,
+    reauthenticated: bool,
     decision: &AuthorizeDecision,
     session: &AuthorizeSessionState,
 ) -> bool {
-    let acr_satisfied = decision
-        .selected_acr
-        .as_deref()
-        .is_none_or(|requested| session.session_acr.as_deref() == Some(requested));
-    let max_age_satisfied = authorize_requested_max_age(&ctx.req).is_none_or(|max_age| {
+    let acr_satisfied = session_acr_satisfies_required(
+        local_auth_policy,
+        session.session_origin,
+        session.original_authentication.is_some(),
+        session
+            .local_authentication
+            .as_ref()
+            .map(crate::local_credentials::LocalCredentialAuthority::achieved_profile),
+        session.session_acr.as_deref(),
+        decision.selected_acr.as_deref(),
+    );
+    let max_age_satisfied = authorize_requested_max_age(req).is_none_or(|max_age| {
         if max_age == 0 {
-            ctx.reauthenticated
+            reauthenticated
         } else {
             u64::try_from(session.auth_time_epoch_secs)
                 .ok()
@@ -258,6 +273,21 @@ fn authorize_session_satisfies_stepup(
         }
     });
     acr_satisfied && max_age_satisfied
+}
+
+fn authorize_session_satisfies_stepup(
+    local_auth_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    ctx: &AuthorizeRequestContext,
+    decision: &AuthorizeDecision,
+    session: &AuthorizeSessionState,
+) -> bool {
+    session_satisfies_stepup_requirements(
+        local_auth_policy,
+        &ctx.req,
+        ctx.reauthenticated,
+        decision,
+        session,
+    )
 }
 
 pub(in crate::web) fn stepup_request_id(
@@ -361,7 +391,8 @@ pub(super) async fn authorize_stepup_gate(
     }
     // A completed legacy challenge cannot override the current session's ACR
     // or freshness. It may have been completed before the positive age limit.
-    if !authorize_session_satisfies_stepup(ctx, decision, session) {
+    let local_auth_policy = state.cfg.effective_local_auth_policy();
+    if !authorize_session_satisfies_stepup(&local_auth_policy, ctx, decision, session) {
         return Ok(false);
     }
     if decision.needs_login {
@@ -573,6 +604,164 @@ mod tests {
             .await
             .expect("overflow is a fail-closed outcome"),
             StepUpGateStoreOutcome::Issued(None)
+        ));
+    }
+
+    #[test]
+    fn ordered_acr_stepup_satisfaction_preserves_achieved_acr_and_discovery_contract() {
+        use aegaeon_pure::local_auth::policy::{LocalAuthPolicy, PasskeyPolicy, ProfileConfig};
+
+        let discovery = crate::oidc::OidcDiscovery::new_with_runtime_config(
+            "https://issuer.example",
+            "https://issuer.example",
+            &crate::metadata::MetadataRuntimeConfig::default(),
+        );
+        assert_eq!(discovery.claims_parameter_supported, Some(false));
+
+        let cfg = crate::config::ServerConfig {
+            local_password_acr: Some("urn:pwd".to_string()),
+            ..crate::config::ServerConfig::default()
+        };
+        let legacy = cfg.effective_local_auth_policy();
+        assert!(!legacy.has_extended_profiles_enabled());
+        assert_eq!(legacy.password_only.acr.as_deref(), Some("urn:pwd"));
+
+        let base_policy = LocalAuthPolicy {
+            password_only: ProfileConfig::enabled_with_acr("urn:pwd"),
+            password_plus_totp: ProfileConfig::enabled_with_acr("urn:totp"),
+            password_plus_security_key: ProfileConfig::enabled_with_acr("urn:sec-key"),
+            passkey_uv: ProfileConfig::enabled_with_acr("urn:passkey"),
+            attested_hardware_key: ProfileConfig::enabled_with_acr("urn:hw"),
+            passkey: PasskeyPolicy {
+                multifactor_eligible: false,
+                disallow_backup_eligible: false,
+            },
+            ..LocalAuthPolicy::default()
+        };
+
+        let req = request(None, Some("urn:pwd"));
+        let decision = AuthorizeDecision {
+            now: 100,
+            cookie_session_id: Some("sid-1".to_string()),
+            current_session: None,
+            selected_acr: Some("urn:pwd".to_string()),
+            session_acr: Some("urn:hw".to_string()),
+            stepup_required: true,
+            needs_login: false,
+        };
+        let local_hw_session = AuthorizeSessionState {
+            local_authentication: None,
+            session_origin: Some(AuthenticationOrigin::Local),
+            session_id: Some("sid-1".to_string()),
+            set_cookie: None,
+            auth_time_epoch_secs: 90,
+            user_id: "user-1".to_string(),
+            session_acr: Some("urn:hw".to_string()),
+            claim_release_policy: None,
+            local_login_allowed: true,
+            original_authentication: None,
+        };
+        assert!(session_satisfies_stepup_requirements(
+            &base_policy,
+            &req,
+            false,
+            &decision,
+            &local_hw_session,
+        ));
+        assert_eq!(local_hw_session.session_acr.as_deref(), Some("urn:hw"));
+
+        // Upstream session carrying the same ACR string does NOT inherit local dominance.
+        let upstream_session = AuthorizeSessionState {
+            session_origin: Some(AuthenticationOrigin::Upstream {
+                connection_id: uuid::Uuid::nil(),
+            }),
+            local_login_allowed: false,
+            ..local_hw_session
+        };
+        assert!(!session_satisfies_stepup_requirements(
+            &base_policy,
+            &req,
+            false,
+            &decision,
+            &upstream_session,
+        ));
+
+        // Non-MFA passkey cannot satisfy TOTP; MFA-eligible passkey can.
+        let totp_req = request(None, Some("urn:totp"));
+        let totp_decision = AuthorizeDecision {
+            selected_acr: Some("urn:totp".to_string()),
+            session_acr: Some("urn:passkey".to_string()),
+            ..decision
+        };
+        let local_passkey_session = AuthorizeSessionState {
+            local_authentication: None,
+            session_origin: Some(AuthenticationOrigin::Local),
+            session_id: Some("sid-2".to_string()),
+            set_cookie: None,
+            auth_time_epoch_secs: 90,
+            user_id: "user-1".to_string(),
+            session_acr: Some("urn:passkey".to_string()),
+            claim_release_policy: None,
+            local_login_allowed: true,
+            original_authentication: None,
+        };
+        assert!(!session_satisfies_stepup_requirements(
+            &base_policy,
+            &totp_req,
+            false,
+            &totp_decision,
+            &local_passkey_session,
+        ));
+        let mut mfa_policy = base_policy;
+        mfa_policy.passkey.multifactor_eligible = true;
+        assert!(session_satisfies_stepup_requirements(
+            &mfa_policy,
+            &totp_req,
+            false,
+            &totp_decision,
+            &local_passkey_session,
+        ));
+
+        // Omitted acr_values still enforces Environment minimum_profile on local sessions.
+        let no_acr_req = request(None, None);
+        let mut min_totp_policy = mfa_policy;
+        min_totp_policy.minimum_profile =
+            Some(aegaeon_pure::local_auth::policy::LocalAuthProfile::PasswordPlusTotp);
+        let no_acr_pwd_decision = AuthorizeDecision {
+            selected_acr: None,
+            session_acr: Some("urn:pwd".to_string()),
+            ..totp_decision
+        };
+        let local_pwd_session = AuthorizeSessionState {
+            local_authentication: None,
+            session_origin: Some(AuthenticationOrigin::Local),
+            session_id: Some("sid-3".to_string()),
+            set_cookie: None,
+            auth_time_epoch_secs: 90,
+            user_id: "user-1".to_string(),
+            session_acr: Some("urn:pwd".to_string()),
+            claim_release_policy: None,
+            local_login_allowed: true,
+            original_authentication: None,
+        };
+        assert!(!session_satisfies_stepup_requirements(
+            &min_totp_policy,
+            &no_acr_req,
+            false,
+            &no_acr_pwd_decision,
+            &local_pwd_session,
+        ));
+        let no_acr_passkey_decision = AuthorizeDecision {
+            selected_acr: None,
+            session_acr: Some("urn:passkey".to_string()),
+            ..no_acr_pwd_decision
+        };
+        assert!(session_satisfies_stepup_requirements(
+            &min_totp_policy,
+            &no_acr_req,
+            false,
+            &no_acr_passkey_decision,
+            &local_passkey_session,
         ));
     }
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 fn session(subject: &str) -> AuthorizeSessionState {
     AuthorizeSessionState {
         local_authentication: None,
+        session_origin: None,
         session_id: Some("commit-closure-session".into()),
         set_cookie: None,
         auth_time_epoch_secs: 1,

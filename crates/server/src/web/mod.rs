@@ -124,13 +124,13 @@ use access_token_persistence::{
 };
 pub use auth_session::AuthSessionStore;
 use auth_session::AuthSessionTimes;
-#[cfg(test)]
-use auth_session_flow::local_logout_redirect_target;
 use auth_session_flow::{
     auth_session_store_logout_error_response, auth_session_store_lookup_error_response,
     create_local_auth_session_or_error_response_async, local_logout_redirect_target_with_policy,
-    local_password_session_acr, normalized_acr, validate_return_to,
+    local_password_session_acr_with_policy, normalized_acr, validate_return_to,
 };
+#[cfg(test)]
+use auth_session_flow::{local_logout_redirect_target, local_password_session_acr};
 pub use authorization_transactions::cleanup_expired_authorization_transactions;
 use authorize_endpoint::authorize;
 use authorize_validation::{authorize_error_response, AuthorizeErrorContext};

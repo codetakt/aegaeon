@@ -9,6 +9,7 @@ pub mod cose;
 pub mod counter;
 pub mod flags;
 pub mod mds;
+pub mod policy;
 pub mod totp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
