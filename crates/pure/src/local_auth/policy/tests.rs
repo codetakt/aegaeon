@@ -465,8 +465,9 @@ fn policy_relaxation_classifier_distinguishes_initial_enablement_tightening_and_
     let mut passkey_mfa = passkey_only.clone();
     passkey_mfa.passkey.multifactor_eligible = true;
     assert!(is_policy_relaxation(&passkey_only, &passkey_mfa));
-    // Reversing (tightening) is NOT a relaxation.
-    assert!(!is_policy_relaxation(&passkey_mfa, &passkey_only));
+    // Removing eligibility also requires gating when every old accepted
+    // ceremony guaranteed MFA, even though the PasskeyUv tag is unchanged.
+    assert!(is_policy_relaxation(&passkey_mfa, &passkey_only));
 
     // AAGUID allowlist expansion & denylist removal are relaxations; shrinking allowlist / adding deny are NOT.
     let mut hw_more_aaguid = hw_only.clone();
@@ -1103,6 +1104,116 @@ fn phishing_resistant_replacement_preserves_retained_profiles_and_guards_expansi
                     "old={old_mask} new={new_mask} require_pr={require_pr} mfa={passkey_mfa}"
                 );
             }
+        }
+    }
+}
+
+fn assert_passkey_mfa_eligibility_downgrade_relaxes_effective_totp_minimum(keep_totp: bool) {
+    let old = LocalAuthPolicy {
+        password_only: ProfileConfig::disabled(),
+        password_plus_totp: ProfileConfig::enabled_with_acr("urn:totp"),
+        passkey_uv: ProfileConfig::enabled_with_acr("urn:passkey"),
+        passkey: PasskeyPolicy {
+            multifactor_eligible: true,
+            disallow_backup_eligible: false,
+        },
+        ..LocalAuthPolicy::default()
+    };
+    let supported = ["urn:totp".to_string(), "urn:passkey".to_string()];
+    let mut new = old.clone();
+    new.passkey.multifactor_eligible = false;
+    if !keep_totp {
+        new.password_plus_totp = ProfileConfig::disabled();
+    }
+    assert_eq!(old.minimum_profile, None);
+    assert_eq!(new.minimum_profile, None);
+    assert_eq!(old.validate(&supported), Ok(()));
+    assert_eq!(new.validate(&supported), Ok(()));
+    assert!(is_policy_relaxation(&old, &new));
+
+    // Removing the passkey instead preserves the effective TOTP floor.
+    let mut tightening = old.clone();
+    tightening.passkey_uv = ProfileConfig::disabled();
+    tightening.passkey.multifactor_eligible = false;
+    assert!(!is_policy_relaxation(&old, &tightening));
+
+    // An already accepted password means there was no effective TOTP floor.
+    let mut with_password = old.clone();
+    with_password.password_only = ProfileConfig::enabled_with_acr("urn:pwd");
+    let mut with_password_after = with_password.clone();
+    with_password_after.passkey.multifactor_eligible = false;
+    assert!(!is_policy_relaxation(&with_password, &with_password_after));
+}
+
+#[test]
+fn passkey_mfa_eligibility_downgrade_with_totp_retained_is_relaxation() {
+    assert_passkey_mfa_eligibility_downgrade_relaxes_effective_totp_minimum(true);
+}
+
+#[test]
+fn passkey_mfa_eligibility_downgrade_with_totp_removed_is_relaxation() {
+    assert_passkey_mfa_eligibility_downgrade_relaxes_effective_totp_minimum(false);
+}
+
+#[test]
+fn minimal_accepted_profiles_match_the_independent_five_profile_oracle() {
+    let pwd = LocalAuthProfile::PasswordOnly.bit();
+    let totp = LocalAuthProfile::PasswordPlusTotp.bit();
+    let seckey = LocalAuthProfile::PasswordPlusSecurityKey.bit();
+    let passkey = LocalAuthProfile::PasskeyUv.bit();
+    let hardware = LocalAuthProfile::AttestedHardwareKey.bit();
+    for accepted in 0u8..32 {
+        for mfa in [false, true] {
+            let mut expected = accepted & pwd;
+            if accepted & pwd == 0 {
+                expected |= accepted & totp;
+                if accepted & totp == 0 {
+                    expected |= accepted & seckey;
+                }
+                if !mfa || accepted & totp == 0 {
+                    expected |= accepted & passkey;
+                }
+                if accepted & !hardware == 0 {
+                    expected |= accepted & hardware;
+                }
+            }
+            let minimal = minimal_accepted_mask(accepted, mfa);
+            assert_eq!(minimal, expected);
+            assert_eq!(minimal == 0, accepted == 0);
+            for profile in LocalAuthProfile::ALL {
+                if accepted & profile.bit() != 0 {
+                    assert!(LocalAuthProfile::ALL.iter().any(|old_min| {
+                        minimal & old_min.bit() != 0 && profile.dominates(*old_min, mfa)
+                    }));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mfa_eligibility_removal_preserves_common_guarantees_of_all_valid_accepted_sets() {
+    for mask in 1u8..32 {
+        for minimum in [None, Some(LocalAuthProfile::PasskeyUv)] {
+            let (mut old, supported) = all_five_policy(true);
+            old.password_only.enabled = mask & LocalAuthProfile::PasswordOnly.bit() != 0;
+            old.password_plus_totp.enabled = mask & LocalAuthProfile::PasswordPlusTotp.bit() != 0;
+            old.password_plus_security_key.enabled =
+                mask & LocalAuthProfile::PasswordPlusSecurityKey.bit() != 0;
+            old.passkey_uv.enabled = mask & LocalAuthProfile::PasskeyUv.bit() != 0;
+            old.attested_hardware_key.enabled =
+                mask & LocalAuthProfile::AttestedHardwareKey.bit() != 0;
+            old.hardware.allowed_aaguids.insert([1; 16]);
+            old.minimum_profile = minimum;
+            if old.validate(&supported).is_err() {
+                continue;
+            }
+            let mut new = old.clone();
+            new.passkey.multifactor_eligible = false;
+            assert_eq!(new.validate(&supported), Ok(()));
+            let expected =
+                old.passkey_uv.enabled && (minimum.is_some() || !old.password_only.enabled);
+            assert_eq!(is_policy_relaxation(&old, &new), expected);
         }
     }
 }

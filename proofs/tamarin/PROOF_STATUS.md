@@ -117,7 +117,6 @@ Refines minimal `stepup_soundness.spthy` (2 lemmas) to Aegaeon's fixed-rank five
 
 **Promoted to `ci/tamarin_proofs.sh` (2026-12-27, Issue #579).** The historical 2026-08-25 backward-search non-convergence was resolved by structuring session stages as a strict acyclic DAG of linear stage facts (`Session_Fresh` -> `StepUp_Challenge` -> `Session_SteppedUp`, `Expired_Session` -> `Session_Reauthed`) and replacing global ordering `restriction`s with Environment-keyed rule-generated `!Satisfies` facts (`Env_Setup_MfaEligible` / `Env_Setup_NotMfaEligible`, aligned with `#575`). All 16 selected lemmas (5 `exists-trace` non-vacuity witnesses + 11 security properties) verify in seconds under `tamarin-prover` 1.12.0 with `0` wellformedness warnings and back `WEBAUTHN-012` (`partial`) alongside `fstar/stepup/StepUp.fst` and `stepup/stepup_soundness.spthy`. Modeling bounds — one linear resource access per terminal stage (`F_Session_Live`), no post-access expiry or post-reauth step-up in the same trace, and `no_acr_downgrade` permitting incomparable resource-requested step-ups while excluding same-profile and strict downward lattice transitions — are recorded in the theory header and `docs/verification/claims/model-fidelity-register.md`.
 
-
 The #579 ceremony-evidence repair requires a linear `AuthCeremony` in both
 step-up completion modes, as in initial authentication and max-age reauthentication.
 `achieved_acr_preserved` now relates access to the ceremony producer event and its
