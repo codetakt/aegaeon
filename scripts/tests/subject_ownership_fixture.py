@@ -289,7 +289,9 @@ AND c.relname NOT IN ('subject_ownership_namespaces','subject_ownership_adoption
 'subject_history_restorations','subject_history_restoration_pages',
 'end_user_registration_generations','verified_contact_states','verified_contacts',
 'contact_verifications','contact_change_notices','password_recovery_budget_keys',
-'runtime_webauthn_challenges',
+'runtime_webauthn_challenges','end_user_webauthn_handles','end_user_webauthn_credentials',
+'end_user_totp_factors','end_user_totp_replay_state','end_user_recovery_codes',
+'end_user_recovery_requests','end_user_recovery_permits',
 'notification_messages','notification_attempts','notification_queue_capacity') LOOP
 IF r.relkind='v' THEN
 EXECUTE format('GRANT SELECT ON aegaeon.%I TO {management}',r.relname);
@@ -326,6 +328,23 @@ GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA aegaeon TO {management};
             "ON_ERROR_STOP=1",
             "-v",
             f"runtime_role={runtime}",
+            "-v",
+            "commit=true",
+            "-f",
+            str(ROOT / "scripts/operations/provision-runtime.sql"),
+        ],
+        env=postgres_environment(admin_db),
+    )
+    execute(
+        [
+            "psql",
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-v",
+            f"runtime_role={management}",
+            "-v",
+            f"authority_runtime_role={runtime}",
             "-v",
             "commit=true",
             "-f",

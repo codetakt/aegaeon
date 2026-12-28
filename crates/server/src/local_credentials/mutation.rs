@@ -93,6 +93,8 @@ pub async fn revoke_password_credential(
         r#"
 UPDATE aegaeon.end_user_password_credentials
 SET status = 'REVOKED',
+    security_revision = CASE WHEN security_revision < 9223372036854775807
+        THEN security_revision + 1 ELSE security_revision END,
     revoked_by_administrator_id = $2,
     updated_at = now()
 WHERE end_user_id = $1
@@ -174,7 +176,10 @@ INSERT INTO aegaeon.end_user_password_credentials (
 )
 VALUES ($1, $2, 'ACTIVE')
 ON CONFLICT (end_user_id) DO UPDATE
-SET password_hash = EXCLUDED.password_hash,
+SET id = gen_random_uuid(),
+    security_revision = CASE WHEN end_user_password_credentials.security_revision < 9223372036854775807
+        THEN end_user_password_credentials.security_revision + 1 ELSE end_user_password_credentials.security_revision END,
+    password_hash = EXCLUDED.password_hash,
     status = 'ACTIVE',
     revoked_by_administrator_id = NULL,
     last_used_at = NULL,

@@ -294,7 +294,7 @@ fn unrelated_incomplete_models_never_qualify_or_block_a_complete_model() {
     let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
     let signed = assertion("example.org", &raw, v("ed_get"));
     assert!(context.authenticate(&stored(&reg), &signed).is_some());
-    reg.hardware.as_mut().unwrap().chain = chain;
+    reg.hardware.as_mut().unwrap().chain = chain.certificates().to_vec();
     assert!(context.authenticate(&stored(&reg), &signed).is_none());
 }
 
@@ -812,4 +812,226 @@ fn refresh_signing_crls_keeps_the_verified_snapshot_and_serial_floor() {
     assert!(load()
         .refresh_signing_crls(&[v("renew_future")], NOW + 31 * 86_400)
         .is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn pg_webauthn_factor_storage() -> anyhow::Result<()> {
+    use crate::local_credentials::factors::{tests::in_database, FactorError, FactorKind};
+    in_database(async |admin, first, peer| {
+        let (a, b) = tokio::join!(first.webauthn_handle(), peer.webauthn_handle());
+        let handle = a?;
+        assert_eq!(handle, b?);
+        let located = crate::local_credentials::factors::AccountFactors::from_webauthn_handle(
+            first.pool_for_test(),
+            first.environment,
+            &handle,
+        )
+        .await?;
+        assert_eq!(located.user, first.user);
+        let enrollment = Purpose::Enrollment {
+            account: first.user.as_u128().try_into()?,
+            session: 2.try_into()?,
+        };
+        let mut context = ordinary(false);
+        context.binding.purpose = enrollment;
+        let factor = first
+            .register_webauthn(
+                &context,
+                v("example.org_create"),
+                v("counter_registration"),
+                Conveyance::None,
+                None,
+            )
+            .await?;
+        context.binding.purpose = Purpose::DiscoverableSignIn;
+        let raw = |flags: u8, count: u32| {
+            [
+                &sha256_digest(b"example.org")[..],
+                &[flags],
+                &count.to_be_bytes(),
+            ]
+            .concat()
+        };
+        let zero = raw(13, 0);
+        let zero = assertion("example.org", &zero, v("counter_zero"));
+        assert!(matches!(
+            peer.assert_webauthn(&context, &zero, Some(&[0; 32])).await,
+            Err(FactorError::Invalid)
+        ));
+        let (a, b) = tokio::join!(
+            first.assert_webauthn(&context, &zero, Some(&handle)),
+            peer.assert_webauthn(&context, &zero, Some(&handle))
+        );
+        assert_eq!(a?.0, factor);
+        assert_eq!(b?.1.counter, 0);
+        let one = raw(29, 1);
+        let signed = assertion("example.org", &one, v("counter_one"));
+        let (a, b) = tokio::join!(
+            first.assert_webauthn(&context, &signed, Some(&handle)),
+            peer.assert_webauthn(&context, &signed, Some(&handle))
+        );
+        let ok = match (a, b) {
+            (Ok(value), Err(FactorError::SuspectedClone))
+            | (Err(FactorError::SuspectedClone), Ok(value)) => value,
+            _ => anyhow::bail!("counter advance must have one winner"),
+        };
+        assert!(ok.1.backup.backed_up);
+        assert!(matches!(
+            first.assert_webauthn(&context, &zero, Some(&handle)).await,
+            Err(FactorError::SuspectedClone)
+        ));
+        let last = raw(13, u32::MAX - 1);
+        let state = first
+            .assert_webauthn(
+                &context,
+                &assertion("example.org", &last, v("counter_last")),
+                Some(&handle),
+            )
+            .await?
+            .1;
+        assert_eq!(state.counter, u32::MAX - 1);
+        let max = raw(29, u32::MAX);
+        for (signature, error) in [
+            ("counter_last", FactorError::Invalid),
+            ("counter_exhausted", FactorError::Exhausted),
+        ] {
+            let result = peer
+                .assert_webauthn(
+                    &context,
+                    &assertion("example.org", &max, v(signature)),
+                    Some(&handle),
+                )
+                .await;
+            assert_eq!(result.err(), Some(error));
+        }
+        let row: (i64, bool) = sqlx::query_as(
+            "SELECT sign_count,backup_state FROM aegaeon.end_user_webauthn_credentials",
+        )
+        .fetch_one(admin)
+        .await?;
+        assert_eq!(row, (4294967294, false));
+        for change in [
+            "backup_eligible=false",
+            "sign_count=0",
+            "sign_count=4294967295",
+        ] {
+            assert!(sqlx::query(&format!(
+                "UPDATE aegaeon.end_user_webauthn_credentials SET {change}"
+            ))
+            .execute(admin)
+            .await
+            .is_err());
+        }
+        first.revoke(FactorKind::WebAuthn, factor, NOW - 1).await?;
+        assert!(matches!(
+            peer.assert_webauthn(&context, &zero, Some(&handle)).await,
+            Err(FactorError::Invalid)
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn pg_webauthn_hardware_storage() -> anyhow::Result<()> {
+    use crate::local_credentials::factors::{tests::in_database, FactorError};
+    in_database(async |_, first, peer| {
+        let handle = first.webauthn_handle().await?;
+        let snapshot = batch_snapshot("batch_dedicated");
+        let qualification = Qualification {
+            model: ID,
+            digest: snapshot.digest(),
+            non_exportable: true,
+        };
+        let lists = [v("batch_root_crl"), v("batch_issuer_crl")];
+        let mut context = batch_context(&snapshot, &qualification, &lists);
+        context.binding.purpose = Purpose::Enrollment {
+            account: first.user.as_u128().try_into()?,
+            session: 2.try_into()?,
+        };
+        let object = packed_with_chain(
+            &["batch_plain", "batch_ca", "batch_root"],
+            false,
+            v("batch_sig"),
+        );
+        let factor = first
+            .register_webauthn(
+                &context,
+                v("example.org_create"),
+                &object,
+                Conveyance::Direct,
+                None,
+            )
+            .await?;
+        let raw = [&sha256_digest(b"example.org")[..], &[5, 0, 0, 0, 1]].concat();
+        let signed = assertion("example.org", &raw, v("ed_get"));
+        for (issuer, accepted) in [
+            ("batch_serial_revoked", false),
+            ("batch_elapsed_crl", false),
+            ("batch_late_crl", true),
+        ] {
+            let lists = [v("batch_root_crl"), v(issuer)];
+            let mut current = batch_context(&snapshot, &qualification, &lists);
+            current.binding.purpose = Purpose::DiscoverableSignIn;
+            current.now = NOW + 2 * 86400;
+            let checked = peer.assert_webauthn(&current, &signed, Some(&handle)).await;
+            if accepted {
+                assert_eq!(checked?.0, factor)
+            } else {
+                assert!(matches!(checked, Err(FactorError::Invalid)))
+            }
+        }
+        let bad_crls = [v("batch_root_crl"), v("batch_serial_revoked")];
+        let mut revoked = batch_context(&snapshot, &qualification, &bad_crls);
+        revoked.binding.purpose = Purpose::DiscoverableSignIn;
+        revoked.now = NOW + 2 * 86400;
+        assert!(matches!(
+            peer.assert_webauthn(&revoked, &signed, Some(&handle)).await,
+            Err(FactorError::Invalid)
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[test]
+fn later_anchor_interval_preserves_historical_hardware_registration() {
+    // Trust anchors are supplied by the authenticated metadata inventory.
+    // Their self-signature is not a path signature. Keep subject and SPKI
+    // unchanged and vary only the validity coordinate under test.
+    let original = v("batch_root");
+    let mut later = original.to_vec();
+    let old = b"261102000000Z";
+    let start = later.windows(old.len()).position(|w| w == old).unwrap();
+    later[start..start + old.len()].copy_from_slice(b"270102000000Z");
+    assert!(certificate::anchor_id(original) == certificate::anchor_id(&later));
+    let snapshot = batch_snapshot("batch_dedicated");
+    let usage = certificate::Usage::Hardware(
+        certificate::Packed {
+            id: &ID,
+            registered_at: NOW,
+        },
+        &snapshot,
+    );
+    let chain = [v("batch_plain"), v("batch_ca")];
+    let lists = [v("batch_root_crl"), v("batch_late_crl")];
+    assert!(certificate::verify(&chain, &[&later], &lists, NOW + 2 * 86400, usage).is_some());
+    assert!(certificate::verify(&chain, &[&later], &lists, NOW, usage).is_none());
+    // A later representation is trusted only while currently valid. It must
+    // not be checked at its notBefore after it has itself expired.
+    let expired_at = b"270102120000Z";
+    let end = later
+        .windows(13)
+        .position(|w| w == b"270630000000Z")
+        .unwrap();
+    let mut expired = later.clone();
+    expired[end..end + 13].copy_from_slice(expired_at);
+    assert!(certificate::anchor_id(original) == certificate::anchor_id(&expired));
+    assert!(certificate::verify(&chain, &[&expired], &lists, NOW + 2 * 86400, usage).is_none());
+    // A representation valid at registration keeps its historical-time rule.
+    let mut historical = original.to_vec();
+    historical[end..end + 13].copy_from_slice(expired_at);
+    assert!(certificate::verify(&chain, &[&historical], &lists, NOW + 2 * 86400, usage).is_some());
 }

@@ -51,7 +51,7 @@ async fn exercise(pool: &PgPool) -> TestResult {
         .execute(&mut *reset)
         .await?;
     let blocked = sqlx::query(
-        "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED' WHERE end_user_id=$1",
+        "UPDATE aegaeon.end_user_password_credentials SET security_revision=security_revision+1,status='REVOKED' WHERE end_user_id=$1",
     )
     .bind(user)
     .execute(&mut *reset)
@@ -71,7 +71,7 @@ async fn exercise(pool: &PgPool) -> TestResult {
     tx.rollback().await?;
     let replacement = Zeroizing::new(hash_password(&Uuid::new_v4().to_string())?);
     sqlx::query(
-        "UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1",
+        "UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1",
     )
     .bind(user)
     .bind(replacement.as_str())
@@ -82,7 +82,7 @@ async fn exercise(pool: &PgPool) -> TestResult {
     tx.rollback().await?;
     // Restoring the exact original hash does not restore captured provenance.
     sqlx::query(
-        "UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1",
+        "UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1",
     )
     .bind(user)
     .bind(hash.as_str())

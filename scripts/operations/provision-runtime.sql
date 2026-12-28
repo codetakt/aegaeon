@@ -92,6 +92,32 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON
 SELECT :'runtime_role' = :'authority_runtime_role' AS local_auth_writer \gset
 \if :local_auth_writer
 GRANT SELECT, INSERT, DELETE ON aegaeon.runtime_webauthn_challenges TO :"runtime_role";
+GRANT SELECT, INSERT ON
+    aegaeon.end_user_webauthn_handles,
+    aegaeon.end_user_webauthn_credentials,
+    aegaeon.end_user_totp_replay_state,
+    aegaeon.end_user_totp_factors,
+    aegaeon.end_user_recovery_codes,
+    aegaeon.end_user_recovery_requests,
+    aegaeon.end_user_recovery_permits TO :"runtime_role";
+GRANT UPDATE (sign_count, backup_state, security_revision, revoked_at) ON aegaeon.end_user_webauthn_credentials TO :"runtime_role";
+GRANT UPDATE (security_revision, revoked_at, wrapping_key_id, encrypted_seed) ON aegaeon.end_user_totp_factors TO :"runtime_role";
+GRANT UPDATE (last_accepted_step, consecutive_failures, locked_until) ON aegaeon.end_user_totp_replay_state TO :"runtime_role";
+GRANT UPDATE (redeemed_at, revoked_at) ON aegaeon.end_user_recovery_codes TO :"runtime_role";
+GRANT UPDATE (notification_state, notified_at, closed_at) ON aegaeon.end_user_recovery_requests TO :"runtime_role";
+GRANT UPDATE (consumed_at) ON aegaeon.end_user_recovery_permits TO :"runtime_role";
+\endif
+-- Separate management roles receive metadata and containment operations only.
+\if :local_auth_writer
+\else
+GRANT SELECT(environment_id,end_user_id,id,credential_id,cose_algorithm,sign_count,backup_eligible,backup_state,aaguid,requested_conveyance,registered_at,security_revision,revoked_at),
+      UPDATE(security_revision,revoked_at) ON aegaeon.end_user_webauthn_credentials TO :"runtime_role";
+GRANT SELECT(environment_id,end_user_id,id,algorithm,envelope_version,wrapping_key_id,security_revision,revoked_at),
+      UPDATE(security_revision,revoked_at) ON aegaeon.end_user_totp_factors TO :"runtime_role";
+GRANT SELECT(environment_id,end_user_id,lookup_id,redeemed_at,revoked_at),
+      UPDATE(revoked_at) ON aegaeon.end_user_recovery_codes TO :"runtime_role";
+GRANT SELECT, UPDATE(closed_at) ON aegaeon.end_user_recovery_requests TO :"runtime_role";
+GRANT SELECT, INSERT ON aegaeon.end_user_recovery_permits TO :"runtime_role";
 \endif
 GRANT SELECT, INSERT, UPDATE (enabled,revision,configuration_version_id,configuration_revision,
     selection_revision,client_revision,profile_id,profile_revision,environment_revision,condition_reference,
@@ -111,6 +137,7 @@ GRANT SELECT, INSERT, DELETE, UPDATE(active,rollback,render_until,drained_deploy
 GRANT SELECT, INSERT, UPDATE (generation) ON aegaeon.end_user_registration_generations TO :"runtime_role";
 -- Withdrawal releases only the subject's verified address and outstanding mail.
 -- A separately provisioned management writer does not need enqueue or claim authority.
+GRANT SELECT ON aegaeon.verified_contact_states TO :"runtime_role";
 GRANT SELECT, UPDATE(revoked_at) ON aegaeon.verified_contacts TO :"runtime_role";
 GRANT SELECT, UPDATE(state) ON aegaeon.contact_verifications TO :"runtime_role";
 GRANT SELECT ON aegaeon.contact_change_notices TO :"runtime_role";
@@ -124,6 +151,28 @@ GRANT SELECT,INSERT ON aegaeon.audit_events, aegaeon.audit_events_default TO :"r
 GRANT SELECT ON aegaeon.user_attribute_sources, aegaeon.active_runtime_environments TO :"runtime_role";
 -- SELECT FOR SHARE on this joined view requires one updateable view column.
 GRANT UPDATE(configuration_version_id) ON aegaeon.active_runtime_environments TO :"runtime_role";
+-- Verify transitive privileges of a separate management actor before commit.
+\if :local_auth_writer
+\else
+SELECT (
+    pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_totp_factors','encrypted_seed','SELECT')
+ OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_recovery_codes','verifier','SELECT')
+ OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','x5c','SELECT')
+ OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','public_key','SELECT')
+ OR pg_catalog.has_any_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_handles','SELECT,INSERT,UPDATE')
+ OR pg_catalog.has_any_column_privilege(:'runtime_role','aegaeon.end_user_totp_replay_state','SELECT,INSERT,UPDATE')
+ OR pg_catalog.has_table_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','INSERT')
+ OR pg_catalog.has_table_privilege(:'runtime_role','aegaeon.end_user_totp_factors','INSERT')
+ OR pg_catalog.has_table_privilege(:'runtime_role','aegaeon.end_user_recovery_codes','INSERT')
+ OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','sign_count','UPDATE')
+ OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_totp_factors','encrypted_seed','UPDATE')
+ OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_recovery_permits','consumed_at','UPDATE')
+) AS excess_factor_management_authority \gset
+\if :excess_factor_management_authority
+\echo 'separate management role has excess factor authority'
+\quit 3
+\endif
+\endif
 SELECT aegaeon.subject_history_check_runtime_role(:'runtime_role');
 SELECT aegaeon.subject_history_preflight(:'authority_runtime_role');
 \if :commit

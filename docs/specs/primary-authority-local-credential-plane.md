@@ -96,14 +96,14 @@ Add dedicated issuer-plane tables instead, for example:
 - `end_user_password_credentials`
 - `end_user_recovery_tokens`
 - `end_user_webauthn_credentials`
-- `end_user_mfa_factors`
+- `end_user_totp_factors` and `end_user_totp_replay_state`
 
 Common principles:
 
 - one table per credential family
 - all rows reference `end_users(id)`
 - credential state is auditable and revocable
-- secrets or authenticators are stored in hashed or verifier form only
+- keep password and code verifiers, public keys and encrypted TOTP seeds only
 - one-time tokens are time-bounded and single-use
 
 ### End-user WebAuthn challenges
@@ -144,13 +144,116 @@ enabling the routes. Correctness does not depend on timely cleanup.
    [restore runbook](../design/organizations/restore-runbook.md) and activate a
    fresh generation so that restored challenges cannot be replayed.
 
+### End-user factor storage
+
+The [account repository](../../crates/server/src/local_credentials/factors.rs)
+serializes changes on the active account in the selected primary database.
+A successful response follows commit. An uncertain commit cannot establish
+authentication. Start a fresh ceremony and inspect current state before
+retrying a write. No endpoint issues a session or token from these methods.
+The caller must establish tenant and Environment scope, current policy, a
+trusted clock, verified contacts and authorization to enroll or replace a
+factor. A recovery session grants no application privileges.
+
+- Allocate a stable random 32-byte user handle before registration. The
+  [WebAuthn adapter](../../crates/server/src/local_auth_verifier/storage.rs)
+  checks the account or discoverable handle, RP, credential and signature.
+  After a verified assertion only zero to zero or a strict increase below
+  `u32::MAX` may commit with the new backup state. Backup eligibility cannot
+  change. Keep exhausted counters distinct from suspected clones. Preserve
+  hardware receipts including the original DER chain, model, requested
+  conveyance and registration time. Require current offline trust inputs
+  and recheck hardware policy and revocation on hardware use. Connection to
+  a consumed challenge, trusted configuration and provider qualification
+  remain activation requirements.
+- TOTP defaults to SHA-256 with at least 32 seed bytes. SHA-1 requires both
+  compatibility approvals and at least 20 bytes. A dedicated wrapping key
+  protects each seed using AES-256-GCM with a fresh nonce. Authenticate the
+  TOTP domain, Environment, user, factor ID, algorithm, envelope version
+  and wrapping-key ID
+  as individually length-prefixed fields. A wrong key fails closed. Keep
+  a uniquely identified active wrapping key and a decryption keyring with
+  previous keys. Distribute the same ring to all replicas before selecting
+  a new active key. Rewrap each seed under its account lock, preserving the
+  factor ID, security revision, replay floor and lockout state. Repeat the
+  operation safely after interruptions. Confirm all rows use the new key
+  before removing the old decryption key from every replica. An unknown ID,
+  duplicate ID or wrong key fails closed. Keep retired keys available for
+  retained encrypted backups under the restoration policy.
+  Confirmation and verification both advance the account's replay floor.
+  Lockout and failure state survive factor rotation, revocation and removal.
+- A public lookup ID selects at most one individually salted Argon2id
+  verifier for a random 32-byte recovery secret. Redemption and request
+  creation commit together. Track active password-verified and unauthenticated
+  requests separately. The caller verifies the password for the reserved
+  quota. Sessions expire within 15 minutes to 72 hours. Record delivery to
+  a verified contact or explicitly record that no verified contact exists.
+  Approval checks that exemption again and cannot invent a delivery.
+  Operators look up an exact request ID and never receive browser-session
+  identifiers. The actor and management evidence reference are retained.
+  Both approval and replacement write an attributable audit event within
+  the same transaction. An audit failure rolls back the entire mutation.
+  Verify submitted recovery codes before taking account locks, using one
+  indexed verifier or a dummy verification. Under the lock, recheck that
+  exact verifier and atomically consume the code with request creation.
+  The public caller still enforces the common attempt limits.
+  A permit binds the account, request, recovery session and enrollment purpose.
+  It expires at the earlier of the approval deadline and session expiry.
+  Replacement spends the permit, closes outstanding requests, invalidates
+  all WebAuthn and TOTP factors and unused codes, advances both account fields and installs
+  the new factor in one transaction. The caller must independently authorize
+  approval. A code alone cannot authorize replacement.
+
+#### Factor catalog cutover and rollback
+
+1. Rehearse on Staging with PostgreSQL 18.6. Stop intake and drain every
+   writer, including invitation, recovery, management and maintenance jobs.
+   Fence restarts. Back up the entire predecessor database, Atlas history
+   and protected catalog. Verify restoration separately before proceeding.
+2. Apply [the factor migration](../../db/migrations/20261225000000_local_factor_storage.sql)
+   after the challenge migration. Existing passwords start at revision 1
+   with their original IDs. Repeat runtime provisioning for each role.
+   Only the primary runtime may read encrypted seeds and code verifiers,
+   create factors or update assertion and replay state. A separate management
+   role may read metadata, revoke factors, close requests and insert approval
+   records. It cannot read seeds, verifiers or attestation chains. Preserve
+   separate maintenance authority. Apply provisioning for the primary first,
+   then each management identity with authority_runtime_role set to the
+   primary identity. Verify grants, trigger behavior,
+   protected catalog and data preservation against the matching binaries
+   on every replica before reopening traffic. Reject old checkers and
+   legacy writers. Never mix generations or remove the broad password
+   invalidation trigger during this cutover.
+3. Before reopening, rollback requires a full restore into another database
+   and the matching previous binary and role set. Verify retained data,
+   history and catalog before switching all replicas together. Never edit
+   Atlas history or bypass a guard. For forward recovery, reapply the same
+   migration and grants and verify repeat application converges.
+4. After reopening, a backup alone can rewind counters and resurrect codes
+   or revoked credentials. Fence traffic, follow the restore runbook and
+   activate a fresh challenge generation. Reconcile every intervening
+   change against authoritative evidence before serving. Where that is
+   impossible, keep affected accounts blocked, retire restored requests,
+   permits and codes, and require trusted recovery and new factors.
+   A new challenge generation alone cannot restore factor freshness.
+
 ### Password credential record
+
+The database rejects owner reassignment and revision regression. A change
+to the hash requires a new UUID and a higher `security_revision`. A status
+change also requires a higher revision. Revisions saturate at `i64::MAX`;
+at that boundary replacement still requires a new UUID and revocation
+remains possible without overflowing. Ordinary use timestamps do not rotate
+the credential. Keep the account-wide invalidation described in the
+[identity lifecycle inventory](../design/organizations/identity-lifecycle.md)
+until all local dependencies can validate individual factor incarnations.
 
 Minimum fields:
 
 - `id`
 - `end_user_id`
 - `password_hash`
+- `security_revision` (positive, initially 1)
 - `status` (`ACTIVE`, `REVOKED`)
 - `created_at`
 - `updated_at`

@@ -131,7 +131,9 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
           SELECT environment_id,domain_id,id,'00000000-0000-0000-0000-000000000004',
             gen_random_uuid(),'active','["reader"]' FROM aegaeon.application_organizations
           WHERE external_id='Acme';
-          UPDATE aegaeon.end_user_password_credentials SET password_hash='private-fixture-hash'
+          UPDATE aegaeon.end_user_password_credentials
+            SET id=gen_random_uuid(),security_revision=security_revision+1,
+                password_hash='private-fixture-hash'
           WHERE end_user_id='00000000-0000-0000-0000-000000000004';
         """)
         run("pg_dump", "-Fc", "-f", str(args.output / "old.dump"), "restore_source")
@@ -147,7 +149,8 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
         source.execute("""
           UPDATE aegaeon.organization_memberships
             SET state='removed',revision=2,grant_generation=2;
-          UPDATE aegaeon.end_user_password_credentials SET status='REVOKED';
+          UPDATE aegaeon.end_user_password_credentials
+            SET security_revision=security_revision+1,status='REVOKED';
         """)
         run("pg_dump", "-Fc", "-f", str(args.output / "final.dump"), "restore_source")
         for target, backup in (("restore_stale", "old.dump"), ("restore_current", "final.dump")):

@@ -332,7 +332,7 @@ async fn account_cases(
     assert!(!consume(pool, key, attempt).await?);
     assert_eq!(before, count(admin, environment).await?);
     sqlx::query(
-        "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED' WHERE end_user_id=$1",
+        "UPDATE aegaeon.end_user_password_credentials SET security_revision=security_revision+1,status='REVOKED' WHERE end_user_id=$1",
     )
     .bind(user)
     .execute(admin)

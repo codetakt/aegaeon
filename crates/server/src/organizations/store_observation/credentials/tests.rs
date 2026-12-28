@@ -140,7 +140,7 @@ async fn database() -> Result<()> {
     let result = inspect_connection(&mut connection, env.environment_id).await?;
     assert_eq!(result["localPasswordProfiles"], 1);
     sqlx::query(
-        "UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1",
+        "UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1",
     )
     .bind(user)
     .bind(hash.replace("m=19456", "m=1048576"))
@@ -150,7 +150,7 @@ async fn database() -> Result<()> {
         .await
         .is_err());
     sqlx::query(
-        "UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1",
+        "UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1",
     )
     .bind(user)
     .bind(&hash)

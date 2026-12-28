@@ -28,12 +28,12 @@ async fn pg_organizations_identity_generation_credentials_and_rollback_guards() 
         assert!(sqlx::query("UPDATE aegaeon.end_user_password_credentials SET end_user_id=$2 WHERE id=$1")
             .bind(credential).bind(f.users[0]).execute(&f.pool).await.is_err());
         for command in [
-            "UPDATE aegaeon.end_user_password_credentials SET password_hash='unused-replacement-fixture' WHERE id=$1",
-            "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED' WHERE id=$1",
-            "DELETE FROM aegaeon.end_user_password_credentials WHERE id=$1",
+            "UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash='unused-replacement-fixture' WHERE end_user_id=$1",
+            "UPDATE aegaeon.end_user_password_credentials SET security_revision=security_revision+1,status='REVOKED' WHERE end_user_id=$1",
+            "DELETE FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1",
         ] {
             let previous = state(user).fetch_one(&f.pool).await?;
-            sqlx::query(command).bind(credential).execute(&f.pool).await?;
+            sqlx::query(command).bind(user).execute(&f.pool).await?;
             let current = state(user).fetch_one(&f.pool).await?;
             assert_eq!(current.0, previous.0 + 1);
             assert!(current.1 >= previous.1);

@@ -66,7 +66,7 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
 
         let replacement = Zeroizing::new(hash_password(&Uuid::new_v4().to_string())?);
         let mut reset = pool.begin().await?;
-        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1")
+        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1")
             .bind(user).bind(replacement.as_str()).execute(&mut *reset).await?;
         let (access, refresh, mut meta) = grant(false);
         meta.local_authentication = Some(authority.clone());
