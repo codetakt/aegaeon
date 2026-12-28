@@ -1,6 +1,6 @@
 # Model Fidelity Register
 
-Last updated: 2026-10-12
+Last updated: 2026-12-28
 
 Status: current implementation baseline
 
@@ -688,3 +688,58 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   (`crates/server/src/oidc/discovery/construction.rs`); if OIDC Core §5.5.1.1
   `claims` parameter support is ever enabled, essential `claims.id_token.acr`
   `value`/`values` must match an explicitly requested value or fail closed.
+
+## Local authentication Tamarin design contracts
+
+Issue #575 adds two symbolic theories under `proofs/tamarin/local_auth/`.
+Both are design contracts. Neither is mounted, refines the Rust
+implementation, or extends the paused product-wide Task 3 claim. The
+protocol premises are listed in
+[current-register.md §5](assumptions/current-register.md#5-tamarin-protocol-premises-local-authentication-575).
+
+`webauthn_downgrade.spthy` covers the five #531 / #579 profiles under the
+fixed-rank ACR order and the orthogonal phishing-resistant requirement. That
+includes the passwordless UV path for `attested_hardware_key`. Its lemmas
+state the following:
+
+- injective agreement on account, credential, RP ID, origin and challenge;
+- single acceptance per issued challenge;
+- rejection of a different-origin intermediary;
+- that the achieved profile has matching method evidence;
+- no downgrade to TOTP, recovery codes or #321 email reset under a
+  phishing-resistant requirement.
+
+Matrix rows WEBAUTHN-006 and WEBAUTHN-007 cite three of these lemmas and stay
+`partial`.
+
+`lost_factor_recovery.spthy` covers both lost-last-factor cases, with and
+without a recovery code. Its lemmas state the following:
+
+- replacement enrollment requires an independent #315 permit for the owner's
+  exact request, even after a valid password or recovery code;
+- the #321 email reset alone does not bypass the second factor;
+- the permit is single-use before expiry;
+- old factors, sessions and unused recovery codes are rejected after
+  replacement;
+- the recovery ceremony itself issues no ordinary session.
+
+No matrix row is added or promoted for recovery.
+
+The account revision is split into a persistent binding `!AccountRev` and a
+unary linear token `ActiveRev`. The helper `revision_revocation` is proved by
+induction and reused. Its proof search uses the `revision_chain` tactic,
+which changes only the order in which goals are solved. Sign-in is split into
+a factor-presentation step and a completion step. The split represents the
+same single request.
+
+The following are abstractions, not implementation correspondence:
+
+- `Expire_Permit` and `Expire_Recovery_Session` model the clock abstractly.
+- `Operator_StepUp` and `IndependentClaim` stand in for trusted inputs.
+- `Server_Replace_Factor` replaces factors atomically. Its refinement against
+  the #571 storage is separate.
+- `Insecure_*` rules are negative controls.
+
+Signature counters, TOTP replay and BE/BS flags remain with the F\* and Kani
+`local_auth` evidence above. Anti-enumeration and rate limiting are outside
+Tamarin.

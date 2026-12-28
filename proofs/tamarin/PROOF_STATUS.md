@@ -16,6 +16,11 @@ Last updated: 2026-03-10
 > reachability witnesses and 11 all-trace lemmas (`0` wellformedness warnings),
 > promoted into `ci/tamarin_proofs.sh`, and removed from
 > `ci/tamarin_proofs_extended.sh`.
+>
+> **Status note (2026-12-28, #575):** `ci/tamarin_proofs.sh` now also selects
+> the local authentication design contracts listed under
+> [Local Authentication Design Contracts](#local-authentication-design-contracts-575).
+> The historical counts below do not include them.
 
 ## Summary
 
@@ -78,6 +83,22 @@ Last updated: 2026-03-10
 | device_auth/ | device_authorization_security.spthy | **Phase 6** — 8 lemmas: no_token_without_user_approval, device_code_single_use, user_code_device_binding, no_token_after_expiry, device_code_not_in_network, environment_isolation, polling_requires_valid_code, no_token_after_denial |
 | introspection/ | jwt_introspection_security.spthy | **Phase 6** — 6 lemmas: response_unforgeability, audience_binding, issuer_binding, no_token_swap, jti_replay_prevention, cross_tenant_isolation |
 | federation/ | op_entity_configuration.spthy | **Phase 6** — 7 lemmas: entity_config_self_signed, entity_config_integrity, subordinate_only_for_registered, fetch_serves_valid_subordinate, resolve_chain_integrity, no_cross_environment_subordinate, chain_unforgeability |
+
+## Local Authentication Design Contracts (#575)
+
+Both theories are symbolic design contracts. They claim no mounted HTTP
+ceremony and no Rust refinement. Every lemma below is selected individually
+and admitted by `scripts/validation/admit_tamarin_lemmas.py` under the
+600-second per-lemma budget.
+
+| Model | Lemmas | Notes |
+|---|---|---|
+| local_auth/webauthn_downgrade.spthy | 17 (8 reachability, including the passwordless `attested_hardware_key` path; 7 security; 2 negative-control witnesses) | Five #531 / #579 profiles under a fixed-rank ACR order. Covers injective agreement, single challenge acceptance, a different-origin intermediary, and no downgrade under a phishing-resistant requirement. |
+| local_auth/lost_factor_recovery.spthy | 19 (1 induction helper `revision_revocation`; 6 reachability; 10 security; 2 negative-control witnesses) | Lost last factor, with and without a recovery code. Covers the independent #315 permit, the #321 email-reset non-bypass, single-use permits, revocation of old factors, sessions and unused codes, and no ordinary session from recovery. `revision_revocation` uses the goal-ordering tactic `revision_chain`. |
+
+Premises are recorded in
+`docs/verification/claims/assumptions/current-register.md` §5. Model scope is
+recorded in `docs/verification/claims/model-fidelity-register.md`.
 
 ## Excluded from CI
 

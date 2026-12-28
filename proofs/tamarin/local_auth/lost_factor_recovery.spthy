@@ -1,0 +1,424 @@
+theory LocalAuthLostFactorRecovery
+begin
+
+/* Lost-last-factor recovery and independent authorization (#578 / #572 /
+   #315), for both cases of #531: a passkey-only account that lost its last
+   passkey, and a password + second-factor account that lost its last second
+   factor, each with and without a usable recovery code.
+
+   Scope and explicit assumptions (design contract only; no mounted HTTP
+   ceremony, Rust implementation or refinement is claimed):
+   - Network: Dolev-Yao. The adversary may open recovery requests for any
+     account, submitting any password or recovery code it knows, and redeem
+     with any recovery cookie it knows.
+   - Owner channel: the only owner-only secret is the restricted recovery
+     cookie (rs) issued to the owner's own submission (TLS to the exact
+     issuer origin). Its request_id may be observed through the #578 contact
+     notification, so Deliver_Cookie_Owner publishes it with Out(rid). A
+     network submission's cookie and request_id go to the adversary.
+   - Independent recovery authority: Owner_Convey_Request_Id is the owner
+     conveying the exact request_id over an independent channel; the operator
+     verifies the owner's identity there and approves only that exact
+     request_id. The adversary cannot impersonate the owner on that channel.
+     #315 strong management step-up is abstracted as Operator_StepUp.
+   - Lost authenticators are potentially stolen (Steal_Factor); passwords may
+     be phished; recovery codes may leak; the #321 mailbox may be adversarial
+     (Email_Reset publishes a new password; it exists only for accounts that
+     already have a password row and never touches factors).
+   - Clock: permit_ttl and recovery-session expiry are modelled by
+     Expire_Permit and Expire_Recovery_Session consuming the linear facts, so
+     redemption needs both alive: min(approved_at + permit_ttl,
+     recovery_session_expires_at).
+   - Atomic storage: the account row's organization_identity_revision is
+     split into the persistent binding !AccountRev(a, rev) (each fresh
+     revision belongs to exactly one account) and the unary linear token
+     ActiveRev(rev) for the account's current revision. Factors, unused
+     recovery codes and sessions are bound to a revision and usable only while
+     its ActiveRev token is held (RevisionUsed). Server_Replace_Factor is one
+     transaction: it consumes the permit, the recovery session and the old
+     ActiveRev token (RevisionRevoked), revokes old factors and unused recovery
+     codes by issuing a fresh revision, and enrols the replacement factor.
+     Because the old token is consumed and never re-created, revision_revocation
+     is proved first by induction and reused by the revocation lemmas; its
+     proof search uses the revision_chain tactic, which only orders goals.
+   - Relay facts (Present, Submission, RedeemAttempt) carry untyped network
+     input; their consuming premises are marked [no_precomp] so source
+     precomputation does not saturate on them. This annotation only affects
+     precomputation and does not change the rule semantics.
+   - Anti-enumeration, quotas, rate limits, dummy responses, timing and
+     replacement-policy evaluation (#579 / hardware-only) are outside this
+     symbolic theory.
+   No restriction assumes a result. Rules prefixed Insecure_ are negative
+   controls: they change no state and their events are not counted by the
+   intended lemmas. */
+
+/* ---------------------------------------------------------- enrollment */
+
+rule Enroll_Passkey_Only_Account:
+  [ Fr(~a), Fr(~rev), Fr(~k), Fr(~rc) ]
+  --[ AccountEnrolled(~a, 'passkey_only'), FactorEnrolled(~a, ~rev, ~k) ]->
+  [ ActiveRev(~rev), !AccountRev(~a, ~rev), !Kind(~a, 'passkey_only'),
+    !Factor(~a, ~rev, ~k), !Holds(~a, ~k),
+    Code(~a, ~rev, ~rc), !IssuedCode(~a, ~rev, ~rc), !OwnerCode(~a, ~rc),
+    Out(~a) ]
+
+rule Enroll_Password_Second_Factor_Account:
+  [ Fr(~a), Fr(~rev), Fr(~pw), Fr(~k), Fr(~rc) ]
+  --[ AccountEnrolled(~a, 'password_second_factor'), FactorEnrolled(~a, ~rev, ~k) ]->
+  [ ActiveRev(~rev), !AccountRev(~a, ~rev), !Kind(~a, 'password_second_factor'),
+    !Password(~a, ~pw), !OwnerPassword(~a, ~pw),
+    !Factor(~a, ~rev, ~k), !Holds(~a, ~k),
+    Code(~a, ~rev, ~rc), !IssuedCode(~a, ~rev, ~rc), !OwnerCode(~a, ~rc),
+    Out(~a) ]
+
+/* ------------------------------------------------- adversary capabilities */
+
+rule Steal_Factor:
+  [ !Factor(a, rev, k) ]
+  --[ FactorStolen(a, rev) ]->
+  [ Out(k) ]
+
+rule Phish_Password:
+  [ !Password(a, pw) ]
+  --[ PasswordPhished(a) ]->
+  [ Out(pw) ]
+
+rule Leak_Recovery_Code:
+  [ !IssuedCode(a, rev, rc) ]
+  --[ RecoveryCodeLeaked(a, rev) ]->
+  [ Out(rc) ]
+
+rule Email_Reset:
+  [ !Kind(a, 'password_second_factor'), Fr(~pw) ]
+  --[ EmailReset(a) ]->
+  [ !Password(a, ~pw), Out(~pw) ]
+
+/* ------------------------------------------------ ordinary sign-in/session */
+
+rule Owner_Present_Factor:
+  [ !Holds(a, k) ]
+  -->
+  [ Present(a, k) ]
+
+rule Network_Present_Factor:
+  [ In(<a, k>) ]
+  -->
+  [ Present(a, k) ]
+
+/* One sign-in request: the method checks for the account kind (passkey
+   only, or password then second factor) feed one linear SignInReady fact;
+   the completing step checks the presented factor against the current
+   revision and issues the session in the same storage transaction. */
+rule Sign_In_Prepare_Passkey:
+  [ !Kind(a, 'passkey_only'), Present(a, k)[no_precomp] ]
+  -->
+  [ SignInReady(a, k) ]
+
+rule Sign_In_Prepare_Password_Second_Factor:
+  [ !Kind(a, 'password_second_factor'), !Password(a, pw), In(<a, pw>),
+    Present(a, k)[no_precomp] ]
+  -->
+  [ SignInReady(a, k) ]
+
+rule Sign_In_Complete:
+  [ ActiveRev(rev), !Factor(a, rev, k), SignInReady(a, k), Fr(~s) ]
+  --[ RevisionUsed(rev), EligibleSignIn(a, rev, k), OrdinarySession(a, rev, ~s) ]->
+  [ ActiveRev(rev), !Session(a, rev, ~s), Out(~s) ]
+
+rule Use_Session:
+  [ ActiveRev(rev), !Session(a, rev, s), In(s) ]
+  --[ RevisionUsed(rev), SessionUsed(a, rev, s) ]->
+  [ ActiveRev(rev) ]
+
+/* ---------------------------------------------------- recovery initiation */
+
+/* One uniform form: account identifier, optional password, optional code. */
+rule Owner_Submit_Unauthenticated:
+  [ !Kind(a, kind) ]
+  -->
+  [ Submission(a, 'none', 'none', 'owner') ]
+
+rule Owner_Submit_Password:
+  [ !OwnerPassword(a, pw) ]
+  -->
+  [ Submission(a, pw, 'none', 'owner') ]
+
+rule Owner_Submit_Code:
+  [ !OwnerCode(a, rc) ]
+  -->
+  [ Submission(a, 'none', rc, 'owner') ]
+
+rule Owner_Submit_Password_Code:
+  [ !OwnerPassword(a, pw), !OwnerCode(a, rc) ]
+  -->
+  [ Submission(a, pw, rc, 'owner') ]
+
+rule Network_Submit:
+  [ In(<a, pw, rc>) ]
+  -->
+  [ Submission(a, pw, rc, 'network') ]
+
+rule Server_Initiate_Unauthenticated:
+  [ Submission(a, 'none', 'none', ch)[no_precomp], !Kind(a, kind), Fr(~rs), Fr(~rid) ]
+  --[ RequestOpened(a, ~rid, ~rs, ch, 'none') ]->
+  [ RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
+    !RequestRecord(~rid, a, ~rs, 'none'), RecoveryCookie(ch, a, ~rs, ~rid) ]
+
+rule Server_Initiate_Password:
+  [ Submission(a, pw, 'none', ch)[no_precomp], !Password(a, pw), Fr(~rs), Fr(~rid) ]
+  --[ PasswordAccepted(a), RequestOpened(a, ~rid, ~rs, ch, 'password') ]->
+  [ RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
+    !RequestRecord(~rid, a, ~rs, 'password'), RecoveryCookie(ch, a, ~rs, ~rid) ]
+
+rule Server_Initiate_Code:
+  [ Submission(a, 'none', rc, ch)[no_precomp], ActiveRev(rev), Code(a, rev, rc),
+    Fr(~rs), Fr(~rid) ]
+  --[ RevisionUsed(rev), RecoveryCodeAccepted(a, rev),
+      RequestOpened(a, ~rid, ~rs, ch, 'code') ]->
+  [ ActiveRev(rev), RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
+    !RequestRecord(~rid, a, ~rs, 'code'), RecoveryCookie(ch, a, ~rs, ~rid) ]
+
+rule Server_Initiate_Password_Code:
+  [ Submission(a, pw, rc, ch)[no_precomp], !Password(a, pw), ActiveRev(rev),
+    Code(a, rev, rc), Fr(~rs), Fr(~rid) ]
+  --[ RevisionUsed(rev), PasswordAccepted(a), RecoveryCodeAccepted(a, rev),
+      RequestOpened(a, ~rid, ~rs, ch, 'password_code') ]->
+  [ ActiveRev(rev), RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
+    !RequestRecord(~rid, a, ~rs, 'password_code'),
+    RecoveryCookie(ch, a, ~rs, ~rid) ]
+
+/* The request_id is also sent to the #578 contact notification and may be
+   read from an adversarial #321 mailbox, so it is published; the cookie
+   secret rs stays with the owner. */
+rule Deliver_Cookie_Owner:
+  [ RecoveryCookie('owner', a, rs, rid) ]
+  -->
+  [ !OwnerRecovery(a, rs, rid), Out(rid) ]
+
+rule Deliver_Cookie_Network:
+  [ RecoveryCookie('network', a, rs, rid) ]
+  -->
+  [ Out(<rs, rid>) ]
+
+/* ------------------------------------- independent authorization (#315) */
+
+rule Owner_Convey_Request_Id:
+  [ !OwnerRecovery(a, rs, rid) ]
+  --[ Conveyed(a, rid) ]->
+  [ !IndependentClaim(a, rid) ]
+
+rule Operator_StepUp:
+  [ Fr(~op) ]
+  --[ OperatorStepUp(~op) ]->
+  [ !OperatorEvidence(~op) ]
+
+/* Exact request_id lookup: the pending request and the independently
+   conveyed claim must name the same request_id and account. */
+rule Operator_Issue_Permit:
+  [ Pending(rid, a, rs), !IndependentClaim(a, rid), !OperatorEvidence(op),
+    Fr(~p) ]
+  --[ PermitIssued(~p, rid, a, rs, op) ]->
+  [ Permit(~p, rid, a, rs) ]
+
+rule Expire_Permit:
+  [ Permit(p, rid, a, rs) ]
+  --[ PermitExpired(p) ]->
+  [ ]
+
+rule Expire_Recovery_Session:
+  [ RecoverySession(rs, rid, a) ]
+  --[ RecoverySessionExpired(rs) ]->
+  [ ]
+
+/* ------------------------------------------------ replacement enrollment */
+
+rule Owner_Redeem_Attempt:
+  [ !OwnerRecovery(a, rs, rid), Fr(~k) ]
+  -->
+  [ RedeemAttempt(rs, ~k), !Holds(a, ~k) ]
+
+rule Network_Redeem_Attempt:
+  [ In(<rs, k>) ]
+  -->
+  [ RedeemAttempt(rs, k) ]
+
+rule Server_Replace_Factor:
+  [ RedeemAttempt(rs, k)[no_precomp], RecoverySession(rs, rid, a),
+    Permit(p, rid, a, rs), ActiveRev(rev), !AccountRev(a, rev), Fr(~rev2) ]
+  --[ RevisionRevoked(rev), Replaced(a, rid, rs, rev, ~rev2), PermitRedeemed(p, rs),
+      OldFactorsRevoked(a, rev), UnusedRecoveryCodesRevoked(a, rev),
+      IdentityRevisionAdvanced(a, rev, ~rev2), FactorEnrolled(a, ~rev2, k) ]->
+  [ ActiveRev(~rev2), !AccountRev(a, ~rev2), !Factor(a, ~rev2, k) ]
+
+/* ------------------------------------------------------ negative controls */
+
+/* Treats a verified password plus recovery code as authorization. */
+rule Insecure_Replace_With_Password_And_Code:
+  [ !RequestRecord(rid, a, rs, 'password_code'), In(<rs, k>) ]
+  --[ InsecureReplaced(a, rid, rs, k) ]->
+  [ ]
+
+/* Approves by account instead of the independently conveyed request_id. */
+rule Insecure_Issue_Permit_By_Account:
+  [ !RequestRecord(rid, a, rs, meta), !OperatorEvidence(op) ]
+  --[ InsecurePermitIssued(rid, a, rs) ]->
+  [ ]
+
+/* Goal ranking for revision_revocation only. It changes the order in which
+   the prover solves goals, never the rules, lemma or proof obligations: the
+   revision events and the ActiveRev token chain are solved first, and the
+   untyped relay facts last, so the induction closes on the token chain
+   instead of enumerating recovery ceremonies. */
+tactic: revision_chain
+presort: s
+prio:
+    regex "RevisionUsed|RevisionRevoked"
+prio:
+    regex "ActiveRev\("
+deprio:
+    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\("
+
+/* ------------------------------------------- reachability (proved first) */
+
+/* Structural helper, proved first and reused: a revision is never used at
+   or after the step that revoked it, because revocation consumes its only
+   ActiveRev token and no rule re-creates an old revision. */
+lemma revision_revocation [use_induction, reuse, heuristic={revision_chain}]:
+  "All rev #u #r. RevisionUsed(rev) @ u & RevisionRevoked(rev) @ r ==> u < r"
+
+lemma network_recovery_request_reachable:
+  exists-trace
+  "Ex a rid rs meta #q. RequestOpened(a, rid, rs, 'network', meta) @ q"
+
+lemma passkey_only_recovery_with_code_reachable:
+  exists-trace
+  "Ex a rid rs rev rev2 p op k s #e #q #i #r #o.
+    AccountEnrolled(a, 'passkey_only') @ e &
+    RequestOpened(a, rid, rs, 'owner', 'code') @ q &
+    PermitIssued(p, rid, a, rs, op) @ i &
+    Replaced(a, rid, rs, rev, rev2) @ r &
+    EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    q < i & i < r & r < o"
+
+lemma passkey_only_recovery_without_code_reachable:
+  exists-trace
+  "Ex a rid rs rev rev2 p op k s #e #q #i #r #o.
+    AccountEnrolled(a, 'passkey_only') @ e &
+    RequestOpened(a, rid, rs, 'owner', 'none') @ q &
+    PermitIssued(p, rid, a, rs, op) @ i &
+    Replaced(a, rid, rs, rev, rev2) @ r &
+    EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    q < i & i < r & r < o"
+
+lemma password_second_factor_recovery_with_code_reachable:
+  exists-trace
+  "Ex a rid rs rev rev2 p op k s #e #q #i #r #o.
+    AccountEnrolled(a, 'password_second_factor') @ e &
+    RequestOpened(a, rid, rs, 'owner', 'password_code') @ q &
+    PermitIssued(p, rid, a, rs, op) @ i &
+    Replaced(a, rid, rs, rev, rev2) @ r &
+    EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    q < i & i < r & r < o"
+
+lemma password_second_factor_recovery_without_code_reachable:
+  exists-trace
+  "Ex a rid rs rev rev2 p op k s #e #q #i #r #o.
+    AccountEnrolled(a, 'password_second_factor') @ e &
+    RequestOpened(a, rid, rs, 'owner', 'password') @ q &
+    PermitIssued(p, rid, a, rs, op) @ i &
+    Replaced(a, rid, rs, rev, rev2) @ r &
+    EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    q < i & i < r & r < o"
+
+/* Non-vacuity for the #321 non-bypass lemma below: even after the password
+   is phished, an adversarial mailbox reset and a leaked recovery code, the
+   owner can still sign in with the unstolen second factor. */
+lemma password_email_code_compromise_with_owner_sign_in_reachable:
+  exists-trace
+  "Ex a rev k s #e #p #m #l #o.
+    AccountEnrolled(a, 'password_second_factor') @ e &
+    PasswordPhished(a) @ p & EmailReset(a) @ m & RecoveryCodeLeaked(a, rev) @ l &
+    EligibleSignIn(a, rev, k) @ o & OrdinarySession(a, rev, s) @ o &
+    not (Ex #t. FactorStolen(a, rev) @ t)"
+
+/* --------------------------------------------------------------- security */
+
+/* #321: email password reset is refused for passkey-only accounts. */
+lemma email_reset_rejected_for_passkey_only:
+  "All a #e #r.
+    AccountEnrolled(a, 'passkey_only') @ e & EmailReset(a) @ r ==> F"
+
+/* #321 non-bypass: for a password + second-factor account, a phished
+   password, an adversarial-mailbox reset and a leaked recovery code do not
+   yield an ordinary session without that revision's second factor: every
+   ordinary session presents an enrolled factor of the current revision, and
+   unless that revision's factor was stolen the adversary never learns it. */
+lemma password_email_code_do_not_bypass_second_factor:
+  "All a rev k s #e #o.
+    AccountEnrolled(a, 'password_second_factor') @ e &
+    EligibleSignIn(a, rev, k) @ o & OrdinarySession(a, rev, s) @ o
+    ==> (Ex #f. FactorEnrolled(a, rev, k) @ f & f < o) &
+        ( (Ex #t. FactorStolen(a, rev) @ t) | not (Ex #x. K(k) @ x) )"
+
+lemma replacement_requires_independent_permit:
+  "All a rid rs rev rev2 #r.
+    Replaced(a, rid, rs, rev, rev2) @ r
+    ==> Ex p op #c #o #i.
+          Conveyed(a, rid) @ c & OperatorStepUp(op) @ o &
+          PermitIssued(p, rid, a, rs, op) @ i &
+          c < i & o < i & i < r"
+
+lemma replacement_only_from_owner_request:
+  "All a rid rs rev rev2 #r.
+    Replaced(a, rid, rs, rev, rev2) @ r
+    ==> Ex meta #q. RequestOpened(a, rid, rs, 'owner', meta) @ q"
+
+lemma replacement_factor_not_adversary_chosen:
+  "All a rev k #e.
+    FactorEnrolled(a, rev, k) @ e & not (Ex #s. FactorStolen(a, rev) @ s)
+    ==> not (Ex #x. K(k) @ x)"
+
+lemma permit_single_use_before_expiry:
+  "All p rs #r.
+    PermitRedeemed(p, rs) @ r
+    ==> not (Ex #e. PermitExpired(p) @ e) &
+        not (Ex #e. RecoverySessionExpired(rs) @ e) &
+        not (Ex #r2. PermitRedeemed(p, rs) @ r2 & not (#r2 = #r))"
+
+lemma old_factor_rejected_after_replacement:
+  "All a rid rs rev rev2 k #r #s.
+    Replaced(a, rid, rs, rev, rev2) @ r & EligibleSignIn(a, rev, k) @ s
+    ==> s < r"
+
+lemma old_session_rejected_after_replacement:
+  "All a rid rs rev rev2 s #r #u.
+    Replaced(a, rid, rs, rev, rev2) @ r & SessionUsed(a, rev, s) @ u
+    ==> u < r"
+
+lemma unused_recovery_code_rejected_after_replacement:
+  "All a rid rs rev rev2 #r #c.
+    Replaced(a, rid, rs, rev, rev2) @ r & RecoveryCodeAccepted(a, rev) @ c
+    ==> c < r"
+
+lemma no_ordinary_session_from_recovery_ceremony:
+  "All a rid rs rev rev2 s #r #o.
+    Replaced(a, rid, rs, rev, rev2) @ r & OrdinarySession(a, rev2, s) @ o
+    ==> r < o &
+        (Ex k #e. EligibleSignIn(a, rev2, k) @ o & FactorEnrolled(a, rev2, k) @ e &
+                  #e = #r)"
+
+/* ------------------------------------------- negative-control witnesses */
+
+lemma password_and_code_alone_would_allow_takeover:
+  exists-trace
+  "Ex a rid rs k #q #x #i.
+    RequestOpened(a, rid, rs, 'network', 'password_code') @ q &
+    InsecureReplaced(a, rid, rs, k) @ i & K(k) @ x & x < i"
+
+lemma account_name_approval_would_admit_adversary_request:
+  exists-trace
+  "Ex a rid rs meta #q #i.
+    RequestOpened(a, rid, rs, 'network', meta) @ q &
+    InsecurePermitIssued(rid, a, rs) @ i"
+
+end

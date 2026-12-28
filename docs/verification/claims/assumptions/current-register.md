@@ -1,6 +1,6 @@
 # Current F* Assumption Register
 
-Last updated: 2026-09-14
+Last updated: 2026-12-28
 
 Status: current implementation baseline
 
@@ -548,3 +548,32 @@ they do not assert cryptographic hardness.
 | E: Encoding model boundaries | **0** | All 4 Base64url/Base64 properties proved with concrete implementations. |
 
 ---
+
+---
+
+## 5. Tamarin Protocol Premises: Local Authentication (#575)
+
+These are not F\* `assume val` declarations. They are the premises of the
+symbolic theories `proofs/tamarin/local_auth/webauthn_downgrade.spthy` and
+`proofs/tamarin/local_auth/lost_factor_recovery.spthy`. They are recorded here
+and as `tamarin-local-auth-protocol-premises` in
+`spec/assumption-register.json` with status `specified-not-attested`. The
+theories are design contracts. They do not claim a mounted HTTP ceremony, the
+Rust implementation or a refinement, and they do not expand the paused
+product-wide Task 3 claim.
+
+| Premise | Modelled as | Not covered by the theories |
+|---|---|---|
+| Network | Dolev-Yao: every server input is read from `In()`. | — |
+| Browser origin enforcement | The honest browser writes the invoking origin into client data and selects only RP IDs that WebAuthn permits for that origin (`!OriginMaySelectRp`). | Browser implementation correctness. |
+| Authenticator boundary | Keys stay inside unless `Reveal_Credential_Key` fires; UP and UV are reported honestly. | Signature counters, TOTP replay and BE/BS flags (F\* and Kani `local_auth` evidence). |
+| Cryptographic providers | Perfect signatures and hashes (Tamarin builtins). | Computational security. |
+| Enrollment | Trusted setup rules; #570 attestation verification is abstracted as correct. | The offline attestation, MDS and CRL verifier. |
+| Owner channel | Only the restricted recovery cookie (`rs`) is secret to the owner. The `request_id` may be observed through the contact notification, so `Deliver_Cookie_Owner` publishes it with `Out(rid)`. | TLS and cookie handling. |
+| Independent recovery authority | The operator verifies the owner on an independent channel and approves the exact `request_id`. `Operator_StepUp` and `IndependentClaim` stand in for #315 management step-up. | The management step-up implementation. |
+| Atomic storage | One linear challenge per issued challenge. Factor replacement is one transaction that consumes the account's current revision token. | Refinement of the atomic replacement against #571 storage. |
+| Clock | Abstract. `Expire_Permit` and `Expire_Recovery_Session` consume linear facts, so redemption requires `min(approved_at + permit_ttl, recovery_session_expires_at)`; TOTP time steps are public network values. | Clock accuracy and skew. |
+| Abuse controls | — | Anti-enumeration, quotas, rate limits, dummy responses, timing and replacement-policy evaluation. |
+
+Rules prefixed `Insecure_` are negative controls. Each is witnessed by an
+exists-trace lemma and is not counted by the intended lemmas.
