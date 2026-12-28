@@ -93,8 +93,8 @@ and admitted by `scripts/validation/admit_tamarin_lemmas.py` under the
 
 | Model | Lemmas | Notes |
 |---|---|---|
-| local_auth/webauthn_downgrade.spthy | 17 (8 reachability, including the passwordless `attested_hardware_key` path; 7 security; 2 negative-control witnesses) | Five #531 / #579 profiles under a fixed-rank ACR order. Covers injective agreement, single challenge acceptance, a different-origin intermediary, and no downgrade under a phishing-resistant requirement. |
-| local_auth/lost_factor_recovery.spthy | 19 (1 induction helper `revision_revocation`; 6 reachability; 10 security; 2 negative-control witnesses) | Lost last factor, with and without a recovery code. Covers the independent #315 permit, the #321 email-reset non-bypass, single-use permits, revocation of old factors, sessions and unused codes, and no ordinary session from recovery. `revision_revocation` uses the goal-ordering tactic `revision_chain`. |
+| local_auth/webauthn_downgrade.spthy | 19 (9 reachability, witnessing both password-paired and passwordless `attested_hardware_key` paths plus challenge rejection; 8 security; 2 negative-control witnesses) | Five #531 / #579 profiles under a fixed-rank ACR order. Covers pre-verification transaction-bound challenge consumption (including rejected attempts), injective agreement, a different-origin intermediary, and no downgrade under a phishing-resistant requirement. |
+| local_auth/lost_factor_recovery.spthy | 20 (1 induction helper `revision_revocation`; 6 reachability; 11 security; 2 negative-control witnesses) | Lost last factor, with and without a recovery code. Covers the independent #315 permit, the #321 email-reset and session-authority non-bypass, single-use permits before abstract linear-token expiry, revocation of old factors, sessions and unused codes, and no ordinary session from recovery. `revision_revocation` uses the goal-ordering tactic `revision_chain`. |
 
 Premises are recorded in
 `docs/verification/claims/assumptions/current-register.md` §5. Model scope is

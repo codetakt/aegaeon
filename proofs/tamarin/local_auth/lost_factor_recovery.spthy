@@ -11,11 +11,13 @@ begin
    - Network: Dolev-Yao. The adversary may open recovery requests for any
      account, submitting any password or recovery code it knows, and redeem
      with any recovery cookie it knows.
-   - Owner channel: the only owner-only secret is the restricted recovery
-     cookie (rs) issued to the owner's own submission (TLS to the exact
-     issuer origin). Its request_id may be observed through the #578 contact
-     notification, so Deliver_Cookie_Owner publishes it with Out(rid). A
-     network submission's cookie and request_id go to the adversary.
+   - Owner channel: the owner's ordinary session cookie (s) and restricted
+     recovery cookie (rs) are delivered privately to the owner's browser
+     (TLS to the exact issuer origin, modelled as !OwnerSession and
+     !OwnerRecovery). A recovery request's request_id may be observed through
+     the #578 contact notification, so Deliver_Cookie_Owner publishes it with
+     Out(rid). A network sign-in or recovery submission delivers its session or
+     recovery cookie and request_id to the adversary.
    - Independent recovery authority: Owner_Convey_Request_Id is the owner
      conveying the exact request_id over an independent channel; the operator
      verifies the owner's identity there and approves only that exact
@@ -25,10 +27,14 @@ begin
      be phished; recovery codes may leak; the #321 mailbox may be adversarial
      (Email_Reset publishes a new password; it exists only for accounts that
      already have a password row and never touches factors).
-   - Clock: permit_ttl and recovery-session expiry are modelled by
-     Expire_Permit and Expire_Recovery_Session consuming the linear facts, so
-     redemption needs both alive: min(approved_at + permit_ttl,
-     recovery_session_expires_at).
+   - Clock and TTL premises: permit and recovery-session validity are modelled
+     abstractly as two independent linear tokens (Permit and RecoverySession)
+     with nondeterministic expiry rules (Expire_Permit and
+     Expire_Recovery_Session), proving that redemption requires both tokens to
+     remain unconsumed and unexpired. Wall-clock timestamps, finite TTL bounds,
+     and the min(approved_at + permit_ttl, recovery_session_expires_at)
+     deadline arithmetic are not computed in Tamarin and remain external
+     implementation premises (#571 / #579).
    - Atomic storage: the account row's organization_identity_revision is
      split into the persistent binding !AccountRev(a, rev) (each fresh
      revision belongs to exactly one account) and the unary linear token
@@ -41,10 +47,11 @@ begin
      Because the old token is consumed and never re-created, revision_revocation
      is proved first by induction and reused by the revocation lemmas; its
      proof search uses the revision_chain tactic, which only orders goals.
-   - Relay facts (Present, Submission, RedeemAttempt) carry untyped network
-     input; their consuming premises are marked [no_precomp] so source
-     precomputation does not saturate on them. This annotation only affects
-     precomputation and does not change the rule semantics.
+   - Relay facts (Present, SessionAttempt, Submission, RedeemAttempt) carry
+     caller-channel or untyped network input; their consuming premises are
+     marked [no_precomp] so source precomputation does not saturate on them.
+     This annotation only affects precomputation and does not change the rule
+     semantics.
    - Anti-enumeration, quotas, rate limits, dummy responses, timing and
      replacement-policy evaluation (#579 / hardware-only) are outside this
      symbolic theory.
@@ -98,36 +105,64 @@ rule Email_Reset:
 rule Owner_Present_Factor:
   [ !Holds(a, k) ]
   -->
-  [ Present(a, k) ]
+  [ Present(a, k, 'owner') ]
 
 rule Network_Present_Factor:
   [ In(<a, k>) ]
   -->
-  [ Present(a, k) ]
+  [ Present(a, k, 'network') ]
 
 /* One sign-in request: the method checks for the account kind (passkey
-   only, or password then second factor) feed one linear SignInReady fact;
-   the completing step checks the presented factor against the current
-   revision and issues the session in the same storage transaction. */
+   only, or password then second factor) feed one linear SignInReady fact
+   preserving the caller channel; the completing step checks the presented
+   factor against the current revision and delivers the session cookie on
+   that channel. */
 rule Sign_In_Prepare_Passkey:
-  [ !Kind(a, 'passkey_only'), Present(a, k)[no_precomp] ]
+  [ !Kind(a, 'passkey_only'), Present(a, k, ch)[no_precomp] ]
   -->
-  [ SignInReady(a, k) ]
+  [ SignInReady(a, k, ch) ]
 
-rule Sign_In_Prepare_Password_Second_Factor:
-  [ !Kind(a, 'password_second_factor'), !Password(a, pw), In(<a, pw>),
-    Present(a, k)[no_precomp] ]
+rule Sign_In_Prepare_Password_Second_Factor_Owner:
+  [ !Kind(a, 'password_second_factor'), !OwnerPassword(a, pw),
+    !Password(a, pw), Present(a, k, 'owner')[no_precomp] ]
   -->
-  [ SignInReady(a, k) ]
+  [ SignInReady(a, k, 'owner') ]
+
+rule Sign_In_Prepare_Password_Second_Factor_Network:
+  [ !Kind(a, 'password_second_factor'), !Password(a, pw), In(<a, pw>),
+    Present(a, k, 'network')[no_precomp] ]
+  -->
+  [ SignInReady(a, k, 'network') ]
 
 rule Sign_In_Complete:
-  [ ActiveRev(rev), !Factor(a, rev, k), SignInReady(a, k), Fr(~s) ]
-  --[ RevisionUsed(rev), EligibleSignIn(a, rev, k), OrdinarySession(a, rev, ~s) ]->
-  [ ActiveRev(rev), !Session(a, rev, ~s), Out(~s) ]
+  [ ActiveRev(rev), !Factor(a, rev, k), SignInReady(a, k, ch), Fr(~s) ]
+  --[ RevisionUsed(rev), EligibleSignIn(a, rev, k),
+      OrdinarySession(a, rev, ~s), SessionChannel(a, rev, ~s, ch) ]->
+  [ ActiveRev(rev), !Session(a, rev, ~s), SessionCookie(ch, a, rev, ~s) ]
+
+rule Deliver_Session_Owner:
+  [ SessionCookie('owner', a, rev, s) ]
+  -->
+  [ !OwnerSession(a, rev, s) ]
+
+rule Deliver_Session_Network:
+  [ SessionCookie('network', a, rev, s) ]
+  -->
+  [ Out(s) ]
+
+rule Owner_Present_Session:
+  [ !OwnerSession(a, rev, s) ]
+  -->
+  [ SessionAttempt(s, 'owner') ]
+
+rule Network_Present_Session:
+  [ In(s) ]
+  -->
+  [ SessionAttempt(s, 'network') ]
 
 rule Use_Session:
-  [ ActiveRev(rev), !Session(a, rev, s), In(s) ]
-  --[ RevisionUsed(rev), SessionUsed(a, rev, s) ]->
+  [ ActiveRev(rev), !Session(a, rev, s), SessionAttempt(s, ch)[no_precomp] ]
+  --[ RevisionUsed(rev), SessionUsed(a, rev, s), SessionUsedBy(a, rev, s, ch) ]->
   [ ActiveRev(rev) ]
 
 /* ---------------------------------------------------- recovery initiation */
@@ -276,7 +311,7 @@ prio:
 prio:
     regex "ActiveRev\("
 deprio:
-    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\("
+    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\(|SessionCookie\(|SessionAttempt\("
 
 /* ------------------------------------------- reachability (proved first) */
 
@@ -298,6 +333,7 @@ lemma passkey_only_recovery_with_code_reachable:
     PermitIssued(p, rid, a, rs, op) @ i &
     Replaced(a, rid, rs, rev, rev2) @ r &
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o"
 
 lemma passkey_only_recovery_without_code_reachable:
@@ -308,6 +344,7 @@ lemma passkey_only_recovery_without_code_reachable:
     PermitIssued(p, rid, a, rs, op) @ i &
     Replaced(a, rid, rs, rev, rev2) @ r &
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o"
 
 lemma password_second_factor_recovery_with_code_reachable:
@@ -318,6 +355,7 @@ lemma password_second_factor_recovery_with_code_reachable:
     PermitIssued(p, rid, a, rs, op) @ i &
     Replaced(a, rid, rs, rev, rev2) @ r &
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o"
 
 lemma password_second_factor_recovery_without_code_reachable:
@@ -328,17 +366,22 @@ lemma password_second_factor_recovery_without_code_reachable:
     PermitIssued(p, rid, a, rs, op) @ i &
     Replaced(a, rid, rs, rev, rev2) @ r &
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
+    SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o"
 
-/* Non-vacuity for the #321 non-bypass lemma below: even after the password
-   is phished, an adversarial mailbox reset and a leaked recovery code, the
-   owner can still sign in with the unstolen second factor. */
+/* Non-vacuity for the #321 non-bypass lemmas below: even after the password
+   is phished, an adversarial mailbox reset and a leaked recovery code have all
+   occurred, the owner can still sign in and use the resulting session with the
+   unstolen second factor. */
 lemma password_email_code_compromise_with_owner_sign_in_reachable:
   exists-trace
-  "Ex a rev k s #e #p #m #l #o.
+  "Ex a rev k s #e #p #m #l #o #u.
     AccountEnrolled(a, 'password_second_factor') @ e &
     PasswordPhished(a) @ p & EmailReset(a) @ m & RecoveryCodeLeaked(a, rev) @ l &
     EligibleSignIn(a, rev, k) @ o & OrdinarySession(a, rev, s) @ o &
+    SessionChannel(a, rev, s, 'owner') @ o &
+    SessionUsedBy(a, rev, s, 'owner') @ u &
+    p < o & m < o & l < o & o < u &
     not (Ex #t. FactorStolen(a, rev) @ t)"
 
 /* --------------------------------------------------------------- security */
@@ -350,15 +393,26 @@ lemma email_reset_rejected_for_passkey_only:
 
 /* #321 non-bypass: for a password + second-factor account, a phished
    password, an adversarial-mailbox reset and a leaked recovery code do not
-   yield an ordinary session without that revision's second factor: every
-   ordinary session presents an enrolled factor of the current revision, and
-   unless that revision's factor was stolen the adversary never learns it. */
+   yield an ordinary session or session secret without that revision's second
+   factor: unless that revision's factor was stolen, every ordinary session is
+   delivered on the owner channel and neither the factor nor the session secret
+   is known to the adversary. */
 lemma password_email_code_do_not_bypass_second_factor:
   "All a rev k s #e #o.
     AccountEnrolled(a, 'password_second_factor') @ e &
     EligibleSignIn(a, rev, k) @ o & OrdinarySession(a, rev, s) @ o
     ==> (Ex #f. FactorEnrolled(a, rev, k) @ f & f < o) &
-        ( (Ex #t. FactorStolen(a, rev) @ t) | not (Ex #x. K(k) @ x) )"
+        ( (Ex #t. FactorStolen(a, rev) @ t) |
+          ( SessionChannel(a, rev, s, 'owner') @ o &
+            not (Ex #x. K(k) @ x) &
+            not (Ex #y. K(s) @ y) ) )"
+
+/* Session-authority non-bypass: the adversary can never exercise an ordinary
+   session without stealing that revision's authenticator factor. */
+lemma adversary_session_use_requires_stolen_factor:
+  "All a rev s #u.
+    SessionUsedBy(a, rev, s, 'network') @ u
+    ==> Ex #t. FactorStolen(a, rev) @ t & t < u"
 
 lemma replacement_requires_independent_permit:
   "All a rid rs rev rev2 #r.

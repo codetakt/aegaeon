@@ -699,17 +699,19 @@ protocol premises are listed in
 
 `webauthn_downgrade.spthy` covers the five #531 / #579 profiles under the
 fixed-rank ACR order and the orthogonal phishing-resistant requirement. That
-includes the passwordless UV path for `attested_hardware_key`. Its lemmas
-state the following:
+includes separate reachability witnesses for both the password-paired and
+passwordless UV `attested_hardware_key` paths, plus a shared transaction-bound
+challenge claim step before verification. Its lemmas state the following:
 
 - injective agreement on account, credential, RP ID, origin and challenge;
-- single acceptance per issued challenge;
+- single claim per issued challenge and non-acceptance after a rejected finish
+  attempt;
 - rejection of a different-origin intermediary;
 - that the achieved profile has matching method evidence;
 - no downgrade to TOTP, recovery codes or #321 email reset under a
   phishing-resistant requirement.
 
-Matrix rows WEBAUTHN-006 and WEBAUTHN-007 cite three of these lemmas and stay
+Matrix rows WEBAUTHN-006 and WEBAUTHN-007 cite four of these lemmas and stay
 `partial`.
 
 `lost_factor_recovery.spthy` covers both lost-last-factor cases, with and
@@ -717,8 +719,11 @@ without a recovery code. Its lemmas state the following:
 
 - replacement enrollment requires an independent #315 permit for the owner's
   exact request, even after a valid password or recovery code;
-- the #321 email reset alone does not bypass the second factor;
-- the permit is single-use before expiry;
+- a phished password, #321 email reset, and leaked recovery code neither bypass
+  the second factor nor expose an honest owner's ordinary session secret or let
+  the adversary exercise session authority without stealing the factor;
+- the permit is single-use while both the permit and recovery-session linear
+  tokens remain unexpired;
 - old factors, sessions and unused recovery codes are rejected after
   replacement;
 - the recovery ceremony itself issues no ordinary session.
@@ -729,12 +734,16 @@ The account revision is split into a persistent binding `!AccountRev` and a
 unary linear token `ActiveRev`. The helper `revision_revocation` is proved by
 induction and reused. Its proof search uses the `revision_chain` tactic,
 which changes only the order in which goals are solved. Sign-in is split into
-a factor-presentation step and a completion step. The split represents the
-same single request.
+a channel-preserving factor-presentation step and a completion step. The split
+represents the same single request.
 
 The following are abstractions, not implementation correspondence:
 
-- `Expire_Permit` and `Expire_Recovery_Session` model the clock abstractly.
+- `Expire_Permit` and `Expire_Recovery_Session` model simultaneous liveness of
+  two independent linear tokens; wall-clock timestamps, finite TTL bounds and
+  the `min(approved_at + permit_ttl, recovery_session_expires_at)` deadline
+  arithmetic are external implementation obligations (#571 / #579), not
+  evaluated inside Tamarin.
 - `Operator_StepUp` and `IndependentClaim` stand in for trusted inputs.
 - `Server_Replace_Factor` replaces factors atomically. Its refinement against
   the #571 storage is separate.

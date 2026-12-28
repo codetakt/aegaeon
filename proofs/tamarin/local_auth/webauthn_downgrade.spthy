@@ -36,8 +36,9 @@ begin
      (Server_Hardware_Key_Finish), or passwordless through the discoverable
      ceremony with UV, including hardware-only accounts without a usable
      password (Server_Hardware_Key_Passwordless_Finish).
-   - Atomic storage: a challenge is one linear fact; every identifiable
-     finish attempt, accepted or rejected, consumes it. This is the
+   - Atomic storage: a challenge is one linear fact; every incoming finish
+     request for transaction tx atomically claims and consumes Challenge(tx,
+     chal) before verification splits into acceptance or rejection. This is the
      symbolic counterpart of the durable single-use claim (#566).
    No restriction assumes a result. Rules prefixed Insecure_ are negative
    controls whose events are not counted by the intended lemmas. */
@@ -214,27 +215,41 @@ rule Server_Second_Factor_Begin:
   [ SecondFactorPending(tx, user, required, flag), Challenge(tx, ~chal),
     Out(~chal) ]
 
+/* Durable single-use claim (#566): an incoming finish request for transaction
+   tx atomically consumes Challenge(tx, chal) before verification splits into
+   acceptance or rejection, so a failed signature check never leaves the
+   challenge available for a retry. */
+rule Server_Claim_Second_Factor_Challenge:
+  [ SecondFactorPending(tx, user, required, flag), Challenge(tx, chal),
+    In(<tx, attempt>) ]
+  --[ ChallengeClaimed(tx, chal) ]->
+  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt) ]
+
+rule Server_Claim_Passkey_Challenge:
+  [ PasskeyPending(tx, required, flag), Challenge(tx, chal),
+    In(<tx, attempt>) ]
+  --[ ChallengeClaimed(tx, chal) ]->
+  [ ClaimedPasskey(tx, required, flag, chal, attempt) ]
+
 rule Server_Security_Key_Finish:
   let cdata = <'webauthn.get', chal, 'rp_origin'>
       adata = <h('rp_id'), 'up'>
+      attempt = <cid, cdata, adata, sig, uh>
   in
-  [ SecondFactorPending(tx, user, required, flag), Challenge(tx, chal),
-    !ServerCred(user, cid, pkey, 'roaming', 'up', uh),
-    In(<cid, cdata, adata, sig, uh>) ]
+  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt),
+    !ServerCred(user, cid, pkey, 'roaming', 'up', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
-      ChallengeClaimed(chal),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'roaming', 'up') ]->
   [ Achieved(tx, user, 'password_plus_security_key', required, flag) ]
 
 rule Server_Hardware_Key_Finish:
   let cdata = <'webauthn.get', chal, 'rp_origin'>
       adata = <h('rp_id'), 'up_uv'>
+      attempt = <cid, cdata, adata, sig, uh>
   in
-  [ SecondFactorPending(tx, user, required, flag), Challenge(tx, chal),
-    !ServerCred(user, cid, pkey, 'hwk', 'up_uv', uh),
-    In(<cid, cdata, adata, sig, uh>) ]
+  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt),
+    !ServerCred(user, cid, pkey, 'hwk', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
-      ChallengeClaimed(chal),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') ]->
   [ Achieved(tx, user, 'attested_hardware_key', required, flag) ]
 
@@ -244,12 +259,11 @@ rule Server_Hardware_Key_Finish:
 rule Server_Hardware_Key_Passwordless_Finish:
   let cdata = <'webauthn.get', chal, 'rp_origin'>
       adata = <h('rp_id'), 'up_uv'>
+      attempt = <cid, cdata, adata, sig, uh>
   in
-  [ PasskeyPending(tx, required, flag), Challenge(tx, chal),
-    !ServerCred(user, cid, pkey, 'hwk', 'up_uv', uh),
-    In(<cid, cdata, adata, sig, uh>) ]
+  [ ClaimedPasskey(tx, required, flag, chal, attempt),
+    !ServerCred(user, cid, pkey, 'hwk', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
-      ChallengeClaimed(chal),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') ]->
   [ Achieved(tx, user, 'attested_hardware_key', required, flag) ]
 
@@ -265,21 +279,25 @@ rule Server_Begin_Passkey:
 rule Server_Passkey_Finish:
   let cdata = <'webauthn.get', chal, 'rp_origin'>
       adata = <h('rp_id'), 'up_uv'>
+      attempt = <cid, cdata, adata, sig, uh>
   in
-  [ PasskeyPending(tx, required, flag), Challenge(tx, chal),
-    !ServerCred(user, cid, pkey, 'passkey', 'up_uv', uh),
-    In(<cid, cdata, adata, sig, uh>) ]
+  [ ClaimedPasskey(tx, required, flag, chal, attempt),
+    !ServerCred(user, cid, pkey, 'passkey', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
-      ChallengeClaimed(chal),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'passkey', 'up_uv') ]->
   [ Achieved(tx, user, 'passkey_uv', required, flag) ]
 
-/* An identifiable finish attempt that fails verification still consumes the
-   challenge (#531). Rejection is not conditioned on the input, so this rule
-   over-approximates every failing input. */
-rule Server_Finish_Reject:
-  [ Challenge(tx, chal), In(<tx, attempt>) ]
-  --[ ChallengeClaimed(chal), FinishRejected(tx, chal) ]->
+/* Any claimed finish attempt that fails parsing, origin/RP/credential checks,
+   or signature verification terminates here after Challenge(tx, chal) has
+   already been consumed (#531 / #566). */
+rule Server_Second_Factor_Reject:
+  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt) ]
+  --[ FinishRejected(tx, chal) ]->
+  [ ]
+
+rule Server_Passkey_Reject:
+  [ ClaimedPasskey(tx, required, flag, chal, attempt) ]
+  --[ FinishRejected(tx, chal) ]->
   [ ]
 
 rule Server_Issue_Session:
@@ -297,14 +315,14 @@ rule Server_Issue_Session_Phishing_Resistant:
 
 /* ------------------------------------------------------ negative controls */
 
-/* Omits the exact-origin comparison. */
+/* Omits the exact-origin comparison on a claimed passkey challenge. */
 rule Insecure_Passkey_Finish_Any_Origin:
   let cdata = <'webauthn.get', chal, origin>
       adata = <h('rp_id'), 'up_uv'>
+      attempt = <cid, cdata, adata, sig, uh>
   in
-  [ PasskeyPending(tx, required, flag), Challenge(tx, chal),
-    !ServerCred(user, cid, pkey, 'passkey', 'up_uv', uh),
-    In(<cid, cdata, adata, sig, uh>) ]
+  [ ClaimedPasskey(tx, required, flag, chal, attempt),
+    !ServerCred(user, cid, pkey, 'passkey', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
       InsecureWebAuthnAccepted(tx, user, cid, origin, chal) ]->
   [ ]
@@ -349,10 +367,12 @@ lemma passkey_uv_session_reachable:
 
 lemma attested_hardware_key_session_reachable:
   exists-trace
-  "Ex tx user env required flag cid chal #b #a #s.
+  "Ex tx user env required flag cid chal #p #b #a #s.
+    PasswordAccepted(tx, user) @ p &
     BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') @ a &
     SessionIssued(tx, user, env, 'attested_hardware_key', required, flag) @ s &
+    p < a & a < s &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma attested_hardware_key_passwordless_session_reachable:
@@ -375,11 +395,23 @@ lemma passkey_satisfies_totp_requirement_reachable:
   "Ex tx user env flag #s.
     SessionIssued(tx, user, env, 'passkey_uv', 'password_plus_totp', flag) @ s"
 
+lemma rejected_webauthn_attempt_reachable:
+  exists-trace
+  "Ex tx chal #c #r.
+    ChallengeIssued(tx, chal) @ c & FinishRejected(tx, chal) @ r & c < r"
+
 /* --------------------------------------------------------------- security */
 
 lemma challenge_single_acceptance:
-  "All chal #i #j. ChallengeClaimed(chal) @ i & ChallengeClaimed(chal) @ j
+  "All tx1 tx2 chal #i #j.
+    ChallengeClaimed(tx1, chal) @ i & ChallengeClaimed(tx2, chal) @ j
     ==> #i = #j"
+
+lemma rejected_attempt_consumes_challenge:
+  "All tx chal #r.
+    FinishRejected(tx, chal) @ r
+    ==> not (Ex tx2 user cid kind uvf #a.
+               WebAuthnAccepted(tx2, user, cid, 'rp_id', 'rp_origin', chal, kind, uvf) @ a)"
 
 lemma webauthn_injective_agreement:
   "All tx user cid chal kind uvf #i.

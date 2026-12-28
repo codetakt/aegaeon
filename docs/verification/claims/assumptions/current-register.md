@@ -569,10 +569,10 @@ product-wide Task 3 claim.
 | Authenticator boundary | Keys stay inside unless `Reveal_Credential_Key` fires; UP and UV are reported honestly. | Signature counters, TOTP replay and BE/BS flags (F\* and Kani `local_auth` evidence). |
 | Cryptographic providers | Perfect signatures and hashes (Tamarin builtins). | Computational security. |
 | Enrollment | Trusted setup rules; #570 attestation verification is abstracted as correct. | The offline attestation, MDS and CRL verifier. |
-| Owner channel | Only the restricted recovery cookie (`rs`) is secret to the owner. The `request_id` may be observed through the contact notification, so `Deliver_Cookie_Owner` publishes it with `Out(rid)`. | TLS and cookie handling. |
+| Owner channel | The owner's ordinary session cookie (`s`) and restricted recovery cookie (`rs`) are delivered privately to the owner (`!OwnerSession` and `!OwnerRecovery`). A recovery `request_id` may be observed through the contact notification, so `Deliver_Cookie_Owner` publishes it with `Out(rid)`. | TLS and browser cookie handling. |
 | Independent recovery authority | The operator verifies the owner on an independent channel and approves the exact `request_id`. `Operator_StepUp` and `IndependentClaim` stand in for #315 management step-up. | The management step-up implementation. |
-| Atomic storage | One linear challenge per issued challenge. Factor replacement is one transaction that consumes the account's current revision token. | Refinement of the atomic replacement against #571 storage. |
-| Clock | Abstract. `Expire_Permit` and `Expire_Recovery_Session` consume linear facts, so redemption requires `min(approved_at + permit_ttl, recovery_session_expires_at)`; TOTP time steps are public network values. | Clock accuracy and skew. |
+| Atomic storage | One linear challenge per issued challenge, claimed and consumed before verification splits into acceptance or rejection. Factor replacement is one transaction that consumes the account's current revision token. | Refinement of challenge consumption against #566 and atomic replacement against #571 storage. |
+| Clock and TTL arithmetic | Abstract linear-token liveness. `Expire_Permit` and `Expire_Recovery_Session` consume linear facts so redemption requires both tokens to remain unexpired; TOTP time steps are public network values. | Wall-clock timestamps, finite TTL bounds, `min(approved_at + permit_ttl, recovery_session_expires_at)` deadline arithmetic (#571 / #579), clock accuracy and skew. |
 | Abuse controls | — | Anti-enumeration, quotas, rate limits, dummy responses, timing and replacement-policy evaluation. |
 
 Rules prefixed `Insecure_` are negative controls. Each is witnessed by an

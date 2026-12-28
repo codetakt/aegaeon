@@ -6634,6 +6634,9 @@ global:
   - type: tamarin
     file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
     lemma: challenge_single_acceptance
+  - type: tamarin
+    file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
+    lemma: rejected_attempt_consumes_challenge
   tests:
   - crates/pure/src/local_auth/tests.rs
   - crates/server/src/local_credentials/challenges/tests.rs
