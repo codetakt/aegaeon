@@ -98,6 +98,11 @@ CORRUPTIONS = [
     "ALTER TABLE aegaeon.end_user_totp_factors OWNER TO catalog_runtime",
     "ALTER TABLE aegaeon.end_user_recovery_requests OWNER TO catalog_runtime",
     "DROP TRIGGER password_incarnation_guard ON aegaeon.end_user_password_credentials",
+    (
+        "CREATE OR REPLACE TRIGGER webauthn_counter_guard BEFORE UPDATE OF credential_id "
+        "ON aegaeon.end_user_webauthn_credentials FOR EACH ROW "
+        "EXECUTE FUNCTION aegaeon.subject_history_factor_guard()"
+    ),
     "ALTER TABLE aegaeon.end_user_webauthn_credentials DISABLE TRIGGER factor_state_guard",
     "ALTER TABLE aegaeon.end_user_totp_factors ENABLE ROW LEVEL SECURITY",
     "GRANT DELETE ON aegaeon.end_user_totp_replay_state TO catalog_runtime",
