@@ -66,7 +66,7 @@ pub(crate) async fn complete(
         Purpose::PasswordRecovery => pending.target.ok_or(AuthorityError::Forbidden)?.0,
     };
     let credential_id: Uuid = sqlx::query_scalar("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES ($1,$2,'ACTIVE') ON CONFLICT(end_user_id) DO UPDATE
-        SET id=gen_random_uuid(),security_revision=end_user_password_credentials.security_revision+1,
+        SET id=gen_random_uuid(),security_revision=CASE WHEN end_user_password_credentials.security_revision=9223372036854775807 THEN 9223372036854775807 ELSE end_user_password_credentials.security_revision+1 END,
             password_hash=EXCLUDED.password_hash,status='ACTIVE',revoked_by_administrator_id=NULL,last_used_at=NULL,updated_at=now() RETURNING id")
         .bind(user).bind(password_hash.ok_or(AuthorityError::Forbidden)?).fetch_one(&mut **tx).await?;
     sqlx::query("UPDATE aegaeon.end_user_recovery_tokens SET revoked_at=now() WHERE end_user_id=$1 AND redeemed_at IS NULL AND revoked_at IS NULL")

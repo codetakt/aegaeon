@@ -4,6 +4,7 @@ use crate::organizations::invitations::transport::fixture::Fixture as Transport;
 use std::time::Duration;
 mod creation;
 mod refusals;
+mod revision_saturation;
 const PASSWORD: &str = "enrollment-private-password-v1";
 
 async fn enable(f: &RecipientFixture) -> TestResult {

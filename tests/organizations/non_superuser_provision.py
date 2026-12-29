@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import psycopg
+from factor_management_privileges import verify_factor_management_privileges
 from managed_admin_provision import verify_managed_admin
 from management_role_authority import (
     verify_management_role_authority,
@@ -450,6 +451,7 @@ def prepare_and_verify(root, fixture, log, url):
     names = json.loads((directory / "owned-resources.json").read_text())
     database_url = url.replace("/postgres?", "/" + names["database"] + "?")
     failures = verify_roles(database_url, names)
+    failures.update(verify_factor_management_privileges(fixture, names, database_url))
     failures.update(management_refusals)
     failures.update(verify_management_memberships(fixture, names, url, directory))
     failures.update(

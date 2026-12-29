@@ -151,26 +151,39 @@ GRANT SELECT,INSERT ON aegaeon.audit_events, aegaeon.audit_events_default TO :"r
 GRANT SELECT ON aegaeon.user_attribute_sources, aegaeon.active_runtime_environments TO :"runtime_role";
 -- SELECT FOR SHARE on this joined view requires one updateable view column.
 GRANT UPDATE(configuration_version_id) ON aegaeon.active_runtime_environments TO :"runtime_role";
--- Verify transitive privileges of a separate management actor before commit.
+-- Verify each SET-reachable role and its inherited privileges before commit.
 \if :local_auth_writer
 \else
-SELECT (
-    pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_totp_factors','encrypted_seed','SELECT')
- OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_recovery_codes','verifier','SELECT')
- OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','x5c','SELECT')
- OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','public_key','SELECT')
- OR pg_catalog.has_any_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_handles','SELECT,INSERT,UPDATE')
- OR pg_catalog.has_any_column_privilege(:'runtime_role','aegaeon.end_user_totp_replay_state','SELECT,INSERT,UPDATE')
- OR pg_catalog.has_table_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','INSERT')
- OR pg_catalog.has_table_privilege(:'runtime_role','aegaeon.end_user_totp_factors','INSERT')
- OR pg_catalog.has_table_privilege(:'runtime_role','aegaeon.end_user_recovery_codes','INSERT')
- OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_webauthn_credentials','sign_count','UPDATE')
- OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_totp_factors','encrypted_seed','UPDATE')
- OR pg_catalog.has_column_privilege(:'runtime_role','aegaeon.end_user_recovery_permits','consumed_at','UPDATE')
+SELECT EXISTS (
+ SELECT 1 FROM pg_catalog.pg_roles AS reachable
+ WHERE pg_catalog.pg_has_role(:'runtime_role', reachable.oid, 'SET')
+ AND (
+    pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_totp_factors','encrypted_seed','SELECT')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_recovery_codes','verifier','SELECT')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','x5c','SELECT')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','public_key','SELECT')
+ OR pg_catalog.has_any_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_handles','SELECT,INSERT,UPDATE')
+ OR pg_catalog.has_any_column_privilege(reachable.oid,'aegaeon.end_user_totp_replay_state','SELECT,INSERT,UPDATE')
+ OR pg_catalog.has_any_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','INSERT')
+ OR pg_catalog.has_any_column_privilege(reachable.oid,'aegaeon.end_user_totp_factors','INSERT')
+ OR pg_catalog.has_any_column_privilege(reachable.oid,'aegaeon.end_user_recovery_codes','INSERT')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','sign_count','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','backup_state','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_totp_factors','encrypted_seed','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_totp_factors','wrapping_key_id','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_recovery_codes','redeemed_at','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_recovery_requests','notification_state','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_recovery_requests','notified_at','UPDATE')
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_recovery_permits','consumed_at','UPDATE')
+ OR pg_catalog.has_any_column_privilege(reachable.oid,'aegaeon.end_user_recovery_requests','INSERT')
+ )
 ) AS excess_factor_management_authority \gset
 \if :excess_factor_management_authority
-\echo 'separate management role has excess factor authority'
-\quit 3
+DO $guard$
+BEGIN
+  RAISE EXCEPTION 'separate management role has excess factor authority';
+END
+$guard$;
 \endif
 \endif
 SELECT aegaeon.subject_history_check_runtime_role(:'runtime_role');
