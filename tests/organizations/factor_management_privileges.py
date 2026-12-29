@@ -53,7 +53,13 @@ def cases():
         ("end_user_webauthn_credentials", "x5c"),
         ("end_user_webauthn_credentials", "public_key"),
     ):
-        for route in ("set", "set_then_inherit"):
+        for route in (
+            "set",
+            "set_then_inherit",
+            "admin",
+            "admin_bridge",
+            "set_then_admin",
+        ):
             yield f"{table}_{column}_{route}", table, f"SELECT({column})", route
     for table, column in (
         ("end_user_webauthn_credentials", "credential_id"),
@@ -79,19 +85,30 @@ def connect_roles(db, management, route):
         db.execute(
             "GRANT factor_boundary_reader TO factor_boundary_bridge WITH INHERIT TRUE, SET FALSE"
         )
-    elif route == "nested_set":
+    elif route in ("nested_set", "admin_bridge"):
         db.execute(
             "GRANT factor_boundary_reader TO factor_boundary_bridge WITH INHERIT FALSE, SET TRUE"
         )
+    elif route == "set_then_admin":
+        db.execute(
+            "GRANT factor_boundary_reader TO factor_boundary_bridge "
+            "WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"
+        )
     role = (
         "factor_boundary_bridge"
-        if route in ("set_then_inherit", "nested_set")
+        if route in ("set_then_inherit", "nested_set", "admin_bridge", "set_then_admin")
         else "factor_boundary_reader"
     )
+    options = (
+        "ADMIN TRUE, INHERIT FALSE, SET FALSE"
+        if route in ("admin", "admin_bridge")
+        else "ADMIN FALSE, INHERIT FALSE, SET TRUE"
+    )
     db.execute(
-        sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+        sql.SQL("GRANT {} TO {} WITH {}").format(
             sql.Identifier(role),
             sql.Identifier(management),
+            sql.SQL(options),
         )
     )
 
@@ -123,7 +140,12 @@ def verify_case(db, fixture, names, url, case):
     try:
         result = provision(fixture, names, url)
         assert result.returncode != 0, (name, result.stdout, result.stderr)
-        assert "separate management role has excess factor authority" in result.stderr, (
+        expected_errors = ("separate management role has excess factor authority",)
+        if route in ("admin", "admin_bridge", "set_then_admin"):
+            # The management-authority preflight can reject ADMIN before the
+            # ordinary factor grants are considered. Both guards must roll back.
+            expected_errors += ("management identity has administrative authority",)
+        assert any(error in result.stderr for error in expected_errors), (
             name,
             result.stdout,
             result.stderr,

@@ -152,13 +152,19 @@ GRANT SELECT ON aegaeon.user_attribute_sources, aegaeon.active_runtime_environme
 -- SELECT FOR SHARE on this joined view requires one updateable view column.
 GRANT UPDATE(configuration_version_id) ON aegaeon.active_runtime_environments TO :"runtime_role";
 -- Verify each SET-reachable role and its inherited privileges before commit.
+-- ADMIN can change membership options even when INHERIT and SET are false.
+-- Management must not administer roles, including otherwise inaccessible bridges.
 \if :local_auth_writer
 \else
 SELECT EXISTS (
  SELECT 1 FROM pg_catalog.pg_roles AS reachable
  WHERE pg_catalog.pg_has_role(:'runtime_role', reachable.oid, 'SET')
  AND (
-    pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_totp_factors','encrypted_seed','SELECT')
+    EXISTS (
+      SELECT 1 FROM pg_catalog.pg_roles AS administered
+      WHERE pg_catalog.pg_has_role(reachable.oid, administered.oid, 'MEMBER WITH ADMIN OPTION')
+    )
+ OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_totp_factors','encrypted_seed','SELECT')
  OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_recovery_codes','verifier','SELECT')
  OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','x5c','SELECT')
  OR pg_catalog.has_column_privilege(reachable.oid,'aegaeon.end_user_webauthn_credentials','public_key','SELECT')
