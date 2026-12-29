@@ -2,6 +2,7 @@ mod authentication;
 mod authority;
 pub mod challenges;
 mod environment;
+pub mod factors;
 mod fresh;
 mod identity;
 mod mutation;

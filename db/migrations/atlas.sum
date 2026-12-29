@@ -1,4 +1,4 @@
-h1:lQpXppuQOr8DGA2a0eBcWDkUKXwpKAO+P+q1lpwOxv8=
+h1:UhOaRrI8ezshzUzsHBM1wmmsxQniUiR/nm1JV9qBMQY=
 20260803140000_baseline.sql h1:MiEiQpBNweRvDKhVVt17w7Td1YklwRIaQ6GXfRwCmjE=
 20260909070000_authorization_consents.sql h1:PEdKG9v67t73TfECEz8BkuHoh0DaH7/pS57dHwGWEWY=
 20260909090000_authorization_logins.sql h1:z9IBFYQfQuCGGm08Ndc50Q461gDjhRzOu3YJUQ98ij8=
@@ -40,3 +40,4 @@ h1:lQpXppuQOr8DGA2a0eBcWDkUKXwpKAO+P+q1lpwOxv8=
 20261208040000_hosted_brand_assets.sql h1:21QoCBI7O37hhNjXnv5UbzOObB8sBHeqPZN2aMIGATk=
 20261208050000_notification_wire_formats.sql h1:GnAt9Hy2eyRRES2717TwcAHP/xQIly3Rm3Xpewr7FvA=
 20261217000000_webauthn_challenges.sql h1:1LHFIOrqLe31fSyR5MqB/edliAAGKsfaJVdC487nWDc=
+20261225000000_local_factor_storage.sql h1:bBQiMeeCuPVQHuyDunA8kPjY7orSheM0xfgRJOtM1tw=

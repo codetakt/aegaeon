@@ -162,11 +162,11 @@ async fn pg_organizations_import_target_does_not_claim_unsupported_credentials_c
     let result=async {
         let hash=crate::local_credentials::hash_password("native-target-credential-password").map_err(std::io::Error::other)?;
         assert!(crate::local_credentials::verify_password("native-target-credential-password",&hash));
-        let id: Uuid=sqlx::query_scalar("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES($1,$2) RETURNING id")
+        let mut id: Uuid=sqlx::query_scalar("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES($1,$2) RETURNING id")
             .bind(f.users[0]).bind(&hash).fetch_one(&f.pool).await?;
         let mut malformed=hash.clone();malformed.pop();malformed.push('B');
         for candidate in [hash.replace("m=19456","m=999999999"),hash.replace("argon2id","argon2i"),malformed,"unsupported-legacy-format".into()] {
-            sqlx::query("UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE id=$1").bind(id).bind(&candidate).execute(&f.pool).await?;
+            id=sqlx::query_scalar("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE id=$1 RETURNING id").bind(id).bind(&candidate).fetch_one(&f.pool).await?;
             let (bytes,scope)=prospective(&f).await?;
             let report=check(&bytes,scope).await?;
             assert_eq!(report["target"]["compatibleLocalCredentials"],0);

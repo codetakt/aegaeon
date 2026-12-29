@@ -3,6 +3,7 @@
 //! credential ownership and atomic counter publication belong to the caller.
 mod certificate;
 mod metadata;
+mod storage;
 pub use metadata::Snapshot;
 
 use aegaeon_crypto::{hash::sha256_digest, public_key::validate_ec_verification_point, signature};
@@ -64,7 +65,7 @@ pub enum Conveyance {
 pub struct HardwareProvenance<'a> {
     rp_hash: [u8; 32],
     credential: Credential<'a>,
-    chain: attestation::Chain<'a>,
+    chain: Vec<&'a [u8]>,
     requested: Conveyance,
     registered_at: i64,
 }
@@ -75,7 +76,7 @@ impl<'a> HardwareProvenance<'a> {
     }
 
     pub fn certificates(&self) -> &[&'a [u8]] {
-        self.chain.certificates()
+        &self.chain
     }
 
     pub fn registered_at(&self) -> i64 {
@@ -278,7 +279,7 @@ impl Context<'_> {
                         registered_at: self.now,
                         rp_hash,
                         credential,
-                        chain,
+                        chain: certs.to_vec(),
                     }),
                 }
             }
@@ -291,6 +292,16 @@ impl Context<'_> {
     }
 
     pub fn authenticate(&self, stored: &Stored<'_>, assertion: &Assertion<'_>) -> Option<State> {
+        self.authenticate_checked(stored, assertion)?.ok()
+    }
+
+    // Report counter failures only for signed assertions. The public
+    // verification interface continues to collapse all refusals to None.
+    fn authenticate_checked(
+        &self,
+        stored: &Stored<'_>,
+        assertion: &Assertion<'_>,
+    ) -> Option<Result<State, aegaeon_pure::local_auth::LocalAuthError>> {
         if self.creating()
             || stored.id != assertion.credential_id
             || !(1..=auth_data::MAX_ID).contains(&stored.id.len())
@@ -308,14 +319,35 @@ impl Context<'_> {
                 eligible: stored.eligible,
                 stored: stored.counter,
             },
-        )
-        .ok()?;
+        );
+        let data = match data {
+            Ok(data) => data,
+            Err(auth_data::Error::Policy(
+                reason @ (aegaeon_pure::local_auth::LocalAuthError::CounterExhausted
+                | aegaeon_pure::local_auth::LocalAuthError::CounterDidNotAdvance),
+            )) => {
+                let message = [assertion.authenticator_data, &sha256_digest(client.raw())].concat();
+                verify(
+                    stored.key.algorithm(),
+                    &stored.key.verification_key(),
+                    &message,
+                    assertion.signature,
+                )?;
+                self.check_stored_hardware(stored, rp_hash)?;
+                return Some(Err(reason));
+            }
+            Err(_) => return None,
+        };
         verify(
             stored.key.algorithm(),
             &stored.key.verification_key(),
             &signed(&data, &client),
             assertion.signature,
         )?;
+        self.check_stored_hardware(stored, rp_hash)?;
+        Some(Ok(State::from(&data)))
+    }
+    fn check_stored_hardware(&self, stored: &Stored<'_>, rp_hash: [u8; 32]) -> Option<()> {
         if let Policy::RequireHardware(policy) = &self.policy {
             let proof = stored.hardware?;
             if stored.eligible
@@ -330,13 +362,13 @@ impl Context<'_> {
                     id: proof.aaguid(),
                     registered_at: proof.registered_at(),
                 },
-                proof.chain.certificates(),
+                proof.certificates(),
                 self.now,
                 proof.requested,
-                data.backup.eligible,
+                stored.eligible,
             )?;
         }
-        Some(State::from(&data))
+        Some(())
     }
 }
 

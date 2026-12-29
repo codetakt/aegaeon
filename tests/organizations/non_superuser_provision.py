@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import psycopg
+from factor_management_privileges import verify_factor_management_privileges
 from managed_admin_provision import verify_managed_admin
 from management_role_authority import (
     verify_management_role_authority,
@@ -306,6 +307,54 @@ def verify_roles(database_url, names):
                    'SELECT,INSERT,UPDATE,REFERENCES')""",
                 (names[kind], names[kind]),
             ).fetchone() == (False, False)
+        for table in (
+            "end_user_webauthn_handles",
+            "end_user_webauthn_credentials",
+            "end_user_totp_replay_state",
+            "end_user_totp_factors",
+            "end_user_recovery_codes",
+            "end_user_recovery_requests",
+            "end_user_recovery_permits",
+        ):
+            relation = f"aegaeon.{table}"
+            assert db.execute(
+                "SELECT privilege_type FROM information_schema.role_table_grants "
+                "WHERE table_schema='aegaeon' AND table_name=%s AND grantee=%s "
+                "ORDER BY privilege_type",
+                (table, names["runtime"]),
+            ).fetchall() == [("INSERT",), ("SELECT",)]
+            for kind in ("maintenance",):
+                assert db.execute(
+                    """SELECT has_table_privilege(%s,%s,
+                        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'),
+                        has_any_column_privilege(%s,%s,'SELECT,INSERT,UPDATE,REFERENCES')""",
+                    (names[kind], relation, names[kind], relation),
+                ).fetchone() == (False, False)
+
+        for table, column in [
+            ("end_user_totp_factors", "encrypted_seed"),
+            ("end_user_recovery_codes", "verifier"),
+            ("end_user_webauthn_credentials", "public_key"),
+            ("end_user_webauthn_credentials", "x5c"),
+        ]:
+            assert not db.execute(
+                "SELECT has_column_privilege(%s,%s,%s,'SELECT')",
+                (names["management"], f"aegaeon.{table}", column),
+            ).fetchone()[0]
+        for table in ("end_user_webauthn_credentials", "end_user_totp_factors"):
+            assert db.execute(
+                "SELECT has_column_privilege(%s,%s,'revoked_at','UPDATE')",
+                (names["management"], f"aegaeon.{table}"),
+            ).fetchone()[0]
+            assert not db.execute(
+                "SELECT has_table_privilege(%s,%s,'INSERT')",
+                (names["management"], f"aegaeon.{table}"),
+            ).fetchone()[0]
+        assert not db.execute(
+            "SELECT has_any_column_privilege(%s,"
+            "'aegaeon.end_user_totp_replay_state','SELECT,UPDATE')",
+            (names["management"],),
+        ).fetchone()[0]
         # No elevated rights were assigned to either application identity.
         for kind in ("runtime", "maintenance"):
             assert db.execute(
@@ -402,6 +451,7 @@ def prepare_and_verify(root, fixture, log, url):
     names = json.loads((directory / "owned-resources.json").read_text())
     database_url = url.replace("/postgres?", "/" + names["database"] + "?")
     failures = verify_roles(database_url, names)
+    failures.update(verify_factor_management_privileges(fixture, names, database_url))
     failures.update(management_refusals)
     failures.update(verify_management_memberships(fixture, names, url, directory))
     failures.update(

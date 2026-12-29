@@ -505,8 +505,10 @@ signature counter transition and TOTP window using natural numbers. The
 Rust core also rejects negative clock and replay-floor inputs. The Kani
 harnesses in `crates/kani-harness/src/local_auth.rs` exercise the Rust
 functions over their machine integer domains. The correspondence covers
-these arithmetic decisions. Ceremony verification, factor identity, and
-atomic persistence across concurrent requests remain open under #531.
+these arithmetic decisions. The PostgreSQL tests exercise signed concurrent assertions and the
+account replay floor. The proofs do not cover database serialization,
+envelope handling, recovery permits or password incarnation triggers.
+End-to-end ceremony verification remains open under #531.
 The global matrix records these local policy checks as WEBAUTHN-003,
 WEBAUTHN-004, and 6238-002. Before enabling the ceremonies, record the
 applicable WebAuthn and TOTP editions and server roles in the standards
@@ -560,8 +562,13 @@ and match the signed data. Without it, the hardware profile requires that the
 terminating anchor's DER subject and public key information identify just
 this AAGUID across all entries of the signed snapshot, including excluded
 entries. A root or an intermediate can serve as the anchor. On reuse, the
-adapter checks path validity at registration and evaluates offline CRLs,
+adapter checks historical leaf and intermediate validity and evaluates offline CRLs,
 metadata and policy at the current time.
+A currently trusted anchor may use a later validity interval for the same
+subject and public key. An anchor issued after registration must be valid
+at the current time; an anchor already valid at registration retains its
+historical-time check. This permits current reissued anchor representations
+without rechecking leaf expiry at use. Provider qualification remains external.
 It also requires direct conveyance, model authorization, a matching
 signed metadata entry, hardware protection, positive non-exportability
 qualification and no backup eligibility. An adverse report applies at its
@@ -569,8 +576,9 @@ effective date even if version or certificate scope cannot be established.
 See [RC-8](assumptions/runtime-contract-register.md#rc-8-runtime-limits).
 
 The fixture suite exercises separate application and management RPs. No
-endpoint invokes the adapter. Credential storage and session integration
-remain under #571, management configuration and replica activation under
+endpoint invokes the adapter. The storage adapter in #571 rechecks persisted
+receipts. Session dependency integration remains under #580,
+management configuration and replica activation under
 issue #572, and browser ceremonies and protocol evidence under #573. Tamarin,
 full F* correspondence, deployment qualification and the broader product
 claim remain open.

@@ -163,7 +163,9 @@ impl Fixture {
         let hash = credentials::hash_password(PASSWORD)?;
         for user in &mut self.users {
             let mut tx = self.pool.begin().await?;
-            sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES($1,$2,'ACTIVE') ON CONFLICT(end_user_id) DO UPDATE SET password_hash=EXCLUDED.password_hash,status='ACTIVE',last_used_at=NULL,revoked_by_administrator_id=NULL").bind(user.id).bind(&hash).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES($1,$2,'ACTIVE') ON CONFLICT(end_user_id) DO UPDATE
+        SET id=gen_random_uuid(),security_revision=end_user_password_credentials.security_revision+1,
+            password_hash=EXCLUDED.password_hash,status='ACTIVE',last_used_at=NULL,revoked_by_administrator_id=NULL").bind(user.id).bind(&hash).execute(&mut *tx).await?;
             let token = credentials::issue_recovery_token(
                 &mut tx,
                 user.id,

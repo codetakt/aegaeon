@@ -216,7 +216,7 @@ async fn pg_local_device_approval_and_publication_reject_reset() -> TestResult {
 
         let replacement=Zeroizing::new(Uuid::new_v4().to_string());let replacement_hash=Zeroizing::new(hash_password(&replacement)?);
         let mut reset=pool.begin().await?;
-        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1")
+        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1")
             .bind(user).bind(replacement_hash.as_str()).execute(&mut *reset).await?;
         let (access,meta)=output(authority.clone());let candidate_token=access.token.clone();let tokens=state.tokens.store.clone();
         let mut jobs=tokio::task::JoinSet::new();jobs.spawn(async move {tokens.store_device_grant_async(access,meta,Some(commit)).await});

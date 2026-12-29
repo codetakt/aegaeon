@@ -53,7 +53,7 @@ async fn pg_local_password_sessions_reject_changed_credentials_and_suspension() 
 
         let replacement = Zeroizing::new(Uuid::new_v4().to_string());
         let replacement_hash = Zeroizing::new(hash_password(&replacement)?);
-        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1")
+        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1")
             .bind(user).bind(replacement_hash.as_str()).execute(&pool).await?;
         assert!(store.try_get_async(sid.clone()).await?.is_none());
         // A verification completed before reset cannot publish a new session
@@ -66,7 +66,7 @@ async fn pg_local_password_sessions_reject_changed_credentials_and_suspension() 
         assert!(store.try_get_async(replacement_sid.clone()).await?.is_some());
 
         // Restoring even the exact old password hash is a new credential state.
-        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET password_hash=$2 WHERE end_user_id=$1")
+        sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1")
             .bind(user).bind(first_hash.as_str()).execute(&pool).await?;
         assert!(store.try_get_async(sid).await?.is_none());
         assert!(store.try_get_async(replacement_sid).await?.is_none());

@@ -36,7 +36,8 @@ PRESERVED = """SELECT jsonb_build_object(
         'attributes',(SELECT jsonb_agg(to_jsonb(a)) FROM aegaeon.user_attribute_sources a),
         'owners',(SELECT jsonb_agg(to_jsonb(o)) FROM aegaeon.end_user_identity_owners o),
         'subjects',(SELECT jsonb_agg(to_jsonb(s)) FROM aegaeon.end_user_subject_reservations s),
-        'passwords',(SELECT jsonb_agg(to_jsonb(p)) FROM aegaeon.end_user_password_credentials p),
+        'passwords',(SELECT jsonb_agg('{"security_revision":1}'::jsonb || to_jsonb(p))
+                     FROM aegaeon.end_user_password_credentials p),
         'identity',(SELECT jsonb_agg(jsonb_build_array(
             id,environment_id,subject,status,created_at,updated_at)) FROM aegaeon.end_users))::text
 """
@@ -91,8 +92,23 @@ OFFLINE_CONSENT = "20261208020000_offline_consent_policies.sql"
 PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
 BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
 NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
-FINAL = "20261217000000_webauthn_challenges.sql"
+CHALLENGES = "20261217000000_webauthn_challenges.sql"
+FINAL = "20261225000000_local_factor_storage.sql"
 CORRUPTIONS = [
+    "ALTER TABLE aegaeon.end_user_totp_factors OWNER TO catalog_runtime",
+    "ALTER TABLE aegaeon.end_user_recovery_requests OWNER TO catalog_runtime",
+    "DROP TRIGGER password_incarnation_guard ON aegaeon.end_user_password_credentials",
+    (
+        "CREATE OR REPLACE TRIGGER webauthn_counter_guard BEFORE UPDATE OF credential_id "
+        "ON aegaeon.end_user_webauthn_credentials FOR EACH ROW "
+        "EXECUTE FUNCTION aegaeon.subject_history_factor_guard()"
+    ),
+    "ALTER TABLE aegaeon.end_user_webauthn_credentials DISABLE TRIGGER factor_state_guard",
+    "ALTER TABLE aegaeon.end_user_totp_factors ENABLE ROW LEVEL SECURITY",
+    "GRANT DELETE ON aegaeon.end_user_totp_replay_state TO catalog_runtime",
+    "GRANT UPDATE(backup_eligible) ON aegaeon.end_user_webauthn_credentials TO catalog_runtime",
+    "GRANT UPDATE(algorithm) ON aegaeon.end_user_totp_factors TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.end_user_recovery_codes TO catalog_maintenance",
     "ALTER TABLE aegaeon.runtime_webauthn_challenges DROP CONSTRAINT webauthn_lifetime",
     "ALTER TABLE aegaeon.runtime_webauthn_challenges ENABLE ROW LEVEL SECURITY",
     "GRANT UPDATE(challenge) ON aegaeon.runtime_webauthn_challenges TO catalog_runtime",
@@ -204,8 +220,150 @@ def sql(database, statement, parameters=None):
         return cursor.fetchall() if cursor.description else None
 
 
+def check_factor_shape_restore(fixture):
+    sql("postgres", "CREATE DATABASE factor_shapes TEMPLATE upgraded")
+    identity = sql(
+        "factor_shapes", "SELECT environment_id,id FROM aegaeon.end_users ORDER BY id LIMIT 1"
+    )[0]
+    sql(
+        "factor_shapes",
+        """INSERT INTO aegaeon.end_user_webauthn_handles
+        (environment_id,end_user_id,user_handle) VALUES (%s,%s,decode(repeat('ab',32),'hex'))
+        ON CONFLICT DO NOTHING""",
+        identity,
+    )
+    statement = """INSERT INTO aegaeon.end_user_webauthn_credentials
+        (environment_id,end_user_id,credential_id,cose_algorithm,public_key,sign_count,
+         backup_eligible,backup_state,aaguid,rp_id_hash,x5c,requested_conveyance,registered_at)
+        VALUES (%s,%s,decode('abcd','hex'),-8,decode('01','hex'),0,false,false,
+                decode(repeat('01',16),'hex'),decode(repeat('ab',32),'hex'),%s,'direct',1)"""
+    for chain in ([b""], [b"x" * 16385], [b"x" * 50000], [b"x" * 150000], [b"x"] * 7, [None], []):
+        try:
+            sql("factor_shapes", statement, (*identity, chain))
+        except psycopg.errors.CheckViolation:
+            pass
+        else:
+            message = "invalid certificate length or array accepted"
+            raise AssertionError(message)
+    # A maximally bounded, compressible value must round-trip through COPY.
+    chain = [bytes([i]) * 16384 for i in range(6)]
+    sql("factor_shapes", statement, (*identity, chain))
+    sql("factor_shapes", "UPDATE aegaeon.end_user_webauthn_credentials SET sign_count=1")
+    try:
+        sql("factor_shapes", "UPDATE aegaeon.end_user_webauthn_credentials SET sign_count=1")
+    except psycopg.errors.RaiseException as error:
+        message = str(error)
+    else:
+        message = "nonzero counter reused by a direct writer"
+        raise AssertionError(message)
+    assert "WebAuthn counter did not advance" in message
+    # Metadata revocation must remain available without changing the count.
+    sql(
+        "factor_shapes",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET revoked_at=1,security_revision=2",
+    )
+    restore_factor_shapes(fixture, chain)
+
+
+def restore_factor_shapes(fixture, chain):
+    dump = fixture.args.output / "factor-shapes.dump"
+    fixture.run(["pg_dump", "-Fc", "-f", str(dump), "factor_shapes"])
+    sql("postgres", "CREATE DATABASE factor_shapes_restored")
+    fixture.run(
+        [
+            "pg_restore",
+            "--exit-on-error",
+            "--single-transaction",
+            "--dbname=factor_shapes_restored",
+            str(dump),
+        ]
+    )
+    observed = sql(
+        "factor_shapes_restored",
+        "SELECT x5c FROM aegaeon.end_user_webauthn_credentials "
+        "WHERE credential_id=decode('abcd','hex')",
+    )
+    assert len(observed) == 1
+    assert observed[0][0] == chain
+    assert sql("factor_shapes", PHYSICAL) == sql("factor_shapes_restored", PHYSICAL)
+
+
+def check_password_incarnation():
+    # Roll back the positive controls too. The restored catalog must retain
+    # the exact predecessor identity and all credential content.
+    with psycopg.connect(dbname="upgraded") as db:
+        db.execute("SET LOCAL ROLE catalog_runtime")
+        user = "00000000-0000-0000-0000-000000000004"
+        row = db.execute(
+            "SELECT id, security_revision FROM aegaeon.end_user_password_credentials "
+            "WHERE end_user_id=%s",
+            (user,),
+        ).fetchone()
+        assert row
+        assert row[1] == 1
+        for change in (
+            "password_hash='legacy'",
+            "password_hash='legacy', id=gen_random_uuid()",
+            "password_hash='legacy', security_revision=2",
+            "status='REVOKED'",
+            "end_user_id=gen_random_uuid()",
+        ):
+            try:
+                with db.transaction():
+                    query = psycopg.sql.SQL(
+                        "UPDATE aegaeon.end_user_password_credentials SET {} WHERE end_user_id=%s"
+                    ).format(psycopg.sql.SQL(change))
+                    db.execute(query, (user,))
+            except psycopg.errors.RaiseException as error:
+                message = str(error)
+            else:
+                raise AssertionError(change)
+            assert "invalid password credential incarnation" in message
+        check_password_reset_and_revoke(db, user, row)
+
+
+def check_password_reset_and_revoke(db, user, row):
+    before = db.execute(
+        "SELECT organization_identity_revision FROM aegaeon.end_users WHERE id=%s", (user,)
+    ).fetchone()[0]
+    changed = db.execute(
+        "UPDATE aegaeon.end_user_password_credentials SET password_hash='replacement', "
+        "id=gen_random_uuid(), security_revision=security_revision+1 "
+        "WHERE end_user_id=%s RETURNING id, security_revision",
+        (user,),
+    ).fetchone()
+    assert changed[0] != row[0]
+    assert changed[1] == 2
+    try:
+        with db.transaction():
+            db.execute(
+                "UPDATE aegaeon.end_user_password_credentials SET security_revision=1 "
+                "WHERE end_user_id=%s",
+                (user,),
+            )
+    except psycopg.errors.RaiseException as error:
+        message = str(error)
+    else:
+        message = "revision regression accepted"
+        raise AssertionError(message)
+    assert "invalid password credential incarnation" in message
+    db.execute(
+        "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED', "
+        "security_revision=security_revision+1 WHERE end_user_id=%s",
+        (user,),
+    )
+    current = db.execute(
+        "SELECT organization_identity_revision, organization_reauthentication_after "
+        "FROM aegaeon.end_users WHERE id=%s",
+        (user,),
+    ).fetchone()
+    assert current[0] == before + 2
+    assert current[1] > 0
+    db.rollback()
+
+
 def check_contact_and_logout_revisions(database, previous):
-    expected_tail = sql("fresh", REVISIONS)[-8:]
+    expected_tail = sql("fresh", REVISIONS)[-9:]
     assert [version for version, _ in expected_tail] == [
         migration.split("_", 1)[0]
         for migration in (
@@ -216,6 +374,7 @@ def check_contact_and_logout_revisions(database, previous):
             PALETTE,
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
+            CHALLENGES,
             FINAL,
         )
     ]
@@ -425,6 +584,7 @@ class Fixture:
             PALETTE,
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
+            CHALLENGES,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -482,6 +642,9 @@ class Fixture:
         observed_revisions = dict(sql("upgraded", REVISIONS))
         assert all(observed_revisions[version] == digest for version, digest in revisions)
         assert preserved("upgraded") == before
+        assert sql(
+            "upgraded", "SELECT security_revision FROM aegaeon.end_user_password_credentials"
+        ) == [(1,)]
         # The client and its ordinary login redirect predate this migration.
         assert sql(
             "upgraded",
@@ -643,6 +806,7 @@ class Fixture:
                    'aegaeon.runtime_webauthn_challenges','SELECT,INSERT,UPDATE,REFERENCES')""",
             ) == [(False,)]
             assert sql(database, PREFLIGHT)
+        check_password_incarnation()
 
     def runtime_activation(self):
         # Actual product provisioning and operator SQL, without fixture-only grants.
@@ -718,6 +882,7 @@ class Fixture:
             PALETTE,
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
+            CHALLENGES,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -854,6 +1019,7 @@ class Fixture:
             PALETTE.split("_", 1)[0],
             BRAND_ASSETS.split("_", 1)[0],
             NOTIFICATION_WIRE.split("_", 1)[0],
+            CHALLENGES.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -1026,8 +1192,32 @@ class Fixture:
     def challenge_upgrade(self, database, directory, preserved, occupancy):
         known = sql(database, preserved)
         counts = sql(database, occupancy)
+        shutil.copyfile(self.args.migrations / CHALLENGES, directory / CHALLENGES)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-1]
+        assert sql(database, preserved) == known
+        assert sql(database, occupancy) == counts
+
+        self.factor_upgrade(database, directory, preserved, occupancy)
+
+    def factor_upgrade(self, database, directory, preserved, occupancy):
+        known = sql(database, preserved)
+        counts = sql(database, occupancy)
         # Upgrade a populated predecessor with the original revision hashes.
-        dump = self.args.output / "before-challenges.dump"
+        sql(
+            database,
+            """INSERT INTO aegaeon.runtime_webauthn_challenges
+               (namespace,environment_id,browser_transaction_id,purpose,rp_id,origin,challenge,
+                issued_at_epoch_secs,expires_at_epoch_secs,expires_at)
+               SELECT 'fixture',id,gen_random_uuid(),'discoverable','issuer.example',
+                      'https://issuer.example',decode(repeat('ab',32),'hex'),1,121,to_timestamp(121)
+               FROM aegaeon.environments ORDER BY id LIMIT 1""",
+        )
+        challenges = "SELECT to_jsonb(c) FROM aegaeon.runtime_webauthn_challenges c"
+        challenge = sql(database, challenges)
+        assert len(challenge) == 1
+        dump = self.args.output / "before-factors.dump"
         self.run(["pg_dump", "-Fc", "--file", str(dump), database])
         physical = sql(database, PHYSICAL)
         before = sql(database, REVISIONS)
@@ -1040,17 +1230,54 @@ class Fixture:
         assert sql(database, preserved) == known
         assert sql(database, occupancy) == counts
 
+        assert sql(database, challenges) == challenge
+
+        self.restore_factor_predecessor(
+            directory,
+            dump,
+            {
+                "physical": physical,
+                "revisions": before,
+                "preserved": (preserved, known),
+                "occupancy": (occupancy, counts),
+                "challenges": (challenges, challenge),
+            },
+        )
+
+    def restore_factor_predecessor(self, directory, dump, snapshot):
+        physical = snapshot["physical"]
+        before = snapshot["revisions"]
+        preserved, known = snapshot["preserved"]
+        occupancy, counts = snapshot["occupancy"]
+        challenges, challenge = snapshot["challenges"]
         # With writers still stopped, recover the complete previous generation
         # in a separate database. Never delete Atlas revision entries by hand.
         sql("postgres", "CREATE DATABASE predecessor OWNER catalog_migration")
-        self.run(["pg_restore", "--exit-on-error", "--dbname=predecessor", str(dump)])
+        self.run(
+            [
+                "pg_restore",
+                "--exit-on-error",
+                "--single-transaction",
+                "--dbname=predecessor",
+                str(dump),
+            ]
+        )
         assert sql("predecessor", PHYSICAL) == physical
         assert sql("predecessor", REVISIONS) == before
         assert sql("predecessor", preserved) == known
         assert sql("predecessor", occupancy) == counts
-        assert sql("predecessor", "SELECT to_regclass('aegaeon.runtime_webauthn_challenges')") == [
+        assert sql("predecessor", "SELECT to_regclass('aegaeon.end_user_totp_replay_state')") == [
             (None,)
         ]
+
+        assert sql("predecessor", challenges) == challenge
+        for _ in range(2):
+            self.migrate("predecessor", directory)
+            assert sql("predecessor", REVISIONS) == sql("fresh", REVISIONS)
+            assert sql("predecessor", PHYSICAL) == sql("fresh", PHYSICAL)
+            assert sql("predecessor", challenges) == challenge
+            assert sql("predecessor", preserved) == known
+            assert sql("predecessor", occupancy) == counts
 
     def withdrawn_address_upgrade(self, database, directory):
         shutil.copyfile(self.args.migrations / WITHDRAWAL, directory / WITHDRAWAL)
@@ -1386,6 +1613,7 @@ def main():
         fixture.notification_upgrade()
         fixture.device_approval_upgrade()
         contact_upgrade(fixture)
+        check_factor_shape_restore(fixture)
         fixture.restore()
         fixture.runtime_activation()
         fixture.challenge_grants()
@@ -1394,6 +1622,7 @@ def main():
             "main_migrations": len(fixture.inventory["files"]),
             "final_migrations": len(list(args.migrations.glob("*.sql"))),
             "fresh_and_upgrade_catalogs_equal": True,
+            "logical_certificate_bounds_and_compressed_restore": True,
             "schema_physical_equal": True,
             "schema_discovery_import_function_bodies_owners_and_acls_equal": True,
             "actual_dump_restore_catalog_data_and_revisions_equal": True,

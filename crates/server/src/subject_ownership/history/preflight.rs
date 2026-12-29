@@ -25,7 +25,7 @@ pub(crate) const CATALOG_OWNER_ROLES: [&str; 2] = [
 ];
 
 fn security_catalog_migration() -> &'static str {
-    crate::organization_schema::component!("webauthn_challenge_catalog")
+    crate::organization_schema::component!("local_factor_catalog")
 }
 
 fn compiled_function_owner(name: &str) -> &'static str {
@@ -142,6 +142,7 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
             crate::organization_schema::component!("verified_contact_recovery_catalog"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
+        (security_catalog_migration(), "CREATE FUNCTION aegaeon."),
         (
             security_catalog_migration(),
             "CREATE OR REPLACE FUNCTION aegaeon.",

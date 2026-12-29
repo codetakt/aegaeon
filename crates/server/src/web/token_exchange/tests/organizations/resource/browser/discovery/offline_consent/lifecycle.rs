@@ -44,7 +44,7 @@ impl Change {
             Self::Credential(_) => {
                 let replacement =
                     crate::local_credentials::hash_password(&uuid::Uuid::new_v4().to_string())?;
-                sqlx::query("UPDATE aegaeon.end_user_password_credentials SET password_hash=$1 WHERE end_user_id=$2")
+                sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$1 WHERE end_user_id=$2")
                     .bind(replacement).bind(f.users[1]).execute(&f.pool).await?
             }
             Self::DomainIncarnation | Self::MembershipIncarnation => {

@@ -35,6 +35,17 @@ pub(super) async fn release(
         .bind(user).execute(&mut **tx).await?;
     let password =
         crate::local_credentials::revoke_password_credential(tx, user, Some(administrator)).await?;
+    let retired_at =
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+            .fetch_one(&mut **tx)
+            .await?;
+    let factors_retired = crate::local_credentials::factors::retire_account_factors(
+        &mut *tx,
+        environment,
+        user,
+        retired_at,
+    )
+    .await?;
     let tokens = sqlx::query(
         "UPDATE aegaeon.end_user_recovery_tokens
         SET revoked_at=now(), revoked_by_administrator_id=$2
@@ -51,6 +62,7 @@ pub(super) async fn release(
             .await?;
     }
     Ok(retired
+        || factors_retired
         || had_email
         || profile.rows_affected() > 0
         || password.is_some()

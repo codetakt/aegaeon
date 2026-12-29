@@ -283,6 +283,24 @@ fn profile<'a>(der: &'a [u8], role: Role<'_>, now: u64) -> Option<(Fields<'a>, b
     tbs.done().then_some((spki, has_aaguid))
 }
 
+// A currently supplied anchor may be a later certificate for the same
+// subject and key. Retain historical leaf/intermediate validity, while
+// requiring a later-issued anchor to be valid at the current time.
+fn anchor_path_time(der: &[u8], registered_at: u64, now: u64) -> Option<u64> {
+    let mut tbs = Fields::tbs(der)?;
+    tbs.pop(0xa0)?;
+    tbs.pop(2)?;
+    tbs.pop(0x30)?;
+    tbs.pop(0x30)?;
+    let mut validity = tbs.seq()?;
+    let not_before = validity.time()?;
+    if not_before <= registered_at {
+        Some(registered_at)
+    } else {
+        (not_before <= now).then_some(now)
+    }
+}
+
 fn offline_crls<'a>(input: &[&'a [u8]], now: u64) -> Option<Vec<CertRevocationList<'a>>> {
     let mut issuers = BTreeSet::new();
     let mut lists = Vec::new();
@@ -362,7 +380,10 @@ pub(super) fn verify<'a>(
             .position(|candidate| candidate.as_ref() == Some(&id))
             .unwrap_or(supplied.len());
         let intermediates = &supplied[..count];
-        if profile(root, Role::Authority(count), path_time).is_none()
+        let Some(root_time) = anchor_path_time(root, path_time, now) else {
+            continue;
+        };
+        if profile(root, Role::Authority(count), root_time).is_none()
             || intermediates
                 .iter()
                 .enumerate()

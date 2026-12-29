@@ -50,7 +50,9 @@ async fn shared_redis_organizations_enrollment_finite_requests_and_unverified_re
         let user = f.base.users[0];
         sqlx::query("UPDATE aegaeon.end_users SET email='invitee@example.test' WHERE id=$1").bind(user).execute(&f.base.pool).await?;
         sqlx::query("INSERT INTO aegaeon.end_user_profiles(end_user_id,email_verified) VALUES ($1,true) ON CONFLICT(end_user_id) DO UPDATE SET email_verified=true").bind(user).execute(&f.base.pool).await?;
-        sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES ($1,$2) ON CONFLICT(end_user_id) DO UPDATE SET password_hash=EXCLUDED.password_hash")
+        sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES ($1,$2) ON CONFLICT(end_user_id) DO UPDATE
+        SET id=gen_random_uuid(),security_revision=end_user_password_credentials.security_revision+1,
+            password_hash=EXCLUDED.password_hash")
             .bind(user).bind(crate::local_credentials::hash_password(PASSWORD)?).execute(&f.base.pool).await?;
         let subject: String = sqlx::query_scalar("SELECT subject FROM aegaeon.end_users WHERE id=$1").bind(user).fetch_one(&f.base.pool).await?;
         let mut first = None;
