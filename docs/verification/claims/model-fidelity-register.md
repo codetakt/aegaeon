@@ -697,19 +697,24 @@ implementation, or extends the paused product-wide Task 3 claim. The
 protocol premises are listed in
 [current-register.md §5](assumptions/current-register.md#5-tamarin-protocol-premises-local-authentication-575).
 
-`webauthn_downgrade.spthy` covers the five #531 / #579 profiles under the
-fixed-rank ACR order and the orthogonal phishing-resistant requirement. That
-includes separate reachability witnesses for both the password-paired and
-passwordless UV `attested_hardware_key` paths, plus a shared transaction-bound
-challenge claim step before verification. Its lemmas state the following:
+`webauthn_downgrade.spthy` covers the five #531 / #579 profiles under each
+Environment's trusted policy floor (`!EnvPolicyFloor(env, env_min, env_pr)`),
+the fixed-rank ACR order, and the orthogonal phishing-resistant requirement,
+allowing caller preferences only to strengthen the trusted floor. That includes
+separate reachability witnesses for both the password-paired and passwordless UV
+`attested_hardware_key` paths, a shared transaction-bound challenge claim step
+before verification, and linear password-incarnation state (`ActivePw`) so
+resets invalidate replaced passwords. Its lemmas state the following:
 
 - injective agreement on account, credential, RP ID, origin and challenge;
 - single claim per issued challenge and non-acceptance after a rejected finish
   attempt;
+- rejection of replaced passwords after an email reset;
 - rejection of a different-origin intermediary;
 - that the achieved profile has matching method evidence;
-- no downgrade to TOTP, recovery codes or #321 email reset under a
-  phishing-resistant requirement.
+- enforcement of the trusted Environment minimum profile and no downgrade to
+  TOTP, recovery codes, #321 email reset, or weaker caller-supplied preferences
+  under an Environment or caller phishing-resistant requirement.
 
 Matrix rows WEBAUTHN-006 and WEBAUTHN-007 cite four of these lemmas and stay
 `partial`.
@@ -719,6 +724,8 @@ without a recovery code. Its lemmas state the following:
 
 - replacement enrollment requires an independent #315 permit for the owner's
   exact request, even after a valid password or recovery code;
+- password resets and owner password rotations invalidate replaced passwords
+  while preserving independent WebAuthn/TOTP factors;
 - a phished password, #321 email reset, and leaked recovery code neither bypass
   the second factor nor expose an honest owner's ordinary session secret or let
   the adversary exercise session authority without stealing the factor;
@@ -730,11 +737,13 @@ without a recovery code. Its lemmas state the following:
 
 No matrix row is added or promoted for recovery.
 
-The account revision is split into a persistent binding `!AccountRev` and a
-unary linear token `ActiveRev`. The helper `revision_revocation` is proved by
-induction and reused. Its proof search uses the `revision_chain` tactic,
-which changes only the order in which goals are solved. Sign-in is split into
-a channel-preserving factor-presentation step and a completion step. The split
+The account revision and password incarnation are each split into a persistent
+binding (`!AccountRev`, `!AccountPw`) and a unary linear token (`ActiveRev`,
+`ActivePw`). The helpers `revision_revocation` and `pw_revision_revocation` (as
+well as `replaced_password_rejected` in `webauthn_downgrade.spthy`) are proved
+by induction using the `revision_chain` and `pw_revision_chain` tactics, which
+change only the order in which goals are solved. Sign-in is split into a
+channel-preserving factor-presentation step and a completion step. The split
 represents the same single request.
 
 The following are abstractions, not implementation correspondence:

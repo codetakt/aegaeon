@@ -25,8 +25,12 @@ begin
      #315 strong management step-up is abstracted as Operator_StepUp.
    - Lost authenticators are potentially stolen (Steal_Factor); passwords may
      be phished; recovery codes may leak; the #321 mailbox may be adversarial
-     (Email_Reset publishes a new password; it exists only for accounts that
-     already have a password row and never touches factors).
+     (Email_Reset consumes the active password incarnation ActivePw(pw_rev),
+     invalidating the replaced password and publishing a new one, while
+     preserving independent WebAuthn/TOTP factors; it exists only for accounts
+     that already have a password row). The owner may likewise rotate to a
+     fresh password incarnation (Owner_Rotate_Password) without revoking
+     independent factors.
    - Clock and TTL premises: permit and recovery-session validity are modelled
      abstractly as two independent linear tokens (Permit and RecoverySession)
      with nondeterministic expiry rules (Expire_Permit and
@@ -70,10 +74,12 @@ rule Enroll_Passkey_Only_Account:
     Out(~a) ]
 
 rule Enroll_Password_Second_Factor_Account:
-  [ Fr(~a), Fr(~rev), Fr(~pw), Fr(~k), Fr(~rc) ]
-  --[ AccountEnrolled(~a, 'password_second_factor'), FactorEnrolled(~a, ~rev, ~k) ]->
+  [ Fr(~a), Fr(~rev), Fr(~pw_rev), Fr(~pw), Fr(~k), Fr(~rc) ]
+  --[ AccountEnrolled(~a, 'password_second_factor'),
+      FactorEnrolled(~a, ~rev, ~k), PasswordSet(~a, ~pw_rev) ]->
   [ ActiveRev(~rev), !AccountRev(~a, ~rev), !Kind(~a, 'password_second_factor'),
-    !Password(~a, ~pw), !OwnerPassword(~a, ~pw),
+    ActivePw(~pw_rev), !AccountPw(~a, ~pw_rev),
+    !Password(~a, ~pw_rev, ~pw), !OwnerPassword(~a, ~pw_rev, ~pw),
     !Factor(~a, ~rev, ~k), !Holds(~a, ~k),
     Code(~a, ~rev, ~rc), !IssuedCode(~a, ~rev, ~rc), !OwnerCode(~a, ~rc),
     Out(~a) ]
@@ -86,8 +92,8 @@ rule Steal_Factor:
   [ Out(k) ]
 
 rule Phish_Password:
-  [ !Password(a, pw) ]
-  --[ PasswordPhished(a) ]->
+  [ !Password(a, pw_rev, pw) ]
+  --[ PasswordPhished(a), PasswordPhishedRev(a, pw_rev) ]->
   [ Out(pw) ]
 
 rule Leak_Recovery_Code:
@@ -96,9 +102,20 @@ rule Leak_Recovery_Code:
   [ Out(rc) ]
 
 rule Email_Reset:
-  [ !Kind(a, 'password_second_factor'), Fr(~pw) ]
-  --[ EmailReset(a) ]->
-  [ !Password(a, ~pw), Out(~pw) ]
+  [ !Kind(a, 'password_second_factor'), ActivePw(pw_rev), !AccountPw(a, pw_rev),
+    Fr(~pw_rev2), Fr(~pw2) ]
+  --[ PwRevRevoked(pw_rev), EmailReset(a),
+      PasswordReplaced(a, pw_rev, ~pw_rev2), PasswordSet(a, ~pw_rev2) ]->
+  [ ActivePw(~pw_rev2), !AccountPw(a, ~pw_rev2),
+    !Password(a, ~pw_rev2, ~pw2), Out(~pw2) ]
+
+rule Owner_Rotate_Password:
+  [ !Kind(a, 'password_second_factor'), ActivePw(pw_rev), !AccountPw(a, pw_rev),
+    Fr(~pw_rev2), Fr(~pw2) ]
+  --[ PwRevRevoked(pw_rev), OwnerPasswordRotated(a, ~pw_rev2),
+      PasswordReplaced(a, pw_rev, ~pw_rev2), PasswordSet(a, ~pw_rev2) ]->
+  [ ActivePw(~pw_rev2), !AccountPw(a, ~pw_rev2),
+    !Password(a, ~pw_rev2, ~pw2), !OwnerPassword(a, ~pw_rev2, ~pw2) ]
 
 /* ------------------------------------------------ ordinary sign-in/session */
 
@@ -120,23 +137,26 @@ rule Network_Present_Factor:
 rule Sign_In_Prepare_Passkey:
   [ !Kind(a, 'passkey_only'), Present(a, k, ch)[no_precomp] ]
   -->
-  [ SignInReady(a, k, ch) ]
+  [ SignInReady(a, k, 'none', ch) ]
 
 rule Sign_In_Prepare_Password_Second_Factor_Owner:
-  [ !Kind(a, 'password_second_factor'), !OwnerPassword(a, pw),
-    !Password(a, pw), Present(a, k, 'owner')[no_precomp] ]
-  -->
-  [ SignInReady(a, k, 'owner') ]
+  [ !Kind(a, 'password_second_factor'), ActivePw(pw_rev),
+    !OwnerPassword(a, pw_rev, pw), !Password(a, pw_rev, pw),
+    Present(a, k, 'owner')[no_precomp] ]
+  --[ PwRevUsed(pw_rev), PasswordVerifiedAt(a, pw_rev) ]->
+  [ ActivePw(pw_rev), SignInReady(a, k, pw_rev, 'owner') ]
 
 rule Sign_In_Prepare_Password_Second_Factor_Network:
-  [ !Kind(a, 'password_second_factor'), !Password(a, pw), In(<a, pw>),
+  [ !Kind(a, 'password_second_factor'), ActivePw(pw_rev),
+    !Password(a, pw_rev, pw), In(<a, pw>),
     Present(a, k, 'network')[no_precomp] ]
-  -->
-  [ SignInReady(a, k, 'network') ]
+  --[ PwRevUsed(pw_rev), PasswordVerifiedAt(a, pw_rev) ]->
+  [ ActivePw(pw_rev), SignInReady(a, k, pw_rev, 'network') ]
 
 rule Sign_In_Complete:
-  [ ActiveRev(rev), !Factor(a, rev, k), SignInReady(a, k, ch), Fr(~s) ]
+  [ ActiveRev(rev), !Factor(a, rev, k), SignInReady(a, k, pw_opt, ch), Fr(~s) ]
   --[ RevisionUsed(rev), EligibleSignIn(a, rev, k),
+      SignInPasswordIncarnation(a, rev, pw_opt),
       OrdinarySession(a, rev, ~s), SessionChannel(a, rev, ~s, ch) ]->
   [ ActiveRev(rev), !Session(a, rev, ~s), SessionCookie(ch, a, rev, ~s) ]
 
@@ -174,7 +194,7 @@ rule Owner_Submit_Unauthenticated:
   [ Submission(a, 'none', 'none', 'owner') ]
 
 rule Owner_Submit_Password:
-  [ !OwnerPassword(a, pw) ]
+  [ !OwnerPassword(a, pw_rev, pw) ]
   -->
   [ Submission(a, pw, 'none', 'owner') ]
 
@@ -184,7 +204,7 @@ rule Owner_Submit_Code:
   [ Submission(a, 'none', rc, 'owner') ]
 
 rule Owner_Submit_Password_Code:
-  [ !OwnerPassword(a, pw), !OwnerCode(a, rc) ]
+  [ !OwnerPassword(a, pw_rev, pw), !OwnerCode(a, rc) ]
   -->
   [ Submission(a, pw, rc, 'owner') ]
 
@@ -200,9 +220,11 @@ rule Server_Initiate_Unauthenticated:
     !RequestRecord(~rid, a, ~rs, 'none'), RecoveryCookie(ch, a, ~rs, ~rid) ]
 
 rule Server_Initiate_Password:
-  [ Submission(a, pw, 'none', ch)[no_precomp], !Password(a, pw), Fr(~rs), Fr(~rid) ]
-  --[ PasswordAccepted(a), RequestOpened(a, ~rid, ~rs, ch, 'password') ]->
-  [ RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
+  [ Submission(a, pw, 'none', ch)[no_precomp], ActivePw(pw_rev),
+    !Password(a, pw_rev, pw), Fr(~rs), Fr(~rid) ]
+  --[ PwRevUsed(pw_rev), PasswordVerifiedAt(a, pw_rev),
+      PasswordAccepted(a), RequestOpened(a, ~rid, ~rs, ch, 'password') ]->
+  [ ActivePw(pw_rev), RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
     !RequestRecord(~rid, a, ~rs, 'password'), RecoveryCookie(ch, a, ~rs, ~rid) ]
 
 rule Server_Initiate_Code:
@@ -214,12 +236,14 @@ rule Server_Initiate_Code:
     !RequestRecord(~rid, a, ~rs, 'code'), RecoveryCookie(ch, a, ~rs, ~rid) ]
 
 rule Server_Initiate_Password_Code:
-  [ Submission(a, pw, rc, ch)[no_precomp], !Password(a, pw), ActiveRev(rev),
+  [ Submission(a, pw, rc, ch)[no_precomp], ActivePw(pw_rev),
+    !Password(a, pw_rev, pw), ActiveRev(rev),
     Code(a, rev, rc), Fr(~rs), Fr(~rid) ]
-  --[ RevisionUsed(rev), PasswordAccepted(a), RecoveryCodeAccepted(a, rev),
+  --[ PwRevUsed(pw_rev), PasswordVerifiedAt(a, pw_rev),
+      RevisionUsed(rev), PasswordAccepted(a), RecoveryCodeAccepted(a, rev),
       RequestOpened(a, ~rid, ~rs, ch, 'password_code') ]->
-  [ ActiveRev(rev), RecoverySession(~rs, ~rid, a), Pending(~rid, a, ~rs),
-    !RequestRecord(~rid, a, ~rs, 'password_code'),
+  [ ActivePw(pw_rev), ActiveRev(rev), RecoverySession(~rs, ~rid, a),
+    Pending(~rid, a, ~rs), !RequestRecord(~rid, a, ~rs, 'password_code'),
     RecoveryCookie(ch, a, ~rs, ~rid) ]
 
 /* The request_id is also sent to the #578 contact notification and may be
@@ -311,15 +335,28 @@ prio:
 prio:
     regex "ActiveRev\("
 deprio:
-    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\(|SessionCookie\(|SessionAttempt\("
+    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\(|SessionCookie\(|SessionAttempt\(|ActivePw\("
+
+tactic: pw_revision_chain
+presort: s
+prio:
+    regex "PwRevUsed|PwRevRevoked"
+prio:
+    regex "ActivePw\("
+deprio:
+    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\(|SessionCookie\(|SessionAttempt\(|ActiveRev\(|!Account|!Password\(|!OwnerPassword\(|!Kind\(|!KU\("
 
 /* ------------------------------------------- reachability (proved first) */
 
-/* Structural helper, proved first and reused: a revision is never used at
-   or after the step that revoked it, because revocation consumes its only
-   ActiveRev token and no rule re-creates an old revision. */
+/* Structural helpers, proved first and reused: a factor/account revision or
+   password incarnation is never used at or after the step that revoked it,
+   because revocation consumes its only ActiveRev or ActivePw token and no
+   rule re-creates an old revision. */
 lemma revision_revocation [use_induction, reuse, heuristic={revision_chain}]:
   "All rev #u #r. RevisionUsed(rev) @ u & RevisionRevoked(rev) @ r ==> u < r"
+
+lemma pw_revision_revocation [use_induction, reuse, heuristic={pw_revision_chain}]:
+  "All pw_rev #u #r. PwRevUsed(pw_rev) @ u & PwRevRevoked(pw_rev) @ r ==> u < r"
 
 lemma network_recovery_request_reachable:
   exists-trace
@@ -356,7 +393,8 @@ lemma password_second_factor_recovery_with_code_reachable:
     Replaced(a, rid, rs, rev, rev2) @ r &
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
     SessionChannel(a, rev2, s, 'owner') @ o &
-    q < i & i < r & r < o"
+    q < i & i < r & r < o &
+    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x)"
 
 lemma password_second_factor_recovery_without_code_reachable:
   exists-trace
@@ -367,24 +405,41 @@ lemma password_second_factor_recovery_without_code_reachable:
     Replaced(a, rid, rs, rev, rev2) @ r &
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
     SessionChannel(a, rev2, s, 'owner') @ o &
-    q < i & i < r & r < o"
+    q < i & i < r & r < o &
+    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x)"
 
-/* Non-vacuity for the #321 non-bypass lemmas below: even after the password
-   is phished, an adversarial mailbox reset and a leaked recovery code have all
-   occurred, the owner can still sign in and use the resulting session with the
-   unstolen second factor. */
+/* Non-vacuity for the #321 non-bypass lemmas below: even after the initial
+   password is phished, an adversarial mailbox reset invalidates that password,
+   and a recovery code leaks, the owner can rotate to a fresh current password
+   while preserving the unstolen second factor, sign in with that current
+   password and second factor, and use the resulting session. */
 lemma password_email_code_compromise_with_owner_sign_in_reachable:
   exists-trace
-  "Ex a rev k s #e #p #m #l #o #u.
+  "Ex a rev pw_rev0 pw_rev1 pw_rev k s #e #p #m #l #w #o #u.
     AccountEnrolled(a, 'password_second_factor') @ e &
-    PasswordPhished(a) @ p & EmailReset(a) @ m & RecoveryCodeLeaked(a, rev) @ l &
-    EligibleSignIn(a, rev, k) @ o & OrdinarySession(a, rev, s) @ o &
+    FactorEnrolled(a, rev, k) @ e & PasswordSet(a, pw_rev0) @ e &
+    PasswordPhished(a) @ p & PasswordPhishedRev(a, pw_rev0) @ p &
+    EmailReset(a) @ m & PasswordReplaced(a, pw_rev0, pw_rev1) @ m &
+    RecoveryCodeLeaked(a, rev) @ l &
+    OwnerPasswordRotated(a, pw_rev) @ w & PasswordReplaced(a, pw_rev1, pw_rev) @ w &
+    EligibleSignIn(a, rev, k) @ o &
+    SignInPasswordIncarnation(a, rev, pw_rev) @ o &
+    OrdinarySession(a, rev, s) @ o &
     SessionChannel(a, rev, s, 'owner') @ o &
     SessionUsedBy(a, rev, s, 'owner') @ u &
-    p < o & m < o & l < o & o < u &
+    p < m & m < w & w < o & l < o & o < u &
+    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x & not (#x = #m) & not (#x = #w)) &
+    not (Ex rid_x rs_x r_a r_b #y. Replaced(a, rid_x, rs_x, r_a, r_b) @ y) &
     not (Ex #t. FactorStolen(a, rev) @ t)"
 
 /* --------------------------------------------------------------- security */
+
+/* Replaced passwords cannot authenticate ordinary sign-in or password-bearing
+   recovery submissions after a reset or owner rotation. */
+lemma replaced_password_rejected:
+  "All a pw_rev pw_rev2 #r #v.
+    PasswordReplaced(a, pw_rev, pw_rev2) @ r & PasswordVerifiedAt(a, pw_rev) @ v
+    ==> v < r"
 
 /* #321: email password reset is refused for passkey-only accounts. */
 lemma email_reset_rejected_for_passkey_only:

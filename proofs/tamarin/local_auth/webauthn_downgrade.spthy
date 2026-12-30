@@ -10,7 +10,11 @@ begin
    ceremony, Rust implementation or refinement is claimed):
    - Network: Dolev-Yao. Every server input is read from In(); the adversary
      relays, replays, reorders and injects messages and opens transactions of
-     its own choosing, including the required profile and requirement flag.
+     its own choosing, including caller preferences (requested, req_flag).
+     Each Environment has an immutable trusted policy floor
+     !EnvPolicyFloor(env, env_min, env_pr) configured once from linear
+     EnvNeedsFloor(env); session issuance enforces that trusted floor and
+     allows caller preferences only to strengthen it (#579 LocalAuthPolicy).
    - Browser origin enforcement: the honest browser writes the origin of the
      page that invoked the API into clientData and lets a page select only an
      RP ID that WebAuthn permits for that origin (!OriginMaySelectRp). The
@@ -27,9 +31,12 @@ begin
    - Enrollment: credential, TOTP and recovery-code enrollment are trusted
      setup rules. Attested hardware enrollment abstracts the #570 offline
      attestation/MDS/CRL verifier as correct; it is not modelled here.
-   - Phishable secrets: the user may type the password or a current TOTP
-     code into any page (Phish_*); the #321 mailbox may be adversarial
-     (Email_Reset publishes the new password); recovery codes may leak.
+   - Phishable secrets: the user may type a password or a current TOTP code
+     into any page (Phish_*); the #321 mailbox may be adversarial
+     (Email_Reset consumes the active password incarnation ActivePw(pw_rev),
+     invalidating the replaced password while leaving WebAuthn and TOTP
+     factors untouched, and publishes the new password); recovery codes may
+     leak.
    - Clock: the TOTP time step is a public value chosen by the network.
    - attested_hardware_key has two sign-in paths (#531 / #579
      AttestedHardwarePairing): after a verified password
@@ -59,7 +66,7 @@ functions: totp/2
 rule Env_Setup_MfaEligible:
   [ Fr(~env) ]
   --[ EnvPolicy(~env, 'mfa_eligible') ]->
-  [ !Env(~env),
+  [ !Env(~env), EnvNeedsFloor(~env),
     !Satisfies(~env, 'password_only', 'password_only'),
     !Satisfies(~env, 'password_plus_totp', 'password_only'),
     !Satisfies(~env, 'password_plus_totp', 'password_plus_totp'),
@@ -79,7 +86,7 @@ rule Env_Setup_MfaEligible:
 rule Env_Setup_NotMfaEligible:
   [ Fr(~env) ]
   --[ EnvPolicy(~env, 'not_mfa_eligible') ]->
-  [ !Env(~env),
+  [ !Env(~env), EnvNeedsFloor(~env),
     !Satisfies(~env, 'password_only', 'password_only'),
     !Satisfies(~env, 'password_plus_totp', 'password_only'),
     !Satisfies(~env, 'password_plus_totp', 'password_plus_totp'),
@@ -94,6 +101,20 @@ rule Env_Setup_NotMfaEligible:
     !Satisfies(~env, 'attested_hardware_key', 'passkey_uv'),
     !Satisfies(~env, 'attested_hardware_key', 'attested_hardware_key'),
     Out(~env) ]
+
+/* Trusted Environment policy floor (#579 LocalAuthPolicy: minimum_profile
+   and require_phishing_resistant). Linear EnvNeedsFloor(env) ensures each
+   Environment receives at most one immutable floor; caller inputs in
+   Server_Begin_* can only strengthen that floor, never weaken it. */
+rule Env_Configure_Policy_Any:
+  [ EnvNeedsFloor(env), !Satisfies(env, env_min, env_min) ]
+  --[ EnvFloorConfigured(env, env_min, 'any') ]->
+  [ !EnvPolicyFloor(env, env_min, 'any') ]
+
+rule Env_Configure_Policy_Phishing_Resistant:
+  [ EnvNeedsFloor(env), !Satisfies(env, env_min, env_min) ]
+  --[ EnvFloorConfigured(env, env_min, 'phishing_resistant') ]->
+  [ !EnvPolicyFloor(env, env_min, 'phishing_resistant') ]
 
 /* The orthogonal phishing-resistant capability flag of #579. */
 rule Profile_Capabilities:
@@ -110,9 +131,10 @@ rule Browser_Origins:
     !OriginMaySelectRp('sibling_origin', 'rp_id') ]
 
 rule Enroll_Account:
-  [ !Env(env), Fr(~user), Fr(~pw), Fr(~seed), Fr(~rc), Fr(~uh) ]
+  [ !Env(env), Fr(~user), Fr(~pw_rev), Fr(~pw), Fr(~seed), Fr(~rc), Fr(~uh) ]
   --[ AccountEnrolled(~user, env) ]->
-  [ !Account(~user, env), !Password(~user, ~pw), !TotpSeed(~user, ~seed),
+  [ !Account(~user, env), ActivePw(~pw_rev), !AccountPw(~user, ~pw_rev),
+    !Password(~user, ~pw_rev, ~pw), !TotpSeed(~user, ~seed),
     !RecoveryCode(~user, ~rc), !UserHandle(~user, ~uh),
     Out(<~user, ~uh>) ]
 
@@ -144,7 +166,7 @@ rule Enroll_Attested_Hardware_Key:
 /* ------------------------------------------------- adversary capabilities */
 
 rule Phish_Password:
-  [ !Password(user, pw) ]
+  [ !Password(user, pw_rev, pw) ]
   --[ PasswordPhished(user) ]->
   [ Out(pw) ]
 
@@ -163,12 +185,17 @@ rule Reveal_Credential_Key:
   --[ KeyRevealed(cid) ]->
   [ Out(sk) ]
 
-/* #321 email password reset with an adversarial mailbox: it can only set a
-   new password. It never touches WebAuthn or TOTP factors. */
+/* #321 email password reset with an adversarial mailbox: consumes the active
+   password incarnation ActivePw(pw_rev) so the replaced password can no longer
+   authenticate, mints a new password incarnation, and leaves WebAuthn and TOTP
+   factors untouched. */
 rule Email_Reset:
-  [ !Account(user, env), Fr(~pw) ]
-  --[ EmailReset(user) ]->
-  [ !Password(user, ~pw), Out(~pw) ]
+  [ !Account(user, env), ActivePw(pw_rev), !AccountPw(user, pw_rev),
+    Fr(~pw_rev2), Fr(~pw2) ]
+  --[ PwRevRevoked(pw_rev), EmailReset(user),
+      PasswordReplaced(user, pw_rev, ~pw_rev2) ]->
+  [ ActivePw(~pw_rev2), !AccountPw(user, ~pw_rev2),
+    !Password(user, ~pw_rev2, ~pw2), Out(~pw2) ]
 
 /* A recovery code opens at most a restricted recovery request (#578); it has
    no transition to an ordinary session here. Theory 2 models the request. */
@@ -194,9 +221,11 @@ rule Server_Begin_Password:
   [ AwaitPassword(~tx, user, required, flag), Out(~tx) ]
 
 rule Server_Password:
-  [ AwaitPassword(tx, user, required, flag), !Password(user, pw), In(<tx, pw>) ]
-  --[ PasswordAccepted(tx, user) ]->
-  [ PasswordVerified(tx, user, required, flag) ]
+  [ AwaitPassword(tx, user, required, flag),
+    ActivePw(pw_rev), !Password(user, pw_rev, pw), In(<tx, pw>) ]
+  --[ PwRevUsed(pw_rev), PasswordAccepted(tx, user),
+      PasswordRevAccepted(tx, user, pw_rev) ]->
+  [ ActivePw(pw_rev), PasswordVerified(tx, user, required, flag) ]
 
 rule Server_Password_Only:
   [ PasswordVerified(tx, user, required, flag) ]
@@ -300,15 +329,28 @@ rule Server_Passkey_Reject:
   --[ FinishRejected(tx, chal) ]->
   [ ]
 
-rule Server_Issue_Session:
+/* Session issuance enforces the trusted Environment policy floor
+   (env_min, env_pr) and lets caller preferences (required, flag) only
+   strengthen that floor (#579 LocalAuthPolicy). */
+rule Server_Issue_Session_Standard:
   [ Achieved(tx, user, achieved, required, 'any'),
-    !Account(user, env), !Satisfies(env, achieved, required) ]
+    !Account(user, env), !EnvPolicyFloor(env, env_min, 'any'),
+    !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required) ]
   --[ SessionIssued(tx, user, env, achieved, required, 'any') ]->
   [ ]
 
-rule Server_Issue_Session_Phishing_Resistant:
+rule Server_Issue_Session_Phishing_Resistant_Env:
+  [ Achieved(tx, user, achieved, required, flag),
+    !Account(user, env), !EnvPolicyFloor(env, env_min, 'phishing_resistant'),
+    !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required),
+    !PhishingResistant(achieved) ]
+  --[ SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') ]->
+  [ ]
+
+rule Server_Issue_Session_Phishing_Resistant_Caller:
   [ Achieved(tx, user, achieved, required, 'phishing_resistant'),
-    !Account(user, env), !Satisfies(env, achieved, required),
+    !Account(user, env), !EnvPolicyFloor(env, env_min, 'any'),
+    !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required),
     !PhishingResistant(achieved) ]
   --[ SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') ]->
   [ ]
@@ -327,80 +369,128 @@ rule Insecure_Passkey_Finish_Any_Origin:
       InsecureWebAuthnAccepted(tx, user, cid, origin, chal) ]->
   [ ]
 
-/* Omits the phishing-resistant capability check. */
+/* Omits the phishing-resistant capability check on a phishing-resistant
+   Environment even when the caller supplies 'any'. */
 rule Insecure_Issue_Session_Phishing_Resistant:
-  [ Achieved(tx, user, achieved, required, 'phishing_resistant'),
-    !Account(user, env), !Satisfies(env, achieved, required) ]
+  [ Achieved(tx, user, achieved, required, flag),
+    !Account(user, env), !EnvPolicyFloor(env, env_min, 'phishing_resistant'),
+    !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required) ]
   --[ InsecureSessionIssued(tx, user, env, achieved, required) ]->
   [ ]
 
 restriction Equality:
   "All x y #i. Eq(x, y) @ i ==> x = y"
 
+tactic: pw_revision_chain
+presort: s
+prio:
+    regex "PwRevUsed|PwRevRevoked"
+prio:
+    regex "ActivePw\("
+deprio:
+    regex "AwaitPassword\(|PasswordVerified\(|Achieved\(|Claimed|!Account|!Password\(|!KU\("
+
 /* ------------------------------------------- reachability (proved first) */
 
 lemma password_only_session_reachable:
   exists-trace
-  "Ex tx user env required flag #s.
-    SessionIssued(tx, user, env, 'password_only', required, flag) @ s"
+  "Ex tx user env #f #s.
+    EnvFloorConfigured(env, 'password_only', 'any') @ f &
+    SessionIssued(tx, user, env, 'password_only', 'password_only', 'any') @ s"
 
 lemma password_plus_totp_session_reachable:
   exists-trace
-  "Ex tx user env required flag #s.
-    SessionIssued(tx, user, env, 'password_plus_totp', required, flag) @ s"
+  "Ex tx user env #f #s.
+    EnvFloorConfigured(env, 'password_plus_totp', 'any') @ f &
+    SessionIssued(tx, user, env, 'password_plus_totp', 'password_plus_totp', 'any') @ s"
 
 lemma password_plus_security_key_session_reachable:
   exists-trace
-  "Ex tx user env required flag cid chal #b #a #s.
+  "Ex tx user env cid chal #f #b #a #s.
+    EnvFloorConfigured(env, 'password_plus_security_key', 'any') @ f &
     BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'roaming', 'up') @ a &
-    SessionIssued(tx, user, env, 'password_plus_security_key', required, flag) @ s &
+    SessionIssued(tx, user, env, 'password_plus_security_key', 'password_plus_security_key', 'any') @ s &
+    not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma passkey_uv_session_reachable:
   exists-trace
-  "Ex tx user env required flag cid chal #b #a #s.
+  "Ex tx user env cid chal #f #b #a #s.
+    EnvFloorConfigured(env, 'passkey_uv', 'phishing_resistant') @ f &
     BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'passkey', 'up_uv') @ a &
-    SessionIssued(tx, user, env, 'passkey_uv', required, flag) @ s &
+    SessionIssued(tx, user, env, 'passkey_uv', 'passkey_uv', 'phishing_resistant') @ s &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma attested_hardware_key_session_reachable:
   exists-trace
-  "Ex tx user env required flag cid chal #p #b #a #s.
+  "Ex tx user env cid chal #f #p #b #a #s.
+    EnvFloorConfigured(env, 'attested_hardware_key', 'phishing_resistant') @ f &
     PasswordAccepted(tx, user) @ p &
     BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') @ a &
-    SessionIssued(tx, user, env, 'attested_hardware_key', required, flag) @ s &
+    SessionIssued(tx, user, env, 'attested_hardware_key', 'attested_hardware_key', 'phishing_resistant') @ s &
     p < a & a < s &
+    not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma attested_hardware_key_passwordless_session_reachable:
   exists-trace
-  "Ex tx user env required flag cid chal #u #b #a #s.
-    TransactionStarted(tx, 'discoverable', required, flag) @ u &
+  "Ex tx user env cid chal #f #u #b #a #s.
+    EnvFloorConfigured(env, 'attested_hardware_key', 'phishing_resistant') @ f &
+    TransactionStarted(tx, 'discoverable', 'attested_hardware_key', 'phishing_resistant') @ u &
     BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') @ a &
-    SessionIssued(tx, user, env, 'attested_hardware_key', required, flag) @ s &
+    SessionIssued(tx, user, env, 'attested_hardware_key', 'attested_hardware_key', 'phishing_resistant') @ s &
     not (Ex #p. PasswordAccepted(tx, user) @ p) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma phishing_resistant_session_reachable:
   exists-trace
-  "Ex tx user env achieved required #s.
-    SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') @ s"
+  "Ex tx user env cid chal #f #b #a #s.
+    EnvFloorConfigured(env, 'password_only', 'any') @ f &
+    BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
+    WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'passkey', 'up_uv') @ a &
+    SessionIssued(tx, user, env, 'passkey_uv', 'passkey_uv', 'phishing_resistant') @ s &
+    not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma passkey_satisfies_totp_requirement_reachable:
   exists-trace
-  "Ex tx user env flag #s.
-    SessionIssued(tx, user, env, 'passkey_uv', 'password_plus_totp', flag) @ s"
+  "Ex tx user env cid chal #e #f #b #a #s.
+    EnvPolicy(env, 'mfa_eligible') @ e &
+    EnvFloorConfigured(env, 'password_plus_totp', 'any') @ f &
+    BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
+    WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'passkey', 'up_uv') @ a &
+    SessionIssued(tx, user, env, 'passkey_uv', 'password_plus_totp', 'any') @ s &
+    not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma rejected_webauthn_attempt_reachable:
   exists-trace
   "Ex tx chal #c #r.
     ChallengeIssued(tx, chal) @ c & FinishRejected(tx, chal) @ r & c < r"
 
+lemma trusted_policy_resists_weaker_request_reachable:
+  exists-trace
+  "Ex tx user env cid chal #f #u #b #a #s.
+    EnvFloorConfigured(env, 'password_plus_security_key', 'phishing_resistant') @ f &
+    TransactionStarted(tx, user, 'password_only', 'any') @ u &
+    BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ b &
+    WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'roaming', 'up') @ a &
+    SessionIssued(tx, user, env, 'password_plus_security_key', 'password_only', 'phishing_resistant') @ s &
+    not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex #k. KeyRevealed(cid) @ k)"
+
 /* --------------------------------------------------------------- security */
+
+lemma pw_revision_revocation [use_induction, reuse, heuristic={pw_revision_chain}]:
+  "All pw_rev #u #r. PwRevUsed(pw_rev) @ u & PwRevRevoked(pw_rev) @ r ==> u < r"
+
+lemma replaced_password_rejected:
+  "All tx user pw_rev pw_rev2 #r #p.
+    PasswordReplaced(user, pw_rev, pw_rev2) @ r &
+    PasswordRevAccepted(tx, user, pw_rev) @ p
+    ==> p < r"
 
 lemma challenge_single_acceptance:
   "All tx1 tx2 chal #i #j.
@@ -456,13 +546,29 @@ lemma achieved_profile_has_method_evidence:
                u < a & a < s) ) )"
 
 lemma no_downgrade_under_phishing_resistant_requirement:
-  "All tx user env achieved required #s.
-    SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') @ s
-    ==> ( achieved = 'password_plus_security_key' | achieved = 'passkey_uv' |
+  "All tx user env achieved required eff_flag #s.
+    SessionIssued(tx, user, env, achieved, required, eff_flag) @ s &
+    ( eff_flag = 'phishing_resistant'
+    | (Ex env_min #f. EnvFloorConfigured(env, env_min, 'phishing_resistant') @ f) )
+    ==> eff_flag = 'phishing_resistant' &
+        ( achieved = 'password_plus_security_key' | achieved = 'passkey_uv' |
           achieved = 'attested_hardware_key' ) &
         (Ex cid chal kind uvf #a.
            WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, kind, uvf) @ a &
            a < s)"
+
+lemma trusted_environment_minimum_enforced:
+  "All tx user env env_min env_pr achieved required eff_flag #f #s.
+    EnvFloorConfigured(env, env_min, env_pr) @ f &
+    SessionIssued(tx, user, env, achieved, required, eff_flag) @ s
+    ==>
+      ( achieved = env_min
+      | env_min = 'password_only'
+      | achieved = 'attested_hardware_key'
+      | (achieved = 'password_plus_security_key' & env_min = 'password_plus_totp')
+      | (achieved = 'passkey_uv' & env_min = 'password_plus_totp'
+         & (Ex #e. EnvPolicy(env, 'mfa_eligible') @ e)) ) &
+      ( env_pr = 'phishing_resistant' ==> eff_flag = 'phishing_resistant' )"
 
 lemma passkey_dominates_totp_only_when_mfa_eligible:
   "All tx user env flag #s.
@@ -497,7 +603,8 @@ lemma origin_check_omitted_accepts_relay:
 
 lemma capability_check_omitted_allows_totp_downgrade:
   exists-trace
-  "Ex tx user env required #s.
-    InsecureSessionIssued(tx, user, env, 'password_plus_totp', required) @ s"
+  "Ex tx user env #f #s.
+    EnvFloorConfigured(env, 'password_plus_totp', 'phishing_resistant') @ f &
+    InsecureSessionIssued(tx, user, env, 'password_plus_totp', 'password_plus_totp') @ s"
 
 end
