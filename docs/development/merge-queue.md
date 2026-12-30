@@ -10,6 +10,86 @@ Audience: maintainers
 
 Queue activation and pilot acceptance remain separate from CI preparation.
 
+## Automatic base changes after a stacked PR merges
+
+When GitHub changes a child PR's base to main, the delivered merge commit can
+still have the former base branch as its first parent. The product and
+infrastructure jobs record their original PR events and check the ordered
+parents before starting full validation. A rerun uses the original event SHA.
+
+A recovery operator can wait for the published merge ref using a trusted
+checkout with the repository as its `origin`. Supply the original product
+and infrastructure run IDs for the same automatic base change.
+
+```bash
+python3 scripts/ci/check_retarget_recovery.py \
+  --pr NUMBER --head FULL_HEAD_SHA \
+  --product-run PRODUCT_RUN_ID --infrastructure-run INFRASTRUCTURE_RUN_ID \
+  --wait-seconds 1200
+```
+
+Exit zero identifies both original deliveries, the transition and the merged
+parent. A workflow predating the early parent check can succeed on the stale
+merge. Its completed full job and native event establish what ran. The output
+includes the current main commit as `refreshed_base` and
+the published PR merge commit as `refreshed_merge`. The helper checks the
+ordered parents and independently computes their merge tree. Exit one leaves
+the reference pending. Exit two requires investigation. The helper reads
+GitHub and does not change the PR. A fresh native event and complete product
+and infrastructure results are still required for queue admission.
+
+A reopen can refresh GitHub's published ref while its own workflows still
+receive the old merge. If this happened exactly once after the automatic base
+change, add `--previous-reopen PRODUCT_RUN_ID INFRASTRUCTURE_RUN_ID` with that
+reopen’s two completed run IDs. The check verifies both deliveries against
+the same timeline event and the original stale commit before testing the
+newly published merge. Another base change or reopen ends this observation.
+
+The trusted operator can issue and verify both native validations automatically
+after the two original attempts finish. On a trusted host, invoke the supervisor
+when either original workflow completes for the expected PR and full source
+SHA. Keep its journal in a private directory. Use a GitHub identity allowed to
+change the PR state and trigger native workflows.
+
+```bash
+python3 scripts/ci/request_retarget_validation.py \
+  --pr NUMBER --head FULL_HEAD_SHA \
+  --discover-original-runs \
+  --state-directory /path/to/private/journals --renew-stalled-ref
+```
+
+Discovery requires the last recorded transition to be an automatic base change
+to main. It looks for one completed run of each workflow on that head since
+the transition. Exit one means the
+other delivery is still needed. The supervisor prints both original run IDs
+before starting recovery. It verifies the native event receipts and the stale
+parents before any state change. Ambiguous deliveries require investigation.
+
+The operator checks the current source, base, merge ref, queue position and
+open child PRs. It waits up to 20 minutes for the merge ref. If the original
+ref persists, it may close and reopen that leaf once to request recomputation.
+Before recording the journal marker for either request, it checks that the
+verified base change or reopen is still current and that the issue events
+and PR timeline identify the same last reopen event.
+If the native event still carried the stale merge, a second request is allowed
+only after the resulting workflows have completed, their receipts identify
+the original stale commit, and the refreshed ref has the expected parents
+and tree. Each pair's two-hour observation window starts at GitHub's confirmed
+reopen time and continues across operator restarts. The operator tolerates
+a local clock up to five seconds behind that event and caps the remaining
+wait at two hours. A fresh result requires the full protected product plan,
+the executed infrastructure job and matching native events. Other workflow
+failures require investigation.
+
+After an interruption, replace `--discover-original-runs` with
+`--product-run PRODUCT_RUN_ID --infrastructure-run INFRASTRUCTURE_RUN_ID`
+using the printed IDs and the same journal directory. The journal records the
+operator and confirmed native reopen. Before reporting a previously completed
+pair, the command rechecks the live head, base, reopen event and native results.
+It permits restoring a PR the operator closed and prevents issuing the same
+close twice. The command ends after validating the candidate. Queue admission
+continues through the existing review, signature and required-check procedure.
+
 ## Normal admission and main incidents
 
 Before each normal enqueue, after source, signature, review and dependency checks,
