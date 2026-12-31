@@ -113,6 +113,7 @@ pub(crate) async fn session_policy(
     issuer: &str,
     local: &LocalCredentialAuthority,
     session_acr: Option<&str>,
+    authenticated_at: i64,
 ) -> Result<(Selection, bool), RepositoryError> {
     let mut connection =
         crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(pool).await?;
@@ -120,7 +121,18 @@ pub(crate) async fn session_policy(
         let mut tx = connection.begin().await?;
         let context = Context::environment(&mut tx, environment).await?;
         require(context.issuer == issuer)?;
-        let ok = !local.is_legacy_v1() && context.session_acr_matches(local, session_acr);
+        let ok = !local.is_legacy_v1()
+            && local.environment_id() == environment
+            && local.issuer() == issuer
+            && context.session_acr_matches(local, session_acr)
+            && Box::pin(local.current_under_policy_on(
+                &mut tx,
+                local.subject(),
+                Some(&context.local_auth_policy),
+                Some(authenticated_at),
+                true,
+            ))
+            .await?;
         tx.rollback().await?;
         Ok((context.selection, ok))
     }

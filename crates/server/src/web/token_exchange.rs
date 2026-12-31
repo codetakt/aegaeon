@@ -130,7 +130,7 @@ pub(super) async fn handle_token_exchange_grant(
             return response;
         }
     }
-    if let Err(response) = super::offline_permission::token_publication(
+    if let Err(response) = Box::pin(super::offline_permission::token_publication(
         state,
         &state.tokens.store,
         subject_meta.offline_dependency.as_deref(),
@@ -142,7 +142,7 @@ pub(super) async fn handle_token_exchange_grant(
         &ctx.client_id,
         &subject_meta.user_id,
         &mut application_guard,
-    )
+    ))
     .await
     {
         return response;

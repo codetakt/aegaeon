@@ -584,7 +584,7 @@ impl LocalCredentialAuthority {
             self.totp_factor(),
         ) {
             (Some((pw_id, pw_rev)), None, None) => {
-                self.query_password_only(
+                Box::pin(self.query_password_only(
                     connection,
                     subject,
                     &host,
@@ -592,11 +592,11 @@ impl LocalCredentialAuthority {
                     pw_rev,
                     min_auth_time,
                     lock,
-                )
+                ))
                 .await
             }
             (Some((pw_id, Some(pw_rev))), None, Some(totp)) => {
-                self.query_password_totp(
+                Box::pin(self.query_password_totp(
                     connection,
                     subject,
                     &host,
@@ -605,11 +605,11 @@ impl LocalCredentialAuthority {
                     policy,
                     min_auth_time,
                     lock,
-                )
+                ))
                 .await
             }
             (Some((pw_id, Some(pw_rev))), Some(wa), None) => {
-                self.query_password_webauthn(
+                Box::pin(self.query_password_webauthn(
                     connection,
                     subject,
                     &host,
@@ -618,11 +618,11 @@ impl LocalCredentialAuthority {
                     policy,
                     min_auth_time,
                     lock,
-                )
+                ))
                 .await
             }
             (None, Some(wa), None) => {
-                self.query_webauthn_only(
+                Box::pin(self.query_webauthn_only(
                     connection,
                     subject,
                     &host,
@@ -630,7 +630,7 @@ impl LocalCredentialAuthority {
                     policy,
                     min_auth_time,
                     lock,
-                )
+                ))
                 .await
             }
             _ => Ok(false),
@@ -661,7 +661,7 @@ impl LocalCredentialAuthority {
              JOIN aegaeon.active_runtime_environments e ON e.environment_id=u.environment_id
              WHERE pc.status='ACTIVE' AND u.status='ACTIVE'
                AND pc.id=$1 AND u.id=$2 AND u.environment_id=$3 AND u.subject=$4 COLLATE \"C\"
-               AND u.organization_identity_revision=$5 AND e.issuer_host=$6
+               AND u.organization_identity_revision=$5 AND e.issuer_host=$6 AND e.issuer_url=$9 COLLATE \"C\"
                AND ($7::bigint IS NULL OR pc.security_revision=$7)
                AND ($8::bigint IS NULL OR u.organization_reauthentication_after < $8)
                AND NOT EXISTS (
@@ -678,6 +678,7 @@ impl LocalCredentialAuthority {
             .bind(host)
             .bind(pw_rev)
             .bind(min_auth_time)
+            .bind(&self.issuer)
             .fetch_optional(connection)
             .await?
             .is_some())
@@ -710,7 +711,7 @@ impl LocalCredentialAuthority {
                AND pc.id=$1 AND pc.security_revision=$2
                AND tf.id=$3 AND tf.security_revision=$4
                AND u.id=$5 AND u.environment_id=$6 AND u.subject=$7 COLLATE \"C\"
-               AND u.organization_identity_revision=$8 AND e.issuer_host=$9
+               AND u.organization_identity_revision=$8 AND e.issuer_host=$9 AND e.issuer_url=$11 COLLATE \"C\"
                AND ($10::bigint IS NULL OR u.organization_reauthentication_after < $10)
                AND NOT EXISTS (
                  SELECT 1 FROM aegaeon.end_user_retired_factor_ids rf
@@ -728,6 +729,7 @@ impl LocalCredentialAuthority {
             .bind(self.identity_revision)
             .bind(host)
             .bind(min_auth_time)
+            .bind(&self.issuer)
             .fetch_optional(connection)
             .await?
         else {
@@ -777,7 +779,7 @@ impl LocalCredentialAuthority {
                AND wc.id=$3 AND wc.security_revision=$4
                AND (NOT $5 OR (wc.x5c IS NOT NULL AND wc.requested_conveyance = 'direct' AND NOT wc.backup_eligible))
                AND u.id=$6 AND u.environment_id=$7 AND u.subject=$8 COLLATE \"C\"
-               AND u.organization_identity_revision=$9 AND e.issuer_host=$10
+               AND u.organization_identity_revision=$9 AND e.issuer_host=$10 AND e.issuer_url=$12 COLLATE \"C\"
                AND ($11::bigint IS NULL OR u.organization_reauthentication_after < $11)
                AND NOT EXISTS (
                  SELECT 1 FROM aegaeon.end_user_retired_factor_ids rf
@@ -796,6 +798,7 @@ impl LocalCredentialAuthority {
             .bind(self.identity_revision)
             .bind(host)
             .bind(min_auth_time)
+            .bind(&self.issuer)
             .fetch_optional(connection)
             .await?
         else {
@@ -832,7 +835,7 @@ impl LocalCredentialAuthority {
                AND wc.id=$1 AND wc.security_revision=$2
                AND (NOT $3 OR (wc.x5c IS NOT NULL AND wc.requested_conveyance = 'direct' AND NOT wc.backup_eligible))
                AND u.id=$4 AND u.environment_id=$5 AND u.subject=$6 COLLATE \"C\"
-               AND u.organization_identity_revision=$7 AND e.issuer_host=$8
+               AND u.organization_identity_revision=$7 AND e.issuer_host=$8 AND e.issuer_url=$10 COLLATE \"C\"
                AND ($9::bigint IS NULL OR u.organization_reauthentication_after < $9)
                AND NOT EXISTS (
                  SELECT 1 FROM aegaeon.end_user_retired_factor_ids rf
@@ -849,6 +852,7 @@ impl LocalCredentialAuthority {
             .bind(self.identity_revision)
             .bind(host)
             .bind(min_auth_time)
+            .bind(&self.issuer)
             .fetch_optional(connection)
             .await?
         else {
@@ -949,7 +953,10 @@ impl LocalCredentialAuthority {
                 environment: authority.environment_id,
                 revision: authority.identity_revision,
             };
-            if live_accounts.get(&key).is_none_or(|h| h != &host) {
+            if live_accounts
+                .get(&key)
+                .is_none_or(|(h, issuer)| h != &host || issuer != authority.issuer())
+            {
                 continue;
             }
             let policy = policy_by_env.and_then(|map| map.get(&authority.environment_id));
@@ -1026,9 +1033,9 @@ async fn load_live_accounts(
     connection: &mut PgConnection,
     subject: &str,
     user_ids: &[Uuid],
-) -> Result<HashMap<AccountKey, String>, sqlx::Error> {
+) -> Result<HashMap<AccountKey, (String, String)>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT u.id, u.environment_id, u.organization_identity_revision, e.issuer_host
+        "SELECT u.id, u.environment_id, u.organization_identity_revision, e.issuer_host, e.issuer_url
          FROM aegaeon.end_users u
          JOIN aegaeon.active_runtime_environments e ON e.environment_id=u.environment_id
          WHERE u.status='ACTIVE' AND u.id=ANY($1) AND u.subject=$2 COLLATE \"C\"",
@@ -1045,7 +1052,7 @@ async fn load_live_accounts(
                 environment: row.try_get("environment_id")?,
                 revision: row.try_get("organization_identity_revision")?,
             },
-            row.try_get("issuer_host")?,
+            (row.try_get("issuer_host")?, row.try_get("issuer_url")?),
         );
     }
     Ok(map)

@@ -250,7 +250,7 @@ pub(super) async fn evaluate_on(
             state.environment_id,
             &ctx.req.client_id,
             &session.user_id,
-            Some(&active_local_policy),
+            &active_local_policy,
         )
         .await
         .map_err(|_| storage::unavailable())?

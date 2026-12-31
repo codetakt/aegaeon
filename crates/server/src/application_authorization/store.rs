@@ -38,7 +38,7 @@ impl PublicationGuard {
         dependency: &crate::offline_consent::Dependency,
         client: &str,
         subject: &str,
-        local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+        local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     ) -> sqlx::Result<bool> {
         use sqlx::Connection;
         let environment = self.environment;
@@ -106,9 +106,14 @@ impl PublicationGuard {
         sqlx::query("SET LOCAL statement_timeout = '2s'")
             .execute(&mut *tx)
             .await?;
-        let permitted = authority
-            .current_under_policy_on(&mut tx, subject, Some(policy), min_auth_time, true)
-            .await?;
+        let permitted = Box::pin(authority.current_under_policy_on(
+            &mut tx,
+            subject,
+            Some(policy),
+            min_auth_time,
+            true,
+        ))
+        .await?;
         tx.commit().await?;
         self.ensure_open()?;
         Ok(permitted)

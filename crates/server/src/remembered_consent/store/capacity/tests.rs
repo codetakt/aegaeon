@@ -48,6 +48,7 @@ async fn exercise(f: &Fixture) -> TestResult {
         .ok_or("password")?
         .authority;
     let mut authority = register(&f.pool, f.env.environment_id, user).await?;
+    check_issuer_binding(&f.pool, &authority, &original).await?;
     for i in 0..64 {
         authority.token_resource = format!("https://resource.example/old-{i}");
         assert!(matches!(
@@ -109,6 +110,48 @@ async fn exercise(f: &Fixture) -> TestResult {
     assert!(validation.is_ok(), "{validation:?}");
     context.policies.insert(f.env.environment_id, tightened);
     assert_eq!(context.local_count(&mut tx, &authority, 64).await?, 0);
+    tx.rollback().await?;
+    Ok(())
+}
+
+async fn check_issuer_binding(
+    pool: &PgPool,
+    authority: &Authority,
+    original: &LocalCredentialAuthority,
+) -> TestResult {
+    let mut tx = pool.begin().await?;
+    let context = Current::load(&mut tx, authority).await?;
+    let issuer = original.issuer();
+    let mut other_port = url::Url::parse(issuer)?;
+    other_port.set_port(Some(12345)).map_err(|()| "port")?;
+    for candidate in [
+        issuer.to_owned(),
+        format!("{issuer}/other"),
+        issuer.replacen("https://", "http://", 1),
+        other_port.to_string(),
+    ] {
+        let mut raw = serde_json::to_value(original)?;
+        raw["issuer"] = serde_json::json!(candidate);
+        let local = serde_json::from_value(raw)?;
+        let decision = remember_with_origin(
+            &mut tx,
+            authority,
+            &OriginBinding::Local(local),
+            &ceiling(),
+            3600,
+        )
+        .await?;
+        let Decision::Remembered(id) = decision else {
+            return Err("approval missing".into());
+        };
+        let live =
+            crate::remembered_consent::lock_live(&mut tx, authority, Some(id), &ceiling()).await?;
+        assert_eq!(live.is_some(), candidate == issuer);
+        assert_eq!(
+            context.local_count(&mut tx, authority, 64).await?,
+            i64::from(candidate == issuer)
+        );
+    }
     tx.rollback().await?;
     Ok(())
 }

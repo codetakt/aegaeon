@@ -78,7 +78,7 @@ impl PostgresTokenStoreBackend {
         };
         crate::organizations::request_work::async_store::ensure_environment_if_scoped(environment)
             .map_err(|_| unavailable())?;
-        let permitted = Box::pin(dep.live_with_projection(
+        let permitted = Box::pin(dep.live_for_native_publication(
             tx,
             environment,
             &meta.client_id,

@@ -86,3 +86,59 @@ pub(super) async fn account_cutoff(
         .is_none());
     Ok(())
 }
+
+pub(super) async fn non_sql_sessions(
+    state: &AppState,
+    admin: &PgPool,
+    namespace: &RuntimeStateNamespace,
+) -> TestResult {
+    let url = std::env::var("AEGAEON_TEST_REDIS_URL")?;
+    for store in [
+        AuthSessionStore::new_process_local_for_tests(),
+        AuthSessionStore::redis_for_tests(&url, namespace)?,
+    ] {
+        let mut state = state.clone();
+        state.browser_auth.auth_sessions = Arc::new(store);
+        for cutoff in [true, false] {
+            let account = account(&state).await?;
+            let sessions = &state.browser_auth.auth_sessions;
+            let session = sessions
+                .try_get_async(account.sid.clone())
+                .await?
+                .ok_or("missing session")?;
+            let at = i64::try_from(session.auth_time_epoch_secs)?;
+            let check = || {
+                verification::browser_session_policy(
+                    &state.db_pool,
+                    state.environment_id,
+                    &state.issuer,
+                    &account.authority,
+                    session.acr.as_deref(),
+                    at,
+                )
+            };
+            assert!(check().await?.1);
+            let owner = account.authority.end_user_id();
+            let changed = if cutoff {
+                sqlx::query("UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1")
+                    .bind(owner).bind(at).execute(admin).await?
+            } else {
+                sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(), security_revision=security_revision+1, password_hash=$2 WHERE end_user_id=$1")
+                    .bind(owner).bind(hash_password(&Uuid::new_v4().to_string())?).execute(admin).await?
+            };
+            assert_eq!(changed.rows_affected(), 1);
+            assert!(sessions.try_get_async(account.sid.clone()).await?.is_some());
+            assert!(!check().await?.1);
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::COOKIE,
+                HeaderValue::from_str(&session_cookie(&account.sid))?,
+            );
+            // Deny before the PostgreSQL-only binding step, which would return 503.
+            assert!(
+                matches!(browser(&state, &headers).await, Err(e) if e.status() == StatusCode::BAD_REQUEST)
+            );
+        }
+    }
+    Ok(())
+}

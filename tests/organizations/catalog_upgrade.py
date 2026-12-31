@@ -227,6 +227,64 @@ def sql(database, statement, parameters=None):
         return cursor.fetchall() if cursor.description else None
 
 
+def expect_factor_refusal(statement, reason):
+    try:
+        sql("factor_shapes", statement)
+    except psycopg.errors.RaiseException as error:
+        message = str(error)
+    else:
+        message = "unexpected factor mutation"
+        raise AssertionError(message)
+    assert reason in message
+
+
+def check_factor_definitions(identity):
+    for statement in (
+        "UPDATE aegaeon.end_user_webauthn_credentials SET credential_id=decode('cafe','hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET cose_algorithm=-7",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET public_key=decode('02','hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET aaguid=decode(repeat('02',16),'hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET rp_id_hash=decode(repeat('cd',32),'hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET x5c=NULL",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET requested_conveyance='none',x5c=NULL",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET registered_at=2",
+    ):
+        expect_factor_refusal(
+            statement,
+            "immutable WebAuthn definition",
+        )
+    sql(
+        "factor_shapes",
+        "INSERT INTO aegaeon.end_user_totp_replay_state (environment_id,end_user_id) "
+        "VALUES (%s,%s) ON CONFLICT DO NOTHING",
+        identity,
+    )
+    sql(
+        "factor_shapes",
+        """INSERT INTO aegaeon.end_user_totp_factors
+        (environment_id,end_user_id,id,envelope_version,wrapping_key_id,encrypted_seed)
+        VALUES (%s,%s,gen_random_uuid(),1,gen_random_uuid(),decode(repeat('01',60),'hex'))""",
+        identity,
+    )
+    expect_factor_refusal(
+        "UPDATE aegaeon.end_user_totp_factors SET algorithm='SHA1',security_revision=2",
+        "immutable TOTP definition",
+    )
+    expect_factor_refusal(
+        "UPDATE aegaeon.end_user_totp_factors SET wrapping_key_id=gen_random_uuid()",
+        "incomplete TOTP rewrap",
+    )
+    expect_factor_refusal(
+        "UPDATE aegaeon.end_user_totp_factors SET encrypted_seed=decode(repeat('02',60),'hex')",
+        "incomplete TOTP rewrap",
+    )
+    assert sql(
+        "factor_shapes",
+        """UPDATE aegaeon.end_user_totp_factors SET wrapping_key_id=gen_random_uuid(),
+        encrypted_seed=decode(repeat('02',60),'hex') RETURNING security_revision""",
+    ) == [(1,)]
+
+
 def check_factor_shape_restore(fixture):
     sql("postgres", "CREATE DATABASE factor_shapes TEMPLATE upgraded")
     identity = sql(
@@ -255,6 +313,7 @@ def check_factor_shape_restore(fixture):
     # A maximally bounded, compressible value must round-trip through COPY.
     chain = [bytes([i]) * 16384 for i in range(6)]
     sql("factor_shapes", statement, (*identity, chain))
+    check_factor_definitions(identity)
     sql("factor_shapes", "UPDATE aegaeon.end_user_webauthn_credentials SET sign_count=1")
     try:
         sql("factor_shapes", "UPDATE aegaeon.end_user_webauthn_credentials SET sign_count=1")

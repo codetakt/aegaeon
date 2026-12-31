@@ -1142,8 +1142,15 @@ async fn check_saved_authentication_binding(
     )
     .await?
     .ok_or("projection missing")?;
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await?;
+    let mut limited = state.clone();
+    limited.db_pool = single.clone();
     let mut caller_guard = crate::application_authorization::store::lock_current(
-        pool,
+        &single,
         env.environment_id,
         state.issuer.as_str(),
         &grant,
@@ -1151,7 +1158,7 @@ async fn check_saved_authentication_binding(
     .await?;
     assert!(caller_guard.is_some());
     crate::web::offline_permission::token_publication(
-        state,
+        &limited,
         &native,
         None,
         crate::web::offline_permission::LocalAuthentication {
@@ -1179,6 +1186,7 @@ async fn check_saved_authentication_binding(
         caller_guard,
     )
     .await?;
+    single.close().await;
     let user = meta
         .local_authentication
         .as_ref()

@@ -65,10 +65,14 @@ pub(super) async fn hold(
     if let Some(authority) = local.authority {
         let policy = state.cfg.effective_local_auth_policy();
         if !local.bound_to(state)
-            || !active_guard
-                .local_current(authority, subject, &policy, local.authenticated_at)
-                .await
-                .map_err(unavailable)?
+            || !Box::pin(active_guard.local_current(
+                authority,
+                subject,
+                &policy,
+                local.authenticated_at,
+            ))
+            .await
+            .map_err(unavailable)?
         {
             return Err(token_error_response(
                 StatusCode::BAD_REQUEST,
@@ -80,7 +84,7 @@ pub(super) async fn hold(
     if let Some(dep) = dep {
         let policy = state.cfg.effective_local_auth_policy();
         if !active_guard
-            .offline_current(dep, client, subject, Some(&policy))
+            .offline_current(dep, client, subject, &policy)
             .await
             .map_err(unavailable)?
         {
@@ -116,9 +120,12 @@ pub(super) async fn token_publication(
                 ));
             }
         }
-        if local.authority.is_some() {
+        if local.authority.is_some() && guard.is_some() {
+            // Reuse the caller's transaction even with a single-connection pool.
+            Box::pin(hold(state, None, local, client, subject, guard)).await?;
+        } else if local.authority.is_some() {
             let mut preflight = None;
-            hold(state, None, local, client, subject, &mut preflight).await?;
+            Box::pin(hold(state, None, local, client, subject, &mut preflight)).await?;
             // This guard belongs only to local preflight. The native writer repeats
             // the factor and authentication-time checks in its own transaction.
             if let Some(preflight) = preflight {
@@ -146,7 +153,7 @@ pub(super) async fn token_publication(
         }
         return Ok(());
     }
-    hold(state, dep, local, client, subject, guard).await
+    Box::pin(hold(state, dep, local, client, subject, guard)).await
 }
 
 /// Confirm that the database transaction still owns its locks after external
@@ -184,7 +191,7 @@ impl OfflineBrowser<'_> {
         let Some(sid) = sid else { return Ok(false) };
         let policy = self.effective_local_auth_policy();
         if !dep
-            .live_with_policy(tx, self.0.environment_id, client, subject, Some(&policy))
+            .live_with_policy(tx, self.0.environment_id, client, subject, &policy)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         {
@@ -221,8 +228,7 @@ pub(super) async fn browser_publication(
     if let Some(authority) = local.authority {
         let policy = state.cfg.effective_local_auth_policy();
         if !local.bound_to(state)
-            || !guard
-                .local_current(authority, subject, &policy, local.authenticated_at)
+            || !Box::pin(guard.local_current(authority, subject, &policy, local.authenticated_at))
                 .await
                 .map_err(unavailable)?
         {
@@ -258,7 +264,7 @@ pub(super) async fn current(
         }
     }
     let mut guard = None;
-    match hold(
+    match Box::pin(hold(
         state,
         dep,
         LocalAuthentication {
@@ -269,7 +275,7 @@ pub(super) async fn current(
         &metadata.client_id,
         &metadata.user_id,
         &mut guard,
-    )
+    ))
     .await
     {
         Ok(()) => {

@@ -1,6 +1,7 @@
 use super::{policy, registration, Binding, GrantKind, Request};
 use crate::authcode::types::DpopKeyThumbprint;
 use crate::remembered_consent::{self, Authority, Ceiling, Grant, OrganizationAuthority};
+use aegaeon_pure::local_auth::policy::LocalAuthPolicy;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgTransaction, Row};
 use std::{
@@ -73,6 +74,13 @@ pub struct Dependency {
     pub(crate) expires_at: i64,
 }
 
+// Native writers must use the policy read under the registration locks,
+// never an absent policy or a snapshot taken before the transaction.
+enum Publication<'a> {
+    Runtime(&'a LocalAuthPolicy),
+    Native(Option<&'a crate::application_authorization::grant::Grant>),
+}
+
 impl Dependency {
     pub(crate) fn deadline(&self) -> Option<SystemTime> {
         UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(self.expires_at).ok()?))
@@ -137,7 +145,7 @@ impl Dependency {
         &self,
         tx: &mut PgTransaction<'_>,
         issuer: &str,
-        local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+        local_policy: &LocalAuthPolicy,
     ) -> sqlx::Result<bool> {
         let authority = &self.authority;
         let environment = authority.environment_id;
@@ -170,7 +178,7 @@ impl Dependency {
                         .current_under_policy_on(
                             tx,
                             subject,
-                            local_policy,
+                            Some(local_policy),
                             Some(self.auth_time),
                             true,
                         )
@@ -199,20 +207,19 @@ impl Dependency {
         environment: Uuid,
         client_id: &str,
         subject: &str,
-        local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+        local_policy: &LocalAuthPolicy,
     ) -> sqlx::Result<bool> {
-        Box::pin(self.live_with_policy_and_projection(
+        Box::pin(self.live(
             tx,
             environment,
             client_id,
             subject,
-            local_policy,
-            None,
+            Publication::Runtime(local_policy),
         ))
         .await
     }
 
-    pub(crate) async fn live_with_projection(
+    pub(crate) async fn live_for_native_publication(
         &self,
         tx: &mut PgTransaction<'_>,
         environment: Uuid,
@@ -220,25 +227,50 @@ impl Dependency {
         subject: &str,
         projection: Option<&crate::application_authorization::grant::Grant>,
     ) -> sqlx::Result<bool> {
-        Box::pin(self.live_with_policy_and_projection(
+        Box::pin(self.live(
             tx,
             environment,
             client_id,
             subject,
-            None,
-            projection,
+            Publication::Native(projection),
         ))
         .await
     }
 
-    pub(crate) async fn live_with_policy_and_projection(
+    async fn approval_current(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        local_policy: &LocalAuthPolicy,
+    ) -> sqlx::Result<bool> {
+        if let Some(id) = self.approval_id {
+            let expected_kind = match &self.origin {
+                Origin::Local(_) => remembered_consent::OriginKind::Local,
+                Origin::Upstream(_) => remembered_consent::OriginKind::Upstream,
+                Origin::LegacyUnboundLocal => return Ok(false),
+            };
+            let approval = remembered_consent::lock_live_for_origin_with_policy(
+                tx,
+                &self.authority,
+                Some(expected_kind),
+                Some(id),
+                &self.ceiling,
+                Some(local_policy),
+            )
+            .await?;
+            if approval.is_none_or(|a| a.expires_at < self.expires_at) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn live(
         &self,
         tx: &mut PgTransaction<'_>,
         environment: Uuid,
         client_id: &str,
         subject: &str,
-        local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
-        projection: Option<&crate::application_authorization::grant::Grant>,
+        publication: Publication<'_>,
     ) -> sqlx::Result<bool> {
         if matches!(self.origin, Origin::LegacyUnboundLocal) {
             return Ok(false);
@@ -261,7 +293,15 @@ impl Dependency {
         if current.client_id != client_id || current.binding != *registration {
             return Ok(false);
         }
-        if let Some(projection) = projection {
+        let active;
+        let local_policy = match publication {
+            Publication::Runtime(policy) => policy,
+            Publication::Native(_) => {
+                active = current.policy.effective_local_auth_policy();
+                &active
+            }
+        };
+        if let Publication::Native(Some(projection)) = publication {
             if projection.client_id != client_id
                 || projection.subject != subject
                 || !crate::application_authorization::store::lock_current_in_tx(
@@ -307,24 +347,8 @@ impl Dependency {
                 return Ok(false);
             }
         }
-        if let Some(id) = self.approval_id {
-            let expected_kind = match &self.origin {
-                Origin::Local(_) => remembered_consent::OriginKind::Local,
-                Origin::Upstream(_) => remembered_consent::OriginKind::Upstream,
-                Origin::LegacyUnboundLocal => return Ok(false),
-            };
-            let approval = remembered_consent::lock_live_for_origin_with_policy(
-                tx,
-                authority,
-                Some(expected_kind),
-                Some(id),
-                &self.ceiling,
-                local_policy,
-            )
-            .await?;
-            if approval.is_none_or(|a| a.expires_at < self.expires_at) {
-                return Ok(false);
-            }
+        if !self.approval_current(tx, local_policy).await? {
+            return Ok(false);
         }
         // Membership, roles and the saved decision can each have waited on a writer.
         // Check the shortest grant deadline with the database clock after those locks.

@@ -123,7 +123,7 @@ async fn device_authorization(
         &grant.user_id,
     )
     .await?;
-    super::offline_permission::token_publication(
+    Box::pin(super::offline_permission::token_publication(
         state,
         &state.tokens.store,
         None,
@@ -131,7 +131,7 @@ async fn device_authorization(
         &grant.client_id,
         &grant.user_id,
         &mut guard,
-    )
+    ))
     .await?;
     Ok((snapshot, guard))
 }
