@@ -729,15 +729,19 @@ without a recovery code. Its lemmas state the following:
 - password resets and owner password rotations invalidate replaced passwords
   across password preparation, sign-in completion, and already-issued
   password-dependent session use, while preserving independent WebAuthn/TOTP
-  factors and passkey-only sessions;
+  factors and passwordless passkey sessions (including on password-holding
+  accounts);
 - a phished password, #321 email reset, and leaked recovery code neither bypass
   the second factor nor expose an honest owner's ordinary session secret or let
   the adversary exercise session authority without stealing the factor;
 - the permit is single-use while both the permit and recovery-session linear
   tokens remain unexpired;
-- old factors, sessions and unused recovery codes are rejected after
-  replacement;
-- the recovery ceremony itself issues no ordinary session.
+- old factors, sessions, unused recovery codes, and sibling outstanding
+  recovery requests/permits opened under the replaced revision are invalidated
+  after replacement;
+- the recovery ceremony itself issues no ordinary session, and any ordinary
+  session under the replacement revision requires fresh sign-in preparation and
+  completion strictly after replacement.
 
 No matrix row is added or promoted for recovery.
 

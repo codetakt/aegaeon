@@ -83,6 +83,7 @@ PROOFS=(
 	"password_second_factor_recovery_with_code_reachable,"
 	"password_second_factor_recovery_without_code_reachable,"
 	"password_email_code_compromise_with_owner_sign_in_reachable,"
+	"passkey_session_survives_password_reset_reachable,"
 	"replaced_password_rejected,revoked_password_blocks_sign_in_completion,"
 	"revoked_password_invalidates_bound_session,"
 	"email_reset_rejected_for_passkey_only,password_email_code_do_not_bypass_second_factor,"
@@ -90,7 +91,9 @@ PROOFS=(
 	"replacement_requires_independent_permit,replacement_only_from_owner_request,"
 	"replacement_factor_not_adversary_chosen,permit_single_use_before_expiry,"
 	"old_factor_rejected_after_replacement,old_session_rejected_after_replacement,"
-	"unused_recovery_code_rejected_after_replacement,no_ordinary_session_from_recovery_ceremony,"
+	"unused_recovery_code_rejected_after_replacement,"
+	"outstanding_requests_invalidated_after_replacement,"
+	"no_ordinary_session_from_recovery_ceremony,"
 	"password_and_code_alone_would_allow_takeover,account_name_approval_would_admit_adversary_request"
 
 	# --- oidc ---
