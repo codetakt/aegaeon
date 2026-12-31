@@ -729,12 +729,17 @@ without a recovery code. Its lemmas state the following:
 - password resets and owner password rotations invalidate replaced passwords
   across password preparation, sign-in completion, and already-issued
   password-dependent session use, while preserving independent WebAuthn/TOTP
-  factors and passwordless passkey sessions (including on password-holding
-  accounts);
+  factors and separately enrolled `!PasswordlessEligible` passkey sessions on
+  password-holding accounts (`passkey_session_survives_password_reset_reachable`);
+- second-factor-only authenticators on `password_second_factor` accounts carry
+  no `!PasswordlessEligible` capability and cannot issue a passwordless session
+  even if stolen (`second_factor_requires_live_password`);
 - a phished password, #321 email reset, and leaked recovery code neither bypass
   the second factor nor expose an honest owner's ordinary session secret or let
   the adversary exercise session authority without stealing the factor;
-- the permit is single-use while both the permit and recovery-session linear
+- permit issuance itself requires both the originating recovery session and its
+  account revision to remain live (`permit_issuance_requires_live_revision_and_session`),
+  and the permit is single-use while both the permit and recovery-session linear
   tokens remain unexpired;
 - old factors, sessions, unused recovery codes, and sibling outstanding
   recovery requests/permits opened under the replaced revision are invalidated

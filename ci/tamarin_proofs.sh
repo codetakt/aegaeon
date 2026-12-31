@@ -62,8 +62,9 @@ PROOFS=(
 	"lti/launch_publication.spthy:publication_reachable,overlapping_workers_reachable,rollback_retry_reachable,intent_single_commit,immutable_authority_binding,request_validated_before_commit,revision_revocation,revoked_revision_cannot_commit"
 
 	# --- local_auth ---
-	# Design contracts only (#575): no mounted ceremony or Rust refinement.
-	# Insecure_* rules are negative controls witnessed by exists-trace lemmas.
+	# Design contracts only (#575, 24 + 28 = 52 selected lemmas): no mounted
+	# ceremony or Rust refinement. Insecure_* rules are negative controls
+	# witnessed by exists-trace lemmas.
 	"local_auth/webauthn_downgrade.spthy:"
 	"password_only_session_reachable,password_plus_totp_session_reachable,"
 	"password_plus_security_key_session_reachable,passkey_uv_session_reachable,"
@@ -86,10 +87,12 @@ PROOFS=(
 	"passkey_session_survives_password_reset_reachable,"
 	"replaced_password_rejected,revoked_password_blocks_sign_in_completion,"
 	"revoked_password_invalidates_bound_session,"
-	"email_reset_rejected_for_passkey_only,password_email_code_do_not_bypass_second_factor,"
+	"email_reset_rejected_for_passkey_only,replacement_factor_not_adversary_chosen,"
+	"password_email_code_do_not_bypass_second_factor,"
 	"adversary_session_use_requires_stolen_factor,"
 	"replacement_requires_independent_permit,replacement_only_from_owner_request,"
-	"replacement_factor_not_adversary_chosen,permit_single_use_before_expiry,"
+	"second_factor_requires_live_password,"
+	"permit_single_use_before_expiry,permit_issuance_requires_live_revision_and_session,"
 	"old_factor_rejected_after_replacement,old_session_rejected_after_replacement,"
 	"unused_recovery_code_rejected_after_replacement,"
 	"outstanding_requests_invalidated_after_replacement,"
