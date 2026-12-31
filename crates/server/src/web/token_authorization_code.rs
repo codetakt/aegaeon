@@ -47,7 +47,11 @@ async fn publication_guard(
         state,
         &state.tokens.issuer.token_store,
         code.offline_dependency.as_deref(),
-        code.local_authentication.as_ref(),
+        super::offline_permission::LocalAuthentication {
+            authority: code.local_authentication.as_ref(),
+            authenticated_at: Some(code.auth_time_epoch_secs),
+            acr: code.acr.as_deref(),
+        },
         &ctx.client_id,
         &code.user_id,
         &mut guard,

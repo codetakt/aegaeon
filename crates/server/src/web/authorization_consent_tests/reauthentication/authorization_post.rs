@@ -247,19 +247,19 @@ async fn run(case: &str) -> TestResult {
             )
             .ok_or("session")?;
         match case {
-            "direct" => direct(&state, &sid).await,
-            "login" => login_consent(&state, &sid, false).await,
+            "direct" => Box::pin(direct(&state, &sid)).await,
+            "login" => Box::pin(login_consent(&state, &sid, false)).await,
             "encrypted" => {
                 encrypted::install(&mut state).await?;
-                login_consent(&state, &sid, true).await
+                Box::pin(login_consent(&state, &sid, true)).await
             }
-            "admission" => controls::admission(&state, &sid).await,
-            "budgets" => controls::budgets(&mut state).await,
-            "snapshots" => snapshots::run(&state, &sid).await,
-            "logging" => logging::run(&state, &sid).await,
-            "stepup" => stepup::run(&mut state, &sid).await,
-            "policy" => snapshots::policy(&mut state, &sid).await,
-            "lifecycle" => lifecycle::run(&state, &sid).await,
+            "admission" => Box::pin(controls::admission(&state, &sid)).await,
+            "budgets" => Box::pin(controls::budgets(&mut state)).await,
+            "snapshots" => Box::pin(snapshots::run(&state, &sid)).await,
+            "logging" => Box::pin(logging::run(&state, &sid)).await,
+            "stepup" => Box::pin(stepup::run(&mut state, &sid)).await,
+            "policy" => Box::pin(snapshots::policy(&mut state, &sid)).await,
+            "lifecycle" => Box::pin(lifecycle::run(&state, &sid)).await,
             "concurrency" => {
                 update_test_policy(&mut state, |policy| {
                     policy.strict_authorize_redirect = false

@@ -51,6 +51,29 @@ async fn pg_local_password_sessions_reject_changed_credentials_and_suspension() 
             .bind(aegaeon_crypto::hash::sha256_digest(legacy.as_bytes()).as_slice()).execute(&pool).await?;
         assert!(store.try_get_async(legacy).await?.is_none());
 
+        let legacy_null = publish(&store, &subject, verified.clone()).await?;
+        sqlx::query("UPDATE aegaeon.runtime_browser_sessions SET payload=jsonb_set(payload::jsonb,'{local_authentication}','null')::text WHERE token_digest=$1")
+            .bind(aegaeon_crypto::hash::sha256_digest(legacy_null.as_bytes()).as_slice()).execute(&pool).await?;
+        assert!(store.try_get_async(legacy_null.clone()).await?.is_none());
+        sqlx::query("UPDATE aegaeon.runtime_browser_sessions SET subject_digest=$2 WHERE token_digest=$1")
+            .bind(aegaeon_crypto::hash::sha256_digest(legacy_null.as_bytes()).as_slice())
+            .bind(aegaeon_crypto::hash::sha256_digest(b"different-subject").as_slice()).execute(&pool).await?;
+        assert!(store.try_get_async(legacy_null).await.is_err());
+
+        // Account containment must invalidate a saved authentication time even
+        // when none of its contributing factor incarnations changed.
+        let now = now_epoch_secs()?;
+        let old = store.try_create_bound_async(
+            subject.clone(), AuthSessionTimes::local(now - 10),
+            SessionAuthentication { local: Some(verified.clone()), ..Default::default() },
+        ).await?.ok_or("backdated session missing")?;
+        assert!(store.try_get_async(old.clone()).await?.is_some());
+        sqlx::query("UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1")
+            .bind(user).bind(i64::try_from(now - 5)?).execute(&pool).await?;
+        assert!(store.try_get_async(old).await?.is_none());
+        let fresh = publish(&store, &subject, verified.clone()).await?;
+        assert!(store.try_get_async(fresh).await?.is_some());
+
         let replacement = Zeroizing::new(Uuid::new_v4().to_string());
         let replacement_hash = Zeroizing::new(hash_password(&replacement)?);
         sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2 WHERE end_user_id=$1")

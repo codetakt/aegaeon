@@ -187,6 +187,7 @@ impl StoredAuthSession {
         self.to_session_inner()
     }
 
+    #[cfg(test)]
     pub(super) fn to_session(&self) -> Option<AuthSession> {
         #[cfg(not(test))]
         {
@@ -198,7 +199,7 @@ impl StoredAuthSession {
         }
     }
 
-    fn to_session_inner(&self) -> Option<AuthSession> {
+    pub(super) fn to_session_inner(&self) -> Option<AuthSession> {
         if self.upstream_owner.as_ref().is_some_and(|owner| {
             self.original_authentication.is_some()
                 || self.local_authentication.is_some()

@@ -64,6 +64,9 @@ pub(super) fn output(subject: &BearerTokenMeta) -> anyhow::Result<(AccessToken, 
     a.exchange_root = selected.root().cloned();
     m.refresh_grant = subject.refresh_grant.clone();
     m.local_authentication = subject.local_authentication.clone();
+    m.auth_time_epoch_secs = subject.auth_time_epoch_secs;
+    m.acr = subject.acr.clone();
+    m.amr = subject.amr.clone();
     m.refresh_parent = subject.refresh_parent.clone();
     m.audience = "api".into();
     m.granted_scopes = scopes;

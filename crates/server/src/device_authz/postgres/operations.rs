@@ -45,7 +45,7 @@ impl PostgresDeviceCodeStore {
                         Ok(audience)=>audience,
                         Err(_)=>{tx.commit().await.map_err(|_|unavailable())?;return Ok((DevicePollResult::InvalidTarget,None));}
                     };
-                    let approved=DevicePollResult::Approved{user_id:row.subject.clone().ok_or_else(unavailable)?,scope:row.scope.clone(),resource:row.resource.clone(),client_id:row.client_id.clone()};
+                    let approved=DevicePollResult::Approved{user_id:row.subject.clone().ok_or_else(unavailable)?,scope:row.scope.clone(),resource:row.resource.clone(),client_id:row.client_id.clone(),authentication:Default::default()};
                     if input.consume {
                         sqlx::query("DELETE FROM aegaeon.runtime_device_codes WHERE namespace=$1 AND device_digest=$2").bind(self.database.namespace.as_ref()).bind(&row.device_digest).execute(&mut *tx).await.map_err(|_|unavailable())?;
                     } else {receipt=Some(PostgresDeviceGrantCommit{database:self.database.clone(),expected:row.clone(),audience:audience.ok_or_else(unavailable)?});}
@@ -80,7 +80,7 @@ impl PostgresDeviceCodeStore {
             let Some(row)=sqlx::query_as::<_,Record>("SELECT * FROM aegaeon.runtime_device_codes WHERE namespace=$1 AND user_digest=$2 FOR UPDATE").bind(self.database.namespace.as_ref()).bind(key.as_slice()).fetch_optional(&mut *tx).await.map_err(|_|unavailable())? else {return Ok(false);};
             if row.status!=0 || clock(&mut tx).await?>=row.expires_us {return Ok(false);}
             if let Some(local) = &local_authentication {
-                if !local.current_on(&mut tx, subject.ok_or_else(unavailable)?, true).await.map_err(|_|unavailable())? {
+                if auth_time_epoch_secs.is_none() || !local.current_under_policy_on(&mut tx, subject.ok_or_else(unavailable)?, None, auth_time_epoch_secs, true).await.map_err(|_|unavailable())? {
                     return Ok(false);
                 }
             }

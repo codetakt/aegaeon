@@ -294,3 +294,85 @@ async fn shared_redis_device_resource_http_rejects_before_consumption_and_binds_
 ) -> TestResult {
     scenarios(true).await
 }
+
+#[tokio::test]
+#[ignore = "requires owned PostgreSQL and Redis"]
+async fn shared_redis_device_upstream_context_reaches_jwt_and_introspection() -> TestResult {
+    let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
+    let env = setup_test_environment(&pool).await?;
+    let result = async {
+        let state = fixture(pool.clone(), &env, true).await?;
+        let code = state
+            .device
+            .code_store
+            .try_create_with_resource_async(
+                CLIENT.into(),
+                Some("read".into()),
+                Some(TARGET.into()),
+                None,
+                format!("{}/device", state.issuer),
+            )
+            .await
+            .ok_or("device allocation failed")?;
+        let authentication = crate::device_authz::DeviceAuthentication {
+            auth_time_epoch_secs: Some(1_700_000_000),
+            acr: Some("urn:test:acr:upstream".into()),
+            amr: Some(vec!["pwd".into(), "otp".into()]),
+        };
+        assert!(
+            state
+                .device
+                .code_store
+                .try_approve_session_async(
+                    code.user_code.clone(),
+                    SUBJECT.into(),
+                    None,
+                    authentication.auth_time_epoch_secs,
+                    authentication.acr.clone(),
+                    authentication.amr.clone(),
+                )
+                .await?
+        );
+        let (status, body) = poll(&state, &code, CLIENT, None).await?;
+        accepted(&state, status, &body, true, TARGET)?;
+        let token = body["access_token"].as_str().ok_or("token missing")?;
+        let claims: Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD.decode(token.split('.').nth(1).ok_or("JWT payload missing")?)?,
+        )?;
+        assert_eq!(
+            claims["auth_time"],
+            json!(authentication.auth_time_epoch_secs)
+        );
+        assert_eq!(claims["acr"], json!(authentication.acr));
+        assert_eq!(claims["amr"], json!(authentication.amr));
+        let meta = state
+            .tokens
+            .store
+            .try_get_bearer_meta_async(token.into())
+            .await?
+            .ok_or("metadata missing")?;
+        let access = state
+            .tokens
+            .store
+            .try_verify_access_token_async(token.into())
+            .await?
+            .ok_or("access missing")?;
+        let introspection = super::super::token_lifecycle::active_introspection_body_for_tests(
+            &state,
+            &access,
+            Some(&meta),
+        )
+        .await
+        .map_err(|response| format!("introspection: {}", response.status()))?;
+        assert_eq!(introspection["active"], json!(true));
+        for claim in ["auth_time", "acr", "amr"] {
+            assert_eq!(introspection[claim], claims[claim]);
+        }
+        let (status, replay) = poll(&state, &code, CLIENT, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(replay["error"], "expired_token");
+        Ok(())
+    }
+    .await;
+    finish_test(result, cleanup_test_environment(&pool, &env).await)
+}

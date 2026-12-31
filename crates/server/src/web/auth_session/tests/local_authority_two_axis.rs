@@ -266,6 +266,7 @@ async fn publish_all_surfaces(
     let mut code_input =
         AuthorizationCodeInput::new("two-axis-client".into(), subject.into(), None);
     code_input.local_authentication = Some(authority.clone());
+    code_input.auth_time_epoch_secs = 1_700_000_000;
     let code_obj = AuthorizationCode::new(code_input);
     let code = codes.store_code_async(code_obj).await?;
 
@@ -492,6 +493,8 @@ async fn assert_password_reset_refused(
     );
     tx.rollback().await?;
 
+    let unique_token = format!("{raw_token}-{}", Uuid::new_v4());
+    let raw_token = unique_token.as_str();
     let token_hash = crate::local_credentials::hash_one_time_token(raw_token);
     sqlx::query(
         "UPDATE aegaeon.end_user_recovery_tokens
@@ -524,7 +527,7 @@ async fn assert_password_reset_refused(
         "{label}: recovery_token_is_eligible must return false"
     );
 
-    let attempted_hash = hash_password("Attempted-New-Password-123!")?;
+    let attempted_hash = hash_password(&Uuid::new_v4().to_string())?;
     let redeemed = redeem_recovery_token(
         pool,
         &env.issuer_url,
@@ -671,7 +674,7 @@ async fn check_passkey_only_password_reset_refusal(
 
     // (3) Password row exists and is ACTIVE -> issuance + redemption succeed, rotating id,
     //     and once operator-revoked (`REVOKED`), issuance and pre-issued redemption BOTH refuse!
-    let initial_hash = hash_password("Initial-Active-Password-123!")?;
+    let initial_hash = hash_password(&Uuid::new_v4().to_string())?;
     let orig_pw_id: Uuid = sqlx::query_scalar(
         "INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status)
          VALUES($1,$2,'ACTIVE') RETURNING id",
@@ -701,7 +704,7 @@ async fn check_passkey_only_password_reset_refusal(
         )
         .await?
     );
-    let replacement_hash = hash_password("Rotated-Active-Password-456!")?;
+    let replacement_hash = hash_password(&Uuid::new_v4().to_string())?;
     let ok_redeemed = redeem_recovery_token(
         pool,
         &env.issuer_url,
@@ -782,7 +785,7 @@ async fn check_concurrent_factor_incarnation_race(
     // The shared fixture pool has only two links, both held by the contenders.
     // Observe their lock wait through a third, independently owned runtime link.
     let mut observer = sqlx::PgConnection::connect_with(pool.connect_options().as_ref()).await?;
-    let pw_hash = hash_password("Race-Password-123!")?;
+    let pw_hash = hash_password(&Uuid::new_v4().to_string())?;
     for isolation in ["READ COMMITTED", "REPEATABLE READ"] {
         for totp in [false, true] {
             for commit_first in [true, false] {
@@ -1055,6 +1058,8 @@ async fn check_introspection_amr_and_pre580_cutover_guards(
         serde_json::json!("urn:test:acr:hwk")
     );
 
+    check_saved_authentication_binding(pool, &state, &access, &meta, env).await?;
+
     // (2) Pre-#580 `invitations::Recipient` without `"version"` decodes with version=0
     //     (canonical round-trip intact) and is rejected on live check.
     let scope = crate::organizations::Scope {
@@ -1089,10 +1094,118 @@ async fn check_introspection_amr_and_pre580_cutover_guards(
     Ok(())
 }
 
+async fn check_saved_authentication_binding(
+    pool: &PgPool,
+    state: &crate::web::AppState,
+    access: &AccessToken,
+    meta: &BearerTokenMeta,
+    env: &TestEnvironment,
+) -> TestResult {
+    let mut stale = meta.clone();
+    stale.auth_time_epoch_secs = None;
+    assert!(!crate::web::offline_permission::current(state, &stale)
+        .await
+        .map_err(|r| format!("currentness: {}", r.status()))?);
+    stale = meta.clone();
+    stale.acr = Some("urn:test:acr:passkey".into());
+    assert!(!crate::web::offline_permission::current(state, &stale)
+        .await
+        .map_err(|r| format!("ACR: {}", r.status()))?);
+    // A saved ACR moved to another profile cannot retroactively change this token.
+    let mut reassigned = state.clone();
+    let mut cfg = (*state.cfg).clone();
+    cfg.local_auth_policy.attested_hardware_key.acr = Some("urn:test:acr:new-hwk".into());
+    cfg.local_auth_policy.passkey_uv.acr = meta.acr.clone();
+    reassigned.cfg = std::sync::Arc::new(cfg);
+    assert!(!crate::web::offline_permission::current(&reassigned, meta)
+        .await
+        .map_err(|r| format!("reassigned ACR: {}", r.status()))?);
+    let native = TokenStore::from_postgres(PostgresGrantDatabase::new(
+        pool.clone(),
+        &crate::config::RuntimeStateNamespace::from_environment_id(state.environment_id),
+    ));
+    crate::web::test_support::seed_test_projection(
+        pool,
+        env,
+        &meta.client_id,
+        &meta.user_id,
+        serde_json::json!([meta.audience]),
+        serde_json::json!({"roles":["USER"],"organization_roles":[]}),
+    )
+    .await?;
+    let grant = crate::application_authorization::store::capture(
+        pool,
+        env.environment_id,
+        state.issuer.as_str(),
+        &meta.client_id,
+        &meta.user_id,
+    )
+    .await?
+    .ok_or("projection missing")?;
+    let mut caller_guard = crate::application_authorization::store::lock_current(
+        pool,
+        env.environment_id,
+        state.issuer.as_str(),
+        &grant,
+    )
+    .await?;
+    assert!(caller_guard.is_some());
+    crate::web::offline_permission::token_publication(
+        state,
+        &native,
+        None,
+        crate::web::offline_permission::LocalAuthentication {
+            authority: meta.local_authentication.as_ref(),
+            authenticated_at: meta.auth_time_epoch_secs,
+            acr: meta.acr.as_deref(),
+        },
+        &meta.client_id,
+        &meta.user_id,
+        &mut caller_guard,
+    )
+    .await
+    .map_err(|r| format!("publication: {}", r.status()))?;
+    assert!(
+        caller_guard.is_some(),
+        "caller projection guard must survive native publication preflight"
+    );
+    check_projection_lock_through_publication(
+        pool,
+        state,
+        &native,
+        access,
+        meta,
+        &grant,
+        caller_guard,
+    )
+    .await?;
+    let user = meta
+        .local_authentication
+        .as_ref()
+        .ok_or("local authority missing")?
+        .end_user_id();
+    sqlx::query("UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1")
+        .bind(user)
+        .bind(meta.auth_time_epoch_secs)
+        .execute(pool)
+        .await?;
+    let body =
+        crate::web::token_lifecycle::active_introspection_body_for_tests(state, access, Some(meta))
+            .await
+            .map_err(|r| format!("cutoff: {}", r.status()))?;
+    assert_eq!(body["active"], serde_json::json!(false));
+    let mut fresh = meta.clone();
+    fresh.auth_time_epoch_secs = meta.auth_time_epoch_secs.map(|time| time + 1);
+    assert!(crate::web::offline_permission::current(state, &fresh)
+        .await
+        .map_err(|r| format!("fresh: {}", r.status()))?);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL (and optional Redis) with current schema and restricted runtime role"]
-async fn pg_two_axis_multi_factor_isolation_policy_tightening_and_passkey_only_guards() -> TestResult
-{
+async fn pg_two_axis_shared_redis_multi_factor_isolation_policy_tightening_and_passkey_only_guards(
+) -> TestResult {
     let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
     let result = exercise_two_axis(&pool).await;
     pool.close().await;
@@ -1374,7 +1487,8 @@ async fn exercise_two_axis(pool: &PgPool) -> TestResult {
     )
     .await?;
     tx.commit().await?;
-    let next_pw_hash = hash_password("Rotated-Password-580-Next!")?;
+    let next_password = Uuid::new_v4().to_string();
+    let next_pw_hash = hash_password(&next_password)?;
     let redeemed = redeem_recovery_token(
         pool,
         &env.issuer_url,
@@ -1429,15 +1543,10 @@ async fn exercise_two_axis(pool: &PgPool) -> TestResult {
     .await?;
 
     // (d) TOTP rotation/revocation invalidates P2+T1 while keeping P2 (PasswordOnly) and K2 live.
-    let p2_only = authenticate_local_user(
-        pool,
-        &env.issuer_url,
-        &enrolled.subject,
-        "Rotated-Password-580-Next!",
-    )
-    .await?
-    .ok_or("P2 login failed")?
-    .authority;
+    let p2_only = authenticate_local_user(pool, &env.issuer_url, &enrolled.subject, &next_password)
+        .await?
+        .ok_or("P2 login failed")?
+        .authority;
     let (p2_id, p2_rev) = p2_only
         .password_factor()
         .ok_or("missing P2 password factor")?;
@@ -1628,6 +1737,8 @@ async fn exercise_two_axis(pool: &PgPool) -> TestResult {
     );
     drop(conn);
 
+    check_renamed_subject_consent_overview(pool, &env, &art_p2_only, &p2_only, &policy).await?;
+
     // (f) Account-wide event (advancing organization_identity_revision, as in lost-factor recovery or status change)
     // invalidates ALL remaining passwordless and password-backed sessions, codes, tokens, and consents together!
     sqlx::query(
@@ -1658,5 +1769,105 @@ async fn exercise_two_axis(pool: &PgPool) -> TestResult {
     if let Some(url) = redis_url.as_deref() {
         let _ = super::clear_redis_auth_session_store_for_test(url, &redis_prefix);
     }
+    Ok(())
+}
+
+async fn check_renamed_subject_consent_overview(
+    pool: &PgPool,
+    env: &TestEnvironment,
+    current: &GrantArtifacts,
+    local: &LocalCredentialAuthority,
+    policy: &LocalAuthPolicy,
+) -> TestResult {
+    let mut stale = serde_json::to_value(local)?;
+    stale["subject"] = serde_json::json!("previous-subject");
+    let stale: LocalCredentialAuthority = serde_json::from_value(stale)?;
+    let mut authority = current.consent_authority.clone();
+    authority.token_resource = "https://resource.example/stale-subject".into();
+    let mut tx = pool.begin().await?;
+    let decision = remembered_consent::remember_with_origin(
+        &mut tx,
+        &authority,
+        &remembered_consent::OriginBinding::Local(stale),
+        &remembered_consent::Ceiling {
+            scopes: std::collections::BTreeSet::from(["openid".into(), "offline_access".into()]),
+            privileges: Default::default(),
+        },
+        300,
+    )
+    .await?;
+    let remembered_consent::Decision::Remembered(stale_id) = decision else {
+        return Err("save stale fixture".into());
+    };
+    tx.commit().await?;
+    let first = Uuid::from_u128(current.consent_id.as_u128() / 2);
+    let admin = crate::web::test_support::test_admin_pool(pool).await?;
+    sqlx::query("UPDATE aegaeon.remembered_consents SET id=$2 WHERE id=$1")
+        .bind(stale_id)
+        .bind(first)
+        .execute(&admin)
+        .await?;
+    admin.close().await;
+    let mut tx = pool.begin().await?;
+    let page = remembered_consent::list_with_policy(
+        &mut tx,
+        env.environment_id,
+        local.end_user_id(),
+        None,
+        Some(policy),
+    )
+    .await?;
+    assert!(!page.items.iter().any(|item| item.id == first));
+    assert!(page.items.iter().any(|item| item.id == current.consent_id));
+    tx.rollback().await?;
+    Ok(())
+}
+
+async fn check_projection_lock_through_publication(
+    pool: &PgPool,
+    state: &crate::web::AppState,
+    native: &TokenStore,
+    access: &AccessToken,
+    meta: &BearerTokenMeta,
+    grant: &crate::application_authorization::grant::Grant,
+    guard: Option<crate::application_authorization::store::PublicationGuard>,
+) -> TestResult {
+    let mut writer = sqlx::PgConnection::connect_with(pool.connect_options().as_ref()).await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut writer)
+        .await?;
+    let environment = state.environment_id;
+    let client = meta.client_id.clone();
+    let subject = meta.user_id.clone();
+    let mut mutations = tokio::task::JoinSet::new();
+    mutations.spawn(async move {
+        sqlx::query("UPDATE aegaeon.application_authorizations SET revision=2,source_revision=2,enabled=false WHERE environment_id=$1 AND client_id=$2 AND subject=$3")
+            .bind(environment).bind(client).bind(subject).execute(&mut writer).await?;
+        writer.close().await?;
+        Ok::<_,sqlx::Error>(())
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock')")
+                .bind(pid).fetch_one(pool).await?;
+            if waiting { return Ok::<_,sqlx::Error>(()); }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await??;
+    let mut published = meta.clone();
+    published.application_grant = Some(grant.clone());
+    native
+        .store_issued_grant_async(access.clone(), None, published)
+        .await?;
+    assert!(
+        mutations.try_join_next().is_none(),
+        "projection mutation crossed token publication"
+    );
+    crate::web::offline_permission::finish_publication(guard)
+        .await
+        .map_err(|r| format!("publication finish: {}", r.status()))?;
+    tokio::time::timeout(Duration::from_secs(3), mutations.join_next())
+        .await?
+        .ok_or("projection writer missing")???;
     Ok(())
 }

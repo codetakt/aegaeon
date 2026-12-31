@@ -167,7 +167,13 @@ impl Dependency {
                     || local.identity_revision() != authority.identity_revision
                     || local.issuer() != issuer
                     || !local
-                        .current_under_policy_on(tx, subject, local_policy, None, true)
+                        .current_under_policy_on(
+                            tx,
+                            subject,
+                            local_policy,
+                            Some(self.auth_time),
+                            true,
+                        )
                         .await?
                 {
                     return Ok(false);

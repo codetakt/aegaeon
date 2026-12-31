@@ -134,7 +134,11 @@ pub(super) async fn handle_token_exchange_grant(
         state,
         &state.tokens.store,
         subject_meta.offline_dependency.as_deref(),
-        subject_meta.local_authentication.as_ref(),
+        super::offline_permission::LocalAuthentication {
+            authority: subject_meta.local_authentication.as_ref(),
+            authenticated_at: subject_meta.auth_time_epoch_secs,
+            acr: subject_meta.acr.as_deref(),
+        },
         &ctx.client_id,
         &subject_meta.user_id,
         &mut application_guard,

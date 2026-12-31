@@ -347,9 +347,6 @@ pub fn factor_attributes_satisfy_policy(
         return false;
     }
     if let Some(aaguid) = webauthn_aaguid {
-        if policy.hardware.denied_aaguids.contains(aaguid) {
-            return false;
-        }
         if achieved_profile == LocalAuthProfile::AttestedHardwareKey
             && !policy.hardware.allows(aaguid)
         {
@@ -363,6 +360,34 @@ pub fn factor_attributes_satisfy_policy(
 mod tests {
     use super::*;
     use crate::local_auth::policy::ProfileConfig;
+
+    #[test]
+    fn hardware_aaguid_denial_does_not_disable_ordinary_webauthn() {
+        let aaguid = [7; 16];
+        let mut policy = LocalAuthPolicy::legacy_password_only(None);
+        policy.hardware.denied_aaguids.insert(aaguid);
+        for profile in [
+            LocalAuthProfile::PasskeyUv,
+            LocalAuthProfile::PasswordPlusSecurityKey,
+        ] {
+            assert!(factor_attributes_satisfy_policy(
+                &policy,
+                profile,
+                None,
+                Some(false),
+                Some(true),
+                Some(&aaguid)
+            ));
+        }
+        assert!(!factor_attributes_satisfy_policy(
+            &policy,
+            LocalAuthProfile::AttestedHardwareKey,
+            None,
+            Some(false),
+            Some(true),
+            Some(&aaguid)
+        ));
+    }
 
     #[test]
     fn authority_shape_accepts_only_canonical_profile_factor_amr_tuples() {

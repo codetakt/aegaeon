@@ -140,7 +140,7 @@ fn output(
         audience: CLIENT.into(),
         sender_binding: None,
         authorization_details: None,
-        auth_time_epoch_secs: None,
+        auth_time_epoch_secs: Some(1_700_000_000),
         acr: None,
         issued_at: now,
         expires_at: now + Duration::from_secs(300),

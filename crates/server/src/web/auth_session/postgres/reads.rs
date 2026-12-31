@@ -71,9 +71,14 @@ impl PostgresAuthSessions {
             };
             if let Some(local) = &session.local_authentication {
                 if !local
-                    .current_on(
+                    .current_under_policy_on(
                         connection.as_mut().map_err(|_| unavailable())?,
                         &session.user_id,
+                        None,
+                        Some(
+                            i64::try_from(session.auth_time_epoch_secs)
+                                .map_err(|_| unavailable())?,
+                        ),
                         false,
                     )
                     .await
@@ -123,7 +128,11 @@ impl PostgresAuthSessions {
         }
         let stored: StoredAuthSession =
             serde_json::from_str(&row.payload).map_err(|_| unavailable())?;
-        let session = stored.to_session().ok_or_else(unavailable)?;
+        // Authenticate the envelope and row bindings before classifying a historical
+        // local session as requiring reauthentication. Other malformed rows stay errors.
+        let session = stored.to_session_inner().ok_or_else(unavailable)?;
+        let unbound_local = session.origin == Some(super::super::AuthenticationOrigin::Local)
+            && session.local_authentication.is_none();
         if session.created_at_epoch_secs
             != u64::try_from(row.created_at_epoch_secs).map_err(|_| unavailable())?
             || session.expires_at_epoch_secs
@@ -144,7 +153,7 @@ impl PostgresAuthSessions {
             &row.session_envelope,
         )?;
         let now = super::super::now_epoch_secs()?;
-        if session.created_at_epoch_secs > now || !stored.session_is_live(now) {
+        if unbound_local || session.created_at_epoch_secs > now || !stored.session_is_live(now) {
             return Ok(None);
         }
         Ok(Some((sid, session)))

@@ -91,7 +91,11 @@ async fn load_refresh_token_for_client(
         state,
         &state.tokens.issuer.token_store,
         refresh.offline_dependency.as_deref(),
-        refresh.local_authentication.as_ref(),
+        super::offline_permission::LocalAuthentication {
+            authority: refresh.local_authentication.as_ref(),
+            authenticated_at: Some(refresh.auth_time_epoch_secs),
+            acr: refresh.acr.as_deref(),
+        },
         &ctx.client_id,
         &refresh.user_id,
         &mut application_guard,

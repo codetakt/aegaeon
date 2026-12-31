@@ -34,6 +34,7 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
         assert_eq!(current, (0..200).collect::<Vec<_>>());
         let mut input = AuthorizationCodeInput::new("client".into(), "subject".into(), None);
         input.local_authentication = Some(authority.clone());
+        input.auth_time_epoch_secs = 1_700_000_000;
         let code = AuthorizationCode::new(input);
         codes.store_code_async(code.clone()).await?;
         let payload = codes.try_get_code_for_exchange_async(code.code.clone()).await?
@@ -42,12 +43,14 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
         let (mut access, refresh, mut meta) = grant(true);
         let mut refresh = refresh.ok_or("refresh absent")?;
         refresh.local_authentication = Some(authority.clone());
+        refresh.auth_time_epoch_secs = 1_700_000_000;
         refresh.exchange_grant = exchange_tests::policy()?.capture(
             "issuer", "client", "subject", "client", &["read".into()], &["api.read".into()])
             .map(|g| g.with_lineage_deadline(SystemTime::now() + Duration::from_secs(900)));
         access.exchange_root = refresh.exchange_grant.as_ref().and_then(|g| g.root()).cloned();
         meta.exchange_grant = refresh.exchange_grant.clone();
         meta.local_authentication = Some(authority.clone());
+        meta.auth_time_epoch_secs = Some(1_700_000_000);
         let (access_id, refresh_id) = store.store_issued_grant_async(access, Some(refresh), meta).await?;
         for kind in [crate::authcode::store::TokenInventoryKind::Grants, crate::authcode::store::TokenInventoryKind::Refresh] {
             assert_eq!(store.inventory_page("subject", kind, None, 200).await?.records.len(), 1);
@@ -70,6 +73,7 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
             .bind(user).bind(replacement.as_str()).execute(&mut *reset).await?;
         let (access, refresh, mut meta) = grant(false);
         meta.local_authentication = Some(authority.clone());
+        meta.auth_time_epoch_secs = Some(1_700_000_000);
         let racing_store = store.clone();
         let mut racing = tokio::task::JoinSet::new();
         racing.spawn(async move { racing_store.store_issued_grant_async(access, refresh, meta).await });
@@ -102,6 +106,7 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
         assert!(codes.store_code_async(code.clone()).await.is_err());
         let (access, refresh, mut meta) = grant(false);
         meta.local_authentication = Some(authority);
+        meta.auth_time_epoch_secs = Some(1_700_000_000);
         assert!(store.store_issued_authorization_code_grant_async(AuthorizationCodeGrantCommit::new(
             codes, code.code, payload, access, refresh, meta, None)).await.is_err());
         let (child, child_meta) = exchange_tests::output(&parent)?;

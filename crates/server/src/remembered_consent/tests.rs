@@ -328,3 +328,43 @@ async fn pg_remembered_consent_distinguishes_membership_incarnations_roles_and_p
     tx.commit().await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; ambiguous consents and live capacity"]
+async fn pg_ambiguous_consents_do_not_consume_live_capacity_or_replacement_credit() -> TestResult {
+    let f = Fixture::new().await?;
+    let mut authority = register(&f.pool, f.env.environment_id, f.users[0]).await?;
+    for index in 0..64 {
+        authority.token_resource = format!("https://resource.example/ambiguous/{index}");
+        save(&f.pool, &authority, &ceiling()).await?;
+    }
+    let admin = crate::web::test_support::test_admin_pool(&f.pool).await?;
+    sqlx::query("UPDATE aegaeon.remembered_consents SET origin_kind='ambiguous' WHERE environment_id=$1 AND end_user_id=$2")
+        .bind(f.env.environment_id).bind(f.users[0]).execute(&admin).await?;
+    admin.close().await;
+    for index in 0..64 {
+        authority.token_resource = format!("https://resource.example/live/{index}");
+        save(&f.pool, &authority, &ceiling()).await?;
+    }
+    authority.token_resource = "https://resource.example/ambiguous/0".into();
+    let mut tx = f.pool.begin().await?;
+    assert_eq!(
+        remember(&mut tx, &authority, &ceiling(), 3600).await?,
+        Decision::AtCapacity
+    );
+    let page = list(&mut tx, f.env.environment_id, f.users[0], None).await?;
+    assert_eq!(page.items.len(), 64);
+    assert!(page
+        .items
+        .iter()
+        .all(|item| item.token_resource.contains("/live/")));
+    let retained: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM aegaeon.remembered_consents WHERE environment_id=$1",
+    )
+    .bind(f.env.environment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(retained, 128);
+    tx.rollback().await?;
+    Ok(())
+}

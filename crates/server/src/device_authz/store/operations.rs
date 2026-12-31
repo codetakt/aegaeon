@@ -237,9 +237,26 @@ impl DeviceCodeStore {
             return Err("local credential approval requires the PostgreSQL grant store".into());
         }
         let store = self.clone();
-        blocking(move || store.try_approve(&user_code, &user_id))
-            .await
-            .map_err(|err| format!("device code store worker failed: {err}"))?
+        blocking(move || {
+            if let DeviceCodeStoreBackend::Redis(backend) = &store.backend {
+                backend
+                    .approve_with_authentication(
+                        &normalize_user_code(&user_code),
+                        &user_id,
+                        now_unix_millis(),
+                        &crate::device_authz::types::DeviceAuthentication {
+                            auth_time_epoch_secs,
+                            acr,
+                            amr,
+                        },
+                    )
+                    .map_err(|err| err.to_string())
+            } else {
+                store.try_approve(&user_code, &user_id)
+            }
+        })
+        .await
+        .map_err(|err| format!("device code store worker failed: {err}"))?
     }
 
     /// Deny a device authorization by user code, reporting backend failures.

@@ -123,7 +123,9 @@ impl PostgresAuthCodeBackend {
                 let policy = browser
                     .as_ref()
                     .map(crate::web::OfflineBrowser::effective_local_auth_policy);
-                if !authority.current_under_policy_on(&mut tx, &code.user_id, policy.as_ref(), None, true).await.map_err(|_| unavailable())? {
+                if code.auth_time_epoch_secs < 0
+                    || policy.as_ref().is_some_and(|policy| !authority.session_satisfies_policy(policy, code.acr.as_deref(), None))
+                    || !authority.current_under_policy_on(&mut tx, &code.user_id, policy.as_ref(), Some(code.auth_time_epoch_secs), true).await.map_err(|_| unavailable())? {
                     return Err(unavailable().into());
                 }
             }

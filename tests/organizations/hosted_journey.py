@@ -617,6 +617,13 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
             "SELECT subject FROM aegaeon.end_users WHERE environment_id=%s AND email=%s",
             (f.receipt["environment"], "invitee@example.test"),
         ).fetchone()[0]
+        before_password = db.execute(
+            "SELECT p.id, p.security_revision, p.updated_at, "
+            "u.organization_reauthentication_after FROM aegaeon.end_users u "
+            "JOIN aegaeon.end_user_password_credentials p ON p.end_user_id=u.id "
+            "WHERE u.environment_id=%s AND u.subject=%s AND p.status='ACTIVE'",
+            (f.receipt["environment"], identifier),
+        ).fetchone()
     run_browser(password, "second-org", invited_org=second_org, recovery_identifier=identifier)
     with connect(f.admin) as db:
         subjects = db.execute(
@@ -626,15 +633,41 @@ def verify_second_organization_recovery(f, api, org, run_browser, *, controlled_
             "AND b.organization_id=%s AND b.state='active'",
             (org, second_org),
         ).fetchone()
+        after_password = db.execute(
+            "SELECT p.id, p.security_revision, p.updated_at, "
+            "u.organization_reauthentication_after FROM aegaeon.end_users u "
+            "JOIN aegaeon.end_user_password_credentials p ON p.end_user_id=u.id "
+            "WHERE u.environment_id=%s AND u.subject=%s AND p.status='ACTIVE'",
+            (f.receipt["environment"], identifier),
+        ).fetchone()
+        require(after_password[0] != before_password[0], "password factor id rotated")
+        require(after_password[1] > before_password[1], "password factor revision increased")
+        require(after_password[2] > before_password[2], "password credential timestamp advanced")
+        require(after_password[3] == before_password[3], "account-wide cutoff unchanged")
+        require(
+            db.execute(
+                "SELECT count(*) FROM aegaeon.end_user_password_credentials "
+                "WHERE id=%s AND security_revision=%s AND status='ACTIVE'",
+                before_password[:2],
+            ).fetchone()
+            == (0,),
+            "old password session authority no longer has a live factor",
+        )
         if controlled_clock:
             cutoff = json.loads((f.directory / "hosted-cutoff.json").read_text())
-            recorded = db.execute(
-                "SELECT u.organization_reauthentication_after "
-                "FROM aegaeon.end_users u JOIN aegaeon.organization_memberships m "
-                "ON m.end_user_id=u.id WHERE m.organization_id=%s AND m.state='active'",
-                (second_org,),
-            ).fetchall()
-            require(recorded == [(cutoff,)], "password reset stored the exact controlled cutoff")
+            # Authentication also updates this timestamp after the reset. The
+            # retired factor ledger preserves the exact reset event independently.
+            require(
+                int(after_password[2].timestamp()) >= cutoff,
+                "password credential timestamp covers reset and later authentication",
+            )
+            retired = db.execute(
+                "SELECT floor(extract(epoch FROM retired_at))::bigint "
+                "FROM aegaeon.end_user_retired_factor_ids "
+                "WHERE factor_id=%s AND factor_kind='password'",
+                (before_password[0],),
+            ).fetchone()
+            require(retired == (cutoff,), "exact old password factor retirement time")
         events = db.execute(
             "SELECT count(*) FROM aegaeon.organization_authority_events "
             "WHERE organization_id=%s "

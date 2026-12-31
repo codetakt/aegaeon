@@ -386,7 +386,11 @@ async fn issue_authorize_code_response(
     let offline_guard = match super::super::offline_permission::browser_publication(
         state,
         ctx.offline_dependency.as_deref(),
-        session.local_authentication.as_ref(),
+        super::super::offline_permission::LocalAuthentication {
+            authority: session.local_authentication.as_ref(),
+            authenticated_at: Some(session.auth_time_epoch_secs),
+            acr: session.session_acr.as_deref(),
+        },
         session.session_id.as_deref(),
         &ctx.req.client_id,
         &session.user_id,

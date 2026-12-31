@@ -115,7 +115,7 @@ local values = redis.call(
   "client_id", "environment_id_present", "environment_id",
   "resource_present", "resource", "expires_at_ms",
   "last_poll_at_ms", "poll_interval_secs", "status",
-  "approved_user_id", "scope_present", "scope", "consumed"
+  "approved_user_id", "scope_present", "scope", "consumed", "approval_authentication"
 )
 local expires_at_ms = tonumber(values[6])
 local poll_interval_secs = tonumber(values[8])
@@ -181,7 +181,7 @@ elseif values[9] == "approved" then
     end
   end
   cleanup_hash(hash)
-  return {"approved", values[10], values[11], values[12], values[4], values[5], values[1]}
+  return {"approved", values[10], values[11], values[12], values[4], values[5], values[1], values[14] or ""}
 else
   cleanup_hash(hash)
   return {"expired_token"}
@@ -225,13 +225,14 @@ if status ~= "pending" then
   return 0
 end
 redis.call("HSET", entry_key, "status", next_status)
-redis.call("HSET", entry_key, "approved_user_id", approved_user_id)
+redis.call("HSET", entry_key, "approved_user_id", approved_user_id,
+  "approval_authentication", ARGV[5] or "")
 return 1
 "#;
 #[cfg(test)]
 const TRANSITION_USER_CODE_KEY_COUNT: usize = 2;
 #[cfg(test)]
-const TRANSITION_USER_CODE_ARG_COUNT: usize = 4;
+const TRANSITION_USER_CODE_ARG_COUNT: usize = 5;
 
 pub(super) const LOOKUP_BY_USER_CODE: &str = r#"
 local now_ms = tonumber(ARGV[1])

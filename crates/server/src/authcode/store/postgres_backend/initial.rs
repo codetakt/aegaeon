@@ -156,10 +156,17 @@ impl PostgresTokenStoreBackend {
         token_consistency::bearer_metadata_matches_access_token(access, meta)
             .map_err(str::to_string)?;
         if let Some(authority) = &meta.local_authentication {
-            if !authority
-                .current_on(tx, &meta.user_id, true)
-                .await
-                .map_err(|_| unavailable())?
+            if meta.auth_time_epoch_secs.is_none()
+                || !authority
+                    .current_under_policy_on(
+                        tx,
+                        &meta.user_id,
+                        None,
+                        meta.auth_time_epoch_secs,
+                        true,
+                    )
+                    .await
+                    .map_err(|_| unavailable())?
             {
                 return Err("local authentication is no longer current".into());
             }
@@ -184,10 +191,17 @@ impl PostgresTokenStoreBackend {
         generation: uuid::Uuid,
     ) -> Result<(), String> {
         if let Some(authority) = &refresh.local_authentication {
-            if !authority
-                .current_on(tx, &refresh.user_id, true)
-                .await
-                .map_err(|_| unavailable())?
+            if refresh.auth_time_epoch_secs < 0
+                || !authority
+                    .current_under_policy_on(
+                        tx,
+                        &refresh.user_id,
+                        None,
+                        Some(refresh.auth_time_epoch_secs),
+                        true,
+                    )
+                    .await
+                    .map_err(|_| unavailable())?
             {
                 return Err("local authentication is no longer current".into());
             }

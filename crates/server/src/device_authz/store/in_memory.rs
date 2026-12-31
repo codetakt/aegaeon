@@ -138,6 +138,7 @@ impl InMemoryDeviceCodeStore {
                     scope: scope.clone(),
                     resource: entry.resource.clone(),
                     client_id: entry.client_id.clone(),
+                    authentication: Default::default(),
                 };
                 let user_code_normalized = normalize_user_code(&entry.user_code);
                 let hash = hash.to_string();

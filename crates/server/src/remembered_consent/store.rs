@@ -155,7 +155,7 @@ pub async fn remember_with_origin(
     let (retained, live): (i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (
             WHERE end_user_id=$2 AND client_registration_id=$3
-              AND revoked_at IS NULL AND expires_at>clock_timestamp())
+              AND origin_kind IN ('local','upstream') AND revoked_at IS NULL AND expires_at>clock_timestamp())
          FROM aegaeon.remembered_consents WHERE environment_id=$1",
     )
     .bind(env)
@@ -167,7 +167,7 @@ pub async fn remember_with_origin(
         return Ok(Decision::AtCapacity);
     }
     let previous: Option<(Uuid, bool)> = sqlx::query_as(&format!(
-        "SELECT id, expires_at>clock_timestamp() FROM aegaeon.remembered_consents
+        "SELECT id, expires_at>clock_timestamp() AND origin_kind IN ('local','upstream') FROM aegaeon.remembered_consents
          WHERE {BINDING} FOR UPDATE"
     ))
     .bind(env)
@@ -424,6 +424,13 @@ async fn overview(
     id: Option<Uuid>,
     local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
 ) -> sqlx::Result<Vec<Overview>> {
+    let current_subject: Option<String> = sqlx::query_scalar(
+        "SELECT subject FROM aegaeon.end_users WHERE environment_id=$1 AND id=$2",
+    )
+    .bind(environment)
+    .bind(owner)
+    .fetch_optional(&mut **tx)
+    .await?;
     let mut collected = Vec::with_capacity(PAGE_SIZE + 1);
     let mut cursor = after;
     loop {
@@ -454,7 +461,6 @@ async fn overview(
         let mut parsed = Vec::with_capacity(rows.len());
         let mut local_candidates: Vec<(usize, crate::local_credentials::LocalCredentialAuthority)> =
             Vec::new();
-        let mut shared_subject: Option<String> = None;
         for row in rows {
             let item = Overview {
                 id: row.try_get("id")?,
@@ -477,14 +483,13 @@ async fn overview(
                         crate::local_credentials::LocalCredentialAuthority,
                     >(val)
                     {
-                        if local.environment_id() == environment && local.end_user_id() == owner {
-                            let subj = local.subject().to_owned();
-                            if shared_subject.as_deref().is_none_or(|s| s == subj) {
-                                shared_subject = Some(subj);
-                                let idx = parsed.len();
-                                parsed.push((item, Some(idx)));
-                                local_candidates.push((idx, local));
-                            }
+                        if local.environment_id() == environment
+                            && local.end_user_id() == owner
+                            && current_subject.as_deref() == Some(local.subject())
+                        {
+                            let idx = parsed.len();
+                            parsed.push((item, Some(idx)));
+                            local_candidates.push((idx, local));
                         }
                     }
                 }
@@ -495,7 +500,7 @@ async fn overview(
             tx,
             environment,
             local_policy,
-            shared_subject.as_deref(),
+            current_subject.as_deref(),
             &local_candidates,
         )
         .await?;

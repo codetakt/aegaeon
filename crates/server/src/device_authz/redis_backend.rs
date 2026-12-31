@@ -185,7 +185,24 @@ impl RedisDeviceCodeStoreBackend {
         user_id: &str,
         now_ms: u64,
     ) -> Result<bool, DeviceCodeStorageError> {
-        self.transition_user_code(normalized_user_code, now_ms, "approved", user_id)
+        self.approve_with_authentication(
+            normalized_user_code,
+            user_id,
+            now_ms,
+            &super::types::DeviceAuthentication::default(),
+        )
+    }
+
+    pub(super) fn approve_with_authentication(
+        &self,
+        normalized_user_code: &str,
+        user_id: &str,
+        now_ms: u64,
+        authentication: &super::types::DeviceAuthentication,
+    ) -> Result<bool, DeviceCodeStorageError> {
+        let payload = serde_json::to_string(authentication)
+            .map_err(|err| DeviceCodeStorageError::BackendUnavailable(err.to_string()))?;
+        self.transition_user_code(normalized_user_code, now_ms, "approved", user_id, &payload)
     }
 
     pub(super) fn deny(
@@ -193,7 +210,7 @@ impl RedisDeviceCodeStoreBackend {
         normalized_user_code: &str,
         now_ms: u64,
     ) -> Result<bool, DeviceCodeStorageError> {
-        self.transition_user_code(normalized_user_code, now_ms, "denied", "")
+        self.transition_user_code(normalized_user_code, now_ms, "denied", "", "")
     }
 
     fn transition_user_code(
@@ -202,6 +219,7 @@ impl RedisDeviceCodeStoreBackend {
         now_ms: u64,
         next_status: &str,
         approved_user_id: &str,
+        authentication: &str,
     ) -> Result<bool, DeviceCodeStorageError> {
         let lookup = redis_user_code_lookup_key(normalized_user_code);
         let mut conn = self.connection()?;
@@ -212,6 +230,7 @@ impl RedisDeviceCodeStoreBackend {
             .arg(next_status)
             .arg(approved_user_id)
             .arg(self.keyspace.entry_key_prefix())
+            .arg(authentication)
             .invoke::<i64>(&mut conn)
             .map(|value| value == 1)
             .map_err(|err| DeviceCodeStorageError::BackendUnavailable(err.to_string()))

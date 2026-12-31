@@ -7,15 +7,38 @@ use crate::{
 };
 use axum::{http::StatusCode, response::Response};
 
+/// Authentication evidence saved with the credential, never inferred from current policy.
+#[derive(Clone, Copy)]
+pub(super) struct LocalAuthentication<'a> {
+    pub authority: Option<&'a LocalCredentialAuthority>,
+    pub authenticated_at: Option<i64>,
+    pub acr: Option<&'a str>,
+}
+
+impl LocalAuthentication<'_> {
+    fn bound_to(&self, state: &AppState) -> bool {
+        self.authority.is_none_or(|authority| {
+            self.authenticated_at.is_some_and(|time| time >= 0)
+                && authority.environment_id() == state.environment_id
+                && authority.issuer() == state.issuer.as_str()
+                && authority.session_satisfies_policy(
+                    &state.cfg.effective_local_auth_policy(),
+                    self.acr,
+                    None,
+                )
+        })
+    }
+}
+
 pub(super) async fn hold(
     state: &AppState,
     dep: Option<&Dependency>,
-    local: Option<&LocalCredentialAuthority>,
+    local: LocalAuthentication<'_>,
     client: &str,
     subject: &str,
     guard: &mut Option<PublicationGuard>,
 ) -> Result<(), Response> {
-    if dep.is_none() && local.is_none() {
+    if dep.is_none() && local.authority.is_none() {
         return Ok(());
     }
     let unavailable = |_| {
@@ -39,11 +62,11 @@ pub(super) async fn hold(
             None,
         ));
     };
-    if let Some(local) = local {
+    if let Some(authority) = local.authority {
         let policy = state.cfg.effective_local_auth_policy();
-        if local.issuer() != state.issuer.as_str()
+        if !local.bound_to(state)
             || !active_guard
-                .local_current(local, subject, &policy, None)
+                .local_current(authority, subject, &policy, local.authenticated_at)
                 .await
                 .map_err(unavailable)?
         {
@@ -75,12 +98,12 @@ pub(super) async fn token_publication(
     state: &AppState,
     store: &crate::authcode::TokenStore,
     dep: Option<&Dependency>,
-    local: Option<&LocalCredentialAuthority>,
+    local: LocalAuthentication<'_>,
     client: &str,
     subject: &str,
     guard: &mut Option<PublicationGuard>,
 ) -> Result<(), Response> {
-    if dep.is_none() && local.is_none() {
+    if dep.is_none() && local.authority.is_none() {
         return Ok(());
     }
     if store.is_postgres() {
@@ -93,28 +116,33 @@ pub(super) async fn token_publication(
                 ));
             }
         }
-        if let Some(local) = local {
-            if local.environment_id() != state.environment_id
-                || local.issuer() != state.issuer.as_str()
-            {
-                return Err(token_error_response(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_grant",
-                    None,
-                ));
+        if local.authority.is_some() {
+            let mut preflight = None;
+            hold(state, None, local, client, subject, &mut preflight).await?;
+            // This guard belongs only to local preflight. The native writer repeats
+            // the factor and authentication-time checks in its own transaction.
+            if let Some(preflight) = preflight {
+                preflight.rollback().await.map_err(|_| {
+                    token_error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "temporarily_unavailable",
+                        None,
+                    )
+                })?;
             }
-            hold(state, None, Some(local), client, subject, guard).await?;
         }
-        // The native writer reacquires the projection, factor, and consent locks together.
-        // Release the preflight guard so single-connection pools never block the native writer.
-        if let Some(preflight) = guard.take() {
-            preflight.rollback().await.map_err(|_| {
-                token_error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "temporarily_unavailable",
-                    None,
-                )
-            })?;
+        // Only an offline dependency makes the native writer recheck the caller's
+        // application projection. Otherwise its lock must survive token publication.
+        if dep.is_some() {
+            if let Some(preflight) = guard.take() {
+                preflight.rollback().await.map_err(|_| {
+                    token_error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "temporarily_unavailable",
+                        None,
+                    )
+                })?;
+            }
         }
         return Ok(());
     }
@@ -175,12 +203,12 @@ impl OfflineBrowser<'_> {
 pub(super) async fn browser_publication(
     state: &AppState,
     dependency: Option<&Dependency>,
-    local: Option<&LocalCredentialAuthority>,
+    local: LocalAuthentication<'_>,
     sid: Option<&str>,
     client: &str,
     subject: &str,
 ) -> Result<Option<PublicationGuard>, StatusCode> {
-    if dependency.is_none() && local.is_none() {
+    if dependency.is_none() && local.authority.is_none() {
         return Ok(None);
     }
     if state.tokens.issuer.code_store.is_postgres() {
@@ -190,11 +218,11 @@ pub(super) async fn browser_publication(
     let mut guard = PublicationGuard::for_environment(&state.db_pool, state.environment_id)
         .await
         .map_err(unavailable)?;
-    if let Some(local) = local {
+    if let Some(authority) = local.authority {
         let policy = state.cfg.effective_local_auth_policy();
-        if local.issuer() != state.issuer.as_str()
+        if !local.bound_to(state)
             || !guard
-                .local_current(local, subject, &policy, None)
+                .local_current(authority, subject, &policy, local.authenticated_at)
                 .await
                 .map_err(unavailable)?
         {
@@ -233,7 +261,11 @@ pub(super) async fn current(
     match hold(
         state,
         dep,
-        local,
+        LocalAuthentication {
+            authority: local,
+            authenticated_at: metadata.auth_time_epoch_secs,
+            acr: metadata.acr.as_deref(),
+        },
         &metadata.client_id,
         &metadata.user_id,
         &mut guard,

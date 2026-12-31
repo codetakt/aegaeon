@@ -661,7 +661,7 @@ async function signInAtCutoff(identifier) {
     await click(controls.allow);
     await waitText(savedRecovery);
     await waitText(localized('sign in again with that account', '同じアカウントでもう一度サインインしてください'));
-    assert.equal(redirects, 1, 'callback returned to the saved flow at the cutoff');
+    assert.equal(redirects, 1, 'hosted recovery requires authentication after its own completion second');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)"),
       [controls.resumeSaved[1], controls.leaveSaved[1]]);
   } finally {
@@ -829,6 +829,8 @@ async function recoverAndJoinSecondOrganization() {
   // The mail flow already selected a language. Change the browser preference
   // before authorization to exercise the saved ui_locales through sign-in and consent.
   await setBrowserLanguage(session, locale === 'ja' ? 'en' : 'ja');
+  // The saved hosted recovery flow has its own strict authentication-time fence.
+  // It does not require changing the account-wide reauthentication cutoff.
   if (issuerClock) {
     await signInAtCutoff(identifier);
     await setIssuerClock(cutoff + 1);

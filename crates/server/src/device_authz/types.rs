@@ -74,6 +74,15 @@ pub struct DeviceUserCodeLookup {
     pub resource: Option<String>,
 }
 
+/// Authentication context captured atomically with device approval.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceAuthentication {
+    pub auth_time_epoch_secs: Option<i64>,
+    pub acr: Option<String>,
+    pub amr: Option<Vec<String>>,
+}
+
 /// Outcome of a token poll for the `device_code` grant type.
 #[derive(Debug, Clone)]
 pub enum DevicePollResult {
@@ -93,6 +102,7 @@ pub enum DevicePollResult {
         scope: Option<String>,
         resource: Option<String>,
         client_id: String,
+        authentication: DeviceAuthentication,
     },
     /// The token poll requested a resource outside the approved device grant.
     InvalidTarget,

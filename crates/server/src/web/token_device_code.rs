@@ -24,6 +24,7 @@ struct ApprovedDeviceGrant {
     scope: Option<String>,
     resource: Option<String>,
     client_id: String,
+    authentication: crate::device_authz::DeviceAuthentication,
 }
 
 fn required_device_code(ctx: &TokenEndpointContext) -> Result<String, Response> {
@@ -98,6 +99,7 @@ fn device_access_token_timing(state: &AppState) -> Result<(u64, SystemTime, Syst
 async fn device_authorization(
     state: &AppState,
     grant: &ApprovedDeviceGrant,
+    local: super::offline_permission::LocalAuthentication<'_>,
 ) -> Result<
     (
         Option<crate::application_authorization::grant::Grant>,
@@ -114,11 +116,21 @@ async fn device_authorization(
     }
     let snapshot =
         super::application_authorization::capture(state, &grant.client_id, &grant.user_id).await?;
-    let guard = super::application_authorization::require_current(
+    let mut guard = super::application_authorization::require_current(
         state,
         snapshot.as_ref(),
         &grant.client_id,
         &grant.user_id,
+    )
+    .await?;
+    super::offline_permission::token_publication(
+        state,
+        &state.tokens.store,
+        None,
+        local,
+        &grant.client_id,
+        &grant.user_id,
+        &mut guard,
     )
     .await?;
     Ok((snapshot, guard))
@@ -143,13 +155,19 @@ fn device_access_token_response(
 
 fn resolve_device_approval_context(
     commit: Option<&crate::device_authz::PostgresDeviceGrantCommit>,
+    authentication: &crate::device_authz::DeviceAuthentication,
 ) -> Result<crate::device_authz::DeviceApprovalContext, Response> {
     match commit
         .map(crate::device_authz::PostgresDeviceGrantCommit::approval_context)
         .transpose()
     {
         Ok(Some(ctx)) => Ok(ctx),
-        Ok(None) => Ok((None, None, None, None)),
+        Ok(None) => Ok((
+            None,
+            authentication.auth_time_epoch_secs,
+            authentication.acr.clone(),
+            authentication.amr.clone(),
+        )),
         Err(error) => Err(token_internal_error_response(
             "device_code_approval_authentication",
             Some(&error),
@@ -164,28 +182,24 @@ async fn approved_device_grant_response(
     commit: Option<crate::device_authz::PostgresDeviceGrantCommit>,
 ) -> Response {
     let (local_authentication, auth_time_epoch_secs, acr, amr) =
-        match resolve_device_approval_context(commit.as_ref()) {
-            Ok(ctx) => ctx,
+        match resolve_device_approval_context(commit.as_ref(), &grant.authentication) {
+            Ok(context) => context,
             Err(response) => return response,
         };
-    let (application_grant, mut application_guard) = match device_authorization(state, &grant).await
+    let (application_grant, application_guard) = match device_authorization(
+        state,
+        &grant,
+        super::offline_permission::LocalAuthentication {
+            authority: local_authentication.as_ref(),
+            authenticated_at: auth_time_epoch_secs,
+            acr: acr.as_deref(),
+        },
+    )
+    .await
     {
         Ok(authorization) => authorization,
         Err(response) => return response,
     };
-    if let Err(response) = super::offline_permission::token_publication(
-        state,
-        &state.tokens.store,
-        None,
-        local_authentication.as_ref(),
-        &grant.client_id,
-        &grant.user_id,
-        &mut application_guard,
-    )
-    .await
-    {
-        return response;
-    }
     let (expires_in, now, expires_at) = match device_access_token_timing(state) {
         Ok(timing) => timing,
         Err(response) => return response,
@@ -342,6 +356,7 @@ pub(super) async fn handle_token_device_code_grant(
             scope,
             resource,
             client_id,
+            authentication,
         } => {
             approved_device_grant_response(
                 state,
@@ -351,6 +366,7 @@ pub(super) async fn handle_token_device_code_grant(
                     scope,
                     resource,
                     client_id,
+                    authentication,
                 },
                 commit,
             )

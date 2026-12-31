@@ -196,7 +196,7 @@
       "critical": false
     },
     "crates/server/src/device_authz.rs": {
-      "sha256": "231d15fcce199296eff78edb994ce8914629d0a491b6bdd78e7591f068c9072f",
+      "sha256": "9a5e23f3d184a86ec5ec244793f18b295e5ff6d51209f5051dca6f48b92837f2",
       "entries": [
         "8628-101",
         "8628-102",

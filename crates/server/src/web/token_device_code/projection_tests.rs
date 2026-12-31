@@ -39,6 +39,7 @@ async fn issue(state: &AppState, audience: &str) -> TestResult<Value> {
         state,
         &context()?,
         ApprovedDeviceGrant {
+            authentication: Default::default(),
             client_id: CLIENT.into(),
             user_id: SUBJECT.into(),
             scope: Some("read".into()),
@@ -159,6 +160,7 @@ async fn device_projection_absence_and_authority_failure_are_distinct() -> TestR
             &state,
             &context()?,
             ApprovedDeviceGrant {
+                authentication: Default::default(),
                 client_id: CLIENT.into(),
                 user_id: SUBJECT.into(),
                 scope: Some("read".into()),

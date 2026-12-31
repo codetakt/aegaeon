@@ -81,8 +81,15 @@ impl Record {
             return Ok(false);
         };
         match approval.local_authentication {
+            Some(_) if approval.auth_time_epoch_secs.is_none() => Ok(false),
             Some(local) => local
-                .current_on(conn, self.subject.as_deref().ok_or_else(unavailable)?, true)
+                .current_under_policy_on(
+                    conn,
+                    self.subject.as_deref().ok_or_else(unavailable)?,
+                    None,
+                    approval.auth_time_epoch_secs,
+                    true,
+                )
                 .await
                 .map_err(|_| unavailable()),
             None => Ok(true),

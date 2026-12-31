@@ -310,9 +310,9 @@ async fn session_and_consent(state: &AppState, pending: &mut Pending) -> TestRes
 }
 
 pub(super) async fn run(state: &AppState, sid: &str) -> TestResult {
-    let mut pending = begin(state, sid).await?;
-    malformed(state, &mut pending).await?;
-    changed_before_complete(state, &mut pending).await?;
+    let mut pending = Box::pin(begin(state, sid)).await?;
+    Box::pin(malformed(state, &mut pending)).await?;
+    Box::pin(changed_before_complete(state, &mut pending)).await?;
     for suffix in [
         "&state=changed",
         "&unknown=x",
@@ -325,8 +325,8 @@ pub(super) async fn run(state: &AppState, sid: &str) -> TestResult {
             .await?;
         assert_eq!(page.status, StatusCode::BAD_REQUEST);
     }
-    session_and_consent(state, &mut pending).await?;
-    let mut expired = begin(state, sid).await?;
+    Box::pin(session_and_consent(state, &mut pending)).await?;
+    let mut expired = Box::pin(begin(state, sid)).await?;
     sqlx::query(
         "UPDATE aegaeon.authorization_logins SET expires_at=now()-interval '1 second' WHERE id=$1",
     )
@@ -341,7 +341,7 @@ pub(super) async fn run(state: &AppState, sid: &str) -> TestResult {
             .status,
         StatusCode::BAD_REQUEST
     );
-    let mut missing = begin(state, sid).await?;
+    let mut missing = Box::pin(begin(state, sid)).await?;
     sqlx::query("DELETE FROM aegaeon.authorization_logins WHERE id=$1")
         .bind(missing.id)
         .execute(&state.db_pool)
@@ -384,7 +384,7 @@ async fn changed_during_resume(state: &AppState, pending: &Pending) -> TestResul
 }
 
 pub(super) async fn policy(state: &mut AppState, sid: &str) -> TestResult {
-    let mut pending = begin(state, sid).await?;
+    let mut pending = Box::pin(begin(state, sid)).await?;
     complete(state, &mut pending).await?;
     let mut client = state.clients.try_get(CLIENT)?.ok_or("client")?;
     client.allowed_scopes.retain(|s| s != "email");

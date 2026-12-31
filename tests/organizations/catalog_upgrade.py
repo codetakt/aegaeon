@@ -343,31 +343,29 @@ def check_password_reset_and_revoke(db, user, row):
     ).fetchone()
     assert changed[0] != row[0]
     assert changed[1] == 2
-    assert (
-        db.execute(
-            "SELECT factor_kind, retired_at IS NOT NULL "
-            "FROM aegaeon.end_user_retired_factor_ids WHERE factor_id=%s",
-            (row[0],),
-        ).fetchone()
-        == ("password", True)
-    )
-    assert (
-        db.execute(
-            "SELECT factor_kind, retired_at IS NULL "
-            "FROM aegaeon.end_user_retired_factor_ids WHERE factor_id=%s",
-            (changed[0],),
-        ).fetchone()
-        == ("password", True)
-    )
+    assert db.execute(
+        "SELECT factor_kind, retired_at IS NOT NULL "
+        "FROM aegaeon.end_user_retired_factor_ids WHERE factor_id=%s",
+        (row[0],),
+    ).fetchone() == ("password", True)
+    assert db.execute(
+        "SELECT factor_kind, retired_at IS NULL "
+        "FROM aegaeon.end_user_retired_factor_ids WHERE factor_id=%s",
+        (changed[0],),
+    ).fetchone() == ("password", True)
     for forbidden in (
         (
-            "UPDATE aegaeon.end_user_password_credentials SET security_revision=1 "
-            "WHERE end_user_id=%s",
+            (
+                "UPDATE aegaeon.end_user_password_credentials SET security_revision=1 "
+                "WHERE end_user_id=%s"
+            ),
             (user,),
         ),
         (
-            "UPDATE aegaeon.end_user_password_credentials SET password_hash='reused-id', "
-            "id=%s, security_revision=security_revision+1 WHERE end_user_id=%s",
+            (
+                "UPDATE aegaeon.end_user_password_credentials SET password_hash='reused-id', "
+                "id=%s, security_revision=security_revision+1 WHERE end_user_id=%s"
+            ),
             (row[0], user),
         ),
     ):
@@ -380,6 +378,17 @@ def check_password_reset_and_revoke(db, user, row):
             message = f"forbidden password update accepted: {forbidden[0]}"
             raise AssertionError(message)
         assert "invalid password credential incarnation" in message
+    check_retired_password_ids(db, user, row, changed)
+    current = db.execute(
+        "SELECT organization_identity_revision, organization_reauthentication_after "
+        "FROM aegaeon.end_users WHERE id=%s",
+        (user,),
+    ).fetchone()
+    assert current == before
+    db.rollback()
+
+
+def check_retired_password_ids(db, user, row, changed):
     db.execute(
         "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED', "
         "security_revision=security_revision+1 WHERE end_user_id=%s",
@@ -393,31 +402,26 @@ def check_password_reset_and_revoke(db, user, row):
                 (user,),
             )
     except psycopg.errors.RaiseException as error:
-        assert "invalid password credential incarnation" in str(error)
+        message = str(error)
     else:
         msg = "reactivation without rotating password id accepted"
         raise AssertionError(msg)
+    assert "invalid password credential incarnation" in message
     db.execute("DELETE FROM aegaeon.end_user_password_credentials WHERE end_user_id=%s", (user,))
     for reused in (row[0], changed[0]):
         try:
             with db.transaction():
                 db.execute(
                     "INSERT INTO aegaeon.end_user_password_credentials"
-                    "(id, end_user_id, password_hash, status) VALUES (%s, %s, 'reinsert', 'ACTIVE')",
+                    "(id, end_user_id, password_hash, status) "
+                    "VALUES (%s, %s, 'reinsert', 'ACTIVE')",
                     (reused, user),
                 )
         except psycopg.errors.RaiseException as error:
-            assert "invalid password credential incarnation" in str(error)
+            message = str(error)
         else:
             msg = "retired password id reinsertion accepted"
             raise AssertionError(msg)
-    current = db.execute(
-        "SELECT organization_identity_revision, organization_reauthentication_after "
-        "FROM aegaeon.end_users WHERE id=%s",
-        (user,),
-    ).fetchone()
-    assert current == before
-    db.rollback()
 
 
 def check_contact_and_logout_revisions(database, previous):

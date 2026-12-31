@@ -223,6 +223,14 @@ async fn recheck_live_local_session(
     let Some(local) = session.local_authentication.as_ref() else {
         return Ok(());
     };
+    let Ok(authenticated_at) = i64::try_from(session.auth_time_epoch_secs) else {
+        *current_session = None;
+        return Ok(());
+    };
+    if !local.session_satisfies_policy(local_auth_policy, session.acr.as_deref(), None) {
+        *current_session = None;
+        return Ok(());
+    }
     let mut conn =
         crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
             .await
@@ -232,7 +240,13 @@ async fn recheck_live_local_session(
     let live_res = match conn.as_mut() {
         Ok(c) => {
             local
-                .current_under_policy_on(c, &session.user_id, Some(local_auth_policy), None, false)
+                .current_under_policy_on(
+                    c,
+                    &session.user_id,
+                    Some(local_auth_policy),
+                    Some(authenticated_at),
+                    false,
+                )
                 .await
         }
         Err(err) => Err(err),
