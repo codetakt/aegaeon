@@ -81,6 +81,8 @@ super::credential_authority::credential_record! {
         pub expires_at: SystemTime,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub refresh_parent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub amr: Option<Vec<String>>,
     }
 }
 
@@ -124,6 +126,7 @@ impl BearerTokenMeta {
             issued_at: input.issued_at,
             expires_at: input.expires_at,
             refresh_parent: input.refresh_parent,
+            amr: None,
         }
     }
 }

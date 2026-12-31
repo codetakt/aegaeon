@@ -6,6 +6,7 @@ use repo::RepositoryError;
 use sqlx::{Postgres, Transaction};
 
 pub(crate) struct CaptureContext<'a> {
+    pub local_policy: &'a aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     pub environment_id: Uuid,
     pub issuer: &'a str,
     pub client_id: &'a str,
@@ -15,6 +16,7 @@ pub(crate) struct CaptureContext<'a> {
     pub captured_at: i64,
     pub original_authentication:
         Option<&'a crate::organizations::authentication::OriginalAuthentication>,
+    pub local_authentication: Option<&'a crate::local_credentials::LocalCredentialAuthority>,
 }
 
 /// The caller owns the transaction deadline and persists the approval before display.
@@ -76,8 +78,9 @@ pub(crate) async fn capture(
         context.auth_time,
     )
     .await?;
+    verify_local_capture_context(tx, &context, scope, user_id, identity_revision).await?;
     let consent = Consent {
-        version: 2,
+        version: 3,
         epoch: Some(epoch),
         request: request.clone(),
         scope,
@@ -94,6 +97,7 @@ pub(crate) async fn capture(
         auth_time: context.auth_time,
         captured_at: context.captured_at,
         original_authentication: context.original_authentication.cloned(),
+        local_authentication: context.local_authentication.cloned(),
         memberships,
         support,
     };
@@ -112,6 +116,35 @@ pub(crate) async fn capture(
             && *audience == crate::resource_audience::organizations(context.issuer),
         organization_names: BTreeMap::new(),
     })
+}
+
+async fn verify_local_capture_context(
+    tx: &mut Transaction<'_, Postgres>,
+    context: &CaptureContext<'_>,
+    scope: Scope,
+    user_id: Uuid,
+    identity_revision: i64,
+) -> Result<(), RepositoryError> {
+    if let Some(local) = context.local_authentication {
+        require(
+            context.original_authentication.is_none()
+                && local.environment_id() == scope.environment_id
+                && local.end_user_id() == user_id
+                && local.identity_revision() == identity_revision
+                && local.issuer() == context.issuer
+                && local.matches_subject(context.subject)
+                && local
+                    .current_under_policy_on(
+                        tx,
+                        context.subject,
+                        Some(context.local_policy),
+                        None,
+                        true,
+                    )
+                    .await?,
+        )?;
+    }
+    Ok(())
 }
 
 impl CapturedConsent {

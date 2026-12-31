@@ -1,6 +1,6 @@
 # Primary Authority Local Credential Plane Specification
 
-Last updated: 2026-11-17
+Last updated: 2026-12-30
 
 Status: current implementation baseline
 
@@ -239,14 +239,41 @@ factor. A recovery session grants no application privileges.
 
 ### Password credential record
 
-The database rejects owner reassignment and revision regression. A change
-to the hash requires a new UUID and a higher `security_revision`. A status
-change also requires a higher revision. Revisions saturate at `i64::MAX`;
+The database rejects owner reassignment and revision regression. Every password,
+WebAuthn and TOTP factor UUID is claimed on creation in the `PRIMARY KEY`-backed
+`aegaeon.end_user_retired_factor_ids` incarnation ledger via
+`aegaeon_subject_owner`-owned `SECURITY DEFINER` triggers (`runtime_role` holds
+read-only `SELECT` only). A change to the password hash or reactivation of a
+revoked row requires a new UUID and a higher `security_revision`, and sets
+`retired_at` on the old UUID (also set on direct factor row deletion while the
+owning `end_users` row exists), globally serializing concurrent transactions so
+no active or retired factor UUID can ever be reused while `end_users` exists.
+Revisions saturate at `i64::MAX`;
 at that boundary replacement still requires a new UUID and revocation
 remains possible without overflowing. Ordinary use timestamps do not rotate
-the credential. Keep the account-wide invalidation described in the
-[identity lifecycle inventory](../design/organizations/identity-lifecycle.md)
-until all local dependencies can validate individual factor incarnations.
+the credential. With [the two-axis authority migration](../../db/migrations/20261229000000_local_authority_two_axis.sql),
+password mutations no longer advance `end_users.organization_identity_revision`
+or `end_users.organization_reauthentication_after`; instead,
+[LocalCredentialAuthority v2](../../crates/server/src/local_credentials/authority.rs)
+binds the account identity revision, achieved `LocalAuthProfile`, verified RFC
+8176 `amr`, and `1..=2` contributing `(kind, factor_id, security_revision)`
+entries across browser sessions, authorization codes, ID Tokens, JWT/opaque
+access tokens, token introspection, refresh tokens,
+device grants, remembered/offline consents, Organizations grants/invitations,
+hosted entry, contact verifications, and recovery budgets as cataloged in the
+[identity lifecycle inventory](../design/organizations/identity-lifecycle.md).
+Password-reset token issuance and redemption both require and `UPDATE` only an
+existing `ACTIVE` password row (never inserting or reactivating a password on
+passkey-only, all-WebAuthn-revoked, federated-only, or `REVOKED`-password
+accounts). Apply
+`20261229000000_local_authority_two_axis.sql` under the same writer-drain,
+role-provisioning and full-backup rollback discipline as
+`20261225000000_local_factor_storage.sql`, and verify zero unexpired
+`ambiguous_sessions` or `unupgraded_local_sessions` rows (empty query output for
+each serving PostgreSQL `namespace`) via
+[inventory-browser-session-origins.sql](../../scripts/operations/inventory-browser-session-origins.sql)—plus
+separate Redis/process-local session drain—before multi-factor profile
+activation.
 
 Minimum fields:
 

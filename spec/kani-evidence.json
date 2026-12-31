@@ -1747,6 +1747,15 @@
             "WEBAUTHN-012"
           ],
           "unwind": 8
+        },
+        {
+          "name": "local_auth::authority_profile_factor_bijection",
+          "file": "crates/kani-harness/src/local_auth.rs",
+          "domain": "All 5 local authentication profiles, all factor-kind sequences of length 0..=3 over {Password, WebAuthn, Totp}, all RFC 8176 amr sequences of length 0..=4 over {pwd, otp, user, hwk, mfa}, all ScalarAuthorityPolicy values over 5-bit profile enablement masks, optional minimum_profile choices, require_phishing_resistant, passkey_multifactor_eligible, totp_allow_sha1, and passkey_disallow_backup_eligible flags, and all Option<bool> combinations of TOTP SHA-1, WebAuthn backup_eligible, and WebAuthn attested_direct flags. Proves bidirectional equivalence (<=>) of validate_local_authority_shape with the 7 canonical (profile, factor_kinds, amr) tuples derived by derive_local_amr, bidirectional equivalence of scalar_authority_satisfies_active_policy with shape validity + PasskeyUv mfa-mode agreement + legacy-mode guard + profile enablement + minimum_profile/require_phishing_resistant floor satisfaction, and bidirectional equivalence of scalar_factor_attributes_satisfy_policy with TOTP SHA-1 compatibility, PasskeyUv backup-eligibility gating, and AttestedHardwareKey unconditional BE=0 + direct-attestation requirements. Raw ACR string injectivity/comparisons in authority_satisfies_active_policy and authority_session_satisfies_policy, BTreeSet<Aaguid> allow/deny membership, database UUIDs, SQL locks, and JSON parsing are tested separately. Unwind 8.",
+          "rows": [
+            "WEBAUTHN-012"
+          ],
+          "unwind": 8
         }
       ]
     }

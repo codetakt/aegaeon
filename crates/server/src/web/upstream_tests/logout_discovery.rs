@@ -194,6 +194,7 @@ fn local_logout_redirect_target_prefers_upstream_logout_when_available() {
         auth_time_epoch_secs: 1,
         expires_at_epoch_secs: 2,
         acr: None,
+        amr: None,
         claim_release_policy: None,
         upstream_logout: Some(UpstreamLogoutSession {
             issuer: "https://issuer.example".to_string(),
@@ -227,6 +228,7 @@ fn local_logout_redirect_target_falls_back_to_login_without_upstream_context() {
         auth_time_epoch_secs: 1,
         expires_at_epoch_secs: 2,
         acr: None,
+        amr: None,
         claim_release_policy: None,
         upstream_logout: None,
     };

@@ -47,6 +47,7 @@ async fn publication_guard(
         state,
         &state.tokens.issuer.token_store,
         code.offline_dependency.as_deref(),
+        code.local_authentication.as_ref(),
         &ctx.client_id,
         &code.user_id,
         &mut guard,

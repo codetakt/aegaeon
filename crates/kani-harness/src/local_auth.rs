@@ -821,3 +821,135 @@ fn policy_relaxation_soundness() {
     };
     assert!(is_scalar_policy_relaxation(pr_before, pr_expanded));
 }
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn authority_profile_factor_bijection() {
+    use aegaeon_pure::local_auth::authority::{
+        LocalFactorKind, ScalarAuthorityPolicy, scalar_authority_satisfies_active_policy,
+        scalar_factor_attributes_satisfy_policy, validate_local_authority_shape,
+    };
+    use aegaeon_pure::local_auth::policy::{AmrValue, LocalAuthProfile};
+
+    let p_idx: u8 = kani::any();
+    kani::assume(p_idx < 5);
+    let profile = LocalAuthProfile::ALL[usize::from(p_idx)];
+
+    let f_len: usize = kani::any();
+    kani::assume(f_len <= 3);
+    let f0_idx: u8 = kani::any();
+    let f1_idx: u8 = kani::any();
+    let f2_idx: u8 = kani::any();
+    kani::assume(f0_idx < 3 && f1_idx < 3 && f2_idx < 3);
+    let f_buf = [
+        LocalFactorKind::ALL[usize::from(f0_idx)],
+        LocalFactorKind::ALL[usize::from(f1_idx)],
+        LocalFactorKind::ALL[usize::from(f2_idx)],
+    ];
+    let factors = &f_buf[..f_len];
+
+    const AMRS: [AmrValue; 5] = [
+        AmrValue::Pwd,
+        AmrValue::Otp,
+        AmrValue::User,
+        AmrValue::Hwk,
+        AmrValue::Mfa,
+    ];
+    let a_len: usize = kani::any();
+    kani::assume(a_len <= 4);
+    let a0: u8 = kani::any();
+    let a1: u8 = kani::any();
+    let a2: u8 = kani::any();
+    let a3: u8 = kani::any();
+    kani::assume(a0 < 5 && a1 < 5 && a2 < 5 && a3 < 5);
+    let a_buf = [
+        AMRS[usize::from(a0)],
+        AMRS[usize::from(a1)],
+        AMRS[usize::from(a2)],
+        AMRS[usize::from(a3)],
+    ];
+    let amr = &a_buf[..a_len];
+
+    let valid = validate_local_authority_shape(profile, factors, amr);
+    let expected_canonical = matches!(
+        (profile, factors, amr),
+        (
+            LocalAuthProfile::PasswordOnly,
+            [LocalFactorKind::Password],
+            [AmrValue::Pwd]
+        ) | (
+            LocalAuthProfile::PasswordPlusTotp,
+            [LocalFactorKind::Password, LocalFactorKind::Totp],
+            [AmrValue::Pwd, AmrValue::Otp, AmrValue::Mfa]
+        ) | (
+            LocalAuthProfile::PasswordPlusSecurityKey,
+            [LocalFactorKind::Password, LocalFactorKind::WebAuthn],
+            [AmrValue::Pwd, AmrValue::User, AmrValue::Mfa]
+        ) | (
+            LocalAuthProfile::PasskeyUv,
+            [LocalFactorKind::WebAuthn],
+            [AmrValue::User]
+        ) | (
+            LocalAuthProfile::PasskeyUv,
+            [LocalFactorKind::WebAuthn],
+            [AmrValue::User, AmrValue::Mfa]
+        ) | (
+            LocalAuthProfile::AttestedHardwareKey,
+            [LocalFactorKind::WebAuthn],
+            [AmrValue::Hwk, AmrValue::User, AmrValue::Mfa]
+        ) | (
+            LocalAuthProfile::AttestedHardwareKey,
+            [LocalFactorKind::Password, LocalFactorKind::WebAuthn],
+            [AmrValue::Pwd, AmrValue::Hwk, AmrValue::Mfa]
+        )
+    );
+    assert_eq!(valid, expected_canonical);
+
+    let enabled_mask: u8 = kani::any();
+    kani::assume(enabled_mask < 32);
+    let min_choice: u8 = kani::any();
+    kani::assume(min_choice <= 5);
+    let min_profile = if min_choice < 5 {
+        Some(LocalAuthProfile::ALL[usize::from(min_choice)])
+    } else {
+        None
+    };
+    let req_pr: bool = kani::any();
+    let pk_mfa: bool = kani::any();
+    let allow_sha1: bool = kani::any();
+    let pk_disallow_be: bool = kani::any();
+
+    let pol = ScalarAuthorityPolicy {
+        enabled_mask,
+        minimum_profile: min_profile,
+        require_phishing_resistant: req_pr,
+        passkey_multifactor_eligible: pk_mfa,
+        totp_allow_sha1: allow_sha1,
+        passkey_disallow_backup_eligible: pk_disallow_be,
+    };
+
+    let pol_ok = scalar_authority_satisfies_active_policy(pol, profile, factors, amr);
+    let passkey_mfa_matches =
+        profile != LocalAuthProfile::PasskeyUv || (amr.contains(&AmrValue::Mfa) == pk_mfa);
+    let expected_pol_ok = valid
+        && passkey_mfa_matches
+        && if pol.is_legacy_password_only_mode() {
+            profile == LocalAuthProfile::PasswordOnly
+        } else {
+            (enabled_mask & profile.bit()) != 0
+                && min_profile.is_none_or(|min_p| profile.dominates(min_p, pk_mfa))
+                && (!req_pr || profile.is_phishing_resistant())
+        };
+    assert_eq!(pol_ok, expected_pol_ok);
+
+    let totp_sha1: Option<bool> = kani::any();
+    let wa_be: Option<bool> = kani::any();
+    let wa_direct: Option<bool> = kani::any();
+    let attr_ok =
+        scalar_factor_attributes_satisfy_policy(pol, profile, totp_sha1, wa_be, wa_direct);
+    let expected_attr_ok = !matches!(totp_sha1, Some(true) if !allow_sha1)
+        && !(profile == LocalAuthProfile::PasskeyUv && pk_disallow_be && wa_be == Some(true))
+        && !(profile == LocalAuthProfile::AttestedHardwareKey && wa_be == Some(true))
+        && !(profile == LocalAuthProfile::AttestedHardwareKey && wa_direct != Some(true));
+    assert_eq!(attr_ok, expected_attr_ok);
+}

@@ -91,6 +91,7 @@ async fn load_refresh_token_for_client(
         state,
         &state.tokens.issuer.token_store,
         refresh.offline_dependency.as_deref(),
+        refresh.local_authentication.as_ref(),
         &ctx.client_id,
         &refresh.user_id,
         &mut application_guard,

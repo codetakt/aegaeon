@@ -41,6 +41,7 @@ pub struct BearerAccessTokenMint<'a> {
     pub expires_in: u64,
     pub auth_time_epoch_secs: Option<i64>,
     pub acr: Option<&'a str>,
+    pub amr: Option<&'a [String]>,
     pub cnf: Option<&'a CnfClaim>,
 }
 
@@ -196,6 +197,9 @@ impl TokenIssuer {
             if let Some(acr_value) = mint.acr.filter(|value| !value.trim().is_empty()) {
                 claims.insert("acr".to_string(), json!(acr_value));
             }
+            if let Some(amr_values) = mint.amr.filter(|values| !values.is_empty()) {
+                claims.insert("amr".to_string(), json!(amr_values));
+            }
             // RFC 9068 §3.1: sender-constrained tokens MUST include a `cnf` claim.
             // DPoP → cnf.jkt, mTLS → cnf.x5t#S256 (per RFC 8705 §3.1).
             match mint.cnf {
@@ -289,6 +293,10 @@ impl TokenIssuer {
 
     /// Mint a bearer access token for pre-validated claims and sender constraints.
     ///
+    /// JWT access tokens preserve supplied `auth_time` and non-empty `acr` / `amr`
+    /// claims, including authentication context from approved device grants.
+    /// The caller must validate that context before invoking this method.
+    ///
     /// # Errors
     ///
     /// Returns an error when the signer cannot issue the access token or the issuer is
@@ -297,11 +305,7 @@ impl TokenIssuer {
         &self,
         mint: BearerAccessTokenMint<'_>,
     ) -> Result<String, String> {
-        self.issue_access_token_value(BearerAccessTokenMint {
-            auth_time_epoch_secs: None,
-            acr: None,
-            ..mint
-        })
+        self.issue_access_token_value(mint)
     }
 
     /// Revoke token, reporting backend failures.

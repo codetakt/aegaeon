@@ -32,6 +32,7 @@ pub(super) struct AccessTokenPersistence {
     pub(super) authorization_details: Option<Value>,
     pub(super) auth_time_epoch_secs: Option<i64>,
     pub(super) acr: Option<String>,
+    pub(super) amr: Option<Vec<String>>,
 }
 
 pub(super) async fn persist_access_with_meta_async(
@@ -50,6 +51,7 @@ pub(super) async fn persist_access_with_meta_async(
         authorization_details,
         auth_time_epoch_secs,
         acr,
+        amr,
     } = persistence;
 
     access.refresh_grant = exchange_subject.refresh_grant.clone();
@@ -87,6 +89,12 @@ pub(super) async fn persist_access_with_meta_async(
         refresh_parent,
     });
     meta.local_authentication = exchange_subject.local_authentication.clone();
+    meta.amr = amr.or_else(|| exchange_subject.amr.clone()).or_else(|| {
+        exchange_subject
+            .local_authentication
+            .as_ref()
+            .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+    });
     meta.refresh_grant = exchange_subject.refresh_grant.clone();
     meta.client_credentials_grant = exchange_subject
         .client_credentials_grant

@@ -160,6 +160,12 @@ async fn capture_form(
     {
         return Err(denied().into());
     }
+    #[cfg(not(test))]
+    if session.session_origin == Some(crate::web::auth_session::AuthenticationOrigin::Local)
+        && session.local_authentication.is_none()
+    {
+        return Err(denied().into());
+    }
     let admission =
         crate::organizations::request_work::async_store::current_epoch_owner(state.environment_id)
             .map_err(|_| storage::unavailable())?;
@@ -175,6 +181,7 @@ async fn capture_form(
         let mut value = consent::capture(
             &mut tx,
             CaptureContext {
+                local_policy: &state.cfg.effective_local_auth_policy(),
                 environment_id: state.environment_id,
                 issuer: &state.issuer,
                 client_id: &ctx.req.client_id,
@@ -183,6 +190,7 @@ async fn capture_form(
                 auth_time: session.auth_time_epoch_secs,
                 captured_at,
                 original_authentication: session.original_authentication.as_ref(),
+                local_authentication: session.local_authentication.as_ref(),
             },
             request,
         )

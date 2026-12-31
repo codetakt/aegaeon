@@ -91,7 +91,7 @@ pub(crate) async fn claim_challenge_delivery_current(
         .bind(scope.environment_id).bind(scope.domain_id).bind(invitation).bind(challenge)
         .fetch_optional(&mut **tx).await?.ok_or(AuthorityError::Forbidden)?;
     let recipient: Recipient = serde_json::from_value(row.try_get("recipient_binding")?)?;
-    recipient.check(tx, scope, now).await?;
+    recipient.check(tx, scope, now, runtime).await?;
     require(row.try_get::<i64, _>("invitation_delivery_revision")? == stored.delivery_revision)?;
     let expires: i64 = row.try_get("expires_at")?;
     require(cap::is_live(

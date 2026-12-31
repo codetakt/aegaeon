@@ -14,12 +14,34 @@ INSERT INTO aegaeon.remembered_consents (
     policy_id, policy_revision, scopes, privileges, domain_id, domain_incarnation, domain_revision,
     client_binding_id, client_binding_revision, organization_generation, membership_incarnation,
     membership_generation, role_versions, online_sender_key, approved_at, expires_at,
-    resource_hash, audience_hash
+    resource_hash, audience_hash, origin_kind, local_authentication
 )
 SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,
-    now_at, now_at + $25::integer * interval '1 second', sha256(convert_to($5,'UTF8')), sha256(convert_to($6,'UTF8'))
+    now_at, now_at + $25::integer * interval '1 second', sha256(convert_to($5,'UTF8')), sha256(convert_to($6,'UTF8')),
+    $26, $27
 FROM (SELECT clock_timestamp() AS now_at) observed
 RETURNING id";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OriginKind {
+    Local,
+    Upstream,
+}
+
+impl OriginKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Upstream => "upstream",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OriginBinding {
+    Local(crate::local_credentials::LocalCredentialAuthority),
+    Upstream,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -65,9 +87,46 @@ pub async fn remember(
     ceiling: &Ceiling,
     lifetime_seconds: i32,
 ) -> sqlx::Result<Decision> {
+    remember_with_origin(
+        tx,
+        authority,
+        &OriginBinding::Upstream,
+        ceiling,
+        lifetime_seconds,
+    )
+    .await
+}
+
+fn encode_origin_binding(
+    authority: &Authority,
+    origin: &OriginBinding,
+) -> sqlx::Result<(&'static str, Option<serde_json::Value>)> {
+    match origin {
+        OriginBinding::Local(local) => {
+            if local.environment_id() != authority.environment_id
+                || local.end_user_id() != authority.end_user_id
+                || local.identity_revision() != authority.identity_revision
+            {
+                return Err(invalid());
+            }
+            let val = serde_json::to_value(local).map_err(|_| invalid())?;
+            Ok(("local", Some(val)))
+        }
+        OriginBinding::Upstream => Ok(("upstream", None)),
+    }
+}
+
+pub async fn remember_with_origin(
+    tx: &mut PgTransaction<'_>,
+    authority: &Authority,
+    origin: &OriginBinding,
+    ceiling: &Ceiling,
+    lifetime_seconds: i32,
+) -> sqlx::Result<Decision> {
     if !(1..=MAX_LIFETIME_SECONDS).contains(&lifetime_seconds) || !authority.valid(ceiling) {
         return Err(invalid());
     }
+    let (origin_kind, local_json) = encode_origin_binding(authority, origin)?;
     let (kind, org, online_key) = authority.grant.parts();
     let env = authority.environment_id;
     // An actual row write also serializes repeatable-read transactions: a stale
@@ -154,6 +213,8 @@ pub async fn remember(
         .bind(org.map(|o| sqlx::types::Json(&o.role_versions)))
         .bind(online_key)
         .bind(lifetime_seconds)
+        .bind(origin_kind)
+        .bind(local_json)
         .fetch_one(&mut **tx)
         .await?;
     Ok(Decision::Remembered(id))
@@ -167,6 +228,28 @@ pub async fn lock_live(
     required_id: Option<Uuid>,
     requested: &Ceiling,
 ) -> sqlx::Result<Option<Approval>> {
+    lock_live_for_origin(tx, authority, None, required_id, requested).await
+}
+
+pub async fn lock_live_for_origin(
+    tx: &mut PgTransaction<'_>,
+    authority: &Authority,
+    expected_origin: Option<OriginKind>,
+    required_id: Option<Uuid>,
+    requested: &Ceiling,
+) -> sqlx::Result<Option<Approval>> {
+    lock_live_for_origin_with_policy(tx, authority, expected_origin, required_id, requested, None)
+        .await
+}
+
+pub async fn lock_live_for_origin_with_policy(
+    tx: &mut PgTransaction<'_>,
+    authority: &Authority,
+    expected_origin: Option<OriginKind>,
+    required_id: Option<Uuid>,
+    requested: &Ceiling,
+    local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+) -> sqlx::Result<Option<Approval>> {
     if !authority.valid(requested) {
         return Ok(None);
     }
@@ -175,7 +258,10 @@ pub async fn lock_live(
     // after acquiring the share lock, including when its previous holder rolled back.
     let row = sqlx::query(&format!(
         "WITH locked AS MATERIALIZED (
-        SELECT id,expires_at,scopes,privileges FROM aegaeon.remembered_consents WHERE {BINDING}
+        SELECT id,expires_at,scopes,privileges,origin_kind,local_authentication
+        FROM aegaeon.remembered_consents WHERE {BINDING}
+        AND origin_kind IN ('local','upstream')
+        AND ($24::text IS NULL OR origin_kind=$24)
         AND expires_at>clock_timestamp() AND ($8::uuid IS NULL OR id=$8)
         AND identity_revision=$9 AND client_revision=$10 AND profile_revision=$11 AND policy_id=$12 AND policy_revision=$13
         AND domain_id IS NOT DISTINCT FROM $14 AND domain_incarnation IS NOT DISTINCT FROM $15 AND domain_revision IS NOT DISTINCT FROM $16
@@ -183,7 +269,7 @@ pub async fn lock_live(
         AND organization_generation IS NOT DISTINCT FROM $19 AND membership_incarnation IS NOT DISTINCT FROM $20
         AND membership_generation IS NOT DISTINCT FROM $21 AND role_versions IS NOT DISTINCT FROM $22
         AND online_sender_key IS NOT DISTINCT FROM $23 FOR SHARE)
-        SELECT id,floor(extract(epoch from expires_at))::bigint AS expiry,scopes,privileges
+        SELECT id,floor(extract(epoch from expires_at))::bigint AS expiry,scopes,privileges,origin_kind,local_authentication
         FROM locked WHERE expires_at>clock_timestamp()"))
     .bind(authority.environment_id)
     .bind(authority.end_user_id)
@@ -208,11 +294,34 @@ pub async fn lock_live(
     .bind(org.map(|o| o.membership_generation))
     .bind(org.map(|o| sqlx::types::Json(&o.role_versions)))
     .bind(online_key)
+    .bind(expected_origin.map(OriginKind::as_str))
     .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else {
         return Ok(None);
     };
+    let origin_kind: String = row.try_get("origin_kind")?;
+    let local_raw: Option<serde_json::Value> = row.try_get("local_authentication")?;
+    match (origin_kind.as_str(), local_raw) {
+        ("local", Some(val)) => {
+            let Ok(local) =
+                serde_json::from_value::<crate::local_credentials::LocalCredentialAuthority>(val)
+            else {
+                return Ok(None);
+            };
+            if local.environment_id() != authority.environment_id
+                || local.end_user_id() != authority.end_user_id
+                || local.identity_revision() != authority.identity_revision
+                || !local
+                    .current_under_policy_on(tx, local.subject(), local_policy, None, true)
+                    .await?
+            {
+                return Ok(None);
+            }
+        }
+        ("upstream", None) => {}
+        _ => return Ok(None),
+    }
     let ceiling = Ceiling {
         scopes: row
             .try_get::<Vec<String>, _>("scopes")?
@@ -264,7 +373,17 @@ pub async fn list(
     owner: Uuid,
     after: Option<Uuid>,
 ) -> sqlx::Result<ApprovalPage> {
-    let mut items = overview(tx, environment, owner, after, None).await?;
+    list_with_policy(tx, environment, owner, after, None).await
+}
+
+pub async fn list_with_policy(
+    tx: &mut PgTransaction<'_>,
+    environment: Uuid,
+    owner: Uuid,
+    after: Option<Uuid>,
+    local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+) -> sqlx::Result<ApprovalPage> {
+    let mut items = overview(tx, environment, owner, after, None, local_policy).await?;
     let next_after = if items.len() > PAGE_SIZE {
         items.truncate(PAGE_SIZE);
         items.last().map(|item| item.id)
@@ -280,9 +399,21 @@ pub async fn get(
     owner: Uuid,
     id: Uuid,
 ) -> sqlx::Result<Option<Overview>> {
-    Ok(overview(tx, environment, owner, None, Some(id))
-        .await?
-        .pop())
+    get_with_policy(tx, environment, owner, id, None).await
+}
+
+pub async fn get_with_policy(
+    tx: &mut PgTransaction<'_>,
+    environment: Uuid,
+    owner: Uuid,
+    id: Uuid,
+    local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+) -> sqlx::Result<Option<Overview>> {
+    Ok(
+        overview(tx, environment, owner, None, Some(id), local_policy)
+            .await?
+            .pop(),
+    )
 }
 
 async fn overview(
@@ -291,26 +422,41 @@ async fn overview(
     owner: Uuid,
     after: Option<Uuid>,
     id: Option<Uuid>,
+    local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
 ) -> sqlx::Result<Vec<Overview>> {
-    let rows = sqlx::query(
-        "SELECT r.id, c.client_identifier, r.grant_kind, r.token_resource, r.rar_audience,
-                r.organization_id, r.scopes, r.privileges, floor(extract(epoch from r.expires_at))::bigint AS expiry
-         FROM aegaeon.remembered_consents r JOIN aegaeon.clients c
-           ON c.id=r.client_registration_id AND c.environment_id=r.environment_id
-         WHERE r.environment_id=$1 AND r.end_user_id=$2 AND ($3::uuid IS NULL OR r.id>$3)
-           AND ($4::uuid IS NULL OR r.id=$4) AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
-         ORDER BY r.id LIMIT $5",
-    )
-    .bind(environment)
-    .bind(owner)
-    .bind(after)
-    .bind(id)
-    .bind(PAGE_SIZE as i64 + 1)
-    .fetch_all(&mut **tx)
-    .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(Overview {
+    let mut collected = Vec::with_capacity(PAGE_SIZE + 1);
+    let mut cursor = after;
+    loop {
+        let rows = sqlx::query(
+            "SELECT r.id, c.client_identifier, r.grant_kind, r.token_resource, r.rar_audience,
+                    r.organization_id, r.scopes, r.privileges,
+                    floor(extract(epoch from r.expires_at))::bigint AS expiry,
+                    r.origin_kind, r.local_authentication
+             FROM aegaeon.remembered_consents r JOIN aegaeon.clients c
+               ON c.id=r.client_registration_id AND c.environment_id=r.environment_id
+             WHERE r.environment_id=$1 AND r.end_user_id=$2 AND ($3::uuid IS NULL OR r.id>$3)
+               AND ($4::uuid IS NULL OR r.id=$4)
+               AND r.origin_kind IN ('local','upstream')
+               AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
+             ORDER BY r.id LIMIT $5",
+        )
+        .bind(environment)
+        .bind(owner)
+        .bind(cursor)
+        .bind(id)
+        .bind(PAGE_SIZE as i64 + 1)
+        .fetch_all(&mut **tx)
+        .await?;
+        if rows.is_empty() {
+            break;
+        }
+        let exhausted = rows.len() <= PAGE_SIZE;
+        let mut parsed = Vec::with_capacity(rows.len());
+        let mut local_candidates: Vec<(usize, crate::local_credentials::LocalCredentialAuthority)> =
+            Vec::new();
+        let mut shared_subject: Option<String> = None;
+        for row in rows {
+            let item = Overview {
                 id: row.try_get("id")?,
                 client_identifier: row.try_get("client_identifier")?,
                 grant_kind: row.try_get("grant_kind")?,
@@ -320,7 +466,75 @@ async fn overview(
                 scopes: row.try_get("scopes")?,
                 privileges: row.try_get("privileges")?,
                 expires_at: row.try_get("expiry")?,
-            })
-        })
-        .collect()
+            };
+            cursor = Some(item.id);
+            let origin_kind: String = row.try_get("origin_kind")?;
+            let local_raw: Option<serde_json::Value> = row.try_get("local_authentication")?;
+            match (origin_kind.as_str(), local_raw) {
+                ("upstream", None) => parsed.push((item, None)),
+                ("local", Some(val)) => {
+                    if let Ok(local) = serde_json::from_value::<
+                        crate::local_credentials::LocalCredentialAuthority,
+                    >(val)
+                    {
+                        if local.environment_id() == environment && local.end_user_id() == owner {
+                            let subj = local.subject().to_owned();
+                            if shared_subject.as_deref().is_none_or(|s| s == subj) {
+                                shared_subject = Some(subj);
+                                let idx = parsed.len();
+                                parsed.push((item, Some(idx)));
+                                local_candidates.push((idx, local));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let live_locals = resolve_live_local_indices(
+            tx,
+            environment,
+            local_policy,
+            shared_subject.as_deref(),
+            &local_candidates,
+        )
+        .await?;
+        for (item, local_idx) in parsed {
+            if local_idx.is_none_or(|idx| live_locals.contains(&idx)) {
+                collected.push(item);
+                if collected.len() > PAGE_SIZE {
+                    return Ok(collected);
+                }
+            }
+        }
+        if exhausted || id.is_some() {
+            break;
+        }
+    }
+    Ok(collected)
+}
+
+async fn resolve_live_local_indices(
+    tx: &mut PgTransaction<'_>,
+    environment: Uuid,
+    local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+    shared_subject: Option<&str>,
+    local_candidates: &[(usize, crate::local_credentials::LocalCredentialAuthority)],
+) -> sqlx::Result<std::collections::HashSet<usize>> {
+    let Some(subject) = shared_subject else {
+        return Ok(std::collections::HashSet::new());
+    };
+    let policy_map =
+        local_policy.map(|policy| std::collections::HashMap::from([(environment, policy.clone())]));
+    Ok(
+        crate::local_credentials::LocalCredentialAuthority::current_inventory_rows_with_policy(
+            tx,
+            subject,
+            policy_map.as_ref(),
+            local_candidates,
+        )
+        .await?
+        .into_iter()
+        .collect(),
+    )
 }

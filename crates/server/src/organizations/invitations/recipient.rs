@@ -106,6 +106,7 @@ pub(crate) async fn current(
         crate::organizations::identity::revision(tx, scope, user_id, &meta.user_id, auth_time)
             .await?;
     let recipient = Recipient {
+        version: 1,
         identity_revision,
         auth_time,
         binding: Binding {
@@ -125,7 +126,8 @@ pub(crate) async fn current(
             dpop_jkt: jkt.clone(),
         },
         expires_at,
+        local_authentication: meta.local_authentication.clone(),
     };
-    recipient.check(tx, scope, now).await?;
+    recipient.check(tx, scope, now, Some(runtime)).await?;
     Ok(recipient)
 }

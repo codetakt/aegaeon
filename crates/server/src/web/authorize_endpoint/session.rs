@@ -9,7 +9,7 @@ use crate::upstream::UpstreamClaimReleasePolicy;
 
 use super::super::auth_session::{AuthSession, AuthenticationOrigin};
 use super::super::auth_session_flow::{
-    auth_session_acr_satisfies_required, session_acr_satisfies_required,
+    auth_session_acr_satisfies_required, session_authority_acr_satisfies_required,
 };
 use super::super::authorize_context::AuthorizeRequestContext;
 use super::super::form_helpers::auth_session_cookie;
@@ -31,6 +31,7 @@ pub(super) struct AuthorizeDecision {
     pub(super) needs_login: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct AuthorizeSessionState {
     pub(super) local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub(super) session_origin: Option<AuthenticationOrigin>,
@@ -39,6 +40,7 @@ pub(super) struct AuthorizeSessionState {
     pub(super) auth_time_epoch_secs: i64,
     pub(super) user_id: String,
     pub(super) session_acr: Option<String>,
+    pub(super) session_amr: Option<Vec<String>>,
     pub(super) claim_release_policy: Option<UpstreamClaimReleasePolicy>,
     pub(super) local_login_allowed: bool,
     pub(super) original_authentication:
@@ -119,7 +121,7 @@ pub(super) async fn authorize_decide_session(
     let cookie_session_id = auth_session_cookie(headers)
         .map_err(|err| no_cache_header_error(issuer_base, "Cookie", err))?
         .filter(|sid| !sid.is_empty());
-    let current_session = match cookie_session_id.as_deref() {
+    let mut current_session = match cookie_session_id.as_deref() {
         Some(sid) => state
             .browser_auth
             .auth_sessions
@@ -128,6 +130,9 @@ pub(super) async fn authorize_decide_session(
             .map_err(|err| auth_session_store_lookup_error_response(issuer_base, &err))?,
         None => None,
     };
+    let local_auth_policy = state.cfg.effective_local_auth_policy();
+    recheck_live_local_session(state, &local_auth_policy, &mut current_session, issuer_base)
+        .await?;
     super::super::authorize_reauthentication::verify_session(
         ctx,
         cookie_session_id.as_deref(),
@@ -138,7 +143,6 @@ pub(super) async fn authorize_decide_session(
     let session_acr = current_session
         .as_ref()
         .and_then(|session| session.acr.clone());
-    let local_auth_policy = state.cfg.effective_local_auth_policy();
     let acr_mismatch = !auth_session_acr_satisfies_required(
         &local_auth_policy,
         current_session.as_ref(),
@@ -207,6 +211,41 @@ pub(super) async fn authorize_decide_session(
     })
 }
 
+async fn recheck_live_local_session(
+    state: &AppState,
+    local_auth_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    current_session: &mut Option<AuthSession>,
+    issuer_base: &str,
+) -> Result<(), Response> {
+    let Some(session) = current_session.as_ref() else {
+        return Ok(());
+    };
+    let Some(local) = session.local_authentication.as_ref() else {
+        return Ok(());
+    };
+    let mut conn =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
+            .await
+            .map_err(|err| {
+                auth_session_store_lookup_error_response(issuer_base, &err.to_string())
+            })?;
+    let live_res = match conn.as_mut() {
+        Ok(c) => {
+            local
+                .current_under_policy_on(c, &session.user_id, Some(local_auth_policy), None, false)
+                .await
+        }
+        Err(err) => Err(err),
+    };
+    conn.release().await;
+    let live = live_res
+        .map_err(|err| auth_session_store_lookup_error_response(issuer_base, &err.to_string()))?;
+    if !live {
+        *current_session = None;
+    }
+    Ok(())
+}
+
 pub(super) async fn resolve_authorize_session_state(
     decision: &AuthorizeDecision,
     issuer_base: &str,
@@ -226,6 +265,21 @@ pub(super) async fn resolve_authorize_session_state(
         auth_time_epoch_secs: session.auth_time_epoch_secs.cast_signed(),
         user_id: session.user_id.clone(),
         session_acr: decision.session_acr.clone(),
+        session_amr: session
+            .amr
+            .clone()
+            .or_else(|| {
+                session
+                    .local_authentication
+                    .as_ref()
+                    .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+            })
+            .or_else(|| {
+                session
+                    .original_authentication
+                    .as_ref()
+                    .and_then(|orig| orig.amr.clone())
+            }),
         claim_release_policy: session.claim_release_policy.clone(),
         local_authentication: session.local_authentication.clone(),
         local_login_allowed: session.origin
@@ -252,14 +306,11 @@ fn session_satisfies_stepup_requirements(
     decision: &AuthorizeDecision,
     session: &AuthorizeSessionState,
 ) -> bool {
-    let acr_satisfied = session_acr_satisfies_required(
+    let acr_satisfied = session_authority_acr_satisfies_required(
         local_auth_policy,
         session.session_origin,
         session.original_authentication.is_some(),
-        session
-            .local_authentication
-            .as_ref()
-            .map(crate::local_credentials::LocalCredentialAuthority::achieved_profile),
+        session.local_authentication.as_ref(),
         session.session_acr.as_deref(),
         decision.selected_acr.as_deref(),
     );
@@ -649,14 +700,83 @@ mod tests {
             stepup_required: true,
             needs_login: false,
         };
+        let env_id = uuid::Uuid::new_v4();
+        let user_uuid = uuid::Uuid::new_v4();
+        let hw_factor = crate::local_credentials::VerifiedLocalFactor {
+            kind: crate::local_credentials::LocalFactorKind::WebAuthn,
+            factor_id: uuid::Uuid::new_v4(),
+            security_revision: 1,
+        };
+        let pwd_factor = crate::local_credentials::VerifiedLocalFactor {
+            kind: crate::local_credentials::LocalFactorKind::Password,
+            factor_id: uuid::Uuid::new_v4(),
+            security_revision: 1,
+        };
+        let hw_auth = crate::local_credentials::LocalCredentialAuthority::new_v2(
+            "https://issuer.example".to_owned(),
+            env_id,
+            user_uuid,
+            "user-1".to_owned(),
+            1,
+            aegaeon_pure::local_auth::policy::LocalAuthProfile::AttestedHardwareKey,
+            vec![
+                aegaeon_pure::local_auth::policy::AmrValue::Hwk,
+                aegaeon_pure::local_auth::policy::AmrValue::User,
+                aegaeon_pure::local_auth::policy::AmrValue::Mfa,
+            ],
+            vec![hw_factor],
+        )
+        .unwrap();
+        let passkey_non_mfa_auth = crate::local_credentials::LocalCredentialAuthority::new_v2(
+            "https://issuer.example".to_owned(),
+            env_id,
+            user_uuid,
+            "user-1".to_owned(),
+            1,
+            aegaeon_pure::local_auth::policy::LocalAuthProfile::PasskeyUv,
+            vec![aegaeon_pure::local_auth::policy::AmrValue::User],
+            vec![hw_factor],
+        )
+        .unwrap();
+        let passkey_mfa_auth = crate::local_credentials::LocalCredentialAuthority::new_v2(
+            "https://issuer.example".to_owned(),
+            env_id,
+            user_uuid,
+            "user-1".to_owned(),
+            1,
+            aegaeon_pure::local_auth::policy::LocalAuthProfile::PasskeyUv,
+            vec![
+                aegaeon_pure::local_auth::policy::AmrValue::User,
+                aegaeon_pure::local_auth::policy::AmrValue::Mfa,
+            ],
+            vec![hw_factor],
+        )
+        .unwrap();
+        let pwd_auth = crate::local_credentials::LocalCredentialAuthority::new_v2(
+            "https://issuer.example".to_owned(),
+            env_id,
+            user_uuid,
+            "user-1".to_owned(),
+            1,
+            aegaeon_pure::local_auth::policy::LocalAuthProfile::PasswordOnly,
+            vec![aegaeon_pure::local_auth::policy::AmrValue::Pwd],
+            vec![pwd_factor],
+        )
+        .unwrap();
+
         let local_hw_session = AuthorizeSessionState {
-            local_authentication: None,
+            local_authentication: Some(hw_auth),
             session_origin: Some(AuthenticationOrigin::Local),
             session_id: Some("sid-1".to_string()),
             set_cookie: None,
             auth_time_epoch_secs: 90,
             user_id: "user-1".to_string(),
             session_acr: Some("urn:hw".to_string()),
+            session_amr: Some(vec![
+                "hwk".to_string(),
+                "user".to_string(),
+                "mfa".to_string(),
+            ]),
             claim_release_policy: None,
             local_login_allowed: true,
             original_authentication: None,
@@ -669,9 +789,22 @@ mod tests {
             &local_hw_session,
         ));
         assert_eq!(local_hw_session.session_acr.as_deref(), Some("urn:hw"));
+        // Unbound local sessions fail closed under any non-legacy policy (#580 L-a).
+        let unbound_local_hw_session = AuthorizeSessionState {
+            local_authentication: None,
+            ..local_hw_session.clone()
+        };
+        assert!(!session_satisfies_stepup_requirements(
+            &base_policy,
+            &req,
+            false,
+            &decision,
+            &unbound_local_hw_session,
+        ));
 
         // Upstream session carrying the same ACR string does NOT inherit local dominance.
         let upstream_session = AuthorizeSessionState {
+            local_authentication: None,
             session_origin: Some(AuthenticationOrigin::Upstream {
                 connection_id: uuid::Uuid::nil(),
             }),
@@ -693,14 +826,15 @@ mod tests {
             session_acr: Some("urn:passkey".to_string()),
             ..decision
         };
-        let local_passkey_session = AuthorizeSessionState {
-            local_authentication: None,
+        let local_passkey_non_mfa_session = AuthorizeSessionState {
+            local_authentication: Some(passkey_non_mfa_auth),
             session_origin: Some(AuthenticationOrigin::Local),
             session_id: Some("sid-2".to_string()),
             set_cookie: None,
             auth_time_epoch_secs: 90,
             user_id: "user-1".to_string(),
             session_acr: Some("urn:passkey".to_string()),
+            session_amr: Some(vec!["user".to_string()]),
             claim_release_policy: None,
             local_login_allowed: true,
             original_authentication: None,
@@ -710,16 +844,29 @@ mod tests {
             &totp_req,
             false,
             &totp_decision,
-            &local_passkey_session,
+            &local_passkey_non_mfa_session,
         ));
         let mut mfa_policy = base_policy;
         mfa_policy.passkey.multifactor_eligible = true;
+        // Stale non-MFA passkey session fails closed when policy toggles multifactor_eligible=true.
+        assert!(!session_satisfies_stepup_requirements(
+            &mfa_policy,
+            &totp_req,
+            false,
+            &totp_decision,
+            &local_passkey_non_mfa_session,
+        ));
+        let local_passkey_mfa_session = AuthorizeSessionState {
+            local_authentication: Some(passkey_mfa_auth),
+            session_amr: Some(vec!["user".to_string(), "mfa".to_string()]),
+            ..local_passkey_non_mfa_session
+        };
         assert!(session_satisfies_stepup_requirements(
             &mfa_policy,
             &totp_req,
             false,
             &totp_decision,
-            &local_passkey_session,
+            &local_passkey_mfa_session,
         ));
 
         // Omitted acr_values still enforces Environment minimum_profile on local sessions.
@@ -733,13 +880,14 @@ mod tests {
             ..totp_decision
         };
         let local_pwd_session = AuthorizeSessionState {
-            local_authentication: None,
+            local_authentication: Some(pwd_auth),
             session_origin: Some(AuthenticationOrigin::Local),
             session_id: Some("sid-3".to_string()),
             set_cookie: None,
             auth_time_epoch_secs: 90,
             user_id: "user-1".to_string(),
             session_acr: Some("urn:pwd".to_string()),
+            session_amr: Some(vec!["pwd".to_string()]),
             claim_release_policy: None,
             local_login_allowed: true,
             original_authentication: None,
@@ -761,7 +909,7 @@ mod tests {
             &no_acr_req,
             false,
             &no_acr_passkey_decision,
-            &local_passkey_session,
+            &local_passkey_mfa_session,
         ));
     }
 }

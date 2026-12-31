@@ -17,6 +17,8 @@ pub(crate) struct CompletionResult {
     pub subject: String,
     pub credential_id: Uuid,
     pub identity_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_security_revision: Option<i64>,
 }
 
 pub(crate) async fn complete(
@@ -38,14 +40,23 @@ pub(crate) async fn complete(
                 &pending,
                 result.user_id,
                 result.identity_revision,
-                Some(result.credential_id),
+                Some((result.credential_id, result.credential_security_revision)),
             )
             .await?,
         )
     } else {
         if pending.purpose == Purpose::PasswordRecovery {
             let (id, revision) = pending.target.ok_or(AuthorityError::Forbidden)?;
-            credential(tx, input.scope, &pending, id, revision, None).await?;
+            let (cred_id, cred_rev) = pending.target_credential.ok_or(AuthorityError::Forbidden)?;
+            credential(
+                tx,
+                input.scope,
+                &pending,
+                id,
+                revision,
+                Some((cred_id, Some(cred_rev))),
+            )
+            .await?;
         }
         None
     };
@@ -53,22 +64,9 @@ pub(crate) async fn complete(
     if let Some(result) = pending.result {
         return Ok(result);
     }
-    let user = match pending.purpose {
-        Purpose::Registration => {
-            register(
-                tx,
-                input.scope,
-                &pending.invitation.recipient,
-                retained.ok_or(AuthorityError::Forbidden)?,
-            )
-            .await?
-        }
-        Purpose::PasswordRecovery => pending.target.ok_or(AuthorityError::Forbidden)?.0,
-    };
-    let credential_id: Uuid = sqlx::query_scalar("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES ($1,$2,'ACTIVE') ON CONFLICT(end_user_id) DO UPDATE
-        SET id=gen_random_uuid(),security_revision=CASE WHEN end_user_password_credentials.security_revision=9223372036854775807 THEN 9223372036854775807 ELSE end_user_password_credentials.security_revision+1 END,
-            password_hash=EXCLUDED.password_hash,status='ACTIVE',revoked_by_administrator_id=NULL,last_used_at=NULL,updated_at=now() RETURNING id")
-        .bind(user).bind(password_hash.ok_or(AuthorityError::Forbidden)?).fetch_one(&mut **tx).await?;
+    let hash = password_hash.ok_or(AuthorityError::Forbidden)?;
+    let (user, credential_id, credential_security_revision) =
+        persist_completed_password(tx, input.scope, &pending, retained, hash).await?;
     sqlx::query("UPDATE aegaeon.end_user_recovery_tokens SET revoked_at=now() WHERE end_user_id=$1 AND redeemed_at IS NULL AND revoked_at IS NULL")
         .bind(user).execute(&mut **tx).await?;
     let row = sqlx::query(
@@ -82,6 +80,7 @@ pub(crate) async fn complete(
         subject: row.try_get("subject")?,
         credential_id,
         identity_revision: row.try_get("organization_identity_revision")?,
+        credential_security_revision: Some(credential_security_revision),
     };
     require((1..i64::MAX).contains(&result.identity_revision))?;
     sqlx::query(
@@ -102,6 +101,59 @@ pub(crate) async fn complete(
             "user_id":user,"before_identity_revision":pending.target.map(|v|v.1),"identity_revision":result.identity_revision,
             "before":{"state":"pending","identityRevision":pending.target.map(|v|v.1)},"after":{"state":"completed","identityRevision":result.identity_revision}})).await?;
     Ok(result)
+}
+
+async fn persist_completed_password(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: Scope,
+    pending: &Pending,
+    retained: Option<&crate::organizations::witness::creation::Receipt>,
+    hash: String,
+) -> Result<(Uuid, Uuid, i64), RepositoryError> {
+    match pending.purpose {
+        Purpose::Registration => {
+            let user = register(
+                tx,
+                scope,
+                &pending.invitation.recipient,
+                retained.ok_or(AuthorityError::Forbidden)?,
+            )
+            .await?;
+            let (cred_id, cred_rev): (Uuid, i64) = sqlx::query_as(
+                "INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES ($1,$2,'ACTIVE') RETURNING id,security_revision",
+            )
+            .bind(user)
+            .bind(hash)
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok((user, cred_id, cred_rev))
+        }
+        Purpose::PasswordRecovery => {
+            let user = pending.target.ok_or(AuthorityError::Forbidden)?.0;
+            let (target_cred_id, target_cred_rev) =
+                pending.target_credential.ok_or(AuthorityError::Forbidden)?;
+            let (cred_id, cred_rev): (Uuid, i64) = sqlx::query_as(
+                "UPDATE aegaeon.end_user_password_credentials
+                 SET id=gen_random_uuid(),
+                     security_revision=CASE WHEN security_revision=9223372036854775807 THEN 9223372036854775807 ELSE security_revision+1 END,
+                     password_hash=$2,
+                     status='ACTIVE',
+                     revoked_by_administrator_id=NULL,
+                     last_used_at=NULL,
+                     updated_at=now()
+                 WHERE end_user_id=$1 AND id=$3 AND security_revision=$4 AND status='ACTIVE'
+                 RETURNING id,security_revision",
+            )
+            .bind(user)
+            .bind(hash)
+            .bind(target_cred_id)
+            .bind(target_cred_rev)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or(AuthorityError::Forbidden)?;
+            Ok((user, cred_id, cred_rev))
+        }
+    }
 }
 
 async fn password_work(
@@ -158,7 +210,7 @@ async fn credential(
     pending: &Pending,
     id: Uuid,
     revision: i64,
-    expected_credential: Option<Uuid>,
+    expected_credential: Option<(Uuid, Option<i64>)>,
 ) -> Result<String, RepositoryError> {
     let row = sqlx::query("SELECT u.email,u.organization_identity_revision AS revision,p.email_verified,p.verified_delivery_address FROM aegaeon.end_users u LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id WHERE u.environment_id=$1 AND u.id=$2 AND u.status='ACTIVE' FOR UPDATE OF u")
         .bind(scope.environment_id).bind(id).fetch_optional(&mut **tx).await?.ok_or(AuthorityError::Forbidden)?;
@@ -167,9 +219,14 @@ async fn credential(
             && row.try_get::<i64, _>("revision")? == revision
             && verified_address(&row, &pending.invitation.recipient)?,
     )?;
-    let row = sqlx::query("SELECT id,password_hash FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1 AND status='ACTIVE' FOR UPDATE")
+    let row = sqlx::query("SELECT id,security_revision,password_hash FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1 AND status='ACTIVE' FOR UPDATE")
         .bind(id).fetch_optional(&mut **tx).await?.ok_or(AuthorityError::Forbidden)?;
-    require(expected_credential.is_none_or(|expected| row.get::<Uuid, _>("id") == expected))?;
+    require(
+        expected_credential.is_none_or(|(expected_id, expected_rev)| {
+            row.get::<Uuid, _>("id") == expected_id
+                && expected_rev.is_none_or(|rev| row.get::<i64, _>("security_revision") == rev)
+        }),
+    )?;
     Ok(row.try_get("password_hash")?)
 }
 
@@ -186,7 +243,7 @@ pub(crate) async fn recheck(
         &pending,
         result.user_id,
         result.identity_revision,
-        Some(result.credential_id),
+        Some((result.credential_id, result.credential_security_revision)),
     )
     .await?;
     Ok(())

@@ -66,14 +66,28 @@ impl<'de> Deserialize<'de> for CredentialAuthority {
         } = Fields::deserialize(deserializer)?;
         Ok(match local_authentication {
             Stored::Policy(bound) => {
-                if matches!(
-                    bound.offline_v1.origin,
-                    crate::offline_consent::Origin::Local
-                ) != bound.local.is_some()
-                {
-                    return Err(serde::de::Error::custom(
-                        "offline credential origin mismatch",
-                    ));
+                match &bound.offline_v1.origin {
+                    crate::offline_consent::Origin::Local(dep_local) => {
+                        if bound.local.as_ref() != Some(dep_local.as_ref()) {
+                            return Err(serde::de::Error::custom(
+                                "offline credential origin mismatch",
+                            ));
+                        }
+                    }
+                    crate::offline_consent::Origin::LegacyUnboundLocal => {
+                        if bound.local.is_none() {
+                            return Err(serde::de::Error::custom(
+                                "offline credential origin mismatch",
+                            ));
+                        }
+                    }
+                    crate::offline_consent::Origin::Upstream(_) => {
+                        if bound.local.is_some() {
+                            return Err(serde::de::Error::custom(
+                                "offline credential origin mismatch",
+                            ));
+                        }
+                    }
                 }
                 Self {
                     local_authentication: bound.local,

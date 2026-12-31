@@ -141,30 +141,58 @@ fn device_access_token_response(
     token_json_response(StatusCode::OK, body)
 }
 
+fn resolve_device_approval_context(
+    commit: Option<&crate::device_authz::PostgresDeviceGrantCommit>,
+) -> Result<crate::device_authz::DeviceApprovalContext, Response> {
+    match commit
+        .map(crate::device_authz::PostgresDeviceGrantCommit::approval_context)
+        .transpose()
+    {
+        Ok(Some(ctx)) => Ok(ctx),
+        Ok(None) => Ok((None, None, None, None)),
+        Err(error) => Err(token_internal_error_response(
+            "device_code_approval_authentication",
+            Some(&error),
+        )),
+    }
+}
+
 async fn approved_device_grant_response(
     state: &AppState,
     ctx: &TokenEndpointContext,
     grant: ApprovedDeviceGrant,
     commit: Option<crate::device_authz::PostgresDeviceGrantCommit>,
 ) -> Response {
-    let (application_grant, _application_guard) = match device_authorization(state, &grant).await {
+    let (local_authentication, auth_time_epoch_secs, acr, amr) =
+        match resolve_device_approval_context(commit.as_ref()) {
+            Ok(ctx) => ctx,
+            Err(response) => return response,
+        };
+    let (application_grant, mut application_guard) = match device_authorization(state, &grant).await
+    {
         Ok(authorization) => authorization,
         Err(response) => return response,
     };
+    if let Err(response) = super::offline_permission::token_publication(
+        state,
+        &state.tokens.store,
+        None,
+        local_authentication.as_ref(),
+        &grant.client_id,
+        &grant.user_id,
+        &mut application_guard,
+    )
+    .await
+    {
+        return response;
+    }
     let (expires_in, now, expires_at) = match device_access_token_timing(state) {
         Ok(timing) => timing,
         Err(response) => return response,
     };
-    let policy = state.tokens.issuer.device_access_token_audience_policy();
-    let audience = match policy.resolve(
-        &grant.client_id,
-        grant.scope.as_deref(),
-        grant.resource.as_deref(),
-    ) {
-        Ok(audience) => audience,
-        Err(error) => {
-            return token_error_response(StatusCode::BAD_REQUEST, "invalid_target", Some(error));
-        }
+    let (audience, granted_scopes) = match resolve_device_audience_and_scopes(state, &grant) {
+        Ok(values) => values,
+        Err(response) => return response,
     };
     let access_token = match state
         .tokens
@@ -177,8 +205,9 @@ async fn approved_device_grant_response(
             audience: &audience,
             issued_at: now,
             expires_in,
-            auth_time_epoch_secs: None,
-            acr: None,
+            auth_time_epoch_secs,
+            acr: acr.as_deref(),
+            amr: amr.as_deref(),
             cnf: ctx.cnf_for_at.as_ref(),
         }) {
         Ok(token) => token,
@@ -203,15 +232,6 @@ async fn approved_device_grant_response(
         created_at: now,
         cnf: ctx.cnf_for_at.clone(),
     };
-    let granted_scopes = match scope_members(grant.scope.as_deref()) {
-        Ok(scopes) => scopes,
-        Err(error) => {
-            return token_internal_error_response(
-                "device_code_scope_admission",
-                Some(&error.to_string()),
-            );
-        }
-    };
     let mut meta = BearerTokenMeta::new(BearerTokenMetaInput {
         token_id: access_token.clone(),
         client_id: grant.client_id,
@@ -220,14 +240,19 @@ async fn approved_device_grant_response(
         audience,
         sender_binding: ctx.sender_binding.clone(),
         authorization_details: None,
-        auth_time_epoch_secs: None,
-        acr: None,
+        auth_time_epoch_secs,
+        acr,
         issued_at: now,
         expires_at,
         refresh_parent: None,
     });
+    meta.local_authentication = local_authentication;
+    meta.amr = amr;
     meta.application_grant = application_grant;
     if let Err(response) = persist_device_grant(state, access, meta, commit).await {
+        return response;
+    }
+    if let Err(response) = super::offline_permission::finish_publication(application_guard).await {
         return response;
     }
     device_access_token_response(
@@ -238,20 +263,32 @@ async fn approved_device_grant_response(
     )
 }
 
+fn resolve_device_audience_and_scopes(
+    state: &AppState,
+    grant: &ApprovedDeviceGrant,
+) -> Result<(String, Vec<String>), Response> {
+    let policy = state.tokens.issuer.device_access_token_audience_policy();
+    let audience = policy
+        .resolve(
+            &grant.client_id,
+            grant.scope.as_deref(),
+            grant.resource.as_deref(),
+        )
+        .map_err(|error| {
+            token_error_response(StatusCode::BAD_REQUEST, "invalid_target", Some(error))
+        })?;
+    let granted_scopes = scope_members(grant.scope.as_deref()).map_err(|error| {
+        token_internal_error_response("device_code_scope_admission", Some(&error.to_string()))
+    })?;
+    Ok((audience, granted_scopes))
+}
+
 async fn persist_device_grant(
     state: &AppState,
     access: AccessToken,
-    mut meta: BearerTokenMeta,
+    meta: BearerTokenMeta,
     commit: Option<crate::device_authz::PostgresDeviceGrantCommit>,
 ) -> Result<(), Response> {
-    meta.local_authentication = commit
-        .as_ref()
-        .map(|commit| commit.local_authentication())
-        .transpose()
-        .map_err(|error| {
-            token_internal_error_response("device_code_approval_authentication", Some(&error))
-        })?
-        .flatten();
     state
         .tokens
         .store

@@ -25,7 +25,7 @@ pub(crate) const CATALOG_OWNER_ROLES: [&str; 2] = [
 ];
 
 fn security_catalog_migration() -> &'static str {
-    crate::organization_schema::component!("local_factor_catalog")
+    crate::organization_schema::component!("local_authority_two_axis_catalog")
 }
 
 fn compiled_function_owner(name: &str) -> &'static str {
@@ -54,9 +54,8 @@ fn refuse(reason: &'static str) -> HistoryInputError {
     HistoryInputError(reason.into())
 }
 
-fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, HistoryInputError> {
-    let mut definitions = HashMap::new();
-    for (source, marker) in [
+fn base_definition_sources() -> [(&'static str, &'static str); 15] {
+    [
         (MIGRATION, "CREATE FUNCTION aegaeon."),
         (FORWARD_MIGRATION, "CREATE OR REPLACE FUNCTION aegaeon."),
         (ATTRIBUTE_MIGRATION, "CREATE OR REPLACE FUNCTION aegaeon."),
@@ -105,6 +104,11 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
             crate::organization_schema::component!("catalog"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
+    ]
+}
+
+fn later_definition_sources() -> [(&'static str, &'static str); 13] {
+    [
         (
             MANAGEMENT_MIGRATION,
             "CREATE FUNCTION management_authority.",
@@ -142,12 +146,28 @@ fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, History
             crate::organization_schema::component!("verified_contact_recovery_catalog"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
+        (
+            crate::organization_schema::component!("local_factor_catalog"),
+            "CREATE FUNCTION aegaeon.",
+        ),
+        (
+            crate::organization_schema::component!("local_factor_catalog"),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
         (security_catalog_migration(), "CREATE FUNCTION aegaeon."),
         (
             security_catalog_migration(),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
-    ] {
+    ]
+}
+
+fn compiled_definitions() -> Result<HashMap<&'static str, &'static str>, HistoryInputError> {
+    let mut definitions = HashMap::new();
+    for (source, marker) in base_definition_sources()
+        .into_iter()
+        .chain(later_definition_sources())
+    {
         for definition in source.split(marker).skip(1) {
             let name = definition
                 .split_once('(')

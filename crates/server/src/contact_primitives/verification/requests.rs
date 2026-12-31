@@ -31,7 +31,8 @@ impl Binding {
         now: i64,
     ) -> Result<(), RepositoryError> {
         require(
-            self.version == 1
+            self.version == 2
+                && !self.authority.is_legacy_v1()
                 && !self.id.is_nil()
                 && !self.message.is_nil()
                 && self.authority == *authority
@@ -164,7 +165,7 @@ pub(super) async fn begin(
         return Err(AuthorityError::Exhausted.into());
     }
     let binding = Binding {
-        version: 1,
+        version: 2,
         browser: browser.cloned(),
         id,
         message: Uuid::new_v4(),

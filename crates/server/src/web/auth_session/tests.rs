@@ -12,6 +12,7 @@ use crate::upstream::{UpstreamClaimReleasePolicy, UpstreamLogoutRecoveryPolicy};
 type WebAuthSessionTestResult = Result<(), String>;
 
 mod local_authority;
+mod local_authority_two_axis;
 mod organization_epoch;
 mod original_authentication;
 
@@ -97,6 +98,7 @@ fn redis_auth_session_dto_round_trips_upstream_logout() -> WebAuthSessionTestRes
         auth_time_epoch_secs: 900,
         expires_at_epoch_secs: 2_000,
         acr: Some("urn:example:acr".to_string()),
+        amr: None,
         claim_release_policy: Some(UpstreamClaimReleasePolicy {
             managed_custom_claims: vec!["department".to_string()],
             id_token_custom_claims: vec!["department".to_string()],

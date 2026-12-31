@@ -3,7 +3,10 @@ fn test_access_tokens_default_to_opaque() -> TestResult {
     let issuer = TokenIssuer::new_process_local_for_tests(Arc::new(InMemoryKeyManager::new()))
         .with_issuer("https://issuer.example".into());
     let response = must_ok!(
-        issuer.issue_client_credentials_token(issuer.client_credentials_permit_for_tests("client", &["read".into()], "client"), None),
+        issuer.issue_client_credentials_token(
+            issuer.client_credentials_permit_for_tests("client", &["read".into()], "client"),
+            None
+        ),
         "client credentials token",
     );
 
@@ -27,7 +30,10 @@ fn test_jwt_access_token_claims_when_enabled() -> TestResult {
         .with_jwt_access_tokens_enabled(true);
 
     let response = must_ok!(
-        token_issuer.issue_client_credentials_token(token_issuer.client_credentials_permit_for_tests("client", &["read".into()], "client"), None),
+        token_issuer.issue_client_credentials_token(
+            token_issuer.client_credentials_permit_for_tests("client", &["read".into()], "client"),
+            None
+        ),
         "client credentials token",
     );
 
@@ -64,7 +70,10 @@ fn test_jwt_access_token_issuance_requires_public_verification_material() -> Tes
             .with_jwt_access_tokens_enabled(true);
 
     let response = must_ok!(
-        token_issuer.issue_client_credentials_token(token_issuer.client_credentials_permit_for_tests("client", &["read".into()], "client"), None),
+        token_issuer.issue_client_credentials_token(
+            token_issuer.client_credentials_permit_for_tests("client", &["read".into()], "client"),
+            None
+        ),
         "client credentials token",
     );
 
@@ -114,7 +123,11 @@ async fn application_service_claim_release_and_dpop_type_follow_actual_grant() -
     ] {
         let response = token_issuer
             .issue_client_credentials_application_token_async(
-                token_issuer.client_credentials_permit_for_tests("service-client", &["read".into()], audience),
+                token_issuer.client_credentials_permit_for_tests(
+                    "service-client",
+                    &["read".into()],
+                    audience,
+                ),
                 Some(&cnf),
                 Some(&binding),
                 Some(&grant),
@@ -187,6 +200,7 @@ fn exchange_minter_preserves_only_authorized_application_claims() -> TestResult 
         expires_in: 60,
         auth_time_epoch_secs: None,
         acr: None,
+        amr: None,
         cnf: None,
     };
     for audience in ["service-a", "service-b"] {
@@ -199,7 +213,9 @@ fn exchange_minter_preserves_only_authorized_application_claims() -> TestResult 
                 serde_json::to_value(&grant.claims).map_err(|error| error.to_string())?
             );
         } else {
-            assert!(payload.get(crate::application_authorization::claim_names()?.active()).is_none());
+            assert!(payload
+                .get(crate::application_authorization::claim_names()?.active())
+                .is_none());
         }
     }
     assert!(token_issuer
@@ -208,5 +224,64 @@ fn exchange_minter_preserves_only_authorized_application_claims() -> TestResult 
             ..mint
         })
         .is_err());
+    Ok(())
+}
+
+#[test]
+fn jwt_access_minter_preserves_verified_authentication_claims() -> TestResult {
+    let issuer = TokenIssuer::new_process_local_for_tests(public_jwt_key_manager()?)
+        .with_issuer("https://issuer.example".into())
+        .with_jwt_access_tokens_enabled(true);
+    let amr = vec!["pwd".to_owned(), "otp".to_owned(), "mfa".to_owned()];
+    let token = issuer.mint_bearer_access_token(crate::authcode::BearerAccessTokenMint {
+        application_grant: None,
+        client_id: "device-client",
+        subject: "end-user",
+        scope: Some("read"),
+        audience: "https://resource.example/api",
+        issued_at: std::time::SystemTime::now(),
+        expires_in: 300,
+        auth_time_epoch_secs: Some(1_700_000_000),
+        acr: Some("urn:test:acr:totp"),
+        amr: Some(&amr),
+        cnf: None,
+    })?;
+    let parts: Vec<_> = token.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(decode_jwt_part(parts[0])?["typ"], "at+jwt");
+    let payload = decode_jwt_part(parts[1])?;
+    assert_eq!(payload["auth_time"], json!(1_700_000_000));
+    assert_eq!(payload["acr"], "urn:test:acr:totp");
+    assert_eq!(payload["amr"], json!(["pwd", "otp", "mfa"]));
+    assert_eq!(payload["sub"], "end-user");
+    assert_eq!(payload["client_id"], "device-client");
+    Ok(())
+}
+
+#[test]
+fn jwt_access_minter_omits_absent_and_empty_authentication_claims() -> TestResult {
+    let issuer = TokenIssuer::new_process_local_for_tests(public_jwt_key_manager()?)
+        .with_issuer("https://issuer.example".into())
+        .with_jwt_access_tokens_enabled(true);
+    let empty_amr: Vec<String> = Vec::new();
+    for (acr, amr) in [(None, None), (Some(" \t "), Some(empty_amr.as_slice()))] {
+        let token = issuer.mint_bearer_access_token(crate::authcode::BearerAccessTokenMint {
+            application_grant: None,
+            client_id: "service-client",
+            subject: "service-client",
+            scope: Some("read"),
+            audience: "https://resource.example/api",
+            issued_at: std::time::SystemTime::now(),
+            expires_in: 300,
+            auth_time_epoch_secs: None,
+            acr,
+            amr,
+            cnf: None,
+        })?;
+        let payload = decode_jwt_part(token.split('.').nth(1).ok_or("JWT payload")?)?;
+        for name in ["auth_time", "acr", "amr"] {
+            assert!(payload.get(name).is_none(), "unexpected {name}: {payload}");
+        }
+    }
     Ok(())
 }

@@ -134,6 +134,7 @@ pub(super) async fn handle_token_exchange_grant(
         state,
         &state.tokens.store,
         subject_meta.offline_dependency.as_deref(),
+        subject_meta.local_authentication.as_ref(),
         &ctx.client_id,
         &subject_meta.user_id,
         &mut application_guard,
@@ -209,6 +210,7 @@ pub(super) async fn handle_token_exchange_grant(
             expires_in,
             auth_time_epoch_secs: subject_meta.auth_time_epoch_secs,
             acr: subject_meta.acr.as_deref(),
+            amr: subject_meta.amr.as_deref(),
             cnf: ctx.cnf_for_at.as_ref(),
         },
         authorization_details.as_ref(),
@@ -254,6 +256,7 @@ pub(super) async fn handle_token_exchange_grant(
             exchange_subject: subject_meta.clone(),
             auth_time_epoch_secs: subject_meta.auth_time_epoch_secs,
             acr: subject_meta.acr.clone(),
+            amr: subject_meta.amr.clone(),
         },
     )
     .await

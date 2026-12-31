@@ -80,10 +80,13 @@ pub(in crate::web) async fn device_approve(
     let approved = match state
         .device
         .code_store
-        .try_approve_async(
+        .try_approve_session_async(
             user_code.clone(),
             session.user_id.clone(),
             session.local_authentication,
+            i64::try_from(session.auth_time_epoch_secs).ok(),
+            session.acr,
+            session.amr,
         )
         .await
     {

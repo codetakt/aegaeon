@@ -40,6 +40,7 @@ pub async fn authenticate_local_user(
         }
 
         let credential_id: Uuid = row.try_get("credential_id")?;
+        let security_revision: i64 = row.try_get("security_revision")?;
         let identity_revision: i64 = row.try_get("organization_identity_revision")?;
         crate::organizations::request_work::async_store::admit_current_commit()?;
         let confirmed = sqlx::query(
@@ -49,6 +50,7 @@ SET last_used_at = now(), updated_at = now()
 FROM aegaeon.end_users u
 WHERE pc.id = $1
   AND pc.password_hash = $2
+  AND pc.security_revision = $5
   AND pc.status = 'ACTIVE'
   AND u.id = pc.end_user_id
   AND u.environment_id = $3
@@ -63,6 +65,7 @@ RETURNING pc.id
         .bind(&password_hash)
         .bind(environment.environment_id)
         .bind(identity_revision)
+        .bind(security_revision)
         .fetch_optional(connection.as_mut()?)
         .await?
         .is_some();
@@ -71,18 +74,24 @@ RETURNING pc.id
             return Ok(None);
         }
 
+        let end_user_id: Uuid = row.try_get("end_user_id")?;
+        let subject: String = row.try_get("subject")?;
+        let Ok(authority) = super::LocalCredentialAuthority::new_v2_password_only(
+            issuer.to_owned(),
+            environment.environment_id,
+            end_user_id,
+            subject.clone(),
+            identity_revision,
+            credential_id,
+            security_revision,
+        ) else {
+            return Ok(None);
+        };
+
         Ok(Some(AuthenticatedLocalUser {
-            authority: super::LocalCredentialAuthority {
-                version: 1,
-                issuer: issuer.to_owned(),
-                environment_id: environment.environment_id,
-                end_user_id: row.try_get("end_user_id")?,
-                subject: row.try_get("subject")?,
-                credential_id,
-                identity_revision,
-            },
-            end_user_id: row.try_get("end_user_id")?,
-            subject: row.try_get("subject")?,
+            authority,
+            end_user_id,
+            subject,
             email: row.try_get("email")?,
             environment,
         }))
@@ -108,6 +117,7 @@ SELECT
   u.email,
   u.organization_identity_revision,
   pc.id AS credential_id,
+  pc.security_revision,
   pc.password_hash
 FROM aegaeon.end_users u
 JOIN aegaeon.end_user_password_credentials pc
@@ -133,6 +143,7 @@ SELECT
   u.email,
   u.organization_identity_revision,
   pc.id AS credential_id,
+  pc.security_revision,
   pc.password_hash
 FROM aegaeon.end_users u
 JOIN aegaeon.end_user_password_credentials pc

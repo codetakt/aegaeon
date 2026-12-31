@@ -13,6 +13,7 @@ fn session(subject: &str) -> AuthorizeSessionState {
         auth_time_epoch_secs: 1,
         user_id: subject.into(),
         session_acr: None,
+        session_amr: None,
         claim_release_policy: None,
         local_login_allowed: false,
         original_authentication: None,

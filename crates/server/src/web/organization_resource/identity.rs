@@ -198,6 +198,7 @@ pub(in crate::web) async fn transaction(
         .map_err(|_| unavailable(state))?;
     let mut tx = connection.begin().await.map_err(|_| unavailable(state))?;
     let runtime = crate::organizations::invitations::delegated::Runtime {
+        local_policy: state.cfg.effective_local_auth_policy(),
         store: &state.tokens.store,
         admission: &admission.0,
         issuer: &state.issuer,

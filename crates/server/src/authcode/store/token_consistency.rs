@@ -60,7 +60,12 @@ pub(crate) fn bearer_metadata_matches_access_token(
     meta: &BearerTokenMeta,
 ) -> Result<(), &'static str> {
     if meta.local_authentication.as_ref().is_some_and(|authority| {
-        !authority.matches_subject(&meta.user_id) || meta.client_credentials_grant.is_some()
+        !authority.matches_subject(&meta.user_id)
+            || meta.client_credentials_grant.is_some()
+            || meta
+                .amr
+                .as_ref()
+                .is_some_and(|amr| *amr != authority.amr_strings())
     }) {
         return Err("invalid local credential dependency");
     }
@@ -120,6 +125,7 @@ pub(super) fn refresh_token_matches_issued_grant(
     meta: &BearerTokenMeta,
 ) -> Result<(), &'static str> {
     if refresh_token.local_authentication != meta.local_authentication
+        || refresh_token.amr != meta.amr
         || refresh_token.refresh_grant != access_token.refresh_grant
         || refresh_token.refresh_grant != meta.refresh_grant
     {
@@ -139,6 +145,16 @@ pub(super) fn refresh_token_covers_access_token(
     meta: &BearerTokenMeta,
 ) -> Result<(), &'static str> {
     if refresh_token.local_authentication != meta.local_authentication
+        || refresh_token
+            .local_authentication
+            .as_ref()
+            .is_some_and(|authority| {
+                refresh_token
+                    .amr
+                    .as_ref()
+                    .is_some_and(|amr| *amr != authority.amr_strings())
+            })
+        || (refresh_token.amr.is_some() && meta.amr.is_some() && refresh_token.amr != meta.amr)
         || refresh_token.refresh_grant != access_token.refresh_grant
         || refresh_token.refresh_grant != meta.refresh_grant
     {

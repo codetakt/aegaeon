@@ -66,6 +66,9 @@ impl PostgresDeviceCodeStore {
         user_code: &str,
         subject: Option<&str>,
         local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+        auth_time_epoch_secs: Option<i64>,
+        acr: Option<String>,
+        amr: Option<Vec<String>>,
     ) -> Result<bool, String> {
         let mut connection = AdmittedConnection::acquire(&self.database.pool)
             .await
@@ -81,8 +84,13 @@ impl PostgresDeviceCodeStore {
                     return Ok(false);
                 }
             }
+            let amr = amr.or_else(|| {
+                local_authentication
+                    .as_ref()
+                    .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+            });
             let approval = subject.map(|_| serde_json::to_string(&super::records::ApprovalAuthentication {
-                version: 1, local_authentication,
+                version: 1, local_authentication, auth_time_epoch_secs, acr, amr,
             })).transpose().map_err(|_|unavailable())?;
             sqlx::query("UPDATE aegaeon.runtime_device_codes SET status=$3,subject=$4,approval_authentication=$5 WHERE namespace=$1 AND user_digest=$2")
                 .bind(self.database.namespace.as_ref()).bind(key.as_slice()).bind(if subject.is_some(){1i16}else{2i16}).bind(subject).bind(approval).execute(&mut *tx).await.map_err(|_|unavailable())?;

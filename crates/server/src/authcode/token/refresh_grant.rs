@@ -373,6 +373,12 @@ impl TokenIssuer {
         let audience = self
             .access_token_audience(&refresh.client_id, access_scope, selected_resource)
             .map_err(invalid_target)?;
+        let resolved_amr = refresh.amr.clone().or_else(|| {
+            refresh
+                .local_authentication
+                .as_ref()
+                .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+        });
         let access_token_str = match self.issue_access_token_with_details(
             BearerAccessTokenMint {
                 application_grant: refresh.application_grant.as_ref(),
@@ -384,6 +390,7 @@ impl TokenIssuer {
                 expires_in,
                 auth_time_epoch_secs: Some(refresh.auth_time_epoch_secs),
                 acr: refresh.acr.as_deref(),
+                amr: resolved_amr.as_deref(),
                 cnf,
             },
             refresh.authorization_details.as_ref(),
@@ -412,6 +419,7 @@ impl TokenIssuer {
         };
 
         let mut refresh_to_rotate = refresh.clone();
+        refresh_to_rotate.amr = resolved_amr;
         let mut new_refresh = refresh_to_rotate.rotate();
         if let Some(sender_binding) = sender_binding {
             new_refresh.sender_binding = Some(sender_binding.clone());
@@ -438,6 +446,7 @@ impl TokenIssuer {
             .as_ref()
             .map(|grant| grant.attenuate(&meta.granted_scopes));
         meta.local_authentication = refresh.local_authentication.clone();
+        meta.amr = new_refresh.amr.clone();
         meta.claim_release_policy = refresh.claim_release_policy.clone();
         meta.offline_dependency = refresh.offline_dependency.clone();
         meta.application_grant = refresh.application_grant.clone();

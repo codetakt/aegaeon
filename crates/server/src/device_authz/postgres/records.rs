@@ -2,12 +2,18 @@ use super::*;
 use crate::authcode::types::{AccessToken, BearerTokenMeta};
 use crate::local_credentials::LocalCredentialAuthority;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ApprovalAuthentication {
     pub version: u8,
     #[serde(deserialize_with = "LocalCredentialAuthority::deserialize_dependency")]
     pub local_authentication: Option<LocalCredentialAuthority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_time_epoch_secs: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amr: Option<Vec<String>>,
 }
 #[derive(Clone)]
 pub(super) struct Record {
@@ -55,6 +61,10 @@ impl Record {
                             .subject
                             .as_deref()
                             .is_some_and(|subject| local.matches_subject(subject))
+                            || approval
+                                .amr
+                                .as_ref()
+                                .is_some_and(|amr| *amr != local.amr_strings())
                     })
                 {
                     return Err(unavailable());
@@ -87,7 +97,29 @@ pub(crate) struct PostgresDeviceGrantCommit {
     pub(super) expected: Record,
     pub(super) audience: String,
 }
+pub(crate) type DeviceApprovalContext = (
+    Option<LocalCredentialAuthority>,
+    Option<i64>,
+    Option<String>,
+    Option<Vec<String>>,
+);
+
 impl PostgresDeviceGrantCommit {
+    pub(crate) fn approval_context(&self) -> Result<DeviceApprovalContext, String> {
+        let approval = self.expected.approval()?.ok_or_else(unavailable)?;
+        let amr = approval.amr.or_else(|| {
+            approval
+                .local_authentication
+                .as_ref()
+                .map(LocalCredentialAuthority::amr_strings)
+        });
+        Ok((
+            approval.local_authentication,
+            approval.auth_time_epoch_secs,
+            approval.acr,
+            amr,
+        ))
+    }
     pub(crate) fn local_authentication(&self) -> Result<Option<LocalCredentialAuthority>, String> {
         Ok(self
             .expected

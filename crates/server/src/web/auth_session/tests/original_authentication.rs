@@ -40,6 +40,7 @@ fn organizations_original_authentication_legacy_and_corrupt_session_fail_closed(
         auth_time_epoch_secs: 990,
         expires_at_epoch_secs: 2000,
         acr: None,
+        amr: facts.amr.clone(),
         claim_release_policy: None,
         upstream_logout: None,
         origin: Some(crate::web::auth_session::AuthenticationOrigin::Upstream {

@@ -6,7 +6,9 @@ mod store;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use store::{
-    get, list, lock_live, remember, revoke, Approval, ApprovalPage, Decision, Overview,
+    get, get_with_policy, list, list_with_policy, lock_live, lock_live_for_origin,
+    lock_live_for_origin_with_policy, remember, remember_with_origin, revoke, Approval,
+    ApprovalPage, Decision, OriginBinding, OriginKind, Overview,
 };
 use uuid::Uuid;
 

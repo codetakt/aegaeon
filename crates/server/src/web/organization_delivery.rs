@@ -79,6 +79,7 @@ async fn execute(
     let mut connection = admission.connection(&state.db_pool).await.map_err(|_| ())?;
     let mut tx = connection.begin().await.map_err(|_| ())?;
     let runtime = crate::organizations::invitations::delegated::Runtime {
+        local_policy: state.cfg.effective_local_auth_policy(),
         store: &state.tokens.store,
         admission: &admission,
         issuer: &state.issuer,

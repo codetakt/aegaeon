@@ -14,11 +14,14 @@ pub(in crate::organizations::invitations) async fn current_for_send(
     let pending = pending(tx, scope, invitation, id, now, runtime).await?;
     require(pending.result.is_none())?;
     if let Some((user, revision)) = pending.target {
-        let row = sqlx::query("SELECT u.organization_identity_revision AS revision,u.email,p.email_verified,p.verified_delivery_address FROM aegaeon.end_users u JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE' JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id WHERE u.environment_id=$1 AND u.id=$2 AND u.status='ACTIVE' FOR SHARE OF u,c,p")
+        let (cred_id, cred_rev) = pending.target_credential.ok_or(AuthorityError::Forbidden)?;
+        let row = sqlx::query("SELECT u.organization_identity_revision AS revision,c.id AS credential_id,c.security_revision AS credential_revision,u.email,p.email_verified,p.verified_delivery_address FROM aegaeon.end_users u JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE' JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id WHERE u.environment_id=$1 AND u.id=$2 AND u.status='ACTIVE' FOR SHARE OF u,c,p")
             .bind(scope.environment_id).bind(user).fetch_optional(&mut **tx).await?
             .ok_or(AuthorityError::Forbidden)?;
         require(
             row.try_get::<i64, _>("revision")? == revision
+                && row.try_get::<Uuid, _>("credential_id")? == cred_id
+                && row.try_get::<i64, _>("credential_revision")? == cred_rev
                 && verified_address(&row, &pending.invitation.recipient)?,
         )?;
     }
@@ -30,7 +33,9 @@ pub(in crate::organizations::invitations) async fn current_for_send(
         expires_at: pending.expires,
         hash: pending.hash.unwrap_or_default(),
         purpose_binding: serde_json::json!({
-            "policyRevision":pending.policy_revision,"target":pending.target,
+            "policyRevision":pending.policy_revision,
+            "target":pending.target,
+            "targetCredential":pending.target_credential,
         }),
     })
 }
@@ -65,6 +70,7 @@ pub(super) async fn enqueue(
                 purpose_binding: serde_json::json!({
                     "policyRevision":pending.policy_revision,
                     "target":pending.target,
+                    "targetCredential":pending.target_credential,
                 }),
             },
             capability,

@@ -46,6 +46,8 @@ super::credential_authority::credential_record! {
         pub expires_at: SystemTime,
         pub rotated: bool,
         pub rotation_count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub amr: Option<Vec<String>>,
     }
 }
 
@@ -107,6 +109,7 @@ impl RefreshToken {
             expires_at: system_time_after_secs(now, ttl_secs).unwrap_or(now),
             rotated: false,
             rotation_count: 0,
+            amr: None,
         }
     }
 
@@ -141,6 +144,7 @@ impl RefreshToken {
         new_token
             .claim_release_policy
             .clone_from(&self.claim_release_policy);
+        new_token.amr.clone_from(&self.amr);
         new_token.rotation_count = self.rotation_count.saturating_add(1);
         new_token
     }

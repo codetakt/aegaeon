@@ -87,6 +87,9 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON
   aegaeon.team_memberships,
   aegaeon.teams,
   aegaeon.tenants TO :"runtime_role";
+-- Factor incarnation and retirement rows are maintained exclusively by
+-- aegaeon_subject_owner SECURITY DEFINER triggers; runtime receives read-only visibility.
+GRANT SELECT ON aegaeon.end_user_retired_factor_ids TO :"runtime_role";
 -- End-user WebAuthn uses insert and consume only. Do not grant these
 -- capabilities to a separate management writer.
 SELECT :'runtime_role' = :'authority_runtime_role' AS local_auth_writer \gset

@@ -612,20 +612,55 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   cross-mode `passkey.multifactor_eligible` minimum-profile and accepted-set
   requirement preservation, optional minimum profiles, boolean flags, TOTP skew
   steps, and `u32`/`u64` lockout, recovery-permit, and recovery-session TTL
-  bounds. Because `is_policy_relaxation(old, new)` is a stateless two-policy
-  diff classifier for #315 gating (it does not mutate sessions or track retired
-  ACR history across multi-step disable-then-reuse transitions), preventing
-  existing sessions from being retroactively upgraded is enforced at session
-  evaluation time by `LocalAuthPolicy::local_bound_session_satisfies` (wired via
-  `LocalCredentialAuthority::achieved_profile` for v1 `PasswordOnly` sessions
-  today, requiring `acr_for_profile(achieved_profile) == session_acr` under all
-  non-legacy policies while pure `legacy_password_only` mode preserves pre-#579
-  omitted-request / exact-match compatibility) together
-  with explicit downstream obligations on #580 (binding typed five-profile/factor
-  authority in v2 sessions and rejecting unbound local sessions under non-legacy
-  policies) and #572 (remaining gated on #580 and forcing re-authentication
-  whenever a session's bound `(achieved_profile, acr)` mapping changes). Raw
-  string interning and AAGUID `BTreeSet` diffs are covered by unit tests.
+  bounds. `local_auth::authority_profile_factor_bijection` symbolically checks
+  bidirectional equivalence (`<=>`) of `validate_local_authority_shape` across
+  all five `LocalAuthProfile` variants, all factor-kind sequences of length
+  `0..=3`, and all `amr` sequences of length `0..=4` against the 7 canonical
+  `(achieved_profile, factor_kinds, amr)` tuples produced by `derive_local_amr`,
+  bidirectional equivalence of `scalar_authority_satisfies_active_policy`
+  across all `ScalarAuthorityPolicy` 5-bit profile enablement masks, optional
+  `minimum_profile` floors, `require_phishing_resistant`, and
+  `passkey_multifactor_eligible` modes (including fail-closed rejection when
+  `PasskeyUv` `amr` disagrees with active `passkey_multifactor_eligible` or
+  when a profile is disabled or falls below the active floor), and
+  bidirectional equivalence of `scalar_factor_attributes_satisfy_policy` across
+  `Option<bool>` TOTP SHA-1, WebAuthn `backup_eligible`, and `attested_direct`
+  flags (while raw ACR string injectivity/comparisons and `BTreeSet<Aaguid>`
+  membership in the `authority_satisfies_active_policy`,
+  `authority_session_satisfies_policy`, and `factor_attributes_satisfy_policy`
+  wrappers are covered by deterministic Rust unit tests). The harness constructs
+  `ScalarAuthorityPolicy` directly: `ScalarAuthorityPolicy::from_policy`,
+  `LocalAuthPolicy::enabled_profile_mask`, and correspondence between the scalar
+  and full-policy `is_legacy_password_only_mode` predicates are reviewed source
+  correspondences, outside this harness's symbolic proof. Its policy oracle also
+  shares the `dominates` and `is_phishing_resistant` primitives with the decision
+  kernel; their lattice and assurance properties are checked separately by
+  `local_auth::policy_lattice_and_amr`, rather than derived independently by
+  `authority_profile_factor_bijection`. Because
+  `is_policy_relaxation(old, new)`
+  is a stateless two-policy diff classifier for #315 gating (it does not mutate
+  sessions or track retired ACR history across multi-step disable-then-reuse
+  transitions), preventing existing sessions from being retroactively upgraded
+  is enforced at session and grant evaluation time by
+  `LocalCredentialAuthority` v2 (`crates/server/src/local_credentials/authority.rs`,
+  delivered in #580), which binds the dynamic five-profile `achieved_profile`,
+  verified `amr`, and contributing `(kind, factor_id, security_revision)`
+  tuples across browser sessions, authorization codes, refresh/access tokens,
+  device grants, remembered/offline consents, Organizations approvals/invitations,
+  hosted entry, and contact verifications. The live authority boundaries are
+  documented in `docs/design/organizations/identity-lifecycle.md`; active-policy
+  checks are enforced at `/authorize` and token
+  publication, remembered/offline-consent reuse and listing, hosted entry,
+  Organizations consent capture and selected-authority reuse (including retained
+  delegated invitations), recipient challenge delivery/acceptance, and contact
+  verification. Historical custody validation does not establish live authority.
+  These runtime checks reject unbound local sessions in production and under every
+  non-legacy policy; #572 remains responsible for #315 step-up gating and
+  re-authentication on ACR mapping changes before multi-factor profile activation.
+  Raw ACR string comparisons in
+  `authority_session_satisfies_policy` / `local_bound_session_satisfies`,
+  raw string interning, and `BTreeSet<Aaguid>` allow/deny checks are covered by
+  deterministic Rust unit tests.
 - **Effective minimum across MFA-mode changes:** The scalar policy classifier
   fixes the minimal old accepted profiles under the old MFA eligibility mode
   before checking new accepted profiles in both modes. With TOTP and an

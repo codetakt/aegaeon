@@ -56,7 +56,7 @@ impl BrowserBinding {
                 && saved["user_id"].as_str() == Some(local.subject())
                 && saved["original_authentication"].is_null()
                 && saved["upstream_logout"].is_null()
-                && saved["acr"].as_str() == context.local_acr.as_deref(),
+                && context.session_acr_matches(local, saved["acr"].as_str()),
         )
     }
 }
@@ -73,6 +73,7 @@ pub(super) async fn check(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) async fn policy(
     pool: &PgPool,
     environment: Uuid,
@@ -86,6 +87,28 @@ pub(crate) async fn policy(
         require(context.issuer == issuer)?;
         tx.rollback().await?;
         Ok((context.selection, context.local_acr))
+    }
+    .await;
+    connection.release().await;
+    result
+}
+
+pub(crate) async fn session_policy(
+    pool: &PgPool,
+    environment: Uuid,
+    issuer: &str,
+    local: &LocalCredentialAuthority,
+    session_acr: Option<&str>,
+) -> Result<(Selection, bool), RepositoryError> {
+    let mut connection =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(pool).await?;
+    let result = async {
+        let mut tx = connection.begin().await?;
+        let context = Context::environment(&mut tx, environment).await?;
+        require(context.issuer == issuer)?;
+        let ok = !local.is_legacy_v1() && context.session_acr_matches(local, session_acr);
+        tx.rollback().await?;
+        Ok((context.selection, ok))
     }
     .await;
     connection.release().await;

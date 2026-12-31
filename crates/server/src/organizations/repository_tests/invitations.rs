@@ -83,6 +83,7 @@ impl InvitationFixture {
             lifetime_seconds: None,
         };
         let recipient = Recipient {
+            version: 1,
             identity_revision: 1,
             auth_time: 100,
             binding: Binding {
@@ -96,6 +97,7 @@ impl InvitationFixture {
                 dpop_jkt: "recipient-key".into(),
             },
             expires_at: 1000,
+            local_authentication: None,
         };
         Ok(Self {
             base,

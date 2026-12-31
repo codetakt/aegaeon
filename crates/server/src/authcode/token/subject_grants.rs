@@ -367,6 +367,7 @@ impl TokenIssuer {
             expires_in,
             auth_time_epoch_secs: None,
             acr: None,
+            amr: None,
             cnf,
         }) {
             Ok(token) => token,

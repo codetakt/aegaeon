@@ -15,6 +15,18 @@ use super::{
 mod numeric;
 use numeric::{validate_auth_max_sessions_policy, validate_numeric_policy_fields};
 
+impl PolicyDocument {
+    /// Single source of truth deriving the Environment's active [`LocalAuthPolicy`]
+    /// for both runtime [`ServerConfig`] evaluation and database-loaded configuration
+    /// documents (e.g., contact verification).
+    pub(crate) fn effective_local_auth_policy(
+        &self,
+    ) -> aegaeon_pure::local_auth::policy::LocalAuthPolicy {
+        let local_password_acr = normalize_runtime_policy_text(self.local_password_acr.as_deref());
+        aegaeon_pure::local_auth::policy::LocalAuthPolicy::legacy_password_only(local_password_acr)
+    }
+}
+
 impl ServerConfig {
     pub fn with_management_policy(mut self, policy: &PolicyDocument) -> Result<Self, ConfigError> {
         self.apply_management_policy(policy)?;
@@ -70,10 +82,7 @@ impl ServerConfig {
         self.default_acr = normalize_runtime_policy_text(policy.default_acr.as_deref());
         self.local_password_acr =
             normalize_runtime_policy_text(policy.local_password_acr.as_deref());
-        self.local_auth_policy =
-            aegaeon_pure::local_auth::policy::LocalAuthPolicy::legacy_password_only(
-                self.local_password_acr.clone(),
-            );
+        self.local_auth_policy = policy.effective_local_auth_policy();
         self.access_token_ttl_secs = u64::from(policy.access_token_time_to_live_seconds);
         self.refresh_token_ttl_secs = u64::from(policy.refresh_token_time_to_live_seconds);
         self.authorization_code_ttl_secs =
@@ -391,10 +400,8 @@ fn validate_software_statement_key_policy(policy: &PolicyDocument) -> Result<(),
 fn validate_policy_acr(policy: &PolicyDocument) -> Result<(), ConfigError> {
     let acr_values_supported = normalize_runtime_policy_list(&policy.acr_values_supported);
     let default_acr = normalize_runtime_policy_text(policy.default_acr.as_deref());
-    let local_password_acr = normalize_runtime_policy_text(policy.local_password_acr.as_deref());
     super::try_validate_acr_config(&acr_values_supported, default_acr.as_deref())?;
-    let local_policy =
-        aegaeon_pure::local_auth::policy::LocalAuthPolicy::legacy_password_only(local_password_acr);
+    let local_policy = policy.effective_local_auth_policy();
     local_policy
         .validate(&acr_values_supported)
         .map_err(|err| {

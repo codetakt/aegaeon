@@ -10,8 +10,8 @@ mod operations;
 mod records;
 pub(super) use operations::PollRequest;
 mod maintenance;
-pub(crate) use records::PostgresDeviceGrantCommit;
 use records::Record;
+pub(crate) use records::{DeviceApprovalContext, PostgresDeviceGrantCommit};
 
 #[derive(Clone)]
 pub(super) struct PostgresDeviceCodeStore {

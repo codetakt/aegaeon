@@ -38,6 +38,7 @@ pub(in crate::web) async fn select(
         let value = selected::authorize(
             &mut tx,
             selected::SelectionInput {
+                local_policy: &state.cfg.effective_local_auth_policy(),
                 original,
                 authenticated,
                 request,

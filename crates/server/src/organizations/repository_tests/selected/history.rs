@@ -26,14 +26,20 @@ async fn exercise(f: &Fixture) -> TestResult {
     .map_err(|error| format!("{error:#}"))??;
     let (root, selection) = records;
     assert!(crate::organizations::request_work::async_store::current_owner().is_err());
-    for version in [1, 2] {
+    for version in [1, 2, 3] {
         let mut historical_root = root.clone();
         let mut historical = selection.clone();
         if version == 1 {
             historical_root.consent.version = 1;
             historical_root.consent.epoch = None;
+            historical_root.consent.local_authentication = None;
             historical.version = 1;
             historical.epoch = None;
+            assert!(historical_root.consent.bind("new-root", 1000).is_err());
+        } else if version == 2 {
+            historical_root.consent.version = 2;
+            historical_root.consent.local_authentication = None;
+            historical.version = 2;
             assert!(historical_root.consent.bind("new-root", 1000).is_err());
         }
         let before = serde_json::to_value((&historical_root, &historical))?;

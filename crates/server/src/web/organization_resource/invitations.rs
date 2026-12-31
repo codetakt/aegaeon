@@ -199,6 +199,18 @@ fn now(state: &AppState) -> Result<i64, Response> {
         .ok_or_else(|| unavailable(state))
 }
 
+fn invitation_runtime<'a>(
+    state: &'a AppState,
+    admission: &'a ResourceAdmission,
+) -> service::delegated::Runtime<'a> {
+    service::delegated::Runtime {
+        local_policy: state.cfg.effective_local_auth_policy(),
+        store: &state.tokens.store,
+        admission: &admission.0,
+        issuer: &state.issuer,
+    }
+}
+
 async fn transaction(
     state: &AppState,
     admission: &ResourceAdmission,
@@ -218,11 +230,7 @@ async fn transaction(
         .await
         .map_err(|_| unavailable(state))?;
     let mut tx = connection.begin().await.map_err(|_| unavailable(state))?;
-    let runtime = service::delegated::Runtime {
-        store: &state.tokens.store,
-        admission: &admission.0,
-        issuer: &state.issuer,
-    };
+    let runtime = invitation_runtime(state, admission);
     let recipient = service::recipient::current(
         &mut tx,
         scope,

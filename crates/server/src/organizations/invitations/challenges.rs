@@ -34,7 +34,10 @@ async fn current_invitation(
         return Err(AuthorityError::Forbidden.into());
     }
     let org = current_with_runtime(tx, input.scope, &stored, input.now, runtime).await?;
-    input.recipient.check(tx, input.scope, input.now).await?;
+    input
+        .recipient
+        .check(tx, input.scope, input.now, runtime)
+        .await?;
     Ok((stored, org))
 }
 

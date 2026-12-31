@@ -46,11 +46,20 @@ impl Browser {
                 if local.environment_id() == state.environment_id
                     && local.issuer() == state.issuer.as_str()
                     && local
-                        .current_on(tx, &s.user_id, true)
+                        .current_under_policy_on(
+                            tx,
+                            &s.user_id,
+                            Some(&state.cfg.effective_local_auth_policy()),
+                            None,
+                            true,
+                        )
                         .await
                         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? =>
             {
-                Ok((local.end_user_id(), crate::offline_consent::Origin::Local))
+                Ok((
+                    local.end_user_id(),
+                    crate::offline_consent::Origin::Local(Box::new(local.clone())),
+                ))
             }
             (Some(AuthenticationOrigin::Upstream { .. }), None, original) => {
                 let legacy_owner;

@@ -33,6 +33,7 @@ pub(in crate::web) struct AuthSession {
     pub(in crate::web) auth_time_epoch_secs: u64,
     pub(in crate::web) expires_at_epoch_secs: u64,
     pub(in crate::web) acr: Option<String>,
+    pub(in crate::web) amr: Option<Vec<String>>,
     pub(in crate::web) upstream_owner: Option<super::UpstreamOwner>,
     pub(in crate::web) original_authentication:
         Option<crate::organizations::authentication::OriginalAuthentication>,
@@ -76,6 +77,7 @@ pub(in crate::web) struct SessionAuthentication {
     pub origin: AuthenticationOrigin,
     pub local: Option<crate::local_credentials::LocalCredentialAuthority>,
     pub acr: Option<String>,
+    pub amr: Option<Vec<String>>,
     pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
     pub upstream_logout: Option<UpstreamLogoutSession>,
     pub upstream_owner: Option<super::UpstreamOwner>,

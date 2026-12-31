@@ -22,7 +22,8 @@ fn input() -> Result<AuthorizationCodeIssueInput, String> {
     let mut approval = Consent {
         support: BTreeMap::new(),
         original_authentication: None,
-        version: 2,
+        local_authentication: None,
+        version: 3,
         epoch: Some(epoch.clone()),
         request,
         scope: Scope {

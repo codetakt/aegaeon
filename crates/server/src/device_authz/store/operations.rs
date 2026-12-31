@@ -208,9 +208,29 @@ impl DeviceCodeStore {
         user_id: String,
         local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
     ) -> Result<bool, String> {
+        self.try_approve_session_async(user_code, user_id, local_authentication, None, None, None)
+            .await
+    }
+
+    pub(crate) async fn try_approve_session_async(
+        &self,
+        user_code: String,
+        user_id: String,
+        local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+        auth_time_epoch_secs: Option<i64>,
+        acr: Option<String>,
+        amr: Option<Vec<String>>,
+    ) -> Result<bool, String> {
         if let DeviceCodeStoreBackend::Postgres(backend) = &self.backend {
             return backend
-                .decide(&user_code, Some(&user_id), local_authentication)
+                .decide(
+                    &user_code,
+                    Some(&user_id),
+                    local_authentication,
+                    auth_time_epoch_secs,
+                    acr,
+                    amr,
+                )
                 .await;
         }
         if local_authentication.is_some() {
@@ -244,7 +264,9 @@ impl DeviceCodeStore {
     /// Deny a device authorization by user code on the blocking worker pool.
     pub async fn try_deny_async(&self, user_code: String) -> Result<bool, String> {
         if let DeviceCodeStoreBackend::Postgres(backend) = &self.backend {
-            return backend.decide(&user_code, None, None).await;
+            return backend
+                .decide(&user_code, None, None, None, None, None)
+                .await;
         }
         let store = self.clone();
         blocking(move || store.try_deny(&user_code))

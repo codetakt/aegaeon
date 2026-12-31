@@ -26,6 +26,7 @@ pub(crate) struct SelectedAuthority {
 }
 
 pub(crate) struct SelectionInput<'a> {
+    pub local_policy: &'a aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     pub original: &'a RootAuthority,
     pub authenticated: &'a Binding,
     pub request: &'a AccessRequest,
@@ -75,8 +76,26 @@ pub(crate) async fn authorize(
         input.original.consent.auth_time,
     )
     .await?;
+    if let Some(local) = &input.original.consent.local_authentication {
+        require(
+            local.environment_id() == input.authenticated.scope.environment_id
+                && local.end_user_id() == input.authenticated.user_id
+                && local.identity_revision() == input.original.consent.identity_revision
+                && local.issuer() == input.authenticated.issuer
+                && local.matches_subject(&input.authenticated.subject)
+                && local
+                    .current_under_policy_on(
+                        tx,
+                        &input.authenticated.subject,
+                        Some(input.local_policy),
+                        None,
+                        true,
+                    )
+                    .await?,
+        )?;
+    }
     Ok(SelectedAuthority {
-        version: 2,
+        version: 3,
         epoch: input.original.consent.epoch.clone(),
         issued_at: input.now,
         parent_expires_at: input.parent_expires_at,

@@ -333,6 +333,7 @@
                 "^db/migrations/20261208050000_notification_wire_formats\\.sql$"
                 "^db/migrations/20261217000000_webauthn_challenges\\.sql$"
                 "^db/migrations/20261225000000_local_factor_storage\\.sql$"
+                "^db/migrations/20261229000000_local_authority_two_axis\\.sql$"
                 "^db/organization-witness/catalog-v15\\.json$"
                 "^db/organization-witness/catalog-v16\\.json$"
                 "\\Aci/ci-expected-inventory\\.json\\Z"

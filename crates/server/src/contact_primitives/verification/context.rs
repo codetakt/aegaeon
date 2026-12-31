@@ -10,6 +10,8 @@ pub(super) struct Context {
     pub selection: Selection,
     pub policy: super::super::configuration::Configuration,
     pub local_acr: Option<String>,
+    pub default_acr: Option<String>,
+    pub local_auth_policy: aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     pub delivery: crate::organizations::operators::mutations::delivery::Channel,
     pub key: PublicDeliveryKey,
 }
@@ -21,7 +23,11 @@ impl Context {
     ) -> Result<Self, RepositoryError> {
         let authority = fresh.authority();
         let context = Self::environment(tx, authority.environment_id()).await?;
-        require(context.issuer == authority.issuer() && fresh.current_on(tx).await?)?;
+        require(
+            context.issuer == authority.issuer()
+                && authority.satisfies_active_policy(&context.local_auth_policy)
+                && fresh.current_on(tx).await?,
+        )?;
         Ok(context)
     }
 
@@ -55,6 +61,7 @@ impl Context {
             .as_ref()
             .ok_or(AuthorityError::Forbidden)?;
         let key = encryption.environment_public_key(environment)?;
+        let local_auth_policy = document.policy.effective_local_auth_policy();
         Ok(Self {
             environment,
             team: row.try_get("team_id")?,
@@ -67,7 +74,26 @@ impl Context {
             key,
             policy,
             local_acr: document.policy.local_password_acr,
+            default_acr: document.policy.default_acr,
+            local_auth_policy,
         })
+    }
+
+    pub(super) fn session_acr_matches(
+        &self,
+        local: &LocalCredentialAuthority,
+        session_acr: Option<&str>,
+    ) -> bool {
+        if self.local_auth_policy.is_legacy_password_only_mode() {
+            session_acr == self.local_acr.as_deref()
+                && local.session_satisfies_policy(&self.local_auth_policy, session_acr, None)
+        } else {
+            local.session_satisfies_policy(
+                &self.local_auth_policy,
+                session_acr,
+                self.default_acr.as_deref(),
+            )
+        }
     }
 
     pub(super) async fn audit(

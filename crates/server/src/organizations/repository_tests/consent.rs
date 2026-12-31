@@ -35,11 +35,28 @@ pub(super) async fn capture(
     f: &Fixture,
     request: &GrantRequest,
 ) -> Result<Consent, RepositoryError> {
+    capture_with_local(
+        f,
+        request,
+        None,
+        &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+    )
+    .await
+}
+
+pub(super) async fn capture_with_local(
+    f: &Fixture,
+    request: &GrantRequest,
+    local: Option<&crate::local_credentials::LocalCredentialAuthority>,
+    policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+) -> Result<Consent, RepositoryError> {
     let mut tx = f.pool.begin().await?;
     let result = consent::capture(
         &mut tx,
         CaptureContext {
+            local_policy: policy,
             original_authentication: None,
+            local_authentication: local,
             environment_id: f.env.environment_id,
             issuer: &f.env.issuer_url,
             client_id: "consent-client",

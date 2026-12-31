@@ -61,6 +61,7 @@ pub(super) async fn parent(
     let captured = consent::capture(
         &mut tx,
         CaptureContext {
+            local_policy: &state.cfg.effective_local_auth_policy(),
             environment_id: state.environment_id,
             issuer: &state.issuer,
             client_id: OWNER,
@@ -69,6 +70,7 @@ pub(super) async fn parent(
             auth_time: evidence.auth_time,
             captured_at: now,
             original_authentication: Some(evidence),
+            local_authentication: None,
         },
         &request,
     )

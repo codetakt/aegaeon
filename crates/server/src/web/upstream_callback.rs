@@ -121,6 +121,10 @@ async fn finalize_upstream_callback_response(
             },
             local: None,
             acr,
+            amr: original
+                .authentication
+                .as_ref()
+                .and_then(|facts| facts.amr.clone()),
             claim_release_policy: request.claim_release_policy.clone(),
             upstream_logout,
             original: original.authentication,

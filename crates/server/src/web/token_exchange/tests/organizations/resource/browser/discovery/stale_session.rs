@@ -80,6 +80,7 @@ async fn same_second(f: &Fixture, state: &AppState, language: &'static str) -> T
     let hash = crate::local_credentials::hash_password(&password)?;
     sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES($1,$2)")
         .bind(f.users[1]).bind(hash).execute(&f.pool).await?;
+    set_cutoff(f, i64::try_from(crate::util::now_unix_epoch_secs()?)?).await?;
     let initial = signed_selection(state, &key).await?;
     let page = browser.request(state, &initial, None).await?;
     assert_eq!(page.status, StatusCode::FOUND, "{}", page.body);

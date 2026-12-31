@@ -121,6 +121,7 @@ fn seed_legacy_client_audience(state: &AppState) -> TestResult<String> {
                 expires_in: access.expires_in,
                 auth_time_epoch_secs: None,
                 acr: None,
+                amr: None,
                 cnf: None,
             })?;
     let token = access.token.clone();

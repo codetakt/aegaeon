@@ -21,6 +21,12 @@ async fn pg_recovery_checks_the_token_before_and_after_hashing() -> TestResult {
     .bind(user.to_string())
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES($1,'initial-fixture-hash','ACTIVE')",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
     let reset = RecoveryTokenPurpose::PasswordReset;
     let issued =
         local_credentials::issue_recovery_token(&mut tx, user, reset, 300, None, None).await?;
@@ -82,12 +88,12 @@ async fn pg_recovery_checks_the_token_before_and_after_hashing() -> TestResult {
     assert!(result
         .map_err(|response| format!("unexpected HTTP {}", response.status()))?
         .is_none());
-    let credentials: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1",
+    let unchanged_hash: String = sqlx::query_scalar(
+        "SELECT password_hash FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1 AND status='ACTIVE'",
     )
     .bind(user)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(credentials, 0);
+    assert_eq!(unchanged_hash, "initial-fixture-hash");
     Ok(())
 }

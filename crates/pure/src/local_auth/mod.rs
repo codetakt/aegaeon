@@ -2,6 +2,7 @@
 //! an accepted transition against the same credential or factor version.
 pub mod attestation;
 pub mod auth_data;
+pub mod authority;
 mod cbor;
 pub mod challenge;
 pub mod client_data;

@@ -44,6 +44,8 @@ super::credential_authority::credential_record! {
         pub code_challenge_method: Option<String>,
         pub expires_at: SystemTime,
         pub used: bool, // Single-use enforcement
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub amr: Option<Vec<String>>,
     }
 }
 
@@ -102,6 +104,10 @@ impl AuthorizationCode {
     #[must_use]
     pub fn new_with_ttl(input: AuthorizationCodeInput, ttl_secs: u64) -> Self {
         let now = SystemTime::now();
+        let amr = input
+            .local_authentication
+            .as_ref()
+            .map(crate::local_credentials::LocalCredentialAuthority::amr_strings);
         Self {
             local_authentication: input.local_authentication,
             storage_version: 3,
@@ -127,6 +133,7 @@ impl AuthorizationCode {
             code_challenge_method: input.code_challenge_method,
             expires_at: system_time_after_secs(now, ttl_secs).unwrap_or(now),
             used: false,
+            amr,
         }
     }
 

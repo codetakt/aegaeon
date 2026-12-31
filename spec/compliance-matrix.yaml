@@ -904,6 +904,7 @@ rfc_7662:
     file: proofs/tamarin/introspection/introspection_security.spthy
     lemma: introspection_inactive_claim_sound
   tests:
+  - crates/server/src/web/auth_session/tests/local_authority_two_axis.rs
   - crates/server/src/web/token_lifecycle/tests/cases.rs
   - crates/server/src/web/token_lifecycle/tests/failures.rs
   - crates/server/src/web/token_lifecycle/introspection.rs
@@ -916,6 +917,7 @@ rfc_7662:
     rust: crates/server/src/web/token_lifecycle/introspection.rs#active_introspection_body
     test: crates/server/tests/introspection_schema_test.rs
   notes:
+  - "Active local-auth introspection preserves authentication context (auth_time, acr and non-empty amr) from current token metadata in JSON and the signed JWT inner response. The PostgreSQL two-axis fixture checks acr/amr in both response forms; inactive responses do not disclose that context. This finite runtime evidence does not extend the cited response/issuance models to local-factor currentness."
   - Active tokens return RFC 7662 fields (client_id, token_type, exp).
   - "HTTP introspection establishes caller visibility before independent refresh-grant authority and optional retainRefreshChain parent checks. Denied or missing authority yields inactive JSON or signed JWT inner bodies; authorized caller storage failures return no-cache 503. Disabling retention skips only the optional parent check; rootless independent access requires consistent metadata."
   - "Redis/PostgreSQL lifecycle tests exercise actual regular grant commits and rotations; signed introspection fixtures verify the configured Ed25519 signature. Final response metrics distinguish inactive application currentness from active responses and exclude backend/signing errors. These finite tests do not prove all active criteria or formally discharge the durable grant revocation, retention or concurrency obligations."
@@ -932,6 +934,7 @@ rfc_7662:
     file: fstar/introspection/Introspection.fst
     invariant: introspection_response
   tests:
+  - crates/server/src/web/auth_session/tests/local_authority_two_axis.rs
   - crates/server/src/web/token_lifecycle/introspection.rs
   ci_check: introspection-claims-types
   status: verified
@@ -942,6 +945,7 @@ rfc_7662:
     rust: crates/server/src/web/token_lifecycle/introspection.rs#active_introspection_body
     test: crates/server/tests/introspection_schema_test.rs
   notes:
+  - "Authentication context uses a numeric auth_time, string acr and array-of-strings amr; absent or empty amr is omitted. The existing abstract F* response schema does not model the newly propagated local-factor provenance or prove the implementation of each optional claim."
   - JSON response includes correctly typed claims (booleans/strings/numbers).
   - This row concerns response field types; client-credentials permission, identity
     and currentness are outside the cited model.
@@ -3454,6 +3458,8 @@ rfc_8628:
     file: proofs/tamarin/device_auth/device_authorization_security.spthy
     lemma: no_token_after_expiry
   tests:
+  - crates/server/src/web/auth_session/tests/local_device.rs
+  - crates/server/src/web/token_device_code/projection_tests.rs
   - crates/server/src/device_authz.rs
   ci_check: device-authz-polling
   status: verified
@@ -3464,6 +3470,7 @@ rfc_8628:
     rust: crates/server/src/device_authz/store/operations.rs#try_poll
     test: crates/server/src/device_authz/tests/store_flow.rs
   notes:
+  - "The approved device grant carries its persisted authentication context to access-token minting and online metadata: JWT ATs preserve optional auth_time/acr and non-empty amr rather than stripping them. Local v2 authority retains every contributing factor ID/revision. Existing device projection/local-device checks concern issuance/currentness and do not extend the polling/rate-limit proofs to these authentication claims."
   - "Rate limiting enforced per device_code via monotonic timestamps (DA-1). slow_down adds 5s per violation."
 - id: 8628-104
   section: '3.5'
@@ -4450,6 +4457,8 @@ rfc_9068:
   - type: fstar
     file: fstar/token/JwtAccessToken.fst
     invariant: lemma_temporal_validity
+  tests:
+  - crates/server/src/authcode/token/tests/jwt_access/issuance.rs
   status: verified
   runtime_link: crates/server/src/authcode/token.rs
   trace:
@@ -4460,6 +4469,7 @@ rfc_9068:
   applies_to:
   - as
   notes:
+  - "In addition to the required claim set, JWT access token issuance preserves supplied auth_time and non-empty acr/amr from the caller's validated authentication context (RFC 9068 Section 2.2.1). This includes the device-grant mint path. The cited required-claim and temporal lemmas do not establish the provenance, omission rules or wire propagation of these optional authentication claims."
   - "All claims populated in issue_access_token_value; jti is UUID v4."
   - "Integration test jwt_access_token_test.rs verifies all required claims."
 - id: 9068-003
@@ -6743,6 +6753,9 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: policy_relaxation_soundness
+  - type: kani
+    file: crates/kani-harness/src/local_auth.rs
+    harness: authority_profile_factor_bijection
   - type: fstar
     file: fstar/stepup/StepUp.fst
     lemma: lemma_dominates_transitive
@@ -6750,13 +6763,15 @@ global:
     file: proofs/tamarin/stepup/stepup_acr_enforcement.spthy
     lemma: phishing_resistant_enforcement
   tests:
+  - crates/pure/src/local_auth/authority.rs
   - crates/pure/src/local_auth/policy/tests.rs
+  - crates/server/src/local_credentials/authority.rs
   - crates/server/src/web/auth_session_flow.rs
   - crates/server/src/web/authorize_endpoint/session.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Pure lattice, relaxation classifier, and server ACR-satisfaction adapter only; management API exposure (#572), durable factor storage and typed five-profile/factor v2 session authority (#571/#580), mounted ceremonies (#576-#578), and final closure (#573) remain open under Issue 531. is_policy_relaxation flags single-step ACR swaps, bidirectional reassignments, in-place ACR renames on enabled profiles, and duplicate enabled ACR mappings for #315 gating; local_bound_session_satisfies binds v1 LocalCredentialAuthority sessions to PasswordOnly (requiring acr_for_profile(achieved_profile) == session_acr under non-legacy policies across approved or multi-step retire-and-reuse transitions, while pure legacy_password_only mode preserves pre-#579 omitted-request / exact-match compatibility), and #580/#572 carry the obligation to bind typed achieved LocalAuthProfile across all five profiles and invalidate/reauthenticate sessions on any ACR mapping change.
+  - Pure lattice, relaxation classifier, typed v2 LocalCredentialAuthority five-profile/factor/AMR binding, and two-axis revocation propagation (#579/#571/#580); management API exposure (#572), mounted WebAuthn/TOTP/recovery ceremonies (#576-#578/#581), and final closure (#573) remain open under Issue 531. is_policy_relaxation flags single-step ACR swaps, bidirectional reassignments, in-place ACR renames on enabled profiles, and duplicate enabled ACR mappings for #315 gating; LocalCredentialAuthority v2 binds achieved_profile, verified RFC 8176 amr, and 1..=2 (kind, factor_id, security_revision) entries across sessions, codes, tokens, consents, Organizations, hosted entry, and contacts (rejecting unbound local sessions in production and under all non-legacy policies, and enforcing acr_for_profile(achieved_profile) == session_acr plus PasskeyUv amr parity on every live check while pure legacy_password_only mode preserves pre-#579 omitted-request / exact-match compatibility).
   - Discovery advertises claims_parameter_supported=false; voluntary acr_values emit the actually achieved ACR (OIDC Core §2) and federated/upstream sessions remain separately attributable exact-match only.
 - id: 6238-002
   section: 'RFC 6238 §4.2, §5.2 and §6, local code, window and replay policy'

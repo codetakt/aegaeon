@@ -23,7 +23,7 @@ mod codes;
 mod csrf;
 mod postgres;
 mod rate_limit;
-pub(crate) use postgres::PostgresDeviceGrantCommit;
+pub(crate) use postgres::{DeviceApprovalContext, PostgresDeviceGrantCommit};
 mod redis_backend;
 mod rendering;
 mod store;
