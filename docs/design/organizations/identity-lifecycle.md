@@ -1,6 +1,6 @@
 # Organizations identity lifecycle
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 Status: active plan
 
@@ -86,6 +86,21 @@ Retiring a connection, failing to establish fresh authentication or prohibiting
 interaction ends that attempt. A terminal identity revision remains an authority
 denial.
 
+Completed local-login receipts are distinct from live browser authority.
+A binding-only read validates the unexpired stored session envelope and row
+bindings, then returns only the snapshot used to match the completed receipt.
+It does not return an authorizing `AuthSession` or `LocalCredentialAuthority`.
+If the account cutoff, a factor change or the active policy invalidates that
+session, an interactive Organization code/consent request can restart local
+sign-in only when the current policy permits that method. The existing receipt
+is rotated by compare-and-swap, preserving the validated request and original
+expiry; only one concurrent request obtains the replacement handles.
+`LocalLoginCompletion::Restart` carries only the locale, while `Ready` requires
+live authority and the matching receipt binding before the step-up adapter can
+run. Receipt metadata cannot issue a code, token or step-up completion. Missing,
+expired or malformed session rows are rejected, and federated receipts retain
+their provider-specific path.
+
 The account-axis SQL trigger functions execute with the caller's permissions and
 fixed `pg_catalog, pg_temp` search path, while
 `subject_history_password_incarnation_guard` and `subject_history_factor_guard`
@@ -148,6 +163,7 @@ Paths below are relative to `crates/server/src`.
 | A | `local_credentials/authentication.rs` | Capture the verified password incarnation and identity together in `LocalCredentialAuthority` v2 and compare them again when recording use. |
 | A | `local_credentials/authority.rs`, `local_credentials/mutation.rs`, `local_credentials/fresh.rs` | Compare every contributing live factor `(kind, factor_id, security_revision)`, non-retirement in `end_user_retired_factor_ids`, and active `LocalAuthPolicy`, and issue replacement dependencies from committed factor writes. Require and update only an existing `ACTIVE` password row on password-reset issuance and redemption (refusing passkey-only, all-WebAuthn-revoked, federated-only, and `REVOKED`-password accounts). Preserve typed v2 authority and verified `amr` through session, code, ID Token, JWT Access Token, introspection, device, refresh and recovery paths across PostgreSQL, Redis and process-local stores. |
 | A | `web/authorize_endpoint/consent/offline.rs`, `offline_consent/dependency.rs`, `remembered_consent/store.rs`, `web/saved_permissions.rs` | Bind `Origin::Local(Box<LocalCredentialAuthority>)` and `remembered_consents.(origin_kind, local_authentication)` at approval and recheck both live factors and active `LocalAuthPolicy` at `/authorize` silent reuse, `/auth/permissions` overview/detail listing, and HTTP offline token publication (`offline_permission::hold`). Decode legacy `"origin": "local"` payloads as `Origin::LegacyUnboundLocal` (always inactive / `invalid_grant`). |
+| A | `web/auth_session.rs`, `web/auth_session/postgres/reads.rs`, `web/authorize_endpoint/session.rs` | Require bound local authority and saved authentication time at live reuse, including the account cutoff, factor currentness and active policy. Receipt-only snapshots are continuation metadata and can only bind or restart authentication; they cannot authorize a grant. |
 | A | `web/hosted/authority.rs` | Gate existing local session reuse at hosted entry on both the account cutoff and live `LocalCredentialAuthority` + active `LocalAuthPolicy`, including invitation subject and verified address selection. |
 | A | `organizations/identity.rs`, `organizations/consent.rs`, `organizations/selected.rs`, `organizations/invitations.rs` | Capture `local_authentication` on locally authorized `Consent` v3 and `invitations::Recipient` v1 records (failing closed on live evaluation of ambiguous pre-#580 `Consent` v2 or `Recipient` v0) and recheck live factor + account liveness through exchange, introspection, resource access, retained delegated invitations and recipient challenge delivery/acceptance, with active `LocalAuthPolicy` enforced at consent capture, selected-authority reuse, retained delegated invitation checks, recipient challenge delivery/acceptance, `/authorize`, and token publication boundaries. Historical custody validation does not establish live authority. Upstream-only callers retain the account check. |
 | A | `organizations/invitations/enrollment.rs`, `organizations/invitations/enrollment/durable.rs` | Capture `(target_user_id, target_identity_revision, target_credential_id, target_credential_revision)` and recheck the exact password incarnation before durable delivery. |

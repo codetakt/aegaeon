@@ -657,6 +657,15 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   These runtime checks reject unbound local sessions in production and under every
   non-legacy policy; #572 remains responsible for #315 step-up gating and
   re-authentication on ACR mapping changes before multi-factor profile activation.
+  The local-login receipt adapter separately reads binding-only metadata from
+  an unexpired, decoded browser row. That snapshot can rotate the same receipt
+  into fresh local authentication while retaining its request and expiry; it
+  cannot establish live session authority. `LocalLoginCompletion::Restart`
+  carries only locale data, while `Ready` requires current authority and a
+  matching binding before step-up completion. PostgreSQL/HTTP regressions cover
+  cutoff-only invalidation, concurrent single-use rotation, preserved expiry
+  and a subsequent fresh sign-in. The scalar Kani harness does not prove this
+  receipt storage, cancellation or HTTP continuation lifecycle.
   Raw ACR string comparisons in
   `authority_session_satisfies_policy` / `local_bound_session_satisfies`,
   raw string interning, and `BTreeSet<Aaguid>` allow/deny checks are covered by

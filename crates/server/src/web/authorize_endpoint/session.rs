@@ -211,7 +211,7 @@ pub(super) async fn authorize_decide_session(
     })
 }
 
-async fn recheck_live_local_session(
+pub(in crate::web) async fn recheck_live_local_session(
     state: &AppState,
     local_auth_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     current_session: &mut Option<AuthSession>,

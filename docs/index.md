@@ -89,7 +89,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/http-boundary.md` | design | Organizations HTTP Boundary | active plan | 2026-11-05 | Engineering / Verification | implementers, reviewers, operators |
 | `docs/design/organizations/identity-creation.md` | design | Retained identity creation | active plan | 2026-10-31 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/identity-enrollment.md` | design | Invitation-linked registration and recovery | active plan | 2026-11-20 | Engineering | implementers, operators and security reviewers |
-| `docs/design/organizations/identity-lifecycle.md` | design | Organizations identity lifecycle | active plan | 2026-12-30 | Engineering | implementers, operators and security reviewers |
+| `docs/design/organizations/identity-lifecycle.md` | design | Organizations identity lifecycle | active plan | 2026-12-31 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/implementation-history.md` | design | Organizations implementation history | historical record | 2026-11-04 | Engineering | implementers, reviewers |
 | `docs/design/organizations/implementation-status.md` | design | Organizations Implementation Status | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers and operators |
 | `docs/design/organizations/import-activation.md` | design | Organizations inactive import and restore boundary | historical record | 2026-11-04 | Engineering | implementers, operators and security reviewers |

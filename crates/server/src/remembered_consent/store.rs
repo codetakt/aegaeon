@@ -2,6 +2,8 @@ use super::{Authority, Ceiling};
 use sqlx::{PgTransaction, Row};
 use uuid::Uuid;
 
+mod capacity;
+
 const LIVE_PER_CLIENT: i64 = 64;
 const RETAINED_PER_ENVIRONMENT: i64 = 100_000;
 const PAGE_SIZE: usize = 64;
@@ -127,6 +129,7 @@ pub async fn remember_with_origin(
         return Err(invalid());
     }
     let (origin_kind, local_json) = encode_origin_binding(authority, origin)?;
+    let current = capacity::Current::load(tx, authority).await?;
     let (kind, org, online_key) = authority.grant.parts();
     let env = authority.environment_id;
     // An actual row write also serializes repeatable-read transactions: a stale
@@ -138,24 +141,12 @@ pub async fn remember_with_origin(
     .bind(env)
     .execute(&mut **tx)
     .await?;
-    // An online approval can have a pending invitation issued just before
-    // expiry. Preserve its revocation fact through the last possible deadline.
-    sqlx::query(
-        "DELETE FROM aegaeon.remembered_consents WHERE id IN (
-            SELECT id FROM aegaeon.remembered_consents
-            WHERE environment_id=$1 AND expires_at<=clock_timestamp()
-              AND (grant_kind<>'organization_online'
-                   OR expires_at<=clock_timestamp()-$2::bigint*interval '1 second')
-            ORDER BY expires_at,id LIMIT 128 FOR UPDATE SKIP LOCKED)",
-    )
-    .bind(env)
-    .bind(aegaeon_pure::organization_invitations::DEFAULT_INVITATION_SECONDS)
-    .execute(&mut **tx)
-    .await?;
-    let (retained, live): (i64, i64) = sqlx::query_as(
+    capacity::prune_expired(tx, env).await?;
+    let (retained, upstream_live): (i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (
             WHERE end_user_id=$2 AND client_registration_id=$3
-              AND origin_kind IN ('local','upstream') AND revoked_at IS NULL AND expires_at>clock_timestamp())
+              AND origin_kind='upstream' AND local_authentication IS NULL
+              AND revoked_at IS NULL AND expires_at>clock_timestamp())
          FROM aegaeon.remembered_consents WHERE environment_id=$1",
     )
     .bind(env)
@@ -166,9 +157,13 @@ pub async fn remember_with_origin(
     if retained >= RETAINED_PER_ENVIRONMENT {
         return Ok(Decision::AtCapacity);
     }
-    let previous: Option<(Uuid, bool)> = sqlx::query_as(&format!(
-        "SELECT id, expires_at>clock_timestamp() AND origin_kind IN ('local','upstream') FROM aegaeon.remembered_consents
-         WHERE {BINDING} FOR UPDATE"
+    let live = upstream_live
+        + current
+            .local_count(tx, authority, (LIVE_PER_CLIENT - upstream_live).max(0))
+            .await?;
+    let previous = sqlx::query(&format!(
+        "SELECT id, expires_at>clock_timestamp() AS unexpired, origin_kind, local_authentication
+         FROM aegaeon.remembered_consents WHERE {BINDING} FOR UPDATE"
     ))
     .bind(env)
     .bind(authority.end_user_id)
@@ -179,6 +174,14 @@ pub async fn remember_with_origin(
     .bind(org.map(|o| o.organization_id))
     .fetch_optional(&mut **tx)
     .await?;
+    let previous = if let Some(row) = previous {
+        Some((
+            row.try_get::<Uuid, _>("id")?,
+            row.try_get::<bool, _>("unexpired")? && current.row_live(tx, &row).await?,
+        ))
+    } else {
+        None
+    };
     if live >= LIVE_PER_CLIENT && !previous.is_some_and(|(_, live)| live) {
         return Ok(Decision::AtCapacity);
     }

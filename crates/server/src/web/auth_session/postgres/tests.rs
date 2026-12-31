@@ -165,21 +165,30 @@ async fn pg_browser_fixture_initialization_failure_removes_database() -> anyhow:
     preserve(preserve(result, cleanup), close)
 }
 
-fn session(now: u64, subject: &str) -> AuthSession {
-    AuthSession {
+fn session(now: u64, subject: &str) -> anyhow::Result<AuthSession> {
+    let facts = crate::organizations::authentication::OriginalAuthentication::fixture(
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        subject,
+        i64::try_from(now - 10)?,
+        i64::try_from(now)?,
+    );
+    Ok(AuthSession {
         user_id: subject.into(),
         created_at_epoch_secs: now,
         auth_time_epoch_secs: now - 10,
         expires_at_epoch_secs: now + 60,
         acr: Some("urn:example:acr".into()),
-        amr: None,
-        origin: Some(crate::web::auth_session::AuthenticationOrigin::Local),
+        amr: facts.amr.clone(),
+        origin: Some(crate::web::auth_session::AuthenticationOrigin::Upstream {
+            connection_id: facts.context.connection_id,
+        }),
         upstream_owner: None,
-        original_authentication: None,
+        original_authentication: Some(facts),
         local_authentication: None,
         claim_release_policy: None,
         upstream_logout: None,
-    }
+    })
 }
 fn sid() -> String {
     Uuid::new_v4().to_string()
@@ -220,7 +229,7 @@ async fn pg_browser_sessions_shared_identity_inventory_and_revocation() -> anyho
         let foreign =
             PostgresAuthSessions::new(fixture.pool.clone(), "foreign-browser".into(), [0x41; 32]);
         let now = super::super::now_epoch_secs().map_err(anyhow::Error::msg)?;
-        let mut value = session(now, "user-A");
+        let mut value = session(now, "user-A")?;
         let facts = crate::organizations::authentication::OriginalAuthentication::fixture(
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -360,7 +369,7 @@ async fn pg_browser_sessions_corruption_and_expiry_fail_closed() -> anyhow::Resu
     let result=async {
         let backend=PostgresAuthSessions::new(fixture.pool.clone(),"browser-tests".into(),[0x41;32]);
         let now=super::super::now_epoch_secs().map_err(anyhow::Error::msg)?;
-        let id=sid();let value=session(now,"user-A");backend.create(&id,&value,10).await.map_err(anyhow::Error::msg)?;
+        let id=sid();let value=session(now,"user-A")?;backend.create(&id,&value,10).await.map_err(anyhow::Error::msg)?;
         let wrong_key=PostgresAuthSessions::new(fixture.pool.clone(),"browser-tests".into(),[0x42;32]);
         anyhow::ensure!(wrong_key.get(&id).await.is_err());
         let mut invalid=value.clone();invalid.auth_time_epoch_secs=now+1;
@@ -395,8 +404,8 @@ async fn pg_browser_sessions_collision_and_failed_insert_preserve_capacity() -> 
     let result=async {
         let backend=PostgresAuthSessions::new(fixture.pool.clone(),"browser-tests".into(),[0x41;32]);
         let now=super::super::now_epoch_secs().map_err(anyhow::Error::msg)?;
-        let id=sid();let value=session(now,"user-A");backend.create(&id,&value,1).await.map_err(anyhow::Error::msg)?;
-        anyhow::ensure!(backend.create(&id,&session(now,"user-B"),1).await.is_err());
+        let id=sid();let value=session(now,"user-A")?;backend.create(&id,&value,1).await.map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(backend.create(&id,&session(now,"user-B")?,1).await.is_err());
         anyhow::ensure!(backend.get(&id).await.map_err(anyhow::Error::msg)?==Some(value.clone()));
         let failure=sqlx::query("SELECT aegaeon.create_runtime_browser_session('browser-tests',$1,$2,$3,'{}',$4,clock_timestamp()+interval '1 minute',1)")
             .bind(vec![1u8;32]).bind(vec![2u8;32]).bind(vec![0u8;64]).bind(i64::try_from(now)?).execute(&fixture.pool).await;
@@ -421,7 +430,7 @@ async fn pg_browser_sessions_bounded_inventory_and_direct_selector() -> anyhow::
         let backend =
             PostgresAuthSessions::new(fixture.pool.clone(), "browser-tests".into(), [0x41; 32]);
         let now = super::super::now_epoch_secs().map_err(anyhow::Error::msg)?;
-        let value = session(now, "user-A");
+        let value = session(now, "user-A")?;
         let mut expected = std::collections::BTreeSet::new();
         for _ in 0..7 {
             let id = sid();

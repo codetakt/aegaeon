@@ -96,6 +96,30 @@ impl PostgresAuthSessions {
         result
     }
 
+    /// Read a valid, unexpired row only to bind an authentication receipt.
+    /// Returning a snapshot never returns an authorizing AuthSession to callers.
+    pub(in crate::web::auth_session) async fn reauthentication_binding(
+        &self,
+        sid: &str,
+    ) -> Result<Option<serde_json::Value>, String> {
+        let mut connection = AdmittedConnection::acquire(&self.pool)
+            .await
+            .map_err(|_| unavailable())?;
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            let session = self
+                .read_session_on(connection.as_mut().map_err(|_| unavailable())?, sid, false)
+                .await?;
+            Ok(session.map(|session| {
+                crate::web::authorize_reauthentication::session_snapshot(sid, &session)
+            }))
+        })
+        .await
+        .map_err(|_| unavailable())
+        .and_then(|result| result);
+        connection.release().await;
+        result
+    }
+
     #[cfg(test)]
     pub(in crate::web::auth_session) async fn list(
         &self,

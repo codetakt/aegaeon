@@ -291,6 +291,21 @@ impl AuthSessionStore {
         }
     }
 
+    /// Receipt binding only: this metadata cannot establish live authority.
+    /// Factor/cutoff checks remain mandatory before any authorization decision.
+    pub(super) async fn try_reauthentication_binding(
+        &self,
+        sid: String,
+    ) -> Result<Option<serde_json::Value>, String> {
+        match &self.backend {
+            AuthSessionBackend::Postgres(backend) => backend.reauthentication_binding(&sid).await,
+            #[cfg(test)]
+            _ => Ok(self.try_get_async(sid.clone()).await?.map(|session| {
+                super::authorize_reauthentication::session_snapshot(&sid, &session)
+            })),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn try_create(
         &self,

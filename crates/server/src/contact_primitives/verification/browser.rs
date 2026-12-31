@@ -51,6 +51,20 @@ impl BrowserBinding {
         let payload = payload.ok_or(AuthorityError::Forbidden)?;
         require(sha256_digest(payload.as_bytes()) == self.payload_digest)?;
         let saved: serde_json::Value = serde_json::from_str(&payload)?;
+        let authenticated_at = saved["auth_time_epoch_secs"]
+            .as_i64()
+            .ok_or(AuthorityError::Forbidden)?;
+        require(
+            local
+                .current_under_policy_on(
+                    tx,
+                    local.subject(),
+                    Some(&context.local_auth_policy),
+                    Some(authenticated_at),
+                    true,
+                )
+                .await?,
+        )?;
         require(
             saved["local_authentication"] == serde_json::to_value(local)?
                 && saved["user_id"].as_str() == Some(local.subject())

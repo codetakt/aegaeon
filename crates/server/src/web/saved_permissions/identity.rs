@@ -45,12 +45,20 @@ impl Browser {
             (Some(AuthenticationOrigin::Local), Some(local), None)
                 if local.environment_id() == state.environment_id
                     && local.issuer() == state.issuer.as_str()
+                    && local.session_satisfies_policy(
+                        &state.cfg.effective_local_auth_policy(),
+                        s.acr.as_deref(),
+                        None,
+                    )
                     && local
                         .current_under_policy_on(
                             tx,
                             &s.user_id,
                             Some(&state.cfg.effective_local_auth_policy()),
-                            None,
+                            Some(
+                                i64::try_from(s.auth_time_epoch_secs)
+                                    .map_err(|_| StatusCode::UNAUTHORIZED)?,
+                            ),
                             true,
                         )
                         .await

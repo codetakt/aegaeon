@@ -18,6 +18,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 use zeroize::Zeroizing;
 
+mod containment;
 mod delivery;
 mod guards;
 mod races;
@@ -366,6 +367,7 @@ async fn cases(
     );
     guards::cases(state, admin).await?;
     races::cases(state, admin, selection, ring).await?;
+    containment::account_cutoff(state, selection, ring).await?;
     guards::stronger_policy(state, admin).await?;
     Ok(())
 }

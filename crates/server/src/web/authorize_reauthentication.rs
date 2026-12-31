@@ -1,5 +1,6 @@
 //! Local authentication receipts never change signed authorization parameters.
 pub(super) mod federated;
+mod restart;
 mod storage;
 mod transfer;
 pub(super) use transfer::{
@@ -103,7 +104,10 @@ pub(super) fn snapshot(ctx: &AuthorizeRequestContext) -> Result<Value, Response>
     super::authorization_snapshot::AuthorizationSnapshot::encode(ctx).map_err(|_| unavailable())
 }
 
-fn session_snapshot(sid: &str, session: &super::auth_session::AuthSession) -> Value {
+pub(in crate::web) fn session_snapshot(
+    sid: &str,
+    session: &super::auth_session::AuthSession,
+) -> Value {
     json!({"session_sha256":digest(sid),"subject":session.user_id,
         "auth_time":session.auth_time_epoch_secs,"acr":session.acr})
 }
@@ -180,14 +184,20 @@ pub(super) async fn bind_form(
     Ok(saved.locale)
 }
 
-/// Return only the revalidated, bound request for the local step-up adapter.
+/// A receipt can request another login without establishing live authority.
+pub(super) enum LocalLoginCompletion {
+    Ready(Box<AuthorizeRequestContext>),
+    Restart(Option<super::presentation::Locale>),
+}
+
+/// A binding-only result cannot reach the authorizing step-up adapter.
 pub(super) async fn complete(
     state: &AppState,
     headers: &HeaderMap,
     return_to: Option<&str>,
     csrf: &str,
     sid: &str,
-) -> Result<Option<AuthorizeRequestContext>, Response> {
+) -> Result<Option<LocalLoginCompletion>, Response> {
     let Some(token) = return_to.map(continuation).transpose()?.flatten() else {
         return Ok(None);
     };
@@ -200,20 +210,32 @@ pub(super) async fn complete(
     let session = state
         .browser_auth
         .auth_sessions
-        .try_get_async(sid.to_string())
+        .try_reauthentication_binding(sid.to_string())
         .await
         .map_err(|_| unavailable())?
         .ok_or_else(invalid)?;
-    storage::complete(
+    storage::complete(state, &pending, &token, &browser, Some(csrf), &session).await?;
+    let mut live = state
+        .browser_auth
+        .auth_sessions
+        .try_get_async(sid.to_owned())
+        .await
+        .map_err(|_| unavailable())?;
+    Box::pin(super::authorize_endpoint::recheck_live_local_session(
         state,
-        &pending,
-        &token,
-        &browser,
-        Some(csrf),
-        &session_snapshot(sid, &session),
-    )
+        &state.cfg.effective_local_auth_policy(),
+        &mut live,
+        &state.issuer,
+    ))
     .await?;
-    Ok(Some(ctx))
+    if live
+        .as_ref()
+        .is_some_and(|current| session_snapshot(sid, current) == session)
+    {
+        Ok(Some(LocalLoginCompletion::Ready(Box::new(ctx))))
+    } else {
+        Ok(Some(LocalLoginCompletion::Restart(ctx.locale)))
+    }
 }
 
 /// Load first, then reapply policy and compare, and finally atomically consume.
@@ -233,19 +255,18 @@ pub(super) async fn resume_context(
     let session = state
         .browser_auth
         .auth_sessions
-        .try_get_async(sid.clone())
+        .try_reauthentication_binding(sid.clone())
         .await
         .map_err(|_| unavailable())?
         .ok_or_else(invalid)?;
-    let session = session_snapshot(&sid, &session);
     let pending = storage::load(state, &token, &browser, Some(&session)).await?;
     let mut ctx = rebuild(state, &pending, headers, request_id).await?;
     // An interactive Organization request must either consume this receipt or
     // transfer it to a fresh login before exposing the next browser response.
-    if ctx.req.authorization_details.is_some()
+    let interactive = ctx.req.authorization_details.is_some()
         && (ctx.prompt.contains("consent") || ctx.offline_consent.is_some())
-        && ctx.req.response_type == "code"
-    {
+        && ctx.req.response_type == "code";
+    if interactive {
         ctx.pending_organization_login = Some(CompletedLogin {
             pending,
             token,
@@ -255,7 +276,23 @@ pub(super) async fn resume_context(
         storage::consume(state, &pending, &token, &browser, &session).await?;
     }
     ctx.reauthenticated = true;
-    ctx.reauthentication_session = Some(session);
+    ctx.reauthentication_session = Some(session.clone());
+    let mut live = state
+        .browser_auth
+        .auth_sessions
+        .try_get_async(sid)
+        .await
+        .map_err(|_| unavailable())?;
+    Box::pin(super::authorize_endpoint::recheck_live_local_session(
+        state,
+        &state.cfg.effective_local_auth_policy(),
+        &mut live,
+        &state.issuer,
+    ))
+    .await?;
+    if live.is_none() {
+        return Err(restart::local_only(state, &ctx).await);
+    }
     Ok(Some(ctx))
 }
 
