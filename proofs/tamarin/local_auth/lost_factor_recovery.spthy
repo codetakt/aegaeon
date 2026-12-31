@@ -130,35 +130,47 @@ rule Network_Present_Factor:
   [ Present(a, k, 'network') ]
 
 /* One sign-in request: the method checks for the account kind (passkey
-   only, or password then second factor) feed one linear SignInReady fact
+   only, or password then second factor) feed typed linear SignInReady facts
    preserving the caller channel; the completing step checks the presented
-   factor against the current revision and delivers the session cookie on
-   that channel. */
+   factor against the current revision (and, for password-dependent sign-in,
+   rechecks the contributing password incarnation) and delivers the session
+   cookie on that channel. */
 rule Sign_In_Prepare_Passkey:
   [ !Kind(a, 'passkey_only'), Present(a, k, ch)[no_precomp] ]
   -->
-  [ SignInReady(a, k, 'none', ch) ]
+  [ PasskeySignInReady(a, k, ch) ]
 
 rule Sign_In_Prepare_Password_Second_Factor_Owner:
   [ !Kind(a, 'password_second_factor'), ActivePw(pw_rev),
     !OwnerPassword(a, pw_rev, pw), !Password(a, pw_rev, pw),
     Present(a, k, 'owner')[no_precomp] ]
   --[ PwRevUsed(pw_rev), PasswordVerifiedAt(a, pw_rev) ]->
-  [ ActivePw(pw_rev), SignInReady(a, k, pw_rev, 'owner') ]
+  [ ActivePw(pw_rev), PasswordSignInReady(a, k, pw_rev, 'owner') ]
 
 rule Sign_In_Prepare_Password_Second_Factor_Network:
   [ !Kind(a, 'password_second_factor'), ActivePw(pw_rev),
     !Password(a, pw_rev, pw), In(<a, pw>),
     Present(a, k, 'network')[no_precomp] ]
   --[ PwRevUsed(pw_rev), PasswordVerifiedAt(a, pw_rev) ]->
-  [ ActivePw(pw_rev), SignInReady(a, k, pw_rev, 'network') ]
+  [ ActivePw(pw_rev), PasswordSignInReady(a, k, pw_rev, 'network') ]
 
-rule Sign_In_Complete:
-  [ ActiveRev(rev), !Factor(a, rev, k), SignInReady(a, k, pw_opt, ch), Fr(~s) ]
+rule Sign_In_Complete_Passkey:
+  [ !Kind(a, 'passkey_only'), ActiveRev(rev), !Factor(a, rev, k),
+    PasskeySignInReady(a, k, ch), Fr(~s) ]
   --[ RevisionUsed(rev), EligibleSignIn(a, rev, k),
-      SignInPasswordIncarnation(a, rev, pw_opt),
       OrdinarySession(a, rev, ~s), SessionChannel(a, rev, ~s, ch) ]->
-  [ ActiveRev(rev), !Session(a, rev, ~s), SessionCookie(ch, a, rev, ~s) ]
+  [ ActiveRev(rev), !PasskeySession(a, rev, ~s), SessionCookie(ch, a, rev, ~s) ]
+
+rule Sign_In_Complete_Password:
+  [ !Kind(a, 'password_second_factor'), ActiveRev(rev), !Factor(a, rev, k),
+    ActivePw(pw_rev), !AccountPw(a, pw_rev),
+    PasswordSignInReady(a, k, pw_rev, ch)[no_precomp], Fr(~s) ]
+  --[ RevisionUsed(rev), PwRevUsed(pw_rev), EligibleSignIn(a, rev, k),
+      SignInPasswordIncarnation(a, rev, pw_rev),
+      SessionBoundPassword(a, rev, ~s, pw_rev),
+      OrdinarySession(a, rev, ~s), SessionChannel(a, rev, ~s, ch) ]->
+  [ ActiveRev(rev), ActivePw(pw_rev),
+    !PasswordSession(a, rev, pw_rev, ~s), SessionCookie(ch, a, rev, ~s) ]
 
 rule Deliver_Session_Owner:
   [ SessionCookie('owner', a, rev, s) ]
@@ -180,10 +192,19 @@ rule Network_Present_Session:
   -->
   [ SessionAttempt(s, 'network') ]
 
-rule Use_Session:
-  [ ActiveRev(rev), !Session(a, rev, s), SessionAttempt(s, ch)[no_precomp] ]
+rule Use_Session_Passkey:
+  [ !Kind(a, 'passkey_only'), ActiveRev(rev), !PasskeySession(a, rev, s),
+    SessionAttempt(s, ch)[no_precomp] ]
   --[ RevisionUsed(rev), SessionUsed(a, rev, s), SessionUsedBy(a, rev, s, ch) ]->
   [ ActiveRev(rev) ]
+
+rule Use_Session_Password:
+  [ !Kind(a, 'password_second_factor'), ActiveRev(rev),
+    ActivePw(pw_rev), !AccountPw(a, pw_rev), !PasswordSession(a, rev, pw_rev, s),
+    SessionAttempt(s, ch)[no_precomp] ]
+  --[ RevisionUsed(rev), PwRevUsed(pw_rev),
+      SessionUsed(a, rev, s), SessionUsedBy(a, rev, s, ch) ]->
+  [ ActiveRev(rev), ActivePw(pw_rev) ]
 
 /* ---------------------------------------------------- recovery initiation */
 
@@ -333,18 +354,27 @@ presort: s
 prio:
     regex "RevisionUsed|RevisionRevoked"
 prio:
+    regex "ActiveRev\(.*#u"
+prio:
     regex "ActiveRev\("
 deprio:
-    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\(|SessionCookie\(|SessionAttempt\(|ActivePw\("
+    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|PasskeySignInReady\(|PasswordSignInReady\(|SessionCookie\(|SessionAttempt\(|ActivePw\("
 
 tactic: pw_revision_chain
 presort: s
 prio:
-    regex "PwRevUsed|PwRevRevoked"
+    regex "PwRevUsed|PwRevRevoked|PasswordReplaced|SessionUsed\(|!PasswordSession\(|!PasskeySession\("
+prio:
+    regex "ActivePw\(.*#u"
 prio:
     regex "ActivePw\("
 deprio:
-    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|SignInReady\(|SessionCookie\(|SessionAttempt\(|ActiveRev\(|!Account|!Password\(|!OwnerPassword\(|!Kind\(|!KU\("
+    regex "Submission\(|RedeemAttempt\(|RecoverySession\(|Permit\(|Present\(|PasskeySignInReady\(|PasswordSignInReady\(|SessionCookie\(|SessionAttempt\(|ActiveRev\(|!Account|!Password\(|!OwnerPassword\(|!Kind\(|!KU\("
+
+tactic: session_reach
+presort: s
+deprio:
+    regex "ActivePw\(.*#o|ActivePw\(.*#u|ActiveRev\(.*#u"
 
 /* ------------------------------------------- reachability (proved first) */
 
@@ -384,7 +414,7 @@ lemma passkey_only_recovery_without_code_reachable:
     SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o"
 
-lemma password_second_factor_recovery_with_code_reachable:
+lemma password_second_factor_recovery_with_code_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex a rid rs rev rev2 p op k s #e #q #i #r #o.
     AccountEnrolled(a, 'password_second_factor') @ e &
@@ -394,9 +424,12 @@ lemma password_second_factor_recovery_with_code_reachable:
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
     SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o &
-    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x)"
+    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x) &
+    not (Ex rid2 rs2 ch2 m2 #q2. RequestOpened(a, rid2, rs2, ch2, m2) @ q2 & not (#q2 = #q)) &
+    not (Ex r_x k_x #o2. EligibleSignIn(a, r_x, k_x) @ o2 & not (#o2 = #o)) &
+    not (Ex r_x s_x #u2. SessionUsed(a, r_x, s_x) @ u2)"
 
-lemma password_second_factor_recovery_without_code_reachable:
+lemma password_second_factor_recovery_without_code_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex a rid rs rev rev2 p op k s #e #q #i #r #o.
     AccountEnrolled(a, 'password_second_factor') @ e &
@@ -406,14 +439,17 @@ lemma password_second_factor_recovery_without_code_reachable:
     EligibleSignIn(a, rev2, k) @ o & OrdinarySession(a, rev2, s) @ o &
     SessionChannel(a, rev2, s, 'owner') @ o &
     q < i & i < r & r < o &
-    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x)"
+    not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x) &
+    not (Ex rid2 rs2 ch2 m2 #q2. RequestOpened(a, rid2, rs2, ch2, m2) @ q2 & not (#q2 = #q)) &
+    not (Ex r_x k_x #o2. EligibleSignIn(a, r_x, k_x) @ o2 & not (#o2 = #o)) &
+    not (Ex r_x s_x #u2. SessionUsed(a, r_x, s_x) @ u2)"
 
 /* Non-vacuity for the #321 non-bypass lemmas below: even after the initial
    password is phished, an adversarial mailbox reset invalidates that password,
    and a recovery code leaks, the owner can rotate to a fresh current password
    while preserving the unstolen second factor, sign in with that current
    password and second factor, and use the resulting session. */
-lemma password_email_code_compromise_with_owner_sign_in_reachable:
+lemma password_email_code_compromise_with_owner_sign_in_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex a rev pw_rev0 pw_rev1 pw_rev k s #e #p #m #l #w #o #u.
     AccountEnrolled(a, 'password_second_factor') @ e &
@@ -430,6 +466,9 @@ lemma password_email_code_compromise_with_owner_sign_in_reachable:
     p < m & m < w & w < o & l < o & o < u &
     not (Ex pw_a pw_b #x. PasswordReplaced(a, pw_a, pw_b) @ x & not (#x = #m) & not (#x = #w)) &
     not (Ex rid_x rs_x r_a r_b #y. Replaced(a, rid_x, rs_x, r_a, r_b) @ y) &
+    not (Ex rid2 rs2 ch2 m2 #q2. RequestOpened(a, rid2, rs2, ch2, m2) @ q2) &
+    not (Ex r_x k_x #o2. EligibleSignIn(a, r_x, k_x) @ o2 & not (#o2 = #o)) &
+    not (Ex r_x s_x #u2. SessionUsed(a, r_x, s_x) @ u2 & not (#u2 = #u)) &
     not (Ex #t. FactorStolen(a, rev) @ t)"
 
 /* --------------------------------------------------------------- security */
@@ -440,6 +479,25 @@ lemma replaced_password_rejected:
   "All a pw_rev pw_rev2 #r #v.
     PasswordReplaced(a, pw_rev, pw_rev2) @ r & PasswordVerifiedAt(a, pw_rev) @ v
     ==> v < r"
+
+/* Sign-in completion cannot issue a session from a password incarnation that
+   was replaced by a reset or owner rotation after password preparation. */
+lemma revoked_password_blocks_sign_in_completion [heuristic={pw_revision_chain}]:
+  "All a rev pw_rev pw_rev2 #r #o.
+    PasswordReplaced(a, pw_rev, pw_rev2) @ r &
+    SignInPasswordIncarnation(a, rev, pw_rev) @ o
+    ==> o < r"
+
+/* Two-axis session invalidation (#580): an already-issued password-dependent
+   session cannot be used after an email reset or owner password rotation
+   replaces its contributing password incarnation, while independent factors
+   and passkey-only sessions remain unaffected. */
+lemma revoked_password_invalidates_bound_session [heuristic={pw_revision_chain}]:
+  "All a rev s pw_rev pw_rev2 #o #r #u.
+    SessionBoundPassword(a, rev, s, pw_rev) @ o &
+    PasswordReplaced(a, pw_rev, pw_rev2) @ r &
+    SessionUsed(a, rev, s) @ u
+    ==> u < r"
 
 /* #321: email password reset is refused for passkey-only accounts. */
 lemma email_reset_rejected_for_passkey_only:

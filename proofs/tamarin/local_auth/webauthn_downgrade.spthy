@@ -225,23 +225,23 @@ rule Server_Password:
     ActivePw(pw_rev), !Password(user, pw_rev, pw), In(<tx, pw>) ]
   --[ PwRevUsed(pw_rev), PasswordAccepted(tx, user),
       PasswordRevAccepted(tx, user, pw_rev) ]->
-  [ ActivePw(pw_rev), PasswordVerified(tx, user, required, flag) ]
+  [ ActivePw(pw_rev), PasswordVerified(tx, user, required, flag, pw_rev) ]
 
 rule Server_Password_Only:
-  [ PasswordVerified(tx, user, required, flag) ]
+  [ PasswordVerified(tx, user, required, flag, pw_rev) ]
   -->
-  [ Achieved(tx, user, 'password_only', required, flag) ]
+  [ AchievedPassword(tx, user, 'password_only', required, flag, pw_rev) ]
 
 rule Server_TOTP:
-  [ PasswordVerified(tx, user, required, flag), !TotpSeed(user, seed),
+  [ PasswordVerified(tx, user, required, flag, pw_rev), !TotpSeed(user, seed),
     In(<tx, step, totp(seed, step)>) ]
   --[ TotpAccepted(tx, user) ]->
-  [ Achieved(tx, user, 'password_plus_totp', required, flag) ]
+  [ AchievedPassword(tx, user, 'password_plus_totp', required, flag, pw_rev) ]
 
 rule Server_Second_Factor_Begin:
-  [ PasswordVerified(tx, user, required, flag), Fr(~chal) ]
+  [ PasswordVerified(tx, user, required, flag, pw_rev), Fr(~chal) ]
   --[ ChallengeIssued(tx, ~chal) ]->
-  [ SecondFactorPending(tx, user, required, flag), Challenge(tx, ~chal),
+  [ SecondFactorPending(tx, user, required, flag, pw_rev), Challenge(tx, ~chal),
     Out(~chal) ]
 
 /* Durable single-use claim (#566): an incoming finish request for transaction
@@ -249,10 +249,10 @@ rule Server_Second_Factor_Begin:
    acceptance or rejection, so a failed signature check never leaves the
    challenge available for a retry. */
 rule Server_Claim_Second_Factor_Challenge:
-  [ SecondFactorPending(tx, user, required, flag), Challenge(tx, chal),
+  [ SecondFactorPending(tx, user, required, flag, pw_rev), Challenge(tx, chal),
     In(<tx, attempt>) ]
   --[ ChallengeClaimed(tx, chal) ]->
-  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt) ]
+  [ ClaimedSecondFactor(tx, user, required, flag, pw_rev, chal, attempt) ]
 
 rule Server_Claim_Passkey_Challenge:
   [ PasskeyPending(tx, required, flag), Challenge(tx, chal),
@@ -265,22 +265,22 @@ rule Server_Security_Key_Finish:
       adata = <h('rp_id'), 'up'>
       attempt = <cid, cdata, adata, sig, uh>
   in
-  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt),
+  [ ClaimedSecondFactor(tx, user, required, flag, pw_rev, chal, attempt),
     !ServerCred(user, cid, pkey, 'roaming', 'up', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'roaming', 'up') ]->
-  [ Achieved(tx, user, 'password_plus_security_key', required, flag) ]
+  [ AchievedPassword(tx, user, 'password_plus_security_key', required, flag, pw_rev) ]
 
 rule Server_Hardware_Key_Finish:
   let cdata = <'webauthn.get', chal, 'rp_origin'>
       adata = <h('rp_id'), 'up_uv'>
       attempt = <cid, cdata, adata, sig, uh>
   in
-  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt),
+  [ ClaimedSecondFactor(tx, user, required, flag, pw_rev, chal, attempt),
     !ServerCred(user, cid, pkey, 'hwk', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') ]->
-  [ Achieved(tx, user, 'attested_hardware_key', required, flag) ]
+  [ AchievedPassword(tx, user, 'attested_hardware_key', required, flag, pw_rev) ]
 
 /* Passwordless attested hardware key with UV through the discoverable
    ceremony (#531 / #579 AttestedHardwarePairing::PasswordlessUv). No
@@ -294,7 +294,7 @@ rule Server_Hardware_Key_Passwordless_Finish:
     !ServerCred(user, cid, pkey, 'hwk', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'hwk', 'up_uv') ]->
-  [ Achieved(tx, user, 'attested_hardware_key', required, flag) ]
+  [ AchievedPasswordless(tx, user, 'attested_hardware_key', required, flag) ]
 
 /* Username-free discoverable sign-in: the account is the credential owner
    whose registered user handle matches the returned handle. */
@@ -314,13 +314,13 @@ rule Server_Passkey_Finish:
     !ServerCred(user, cid, pkey, 'passkey', 'up_uv', uh) ]
   --[ Eq(verify(sig, <adata, h(cdata)>, pkey), true),
       WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'passkey', 'up_uv') ]->
-  [ Achieved(tx, user, 'passkey_uv', required, flag) ]
+  [ AchievedPasswordless(tx, user, 'passkey_uv', required, flag) ]
 
 /* Any claimed finish attempt that fails parsing, origin/RP/credential checks,
    or signature verification terminates here after Challenge(tx, chal) has
    already been consumed (#531 / #566). */
 rule Server_Second_Factor_Reject:
-  [ ClaimedSecondFactor(tx, user, required, flag, chal, attempt) ]
+  [ ClaimedSecondFactor(tx, user, required, flag, pw_rev, chal, attempt) ]
   --[ FinishRejected(tx, chal) ]->
   [ ]
 
@@ -330,25 +330,60 @@ rule Server_Passkey_Reject:
   [ ]
 
 /* Session issuance enforces the trusted Environment policy floor
-   (env_min, env_pr) and lets caller preferences (required, flag) only
-   strengthen that floor (#579 LocalAuthPolicy). */
-rule Server_Issue_Session_Standard:
-  [ Achieved(tx, user, achieved, required, 'any'),
+   (env_min, env_pr), lets caller preferences (required, flag) only
+   strengthen that floor (#579 LocalAuthPolicy), and rechecks liveness of
+   any contributing password incarnation (#580) while keeping passwordless
+   passkey and UV hardware-key ceremonies independent of password state. */
+rule Server_Issue_Session_Standard_Password:
+  [ AchievedPassword(tx, user, achieved, required, 'any', pw_rev)[no_precomp],
+    ActivePw(pw_rev), !AccountPw(user, pw_rev),
+    !Account(user, env), !EnvPolicyFloor(env, env_min, 'any')[no_precomp],
+    !Satisfies(env, achieved, env_min)[no_precomp],
+    !Satisfies(env, achieved, required)[no_precomp] ]
+  --[ PwRevUsed(pw_rev),
+      SessionIssued(tx, user, env, achieved, required, 'any') ]->
+  [ ActivePw(pw_rev) ]
+
+rule Server_Issue_Session_Standard_Passwordless:
+  [ AchievedPasswordless(tx, user, achieved, required, 'any'),
     !Account(user, env), !EnvPolicyFloor(env, env_min, 'any'),
     !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required) ]
   --[ SessionIssued(tx, user, env, achieved, required, 'any') ]->
   [ ]
 
-rule Server_Issue_Session_Phishing_Resistant_Env:
-  [ Achieved(tx, user, achieved, required, flag),
+rule Server_Issue_Session_Phishing_Resistant_Env_Password:
+  [ AchievedPassword(tx, user, achieved, required, flag, pw_rev)[no_precomp],
+    ActivePw(pw_rev), !AccountPw(user, pw_rev),
+    !Account(user, env),
+    !EnvPolicyFloor(env, env_min, 'phishing_resistant')[no_precomp],
+    !Satisfies(env, achieved, env_min)[no_precomp],
+    !Satisfies(env, achieved, required)[no_precomp],
+    !PhishingResistant(achieved)[no_precomp] ]
+  --[ PwRevUsed(pw_rev),
+      SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') ]->
+  [ ActivePw(pw_rev) ]
+
+rule Server_Issue_Session_Phishing_Resistant_Env_Passwordless:
+  [ AchievedPasswordless(tx, user, achieved, required, flag),
     !Account(user, env), !EnvPolicyFloor(env, env_min, 'phishing_resistant'),
     !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required),
     !PhishingResistant(achieved) ]
   --[ SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') ]->
   [ ]
 
-rule Server_Issue_Session_Phishing_Resistant_Caller:
-  [ Achieved(tx, user, achieved, required, 'phishing_resistant'),
+rule Server_Issue_Session_Phishing_Resistant_Caller_Password:
+  [ AchievedPassword(tx, user, achieved, required, 'phishing_resistant', pw_rev)[no_precomp],
+    ActivePw(pw_rev), !AccountPw(user, pw_rev),
+    !Account(user, env), !EnvPolicyFloor(env, env_min, 'any')[no_precomp],
+    !Satisfies(env, achieved, env_min)[no_precomp],
+    !Satisfies(env, achieved, required)[no_precomp],
+    !PhishingResistant(achieved)[no_precomp] ]
+  --[ PwRevUsed(pw_rev),
+      SessionIssued(tx, user, env, achieved, required, 'phishing_resistant') ]->
+  [ ActivePw(pw_rev) ]
+
+rule Server_Issue_Session_Phishing_Resistant_Caller_Passwordless:
+  [ AchievedPasswordless(tx, user, achieved, required, 'phishing_resistant'),
     !Account(user, env), !EnvPolicyFloor(env, env_min, 'any'),
     !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required),
     !PhishingResistant(achieved) ]
@@ -372,7 +407,7 @@ rule Insecure_Passkey_Finish_Any_Origin:
 /* Omits the phishing-resistant capability check on a phishing-resistant
    Environment even when the caller supplies 'any'. */
 rule Insecure_Issue_Session_Phishing_Resistant:
-  [ Achieved(tx, user, achieved, required, flag),
+  [ AchievedPassword(tx, user, achieved, required, flag, pw_rev),
     !Account(user, env), !EnvPolicyFloor(env, env_min, 'phishing_resistant'),
     !Satisfies(env, achieved, env_min), !Satisfies(env, achieved, required) ]
   --[ InsecureSessionIssued(tx, user, env, achieved, required) ]->
@@ -386,25 +421,38 @@ presort: s
 prio:
     regex "PwRevUsed|PwRevRevoked"
 prio:
+    regex "ActivePw\(.*#u"
+prio:
     regex "ActivePw\("
 deprio:
-    regex "AwaitPassword\(|PasswordVerified\(|Achieved\(|Claimed|!Account|!Password\(|!KU\("
+    regex "AwaitPassword\(|PasswordVerified\(|SecondFactorPending\(|Achieved|Claimed|!Account|!Password\(|!KU\("
+
+tactic: session_reach
+presort: s
+deprio:
+    regex "ActivePw\(.*#s"
 
 /* ------------------------------------------- reachability (proved first) */
 
-lemma password_only_session_reachable:
+lemma password_only_session_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex tx user env #f #s.
     EnvFloorConfigured(env, 'password_only', 'any') @ f &
-    SessionIssued(tx, user, env, 'password_only', 'password_only', 'any') @ s"
+    SessionIssued(tx, user, env, 'password_only', 'password_only', 'any') @ s &
+    not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex tx2 #p2. PasswordAccepted(tx2, user) @ p2 & not (tx2 = tx)) &
+    not (Ex tx2 e2 a2 r2 f2 #s2. SessionIssued(tx2, user, e2, a2, r2, f2) @ s2 & not (#s2 = #s))"
 
-lemma password_plus_totp_session_reachable:
+lemma password_plus_totp_session_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex tx user env #f #s.
     EnvFloorConfigured(env, 'password_plus_totp', 'any') @ f &
-    SessionIssued(tx, user, env, 'password_plus_totp', 'password_plus_totp', 'any') @ s"
+    SessionIssued(tx, user, env, 'password_plus_totp', 'password_plus_totp', 'any') @ s &
+    not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex tx2 #p2. PasswordAccepted(tx2, user) @ p2 & not (tx2 = tx)) &
+    not (Ex tx2 e2 a2 r2 f2 #s2. SessionIssued(tx2, user, e2, a2, r2, f2) @ s2 & not (#s2 = #s))"
 
-lemma password_plus_security_key_session_reachable:
+lemma password_plus_security_key_session_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex tx user env cid chal #f #b #a #s.
     EnvFloorConfigured(env, 'password_plus_security_key', 'any') @ f &
@@ -412,6 +460,8 @@ lemma password_plus_security_key_session_reachable:
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'roaming', 'up') @ a &
     SessionIssued(tx, user, env, 'password_plus_security_key', 'password_plus_security_key', 'any') @ s &
     not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex tx2 #p2. PasswordAccepted(tx2, user) @ p2 & not (tx2 = tx)) &
+    not (Ex tx2 e2 a2 r2 f2 #s2. SessionIssued(tx2, user, e2, a2, r2, f2) @ s2 & not (#s2 = #s)) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma passkey_uv_session_reachable:
@@ -423,7 +473,7 @@ lemma passkey_uv_session_reachable:
     SessionIssued(tx, user, env, 'passkey_uv', 'passkey_uv', 'phishing_resistant') @ s &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
-lemma attested_hardware_key_session_reachable:
+lemma attested_hardware_key_session_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex tx user env cid chal #f #p #b #a #s.
     EnvFloorConfigured(env, 'attested_hardware_key', 'phishing_resistant') @ f &
@@ -433,6 +483,8 @@ lemma attested_hardware_key_session_reachable:
     SessionIssued(tx, user, env, 'attested_hardware_key', 'attested_hardware_key', 'phishing_resistant') @ s &
     p < a & a < s &
     not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex tx2 #p2. PasswordAccepted(tx2, user) @ p2 & not (tx2 = tx)) &
+    not (Ex tx2 e2 a2 r2 f2 #s2. SessionIssued(tx2, user, e2, a2, r2, f2) @ s2 & not (#s2 = #s)) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 lemma attested_hardware_key_passwordless_session_reachable:
@@ -470,7 +522,7 @@ lemma rejected_webauthn_attempt_reachable:
   "Ex tx chal #c #r.
     ChallengeIssued(tx, chal) @ c & FinishRejected(tx, chal) @ r & c < r"
 
-lemma trusted_policy_resists_weaker_request_reachable:
+lemma trusted_policy_resists_weaker_request_reachable [heuristic={session_reach}]:
   exists-trace
   "Ex tx user env cid chal #f #u #b #a #s.
     EnvFloorConfigured(env, 'password_plus_security_key', 'phishing_resistant') @ f &
@@ -479,6 +531,8 @@ lemma trusted_policy_resists_weaker_request_reachable:
     WebAuthnAccepted(tx, user, cid, 'rp_id', 'rp_origin', chal, 'roaming', 'up') @ a &
     SessionIssued(tx, user, env, 'password_plus_security_key', 'password_only', 'phishing_resistant') @ s &
     not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex tx2 #p2. PasswordAccepted(tx2, user) @ p2 & not (tx2 = tx)) &
+    not (Ex tx2 e2 a2 r2 f2 #s2. SessionIssued(tx2, user, e2, a2, r2, f2) @ s2 & not (#s2 = #s)) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
 /* --------------------------------------------------------------- security */
@@ -491,6 +545,16 @@ lemma replaced_password_rejected:
     PasswordReplaced(user, pw_rev, pw_rev2) @ r &
     PasswordRevAccepted(tx, user, pw_rev) @ p
     ==> p < r"
+
+/* A session depending on a verified password incarnation cannot be issued at
+   or after an email reset revokes that incarnation; passwordless passkey and
+   UV hardware-key sessions carry 'none' and remain independent. */
+lemma revoked_password_blocks_session_issuance:
+  "All tx user env achieved required flag pw_rev pw_rev2 #p #r #s.
+    PasswordRevAccepted(tx, user, pw_rev) @ p &
+    PasswordReplaced(user, pw_rev, pw_rev2) @ r &
+    SessionIssued(tx, user, env, achieved, required, flag) @ s
+    ==> s < r"
 
 lemma challenge_single_acceptance:
   "All tx1 tx2 chal #i #j.
@@ -601,10 +665,13 @@ lemma origin_check_omitted_accepts_relay:
     not (Ex #o. BrowserAsserted(user, cid, 'rp_id', 'rp_origin', chal) @ o) &
     not (Ex #k. KeyRevealed(cid) @ k)"
 
-lemma capability_check_omitted_allows_totp_downgrade:
+lemma capability_check_omitted_allows_totp_downgrade [heuristic={session_reach}]:
   exists-trace
   "Ex tx user env #f #s.
     EnvFloorConfigured(env, 'password_plus_totp', 'phishing_resistant') @ f &
-    InsecureSessionIssued(tx, user, env, 'password_plus_totp', 'password_plus_totp') @ s"
+    InsecureSessionIssued(tx, user, env, 'password_plus_totp', 'password_plus_totp') @ s &
+    not (Ex p1 p2 #x. PasswordReplaced(user, p1, p2) @ x) &
+    not (Ex tx2 #p2. PasswordAccepted(tx2, user) @ p2 & not (tx2 = tx)) &
+    not (Ex tx2 e2 a2 r2 f2 #s2. SessionIssued(tx2, user, e2, a2, r2, f2) @ s2)"
 
 end

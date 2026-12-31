@@ -709,7 +709,9 @@ resets invalidate replaced passwords. Its lemmas state the following:
 - injective agreement on account, credential, RP ID, origin and challenge;
 - single claim per issued challenge and non-acceptance after a rejected finish
   attempt;
-- rejection of replaced passwords after an email reset;
+- rejection of replaced passwords after an email reset across both password
+  verification and password-dependent session issuance, while keeping
+  passwordless passkey and UV hardware-key issuance independent;
 - rejection of a different-origin intermediary;
 - that the achieved profile has matching method evidence;
 - enforcement of the trusted Environment minimum profile and no downgrade to
@@ -725,7 +727,9 @@ without a recovery code. Its lemmas state the following:
 - replacement enrollment requires an independent #315 permit for the owner's
   exact request, even after a valid password or recovery code;
 - password resets and owner password rotations invalidate replaced passwords
-  while preserving independent WebAuthn/TOTP factors;
+  across password preparation, sign-in completion, and already-issued
+  password-dependent session use, while preserving independent WebAuthn/TOTP
+  factors and passkey-only sessions;
 - a phished password, #321 email reset, and leaked recovery code neither bypass
   the second factor nor expose an honest owner's ordinary session secret or let
   the adversary exercise session authority without stealing the factor;
@@ -739,12 +743,15 @@ No matrix row is added or promoted for recovery.
 
 The account revision and password incarnation are each split into a persistent
 binding (`!AccountRev`, `!AccountPw`) and a unary linear token (`ActiveRev`,
-`ActivePw`). The helpers `revision_revocation` and `pw_revision_revocation` (as
-well as `replaced_password_rejected` in `webauthn_downgrade.spthy`) are proved
-by induction using the `revision_chain` and `pw_revision_chain` tactics, which
-change only the order in which goals are solved. Sign-in is split into a
-channel-preserving factor-presentation step and a completion step. The split
-represents the same single request.
+`ActivePw`). The helpers `revision_revocation` and `pw_revision_revocation`
+are proved by induction using the `revision_chain` and `pw_revision_chain`
+tactics (and password-bearing reachability witnesses use `session_reach`),
+which change only the order in which goals are solved. Sign-in is split into a
+channel-preserving factor-presentation step and a completion step that rechecks
+password-incarnation liveness for password-dependent accounts and records that
+incarnation in `!PasswordSession`, while keeping passkey-only sessions in
+`!PasskeySession` independent of password state. The split represents the same
+single request.
 
 The following are abstractions, not implementation correspondence:
 
