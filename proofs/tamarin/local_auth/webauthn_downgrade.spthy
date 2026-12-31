@@ -613,6 +613,7 @@ lemma no_downgrade_under_phishing_resistant_requirement:
   "All tx user env achieved required eff_flag #s.
     SessionIssued(tx, user, env, achieved, required, eff_flag) @ s &
     ( eff_flag = 'phishing_resistant'
+    | (Ex who req #u. TransactionStarted(tx, who, req, 'phishing_resistant') @ u)
     | (Ex env_min #f. EnvFloorConfigured(env, env_min, 'phishing_resistant') @ f) )
     ==> eff_flag = 'phishing_resistant' &
         ( achieved = 'password_plus_security_key' | achieved = 'passkey_uv' |

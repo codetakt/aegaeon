@@ -345,15 +345,20 @@ rule Operator_Issue_Permit:
   [ ActiveRev(rev), RecoverySession(rs, rid, a, rev),
     Permit(~p, rid, a, rev, rs) ]
 
-/* Abstract linear-token expiry only: finite wall-clock TTL bounds and the
+/* Abstract linear-token expiry only: these nondeterministic consumption rules
+   model simultaneous token liveness prior to explicit expiry events. Finite
+   wall-clock TTL enforcement, timestamp comparison, and the
    min(approved_at + permit_ttl, recovery_session_expires_at) deadline
-   calculation are external #571 / #579 implementation premises, not computed
-   in Tamarin. */
+   arithmetic are NOT modelled in Tamarin and remain external premises
+   recorded in current-register.md §5, model-fidelity-register.md, and
+   spec/assumption-register.json (#571 / #579). */
 rule Expire_Permit:
   [ Permit(p, rid, a, rev, rs) ]
   --[ PermitExpired(p) ]->
   [ ]
 
+/* External TTL / deadline-arithmetic premise applies equally to recovery
+   sessions; only abstract linear-token consumption is modelled here. */
 rule Expire_Recovery_Session:
   [ RecoverySession(rs, rid, a, rev) ]
   --[ RecoverySessionExpired(rs) ]->
@@ -764,6 +769,32 @@ lemma outstanding_requests_invalidated_after_replacement [heuristic={post_replac
     Replaced(a, rid1, rs1, rev, rev2) @ r1 &
     Replaced(a, rid2, rs2, r_a, r_b) @ r2
     ==> #r1 = #r2"
+
+/* Zero-application-privilege boundary (1/2): every ordinary session — whether
+   or not any recovery request or replacement ever occurs — originates from an
+   eligible sign-in preparation and completion with an enrolled factor of that
+   account revision. Recovery initiation never emits OrdinarySession. */
+lemma ordinary_session_requires_eligible_sign_in [heuristic={security_non_bypass}]:
+  "All a rev s #o.
+    OrdinarySession(a, rev, s) @ o
+    ==> Ex k #f #p.
+          FactorEnrolled(a, rev, k) @ f &
+          SignInPrepared(a, rev, k) @ p &
+          EligibleSignIn(a, rev, k) @ o &
+          f < p & p < o"
+
+/* Zero-application-privilege boundary (2/2): every exercised ordinary session
+   was previously issued as an OrdinarySession, and no recovery cookie rs
+   opened by any recovery request can ever be issued or exercised as ordinary
+   session authority (including when no replacement occurs). */
+lemma recovery_cookie_never_grants_ordinary_session [heuristic={security_non_bypass}]:
+  "(All a rev s #u.
+      SessionUsed(a, rev, s) @ u
+      ==> Ex #o. OrdinarySession(a, rev, s) @ o & o < u) &
+   (All a_r rid rs ch meta #q.
+      RequestOpened(a_r, rid, rs, ch, meta) @ q
+      ==> not (Ex a rev #o. OrdinarySession(a, rev, rs) @ o) &
+          not (Ex a rev #u. SessionUsed(a, rev, rs) @ u))"
 
 lemma no_ordinary_session_from_recovery_ceremony [heuristic={post_replacement_order}]:
   "All a rid rs rev rev2 s #r #o.

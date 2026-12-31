@@ -716,7 +716,8 @@ resets invalidate replaced passwords. Its lemmas state the following:
 - that the achieved profile has matching method evidence;
 - enforcement of the trusted Environment minimum profile and no downgrade to
   TOTP, recovery codes, #321 email reset, or weaker caller-supplied preferences
-  under an Environment or caller phishing-resistant requirement.
+  under an Environment floor or original caller `TransactionStarted`
+  phishing-resistant requirement (`no_downgrade_under_phishing_resistant_requirement`).
 
 Matrix rows WEBAUTHN-006 and WEBAUTHN-007 cite four of these lemmas and stay
 `partial`.
@@ -744,9 +745,13 @@ without a recovery code. Its lemmas state the following:
 - old factors, sessions, unused recovery codes, and sibling outstanding
   recovery requests/permits opened under the replaced revision are invalidated
   after replacement;
-- the recovery ceremony itself issues no ordinary session, and any ordinary
-  session under the replacement revision requires fresh sign-in preparation and
-  completion strictly after replacement.
+- every ordinary session originates from an eligible sign-in preparation and
+  completion (`ordinary_session_requires_eligible_sign_in`), recovery cookies
+  never serve as ordinary session authority even when no replacement occurs
+  (`recovery_cookie_never_grants_ordinary_session`), and any ordinary session
+  under the replacement revision requires fresh sign-in preparation and
+  completion strictly after replacement
+  (`no_ordinary_session_from_recovery_ceremony`).
 
 No matrix row is added or promoted for recovery.
 

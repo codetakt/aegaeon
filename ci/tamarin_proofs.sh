@@ -62,7 +62,7 @@ PROOFS=(
 	"lti/launch_publication.spthy:publication_reachable,overlapping_workers_reachable,rollback_retry_reachable,intent_single_commit,immutable_authority_binding,request_validated_before_commit,revision_revocation,revoked_revision_cannot_commit"
 
 	# --- local_auth ---
-	# Design contracts only (#575, 24 + 28 = 52 selected lemmas): no mounted
+	# Design contracts only (#575, 24 + 30 = 54 selected lemmas): no mounted
 	# ceremony or Rust refinement. Insecure_* rules are negative controls
 	# witnessed by exists-trace lemmas.
 	"local_auth/webauthn_downgrade.spthy:"
@@ -96,6 +96,8 @@ PROOFS=(
 	"old_factor_rejected_after_replacement,old_session_rejected_after_replacement,"
 	"unused_recovery_code_rejected_after_replacement,"
 	"outstanding_requests_invalidated_after_replacement,"
+	"ordinary_session_requires_eligible_sign_in,"
+	"recovery_cookie_never_grants_ordinary_session,"
 	"no_ordinary_session_from_recovery_ceremony,"
 	"password_and_code_alone_would_allow_takeover,account_name_approval_would_admit_adversary_request"
 
