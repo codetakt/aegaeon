@@ -706,7 +706,11 @@ separate reachability witnesses for both the password-paired and passwordless UV
 before verification, and linear password-incarnation state (`ActivePw`) so
 resets invalidate replaced passwords. Its lemmas state the following:
 
-- injective agreement on account, credential, RP ID, origin and challenge;
+- injective agreement on serving Environment, account, credential, RP ID
+  (`rp_id(env)`), origin (`rp_origin(env)`) and challenge, and strict binding of
+  every password-bearing and discoverable transaction to its serving
+  Environment from transaction start through finish and session issuance
+  (`transaction_bound_to_serving_environment`);
 - single claim per issued challenge and non-acceptance after a rejected finish
   attempt;
 - rejection of replaced passwords after an email reset across both password

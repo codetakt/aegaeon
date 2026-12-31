@@ -62,7 +62,7 @@ PROOFS=(
 	"lti/launch_publication.spthy:publication_reachable,overlapping_workers_reachable,rollback_retry_reachable,intent_single_commit,immutable_authority_binding,request_validated_before_commit,revision_revocation,revoked_revision_cannot_commit"
 
 	# --- local_auth ---
-	# Design contracts only (#575, 24 + 30 = 54 selected lemmas): no mounted
+	# Design contracts only (#575, 25 + 30 = 55 selected lemmas): no mounted
 	# ceremony or Rust refinement. Insecure_* rules are negative controls
 	# witnessed by exists-trace lemmas.
 	"local_auth/webauthn_downgrade.spthy:"
@@ -74,7 +74,8 @@ PROOFS=(
 	"pw_revision_revocation,replaced_password_rejected,revoked_password_blocks_session_issuance,"
 	"challenge_single_acceptance,"
 	"rejected_attempt_consumes_challenge,webauthn_injective_agreement,"
-	"different_origin_intermediary_rejected,achieved_profile_has_method_evidence,"
+	"different_origin_intermediary_rejected,transaction_bound_to_serving_environment,"
+	"achieved_profile_has_method_evidence,"
 	"no_downgrade_under_phishing_resistant_requirement,trusted_environment_minimum_enforced,"
 	"passkey_dominates_totp_only_when_mfa_eligible,issued_session_respects_fixed_acr_order,"
 	"origin_check_omitted_accepts_relay,capability_check_omitted_allows_totp_downgrade"
