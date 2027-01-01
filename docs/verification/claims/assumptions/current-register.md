@@ -1,6 +1,6 @@
 # Current F* Assumption Register
 
-Last updated: 2026-09-14
+Last updated: 2026-12-28
 
 Status: current implementation baseline
 
@@ -548,3 +548,32 @@ they do not assert cryptographic hardness.
 | E: Encoding model boundaries | **0** | All 4 Base64url/Base64 properties proved with concrete implementations. |
 
 ---
+
+---
+
+## 5. Tamarin Protocol Premises: Local Authentication (#575)
+
+These are not F\* `assume val` declarations. They are the premises of the
+symbolic theories `proofs/tamarin/local_auth/webauthn_downgrade.spthy` and
+`proofs/tamarin/local_auth/lost_factor_recovery.spthy`. They are recorded here
+and as `tamarin-local-auth-protocol-premises` in
+`spec/assumption-register.json` with status `specified-not-attested`. The
+theories are design contracts. They do not claim a mounted HTTP ceremony, the
+Rust implementation or a refinement, and they do not expand the paused
+product-wide Task 3 claim.
+
+| Premise | Modelled as | Not covered by the theories |
+|---|---|---|
+| Network | Dolev-Yao: every server input is read from `In()`. | — |
+| Browser origin enforcement | The honest browser writes the invoking origin into client data and selects only RP IDs that WebAuthn permits for that origin (`!OriginMaySelectRp`). | Browser implementation correctness. |
+| Authenticator boundary | Keys stay inside unless `Reveal_Credential_Key` fires; UP and UV are reported honestly. | Signature counters, TOTP replay and BE/BS flags (F\* and Kani `local_auth` evidence). |
+| Cryptographic providers | Perfect signatures and hashes (Tamarin builtins). | Computational security. |
+| Enrollment and policy floor | Trusted setup rules configure each Environment's immutable minimum profile and phishing-resistant flag once (`!EnvPolicyFloor`); #570 attestation verification is abstracted as correct. | The offline attestation, MDS and CRL verifier, and dynamic policy-mutation authorization (#572). |
+| Owner channel | The owner's ordinary session cookie (`s`) and restricted recovery cookie (`rs`) are delivered privately to the owner (`!OwnerSession` and `!OwnerRecovery`). A recovery `request_id` may be observed through the contact notification, so `Deliver_Cookie_Owner` publishes it with `Out(rid)`. | TLS and browser cookie handling. |
+| Independent recovery authority | The operator verifies the owner on an independent channel and approves the exact `request_id`. `Operator_StepUp` and `IndependentClaim` stand in for #315 management step-up. | The management step-up implementation. |
+| Atomic storage | One linear challenge per issued challenge, claimed and consumed before verification splits into acceptance or rejection. Active password incarnations (`ActivePw`) and account/factor revisions (`ActiveRev` / one-shot replacement right `RevLive`) are separate linear tokens rechecked at sign-in preparation, sign-in completion, session use, recovery initiation, permit issuance, and factor replacement so password resets or rotations invalidate replaced passwords and bound password-dependent sessions while preserving independent factors and separately eligible `!PasswordlessEligible` passkey sessions (without making second-factor-only authenticators passwordless-capable), and factor replacement consumes the current account revision in one transaction, invalidating pre-replacement sign-in preparations and sibling outstanding recovery requests/permits. | Refinement of challenge consumption against #566 and two-axis password/factor persistence against #571 and #580. |
+| Clock and TTL arithmetic | Abstract linear-token liveness. `Expire_Permit` and `Expire_Recovery_Session` consume linear facts so redemption requires both tokens to remain unexpired; TOTP time steps are public network values. | Wall-clock timestamps, finite TTL bounds, `min(approved_at + permit_ttl, recovery_session_expires_at)` deadline arithmetic (#571 / #579), clock accuracy and skew. |
+| Abuse controls | — | Anti-enumeration, quotas, rate limits, dummy responses, timing and replacement-policy evaluation. |
+
+Rules prefixed `Insecure_` are negative controls. Each is witnessed by an
+exists-trace lemma and is not counted by the intended lemmas.

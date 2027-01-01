@@ -1,6 +1,6 @@
 # Model Fidelity Register
 
-Last updated: 2026-10-12
+Last updated: 2026-12-28
 
 Status: current implementation baseline
 
@@ -688,3 +688,101 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   (`crates/server/src/oidc/discovery/construction.rs`); if OIDC Core §5.5.1.1
   `claims` parameter support is ever enabled, essential `claims.id_token.acr`
   `value`/`values` must match an explicitly requested value or fail closed.
+
+## Local authentication Tamarin design contracts
+
+Issue #575 adds two symbolic theories under `proofs/tamarin/local_auth/`.
+Both are design contracts. Neither is mounted, refines the Rust
+implementation, or extends the paused product-wide Task 3 claim. The
+protocol premises are listed in
+[current-register.md §5](assumptions/current-register.md#5-tamarin-protocol-premises-local-authentication-575).
+
+`webauthn_downgrade.spthy` covers the five #531 / #579 profiles under each
+Environment's trusted policy floor (`!EnvPolicyFloor(env, env_min, env_pr)`),
+the fixed-rank ACR order, and the orthogonal phishing-resistant requirement,
+allowing caller preferences only to strengthen the trusted floor. That includes
+separate reachability witnesses for both the password-paired and passwordless UV
+`attested_hardware_key` paths, a shared transaction-bound challenge claim step
+before verification, and linear password-incarnation state (`ActivePw`) so
+resets invalidate replaced passwords. Its lemmas state the following:
+
+- injective agreement on serving Environment, account, credential, RP ID
+  (`rp_id(env)`), origin (`rp_origin(env)`) and challenge, and strict binding of
+  every password-bearing and discoverable transaction to its serving
+  Environment from transaction start through finish and session issuance
+  (`transaction_bound_to_serving_environment`);
+- single claim per issued challenge and non-acceptance after a rejected finish
+  attempt;
+- rejection of replaced passwords after an email reset across both password
+  verification and password-dependent session issuance, while keeping
+  passwordless passkey and UV hardware-key issuance independent;
+- rejection of a different-origin intermediary;
+- that the achieved profile has matching method evidence;
+- enforcement of the trusted Environment minimum profile and no downgrade to
+  TOTP, recovery codes, #321 email reset, or weaker caller-supplied preferences
+  under an Environment floor or original caller `TransactionStarted`
+  phishing-resistant requirement (`no_downgrade_under_phishing_resistant_requirement`).
+
+Matrix rows WEBAUTHN-006 and WEBAUTHN-007 cite four of these lemmas and stay
+`partial`.
+
+`lost_factor_recovery.spthy` covers both lost-last-factor cases, with and
+without a recovery code. Its lemmas state the following:
+
+- replacement enrollment requires an independent #315 permit for the owner's
+  exact request, even after a valid password or recovery code;
+- password resets and owner password rotations invalidate replaced passwords
+  across password preparation, sign-in completion, and already-issued
+  password-dependent session use, while preserving independent WebAuthn/TOTP
+  factors and separately enrolled `!PasswordlessEligible` passkey sessions on
+  password-holding accounts (`passkey_session_survives_password_reset_reachable`);
+- second-factor-only authenticators on `password_second_factor` accounts carry
+  no `!PasswordlessEligible` capability and cannot issue a passwordless session
+  even if stolen (`second_factor_requires_live_password`);
+- a phished password, #321 email reset, and leaked recovery code neither bypass
+  the second factor nor expose an honest owner's ordinary session secret or let
+  the adversary exercise session authority without stealing the factor;
+- permit issuance itself requires both the originating recovery session and its
+  account revision to remain live (`permit_issuance_requires_live_revision_and_session`),
+  and the permit is single-use while both the permit and recovery-session linear
+  tokens remain unexpired;
+- old factors, sessions, unused recovery codes, and sibling outstanding
+  recovery requests/permits opened under the replaced revision are invalidated
+  after replacement;
+- every ordinary session originates from an eligible sign-in preparation and
+  completion (`ordinary_session_requires_eligible_sign_in`), recovery cookies
+  never serve as ordinary session authority even when no replacement occurs
+  (`recovery_cookie_never_grants_ordinary_session`), and any ordinary session
+  under the replacement revision requires fresh sign-in preparation and
+  completion strictly after replacement
+  (`no_ordinary_session_from_recovery_ceremony`).
+
+No matrix row is added or promoted for recovery.
+
+The account revision and password incarnation are each split into a persistent
+binding (`!AccountRev`, `!AccountPw`) and a unary linear token (`ActiveRev`,
+`ActivePw`). The helpers `revision_revocation` and `pw_revision_revocation`
+are proved by induction using the `revision_chain` and `pw_revision_chain`
+tactics (and password-bearing reachability witnesses use `session_reach`),
+which change only the order in which goals are solved. Sign-in is split into a
+channel-preserving factor-presentation step and a completion step that rechecks
+password-incarnation liveness for password-dependent accounts and records that
+incarnation in `!PasswordSession`, while keeping passkey-only sessions in
+`!PasskeySession` independent of password state. The split represents the same
+single request.
+
+The following are abstractions, not implementation correspondence:
+
+- `Expire_Permit` and `Expire_Recovery_Session` model simultaneous liveness of
+  two independent linear tokens; wall-clock timestamps, finite TTL bounds and
+  the `min(approved_at + permit_ttl, recovery_session_expires_at)` deadline
+  arithmetic are external implementation obligations (#571 / #579), not
+  evaluated inside Tamarin.
+- `Operator_StepUp` and `IndependentClaim` stand in for trusted inputs.
+- `Server_Replace_Factor` replaces factors atomically. Its refinement against
+  the #571 storage is separate.
+- `Insecure_*` rules are negative controls.
+
+Signature counters, TOTP replay and BE/BS flags remain with the F\* and Kani
+`local_auth` evidence above. Anti-enumeration and rate limiting are outside
+Tamarin.

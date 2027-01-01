@@ -61,6 +61,47 @@ PROOFS=(
 	# Transactional LTI publication only; browser, crypto and suppliers are separate.
 	"lti/launch_publication.spthy:publication_reachable,overlapping_workers_reachable,rollback_retry_reachable,intent_single_commit,immutable_authority_binding,request_validated_before_commit,revision_revocation,revoked_revision_cannot_commit"
 
+	# --- local_auth ---
+	# Design contracts only (#575, 25 + 30 = 55 selected lemmas): no mounted
+	# ceremony or Rust refinement. Insecure_* rules are negative controls
+	# witnessed by exists-trace lemmas.
+	"local_auth/webauthn_downgrade.spthy:"
+	"password_only_session_reachable,password_plus_totp_session_reachable,"
+	"password_plus_security_key_session_reachable,passkey_uv_session_reachable,"
+	"attested_hardware_key_session_reachable,attested_hardware_key_passwordless_session_reachable,"
+	"phishing_resistant_session_reachable,passkey_satisfies_totp_requirement_reachable,"
+	"rejected_webauthn_attempt_reachable,trusted_policy_resists_weaker_request_reachable,"
+	"pw_revision_revocation,replaced_password_rejected,revoked_password_blocks_session_issuance,"
+	"challenge_single_acceptance,"
+	"rejected_attempt_consumes_challenge,webauthn_injective_agreement,"
+	"different_origin_intermediary_rejected,transaction_bound_to_serving_environment,"
+	"achieved_profile_has_method_evidence,"
+	"no_downgrade_under_phishing_resistant_requirement,trusted_environment_minimum_enforced,"
+	"passkey_dominates_totp_only_when_mfa_eligible,issued_session_respects_fixed_acr_order,"
+	"origin_check_omitted_accepts_relay,capability_check_omitted_allows_totp_downgrade"
+	"local_auth/lost_factor_recovery.spthy:"
+	"revision_revocation,pw_revision_revocation,network_recovery_request_reachable,"
+	"passkey_only_recovery_with_code_reachable,passkey_only_recovery_without_code_reachable,"
+	"password_second_factor_recovery_with_code_reachable,"
+	"password_second_factor_recovery_without_code_reachable,"
+	"password_email_code_compromise_with_owner_sign_in_reachable,"
+	"passkey_session_survives_password_reset_reachable,"
+	"replaced_password_rejected,revoked_password_blocks_sign_in_completion,"
+	"revoked_password_invalidates_bound_session,"
+	"email_reset_rejected_for_passkey_only,replacement_factor_not_adversary_chosen,"
+	"password_email_code_do_not_bypass_second_factor,"
+	"adversary_session_use_requires_stolen_factor,"
+	"replacement_requires_independent_permit,replacement_only_from_owner_request,"
+	"second_factor_requires_live_password,"
+	"permit_single_use_before_expiry,permit_issuance_requires_live_revision_and_session,"
+	"old_factor_rejected_after_replacement,old_session_rejected_after_replacement,"
+	"unused_recovery_code_rejected_after_replacement,"
+	"outstanding_requests_invalidated_after_replacement,"
+	"ordinary_session_requires_eligible_sign_in,"
+	"recovery_cookie_never_grants_ordinary_session,"
+	"no_ordinary_session_from_recovery_ceremony,"
+	"password_and_code_alone_would_allow_takeover,account_name_approval_would_admit_adversary_request"
+
 	# --- oidc ---
 	"oidc/iss_mixup.spthy:no_issuer_mixup,issuer_binding,issuer_validated_reachable"
 	"oidc/oidc_core.spthy:"

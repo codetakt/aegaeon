@@ -6631,6 +6631,12 @@ global:
   - type: fstar
     file: fstar/local_auth/LocalAuth.State.fst
     invariant: bound_claim_is_final
+  - type: tamarin
+    file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
+    lemma: challenge_single_acceptance
+  - type: tamarin
+    file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
+    lemma: rejected_attempt_consumes_challenge
   tests:
   - crates/pure/src/local_auth/tests.rs
   - crates/server/src/local_credentials/challenges/tests.rs
@@ -6638,6 +6644,7 @@ global:
   status: partial
   notes:
   - Unit tests cover purpose, current RP and decoded client data. PostgreSQL tests cover competing finish attempts and commit failure. The offline verifier remains disconnected from browser ceremonies in Issue 531.
+  - "The Issue 575 Tamarin theory is an unmounted design contract: one linear challenge fact per issued challenge in a Dolev-Yao model. It does not refine this Rust function, the PostgreSQL adapter or any HTTP ceremony, and the row stays partial."
 
 - id: WEBAUTHN-007
   section: 'WebAuthn collected client data, offline verifier'
@@ -6657,6 +6664,12 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: challenge_encoding
+  - type: tamarin
+    file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
+    lemma: webauthn_injective_agreement
+  - type: tamarin
+    file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
+    lemma: different_origin_intermediary_rejected
   tests:
   - crates/pure/src/local_auth/wire_tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
@@ -6664,6 +6677,7 @@ global:
   status: partial
   notes:
   - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. HTTP ceremonies remain open under Issue 531.
+  - "The Issue 575 Tamarin lemmas state injective agreement on account, credential, RP ID, origin and challenge, and rejection of a different-origin intermediary, for an unmounted symbolic design contract. Browser origin enforcement and perfect signatures are model premises; no Rust or HTTP refinement is claimed and the row stays partial."
 - id: WEBAUTHN-008
   section: 'WebAuthn authenticator data, offline verifier'
   requirement: Local policy
