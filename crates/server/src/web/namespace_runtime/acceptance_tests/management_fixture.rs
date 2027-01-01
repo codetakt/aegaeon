@@ -18,6 +18,32 @@ pub(super) async fn user(state: &AppState, env: &TestEnvironment) -> TestResult<
     Ok((id, subject))
 }
 
+pub(super) async fn local_proof(
+    state: &AppState,
+    env: &TestEnvironment,
+    user: Uuid,
+    subject: &str,
+) -> TestResult<crate::local_credentials::LocalCredentialAuthority> {
+    let password = zeroize::Zeroizing::new(Uuid::new_v4().to_string());
+    sqlx::query(
+        "INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status)
+         VALUES($1,$2,'ACTIVE')",
+    )
+    .bind(user)
+    .bind(crate::local_credentials::hash_password(&password)?)
+    .execute(&state.db_pool)
+    .await?;
+    Ok(crate::local_credentials::authenticate_local_user(
+        &state.db_pool,
+        &env.issuer_url,
+        subject,
+        &password,
+    )
+    .await?
+    .ok_or("fixture authentication refused")?
+    .authority)
+}
+
 fn router(state: &AppState) -> axum::Router {
     let mut configured = state.clone();
     std::sync::Arc::make_mut(&mut configured.management.cfg).allowed_origins =

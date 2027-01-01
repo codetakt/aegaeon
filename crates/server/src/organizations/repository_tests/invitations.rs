@@ -97,6 +97,7 @@ impl InvitationFixture {
                 dpop_jkt: "recipient-key".into(),
             },
             expires_at: 1000,
+            local_acr: None,
             local_authentication: None,
         };
         Ok(Self {

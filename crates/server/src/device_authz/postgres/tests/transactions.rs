@@ -221,6 +221,35 @@ async fn pg_device_authentication_context_survives_atomic_token_publication() ->
             let auth_time = populated.then_some(1_700_000_000);
             let acr = populated.then(|| "urn:test:acr:totp".to_owned());
             let amr = populated.then(|| vec!["pwd".into(), "otp".into(), "mfa".into()]);
+            let (direct, challenge) = f.create(60, None).await?;
+            anyhow::ensure!(direct
+                .try_approve_session_async(
+                    challenge.user_code,
+                    "subject".into(),
+                    None,
+                    auth_time,
+                    acr.clone(),
+                    amr.clone()
+                )
+                .await
+                .map_err(anyhow::Error::msg)?);
+            let polled = direct
+                .try_poll_async(challenge.device_code.clone(), "client".into(), None, None)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            let DevicePollResult::Approved { authentication, .. } = polled else {
+                anyhow::bail!("approved device code was not returned");
+            };
+            assert_eq!(authentication.auth_time_epoch_secs, auth_time);
+            assert_eq!(authentication.acr, acr);
+            assert_eq!(authentication.amr, amr);
+            anyhow::ensure!(matches!(
+                direct
+                    .try_poll_async(challenge.device_code, "client".into(), None, None)
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+                DevicePollResult::ExpiredToken
+            ));
             let (store, code) = f.create(60, None).await?;
             anyhow::ensure!(store
                 .try_approve_session_async(

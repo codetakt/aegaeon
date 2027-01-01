@@ -190,6 +190,7 @@ async fn capture_form(
                 auth_time: session.auth_time_epoch_secs,
                 captured_at,
                 original_authentication: session.original_authentication.as_ref(),
+                local_acr: session.session_acr.as_deref(),
                 local_authentication: session.local_authentication.as_ref(),
             },
             request,

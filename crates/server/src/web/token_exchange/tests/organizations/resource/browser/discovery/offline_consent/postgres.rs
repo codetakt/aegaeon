@@ -173,10 +173,12 @@ async fn reject_disabled_profile(
     .bind(approval)
     .fetch_one(&admin)
     .await?;
+    let mut saved = serde_json::to_value(&combined)?;
+    saved["local_acr"] = serde_json::json!("urn:test:otp");
     assert_eq!(
         sqlx::query(update)
             .bind(approval)
-            .bind(serde_json::to_value(&combined)?)
+            .bind(saved)
             .execute(&admin)
             .await?
             .rows_affected(),
@@ -193,6 +195,17 @@ async fn reject_disabled_profile(
     let subject = &dependency.subject;
     let mut stronger = dependency.clone();
     stronger.origin = crate::offline_consent::Origin::Local(Box::new(combined));
+    for stale_acr in [None, enabled.password_only.acr.clone()] {
+        stronger.local_acr = stale_acr;
+        assert!(
+            !stronger
+                .live_with_policy(&mut tx, env, client, subject, &enabled)
+                .await?
+        );
+    }
+    stronger
+        .local_acr
+        .clone_from(&enabled.password_plus_totp.acr);
     assert!(
         stronger
             .live_with_policy(&mut tx, env, client, subject, &enabled)

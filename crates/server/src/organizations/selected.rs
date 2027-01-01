@@ -83,12 +83,17 @@ pub(crate) async fn authorize(
                 && local.identity_revision() == input.original.consent.identity_revision
                 && local.issuer() == input.authenticated.issuer
                 && local.matches_subject(&input.authenticated.subject)
+                && local.session_satisfies_policy(
+                    input.local_policy,
+                    input.original.consent.local_acr.as_deref(),
+                    None,
+                )
                 && local
                     .current_under_policy_on(
                         tx,
                         &input.authenticated.subject,
                         Some(input.local_policy),
-                        None,
+                        Some(input.original.consent.auth_time),
                         true,
                     )
                     .await?,

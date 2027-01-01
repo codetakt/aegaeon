@@ -29,7 +29,10 @@ pub(super) fn session(state: &web::AppState, subject: &str) -> TestResult<String
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL with restricted runtime"]
 async fn pg_namespace_local_logout_preserves_session_until_matching_permit() -> TestResult {
-    let (mut state, _) = fixture().await?;
+    use super::management_fixture as m;
+    let (mut state, env) = fixture().await?;
+    let (user, subject) = m::user(&state, &env).await?;
+    let proof = m::local_proof(&state, &env, user, &subject).await?;
     let namespace = crate::config::RuntimeStateNamespace::from_environment_id(state.environment_id);
     state.browser_auth.auth_sessions = std::sync::Arc::new(web::AuthSessionStore::from_postgres(
         &crate::management::types::PolicyDocument::default(),
@@ -41,12 +44,13 @@ async fn pg_namespace_local_logout_preserves_session_until_matching_permit() -> 
     let sid = state
         .browser_auth
         .auth_sessions
-        .try_create_async(
-            "namespace-user".into(),
+        .try_create_bound_async(
+            subject.clone(),
             AuthSessionTimes::local(now),
-            None,
-            None,
-            None,
+            crate::web::auth_session::SessionAuthentication {
+                local: Some(proof.clone()),
+                ..Default::default()
+            },
         )
         .await?
         .ok_or("session missing")?;
@@ -166,6 +170,7 @@ async fn pg_namespace_browser_inventory_pages_and_direct_revocation() -> TestRes
         &namespace,
     )?);
     let (user, subject) = m::user(&state, &env).await?;
+    let proof = m::local_proof(&state, &env, user, &subject).await?;
     let key = m::human_session(&state, &env).await?;
     let now = crate::util::now_unix_epoch_secs()?;
     let mut expected = std::collections::BTreeSet::new();
@@ -174,12 +179,13 @@ async fn pg_namespace_browser_inventory_pages_and_direct_revocation() -> TestRes
         let sid = state
             .browser_auth
             .auth_sessions
-            .try_create_async(
+            .try_create_bound_async(
                 subject.clone(),
                 AuthSessionTimes::local(now),
-                None,
-                None,
-                None,
+                crate::web::auth_session::SessionAuthentication {
+                    local: Some(proof.clone()),
+                    ..Default::default()
+                },
             )
             .await?
             .ok_or("session missing")?;

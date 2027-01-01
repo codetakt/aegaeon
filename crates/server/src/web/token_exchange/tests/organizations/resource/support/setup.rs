@@ -61,6 +61,7 @@ pub(super) async fn parent(
     let captured = consent::capture(
         &mut tx,
         CaptureContext {
+            local_acr: None,
             local_policy: &state.cfg.effective_local_auth_policy(),
             environment_id: state.environment_id,
             issuer: &state.issuer,

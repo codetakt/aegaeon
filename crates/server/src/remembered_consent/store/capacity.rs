@@ -22,13 +22,8 @@ impl Current {
         )?;
         // Match the existing environment -> admission lock order and pin policy
         // activation through publication. No new per-row deletion is performed.
-        let raw: serde_json::Value = sqlx::query_scalar(
-            "SELECT cv.configuration_document FROM aegaeon.environments e
-             JOIN aegaeon.configuration_versions cv ON cv.id=e.active_configuration_version_id AND cv.environment_id=e.id
-             WHERE e.id=$1 AND e.status='ACTIVE' AND cv.status='ACTIVE' FOR SHARE OF e,cv")
-            .bind(authority.environment_id).fetch_one(&mut **tx).await?;
-        let document = crate::runtime_configuration::parse_configuration_document_v1(&raw)
-            .map_err(|_| invalid())?;
+        let policy =
+            LocalCredentialAuthority::active_policy_on(tx, authority.environment_id).await?;
         let subject = sqlx::query_scalar(
             "SELECT subject FROM aegaeon.end_users WHERE environment_id=$1 AND id=$2",
         )
@@ -40,15 +35,12 @@ impl Current {
             environment: authority.environment_id,
             owner: authority.end_user_id,
             subject,
-            policies: HashMap::from([(
-                authority.environment_id,
-                document.policy.effective_local_auth_policy(),
-            )]),
+            policies: HashMap::from([(authority.environment_id, policy)]),
         })
     }
 
     fn local(&self, raw: Option<serde_json::Value>) -> Option<LocalCredentialAuthority> {
-        let local: LocalCredentialAuthority = serde_json::from_value(raw?).ok()?;
+        let local = decode_local(raw?, self.policies.get(&self.environment)?)?;
         (local.environment_id() == self.environment
             && local.end_user_id() == self.owner
             && self.subject.as_deref() == Some(local.subject()))

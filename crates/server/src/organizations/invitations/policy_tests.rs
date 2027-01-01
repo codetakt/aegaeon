@@ -30,6 +30,7 @@ async fn shared_redis_organizations_invitation_recipient_rechecks_active_policy_
                 dpop_jkt: "recipient-key".into(),
             },
             identity_revision: 1, auth_time: 100, expires_at: 1000,
+            local_acr: None,
             local_authentication: Some(local),
         };
         let encoded = serde_json::to_value(&recipient)?;
@@ -44,6 +45,19 @@ async fn shared_redis_organizations_invitation_recipient_rechecks_active_policy_
         recipient.check(&mut tx, f.organization.scope, 130, Some(&runtime)).await?;
         assert!(matches!(recipient.check(&mut tx, f.organization.scope, 130, None).await,
             Err(RepositoryError::Authority(AuthorityError::Forbidden))));
+        runtime.local_policy.password_only.acr = Some("urn:test:acr:pwd".into());
+        runtime.local_policy.password_plus_totp.enabled = true;
+        runtime.local_policy.password_plus_totp.acr = Some("urn:test:acr:totp".into());
+        assert!(runtime.local_policy.validate(&["urn:test:acr:pwd".into(), "urn:test:acr:totp".into(), "urn:test:acr:new".into()]).is_ok());
+        let mut bound = recipient.clone();
+        bound.local_acr = runtime.local_policy.password_only.acr.clone();
+        let bound: Recipient = serde_json::from_value(serde_json::to_value(&bound)?)?;
+        bound.check(&mut tx, f.organization.scope, 130, Some(&runtime)).await?;
+        assert!(recipient.check(&mut tx, f.organization.scope, 130, Some(&runtime)).await.is_err());
+        runtime.local_policy.password_only.acr = Some("urn:test:acr:new".into());
+        runtime.local_policy.password_plus_totp.acr = bound.local_acr.clone();
+        assert!(runtime.local_policy.validate(&["urn:test:acr:pwd".into(), "urn:test:acr:totp".into(), "urn:test:acr:new".into()]).is_ok());
+        assert!(bound.check(&mut tx, f.organization.scope, 130, Some(&runtime)).await.is_err());
         for change in [0, 1, 2] {
             runtime.local_policy = LocalAuthPolicy::default();
             match change {

@@ -290,6 +290,20 @@ async fn shared_redis_organizations_selected_local_policy_changes_reject_retaine
         let upstream = consent::capture(&f, &consent::request(&f)).await?.bind("upstream-policy-root", 1000)?;
         let upstream_selected = select(&f, &upstream).await?;
         let before = serde_json::to_value((&root, &selected))?;
+        let mut mapped = policy.clone();
+        mapped.password_only.acr = Some("urn:test:acr:pwd".into());
+        mapped.password_plus_totp.enabled = true;
+        mapped.password_plus_totp.acr = Some("urn:test:acr:totp".into());
+        assert!(select_under_policy(&f,&root,&mapped).await.is_err());
+        let mapped_root = consent::capture_with_local(&f,&consent::request(&f),Some(&local),&mapped)
+            .await?.bind("mapped-policy-root",1000)?;
+        let retained = select_under_policy(&f,&mapped_root,&mapped).await?;
+        std::mem::swap(&mut mapped.password_only.acr,&mut mapped.password_plus_totp.acr);
+        assert!(select_under_policy(&f,&mapped_root,&mapped).await.is_err());
+        let mut tx = f.pool.begin().await?;
+        assert!(!selected::is_current(&mut tx,&retained,&mapped_root,&mapped_root.ceiling.binding,130,&mapped).await?);
+        tx.rollback().await?;
+        retained.validate_history_binding(&mapped_root,&mapped_root.ceiling.binding,120)?;
         for change in [0, 1, 2] {
             let mut strict = policy.clone();
             match change {

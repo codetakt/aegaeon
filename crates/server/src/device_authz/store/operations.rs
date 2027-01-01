@@ -201,7 +201,8 @@ impl DeviceCodeStore {
         }
     }
 
-    /// Approve a device authorization by user code on the blocking worker pool.
+    /// Approve without verified claims. Local grants require a verified
+    /// authentication time and must use [Self::try_approve_session_async].
     pub async fn try_approve_async(
         &self,
         user_code: String,
@@ -212,7 +213,10 @@ impl DeviceCodeStore {
             .await
     }
 
-    pub(crate) async fn try_approve_session_async(
+    /// Approve with claims from a verified authentication event. Never
+    /// substitute session creation time or a default ACR for upstream claims.
+    /// PostgreSQL rechecks local credentials against the active configuration.
+    pub async fn try_approve_session_async(
         &self,
         user_code: String,
         user_id: String,
@@ -221,15 +225,36 @@ impl DeviceCodeStore {
         acr: Option<String>,
         amr: Option<Vec<String>>,
     ) -> Result<bool, String> {
+        self.try_approve_with_policy_async(
+            user_code,
+            user_id,
+            local_authentication,
+            crate::device_authz::DeviceAuthentication {
+                auth_time_epoch_secs,
+                acr,
+                amr,
+            },
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn try_approve_with_policy_async(
+        &self,
+        user_code: String,
+        user_id: String,
+        local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+        authentication: crate::device_authz::DeviceAuthentication,
+        runtime: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+    ) -> Result<bool, String> {
         if let DeviceCodeStoreBackend::Postgres(backend) = &self.backend {
             return backend
                 .decide(
                     &user_code,
                     Some(&user_id),
                     local_authentication,
-                    auth_time_epoch_secs,
-                    acr,
-                    amr,
+                    authentication,
+                    runtime,
                 )
                 .await;
         }
@@ -244,11 +269,7 @@ impl DeviceCodeStore {
                         &normalize_user_code(&user_code),
                         &user_id,
                         now_unix_millis(),
-                        &crate::device_authz::types::DeviceAuthentication {
-                            auth_time_epoch_secs,
-                            acr,
-                            amr,
-                        },
+                        &authentication,
                     )
                     .map_err(|err| err.to_string())
             } else {
@@ -282,7 +303,7 @@ impl DeviceCodeStore {
     pub async fn try_deny_async(&self, user_code: String) -> Result<bool, String> {
         if let DeviceCodeStoreBackend::Postgres(backend) = &self.backend {
             return backend
-                .decide(&user_code, None, None, None, None, None)
+                .decide(&user_code, None, None, Default::default(), None)
                 .await;
         }
         let store = self.clone();

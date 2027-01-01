@@ -56,6 +56,7 @@ pub(super) async fn capture_with_local(
         CaptureContext {
             local_policy: policy,
             original_authentication: None,
+            local_acr: local.and(policy.password_only.acr.as_deref()),
             local_authentication: local,
             environment_id: f.env.environment_id,
             issuer: &f.env.issuer_url,

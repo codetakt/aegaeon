@@ -339,7 +339,13 @@ async fn publish_all_surfaces(
     let Decision::Remembered(consent_id) = remembered_consent::remember_with_origin(
         &mut tx,
         &consent_authority,
-        &OriginBinding::Local(authority.clone()),
+        &OriginBinding::Local(
+            authority.clone(),
+            all_profiles_policy()
+                .evaluate_achieved_acr(authority.achieved_profile(), None)
+                .map_err(|_| "fixture ACR")?
+                .map(str::to_owned),
+        ),
         &ceiling,
         3600,
     )
@@ -440,12 +446,13 @@ async fn assert_surface_liveness(
         privileges: BTreeSet::new(),
     };
     let mut tx = pool.begin().await?;
-    let locked = remembered_consent::lock_live_for_origin(
+    let locked = remembered_consent::lock_live_for_origin_with_policy(
         &mut tx,
         &art.consent_authority,
         Some(OriginKind::Local),
         Some(art.consent_id),
         &ceiling,
+        Some(policy),
     )
     .await?;
     assert_eq!(
@@ -453,11 +460,12 @@ async fn assert_surface_liveness(
         expected_live,
         "remembered consent lock_live mismatch"
     );
-    let got = remembered_consent::get(
+    let got = remembered_consent::get_with_policy(
         &mut tx,
         art.consent_authority.environment_id,
         art.consent_authority.end_user_id,
         art.consent_id,
+        Some(policy),
     )
     .await?;
     assert_eq!(
@@ -1796,7 +1804,13 @@ async fn check_renamed_subject_consent_overview(
     let decision = remembered_consent::remember_with_origin(
         &mut tx,
         &authority,
-        &remembered_consent::OriginBinding::Local(stale),
+        &remembered_consent::OriginBinding::Local(
+            stale,
+            policy
+                .evaluate_achieved_acr(local.achieved_profile(), None)
+                .map_err(|_| "stale ACR")?
+                .map(str::to_owned),
+        ),
         &remembered_consent::Ceiling {
             scopes: std::collections::BTreeSet::from(["openid".into(), "offline_access".into()]),
             privileges: Default::default(),

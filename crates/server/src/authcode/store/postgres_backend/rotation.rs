@@ -116,6 +116,14 @@ fn valid_successor(parent: &RefreshToken, next: &RefreshToken) -> Result<bool, S
     expected.token = next.token.clone();
     expected.rotation_count = count;
     expected.rotated = false;
+    // Old local grants predate AMR persistence. Only the bound factors can
+    // supply a missing value. Existing claims remain immutable.
+    if expected.amr.is_none() && next.amr.is_some() {
+        expected.amr = parent
+            .local_authentication
+            .as_ref()
+            .map(|proof| proof.amr_strings());
+    }
     // Existing bearer refresh may acquire the validated sender binding at rotation.
     expected.sender_binding.clone_from(&next.sender_binding);
     Ok(serde_json::to_value(expected).map_err(|_| unavailable())?

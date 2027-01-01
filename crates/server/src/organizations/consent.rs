@@ -125,6 +125,8 @@ pub(crate) struct Consent {
     pub original_authentication: Option<super::authentication::OriginalAuthentication>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_acr: Option<String>,
     pub memberships: BTreeMap<Uuid, MembershipCeiling>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub support: BTreeMap<Uuid, SupportCeiling>,
@@ -286,6 +288,7 @@ impl Consent {
                     ),
             )?;
         }
+        require(self.local_authentication.is_some() || self.local_acr.is_none())?;
         if let Some(local) = &self.local_authentication {
             require(
                 self.original_authentication.is_none()

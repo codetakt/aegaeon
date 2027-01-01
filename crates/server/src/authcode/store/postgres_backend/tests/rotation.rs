@@ -1,7 +1,7 @@
 use super::*;
 use crate::authcode::store::RefreshRotationError;
 
-fn successor(parent: &RefreshToken) -> (AccessToken, RefreshToken, BearerTokenMeta) {
+pub(super) fn successor(parent: &RefreshToken) -> (AccessToken, RefreshToken, BearerTokenMeta) {
     let next = parent.clone().rotate();
     let (mut a, _, mut m) = grant(false);
     a.refresh_grant = next.refresh_grant.clone();

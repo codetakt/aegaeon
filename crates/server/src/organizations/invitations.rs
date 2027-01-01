@@ -97,6 +97,8 @@ pub struct Recipient {
     pub expires_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_acr: Option<String>,
 }
 
 impl Recipient {
@@ -124,12 +126,13 @@ impl Recipient {
                     && local.identity_revision() == self.identity_revision
                     && local.issuer() == self.binding.issuer
                     && local.matches_subject(&self.binding.subject)
+                    && local.session_satisfies_policy(policy, self.local_acr.as_deref(), None)
                     && local
                         .current_under_policy_on(
                             tx,
                             &self.binding.subject,
                             Some(policy),
-                            None,
+                            Some(self.auth_time),
                             true,
                         )
                         .await?,

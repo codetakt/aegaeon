@@ -139,6 +139,7 @@ fn challenge(data: &Value, scope: Scope) -> Result<()> {
             && recipient.auth_time > 0
             && recipient.auth_time <= issued
             && expires <= recipient.expires_at
+            && (recipient.local_authentication.is_some() || recipient.local_acr.is_none())
             && recipient.local_authentication.as_ref().is_none_or(|local| {
                 local.environment_id() == scope.environment_id
                     && local.end_user_id() == recipient.binding.user_id

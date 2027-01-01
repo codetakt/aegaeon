@@ -232,6 +232,11 @@ pub(super) async fn evaluate_on(
         privileges,
     };
     let dep = Dependency {
+        local_acr: session
+            .local_authentication
+            .as_ref()
+            .and(session.session_acr.as_ref())
+            .cloned(),
         origin,
         binding: binding.clone(),
         authority,
@@ -292,7 +297,7 @@ async fn apply_decision(
     let (origin_kind, origin_binding) = match &dep.origin {
         crate::offline_consent::Origin::Local(local) => (
             remembered_consent::OriginKind::Local,
-            remembered_consent::OriginBinding::Local((**local).clone()),
+            remembered_consent::OriginBinding::Local((**local).clone(), dep.local_acr.clone()),
         ),
         crate::offline_consent::Origin::Upstream(_) => (
             remembered_consent::OriginKind::Upstream,

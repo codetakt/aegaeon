@@ -97,6 +97,7 @@ pub(super) async fn capture(
             auth_time: 100,
             captured_at: now,
             original_authentication: evidence,
+            local_acr: None,
             local_authentication: None,
         },
         request,

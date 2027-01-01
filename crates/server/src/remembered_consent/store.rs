@@ -41,7 +41,10 @@ impl OriginKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OriginBinding {
-    Local(crate::local_credentials::LocalCredentialAuthority),
+    Local(
+        crate::local_credentials::LocalCredentialAuthority,
+        Option<String>,
+    ),
     Upstream,
 }
 
@@ -99,19 +102,57 @@ pub async fn remember(
     .await
 }
 
+// Preserve the original flat authority format when the legacy ACR is absent.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LocalApproval {
+    #[serde(flatten)]
+    proof: crate::local_credentials::LocalCredentialAuthority,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_acr: Option<String>,
+}
+
+async fn effective_policy<'a>(
+    tx: &mut PgTransaction<'_>,
+    environment: Uuid,
+    runtime: Option<&'a aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+) -> sqlx::Result<std::borrow::Cow<'a, aegaeon_pure::local_auth::policy::LocalAuthPolicy>> {
+    match runtime {
+        Some(policy) => Ok(std::borrow::Cow::Borrowed(policy)),
+        None => Ok(std::borrow::Cow::Owned(
+            crate::local_credentials::LocalCredentialAuthority::active_policy_on(tx, environment)
+                .await?,
+        )),
+    }
+}
+
+fn decode_local(
+    raw: serde_json::Value,
+    policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+) -> Option<crate::local_credentials::LocalCredentialAuthority> {
+    let saved: LocalApproval = serde_json::from_value(raw).ok()?;
+    saved
+        .proof
+        .session_satisfies_policy(policy, saved.local_acr.as_deref(), None)
+        .then_some(saved.proof)
+}
+
 fn encode_origin_binding(
     authority: &Authority,
     origin: &OriginBinding,
 ) -> sqlx::Result<(&'static str, Option<serde_json::Value>)> {
     match origin {
-        OriginBinding::Local(local) => {
+        OriginBinding::Local(local, acr) => {
             if local.environment_id() != authority.environment_id
                 || local.end_user_id() != authority.end_user_id
                 || local.identity_revision() != authority.identity_revision
             {
                 return Err(invalid());
             }
-            let val = serde_json::to_value(local).map_err(|_| invalid())?;
+            let val = serde_json::to_value(LocalApproval {
+                proof: local.clone(),
+                local_acr: acr.clone(),
+            })
+            .map_err(|_| invalid())?;
             Ok(("local", Some(val)))
         }
         OriginBinding::Upstream => Ok(("upstream", None)),
@@ -256,6 +297,8 @@ pub async fn lock_live_for_origin_with_policy(
     if !authority.valid(requested) {
         return Ok(None);
     }
+    let policy = effective_policy(tx, authority.environment_id, local_policy).await?;
+    let policy = policy.as_ref();
     let (kind, org, online_key) = authority.grant.parts();
     // The first clock check skips already-expired rows. The outer check runs
     // after acquiring the share lock, including when its previous holder rolled back.
@@ -307,16 +350,14 @@ pub async fn lock_live_for_origin_with_policy(
     let local_raw: Option<serde_json::Value> = row.try_get("local_authentication")?;
     match (origin_kind.as_str(), local_raw) {
         ("local", Some(val)) => {
-            let Ok(local) =
-                serde_json::from_value::<crate::local_credentials::LocalCredentialAuthority>(val)
-            else {
+            let Some(local) = decode_local(val, policy) else {
                 return Ok(None);
             };
             if local.environment_id() != authority.environment_id
                 || local.end_user_id() != authority.end_user_id
                 || local.identity_revision() != authority.identity_revision
                 || !local
-                    .current_under_policy_on(tx, local.subject(), local_policy, None, true)
+                    .current_under_policy_on(tx, local.subject(), Some(policy), None, true)
                     .await?
             {
                 return Ok(None);
@@ -427,6 +468,8 @@ async fn overview(
     id: Option<Uuid>,
     local_policy: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
 ) -> sqlx::Result<Vec<Overview>> {
+    let policy = effective_policy(tx, environment, local_policy).await?;
+    let policy = policy.as_ref();
     let current_subject: Option<String> = sqlx::query_scalar(
         "SELECT subject FROM aegaeon.end_users WHERE environment_id=$1 AND id=$2",
     )
@@ -482,10 +525,7 @@ async fn overview(
             match (origin_kind.as_str(), local_raw) {
                 ("upstream", None) => parsed.push((item, None)),
                 ("local", Some(val)) => {
-                    if let Ok(local) = serde_json::from_value::<
-                        crate::local_credentials::LocalCredentialAuthority,
-                    >(val)
-                    {
+                    if let Some(local) = decode_local(val, policy) {
                         if local.environment_id() == environment
                             && local.end_user_id() == owner
                             && current_subject.as_deref() == Some(local.subject())
@@ -502,7 +542,7 @@ async fn overview(
         let live_locals = resolve_live_local_indices(
             tx,
             environment,
-            local_policy,
+            Some(policy),
             current_subject.as_deref(),
             &local_candidates,
         )

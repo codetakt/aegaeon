@@ -25,7 +25,7 @@ async fn save_local(
     let result = remember_with_origin(
         &mut tx,
         a,
-        &OriginBinding::Local(local.clone()),
+        &OriginBinding::Local(local.clone(), Some("urn:test:pwd".into())),
         &ceiling(),
         3600,
     )
@@ -108,6 +108,34 @@ async fn exercise(f: &Fixture) -> TestResult {
     };
     let validation = tightened.validate(&["urn:test:pwd".into(), "urn:test:passkey".into()]);
     assert!(validation.is_ok(), "{validation:?}");
+    let mut mapped = tightened.clone();
+    mapped.minimum_profile = None;
+    context
+        .policies
+        .insert(f.env.environment_id, mapped.clone());
+    assert_eq!(context.local_count(&mut tx, &authority, 64).await?, 64);
+    let check = |policy: &LocalAuthPolicy| {
+        let (_, raw) =
+            encode_origin_binding(&authority, &OriginBinding::Local(current.clone(), None))?;
+        Ok::<_, sqlx::Error>(decode_local(raw.ok_or_else(invalid)?, policy).is_some())
+    };
+    assert!(check(&LocalAuthPolicy::default())?);
+    assert!(!check(&mapped)?);
+    std::mem::swap(&mut mapped.password_only.acr, &mut mapped.passkey_uv.acr);
+    context
+        .policies
+        .insert(f.env.environment_id, mapped.clone());
+    assert_eq!(context.local_count(&mut tx, &authority, 64).await?, 0);
+    assert!(lock_live_for_origin_with_policy(
+        &mut tx,
+        &authority,
+        None,
+        None,
+        &ceiling(),
+        Some(&mapped)
+    )
+    .await?
+    .is_none());
     context.policies.insert(f.env.environment_id, tightened);
     assert_eq!(context.local_count(&mut tx, &authority, 64).await?, 0);
     tx.rollback().await?;
@@ -136,7 +164,7 @@ async fn check_issuer_binding(
         let decision = remember_with_origin(
             &mut tx,
             authority,
-            &OriginBinding::Local(local),
+            &OriginBinding::Local(local, None),
             &ceiling(),
             3600,
         )

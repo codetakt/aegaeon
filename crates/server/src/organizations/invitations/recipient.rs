@@ -126,6 +126,11 @@ pub(crate) async fn current(
             dpop_jkt: jkt.clone(),
         },
         expires_at,
+        local_acr: meta
+            .local_authentication
+            .as_ref()
+            .and(meta.acr.as_ref())
+            .cloned(),
         local_authentication: meta.local_authentication.clone(),
     };
     recipient.check(tx, scope, now, Some(runtime)).await?;

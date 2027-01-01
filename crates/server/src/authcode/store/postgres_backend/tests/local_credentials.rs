@@ -56,6 +56,9 @@ async fn pg_local_credential_code_and_token_lineage_reject_reset() -> TestResult
             assert_eq!(store.inventory_page("subject", kind, None, 200).await?.records.len(), 1);
         }
 
+        // Add a separate legacy family after the initial one-grant inventory.
+        // The reset below must invalidate both families.
+        rotate_legacy_password(&store,&authority).await?;
         let refresh_id = refresh_id.ok_or("refresh absent")?;
         let parent = store.try_get_bearer_meta_async(access_id.clone()).await?.ok_or("metadata absent")?;
         let (child, child_meta) = exchange_tests::output(&parent)?;
@@ -147,4 +150,60 @@ fn local_credential_dependency_absence_is_not_nonlocal_authority() {
     let (_, refresh, meta) = grant(true);
     absence_rejected(refresh.unwrap());
     absence_rejected(meta);
+}
+
+async fn rotate_legacy_password(
+    store: &TokenStore,
+    proof: &LocalCredentialAuthority,
+) -> TestResult {
+    let local = LocalCredentialAuthority::new_v1_for_test(
+        proof.issuer().to_owned(),
+        proof.environment_id(),
+        proof.end_user_id(),
+        proof.subject().to_owned(),
+        proof.primary_factor_id(),
+        proof.identity_revision(),
+    );
+    let (access, refresh, mut meta) = grant(true);
+    let mut refresh = refresh.ok_or("no parent")?;
+    refresh.auth_time_epoch_secs = 1_700_000_000;
+    refresh.local_authentication = Some(local.clone());
+    meta.auth_time_epoch_secs = Some(refresh.auth_time_epoch_secs);
+    meta.local_authentication = Some(local.clone());
+    let (_, token) = store
+        .store_issued_grant_async(access, Some(refresh), meta)
+        .await?;
+    let parent = store
+        .prepare_refresh_rotation_async(token.ok_or("no refresh")?)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(parent.amr.is_none());
+    for canonical in [false, true] {
+        let (access, mut child, mut meta) = super::rotation_tests::successor(&parent);
+        child.amr = Some(if canonical {
+            local.amr_strings()
+        } else {
+            vec!["otp".into()]
+        });
+        meta.local_authentication = Some(local.clone());
+        meta.auth_time_epoch_secs = Some(parent.auth_time_epoch_secs);
+        meta.amr.clone_from(&child.amr);
+        let result = store
+            .store_refreshed_grant_async(parent.token.clone(), access, child, meta)
+            .await;
+        if canonical {
+            let (_, id) = result.map_err(|e| format!("{e:?}"))?;
+            let stored = store
+                .try_get_refresh_token_async(id)
+                .await?
+                .ok_or("child missing")?;
+            assert_eq!(stored.amr, Some(local.amr_strings()));
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::authcode::store::RefreshRotationError::InconsistentGrant)
+            ));
+        }
+    }
+    Ok(())
 }

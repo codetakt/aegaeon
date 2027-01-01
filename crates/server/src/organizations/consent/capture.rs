@@ -16,6 +16,7 @@ pub(crate) struct CaptureContext<'a> {
     pub captured_at: i64,
     pub original_authentication:
         Option<&'a crate::organizations::authentication::OriginalAuthentication>,
+    pub local_acr: Option<&'a str>,
     pub local_authentication: Option<&'a crate::local_credentials::LocalCredentialAuthority>,
 }
 
@@ -97,6 +98,10 @@ pub(crate) async fn capture(
         auth_time: context.auth_time,
         captured_at: context.captured_at,
         original_authentication: context.original_authentication.cloned(),
+        local_acr: context
+            .local_authentication
+            .and(context.local_acr)
+            .map(str::to_owned),
         local_authentication: context.local_authentication.cloned(),
         memberships,
         support,
@@ -133,12 +138,13 @@ async fn verify_local_capture_context(
                 && local.identity_revision() == identity_revision
                 && local.issuer() == context.issuer
                 && local.matches_subject(context.subject)
+                && local.session_satisfies_policy(context.local_policy, context.local_acr, None)
                 && local
                     .current_under_policy_on(
                         tx,
                         context.subject,
                         Some(context.local_policy),
-                        None,
+                        Some(context.auth_time),
                         true,
                     )
                     .await?,

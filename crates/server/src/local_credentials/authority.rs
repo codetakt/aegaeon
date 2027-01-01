@@ -475,6 +475,21 @@ impl LocalCredentialAuthority {
         authority_satisfies_active_policy(policy, self.achieved_profile(), &kinds, self.amr())
     }
 
+    /// Pin the active configuration until the caller publishes its decision.
+    pub(crate) async fn active_policy_on(
+        connection: &mut PgConnection,
+        environment: Uuid,
+    ) -> sqlx::Result<LocalAuthPolicy> {
+        let raw: serde_json::Value = sqlx::query_scalar(
+            "SELECT cv.configuration_document FROM aegaeon.environments e
+             JOIN aegaeon.configuration_versions cv ON cv.id=e.active_configuration_version_id AND cv.environment_id=e.id
+             WHERE e.id=$1 AND e.status='ACTIVE' AND cv.status='ACTIVE' FOR SHARE OF e,cv")
+            .bind(environment).fetch_one(connection).await?;
+        let document = crate::runtime_configuration::parse_configuration_document_v1(&raw)
+            .map_err(|_| sqlx::Error::Protocol("invalid active authentication policy".into()))?;
+        Ok(document.policy.effective_local_auth_policy())
+    }
+
     pub(crate) fn session_satisfies_policy(
         &self,
         policy: &LocalAuthPolicy,

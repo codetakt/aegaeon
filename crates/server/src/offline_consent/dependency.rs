@@ -64,6 +64,8 @@ impl<'de> Deserialize<'de> for Origin {
 pub struct Dependency {
     pub(crate) binding: Binding,
     pub(crate) origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) local_acr: Option<String>,
     pub(crate) authority: Authority,
     pub(crate) ceiling: Ceiling,
     pub(crate) client_id: String,
@@ -174,6 +176,11 @@ impl Dependency {
                     || local.end_user_id() != authority.end_user_id
                     || local.identity_revision() != authority.identity_revision
                     || local.issuer() != issuer
+                    || !local.session_satisfies_policy(
+                        local_policy,
+                        self.local_acr.as_deref(),
+                        None,
+                    )
                     || !local
                         .current_under_policy_on(
                             tx,
@@ -188,7 +195,8 @@ impl Dependency {
                 }
             }
             Origin::Upstream(facts) => {
-                if facts.context.environment_id != environment
+                if self.local_acr.is_some()
+                    || facts.context.environment_id != environment
                     || facts.subject != subject
                     || facts.identity_revision != authority.identity_revision
                     || facts.current_owner(tx, issuer, self.auth_time).await?

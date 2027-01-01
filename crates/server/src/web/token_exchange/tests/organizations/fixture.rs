@@ -95,6 +95,7 @@ pub(super) async fn parent_request(
     let captured = capture(
         &mut tx,
         CaptureContext {
+            local_acr: None,
             local_policy: &state.cfg.effective_local_auth_policy(),
             original_authentication: None,
             local_authentication: None,
