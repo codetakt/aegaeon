@@ -43,10 +43,10 @@ jobs:
             --output "$PREVIEW_EVIDENCE/ci-before-build.json"
 
       - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@dc616ff0f765e3d16f5719801515cdfbddd37cd2 # v3.24.4
+        uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
 
       - name: Cache build outputs on FlakeHub
-        uses: DeterminateSystems/flakehub-cache-action@c06e3f8bbeba5b1490ec55614d991c4940c95aee # v3.24.4
+        uses: DeterminateSystems/flakehub-cache-action@8b985f8a10a3b496a5d0373e30c8d3eeecb7f412 # v3.25.0
         with:
           use-gha-cache: disabled
 
@@ -128,7 +128,7 @@ jobs:
         run: echo "PREVIEW_EVIDENCE=$RUNNER_TEMP/server-preview" >> "$GITHUB_ENV"
 
       - name: Install Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@dc616ff0f765e3d16f5719801515cdfbddd37cd2 # v3.24.4
+        uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
 
       - name: Download the build manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -137,7 +137,7 @@ jobs:
           path: ${{ env.PREVIEW_EVIDENCE }}
 
       - name: Enable authenticated CLI substitution
-        uses: DeterminateSystems/flakehub-cache-action@c06e3f8bbeba5b1490ec55614d991c4940c95aee # v3.24.4
+        uses: DeterminateSystems/flakehub-cache-action@8b985f8a10a3b496a5d0373e30c8d3eeecb7f412 # v3.25.0
         with:
           use-gha-cache: disabled
 
