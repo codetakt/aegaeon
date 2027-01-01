@@ -25,6 +25,9 @@ pub(super) fn apply_policy_patch(
     if let Some(value) = &patch.client_credentials {
         policy.client_credentials.clone_from(value);
     }
+    if let Some(value) = &patch.local_authentication {
+        policy.local_authentication = Some(value.clone());
+    }
     base::apply_base_policy_patch(&mut policy, patch);
     jwks::apply_jwks_policy_patch(&mut policy, patch);
     jwt::apply_jwt_policy_patch(&mut policy, patch);

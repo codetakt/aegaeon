@@ -405,6 +405,24 @@ async fn build_server_runtime_with_inputs(
     )
     .await?;
     management.database = management_database;
+    management.local_auth_runtime_policy =
+        Some(Arc::new(database_runtime_config.state.policy.clone()));
+    crate::policy::local_authentication::validate_local_auth_installation(
+        &database_runtime_config
+            .state
+            .policy
+            .try_effective_local_auth_policy()
+            .map_err(anyhow::Error::msg)?,
+        database_runtime_config
+            .state
+            .policy
+            .local_authentication
+            .is_some(),
+        &database_runtime_config.issuer_host,
+        &database_runtime_config.issuer_url,
+        management.cfg.management_rp_id.as_deref(),
+        management.cfg.rc8_totp_sha1_contract_confirmed,
+    )?;
 
     let state = app_state_from_parts(AppStateParts {
         cfg,
@@ -441,6 +459,7 @@ async fn build_server_runtime_with_inputs(
         device: device_runtime,
     })
     .await?;
+    state.synchronize_local_auth_trust().await?;
 
     let state = if observed.is_some() {
         state

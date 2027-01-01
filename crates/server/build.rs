@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../db/migrations/20261217000000_webauthn_challenges.sql",
         "../../db/migrations/20261225000000_local_factor_storage.sql",
         "../../db/migrations/20261229000000_local_authority_two_axis.sql",
+        "../../db/migrations/20261230000000_local_auth_management.sql",
     ];
     for migration in migrations {
         println!("cargo:rerun-if-changed={migration}");

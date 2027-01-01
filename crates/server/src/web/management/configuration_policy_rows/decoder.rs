@@ -32,6 +32,19 @@ impl<'a> PolicyRowDecoder<'a> {
         Ok(policy)
     }
 
+    pub(super) fn local_authentication_field(
+        &self,
+    ) -> Result<Option<crate::policy::local_authentication::LocalAuthenticationPolicy>, Response>
+    {
+        let value: Option<
+            sqlx::types::Json<crate::policy::local_authentication::LocalAuthenticationPolicy>,
+        > = self
+            .row
+            .try_get("local_authentication")
+            .map_err(|_| self.decode_error())?;
+        Ok(value.map(|sqlx::types::Json(inner)| inner))
+    }
+
     pub(super) fn bool_field(&self, column: &str) -> Result<bool, Response> {
         self.row.try_get(column).map_err(|_| self.decode_error())
     }

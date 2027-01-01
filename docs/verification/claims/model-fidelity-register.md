@@ -575,13 +575,15 @@ qualification and no backup eligibility. An adverse report applies at its
 effective date even if version or certificate scope cannot be established.
 See [RC-8](assumptions/runtime-contract-register.md#rc-8-runtime-limits).
 
-The fixture suite exercises separate application and management RPs. No
-endpoint invokes the adapter. The storage adapter in #571 rechecks persisted
-receipts. Session dependency integration remains under #580,
-management configuration and replica activation under
-issue #572, and browser ceremonies and protocol evidence under #573. Tamarin,
-full F* correspondence, deployment qualification and the broader product
-claim remain open.
+The fixture suite exercises separate application and management RPs. No mounted
+WebAuthn browser ceremony invokes the adapter. The storage adapter in #571
+rechecks persisted receipts, and #580 connects their dependencies to live
+session and grant evaluation. Management trust ingestion and serving-replica
+synchronization in #572 invoke the offline verifier; those connections are
+specified below. Mounted WebAuthn ceremonies remain under #577, recovery
+ceremonies under #578, and final correspondence and protocol evidence under
+issue #573. Tamarin, full F* correspondence, deployment qualification and the broader
+product claim remain open.
 
 ## Local-authentication five-profile ACR/AMR lattice and RFC 9470 alignment
 
@@ -655,8 +657,10 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   delegated invitations), recipient challenge delivery/acceptance, and contact
   verification. Historical custody validation does not establish live authority.
   These runtime checks reject unbound local sessions in production and under every
-  non-legacy policy; #572 remains responsible for #315 step-up gating and
-  re-authentication on ACR mapping changes before multi-factor profile activation.
+  non-legacy policy. The #572 policy PATCH and configuration activation paths
+  apply the relaxation classifier, fail-closed management step-up consumer
+  contract and re-authentication on ACR mapping changes. Strong step-up binding to the exact
+  mutation target remains a separate #315 obligation, as described below.
   The local-login receipt adapter separately reads binding-only metadata from
   an unexpired, decoded browser row. That snapshot can rotate the same receipt
   into fresh local authentication while retaining its request and expiry; it
@@ -666,6 +670,7 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   cutoff-only invalidation, concurrent single-use rotation, preserved expiry
   and a subsequent fresh sign-in. The scalar Kani harness does not prove this
   receipt storage, cancellation or HTTP continuation lifecycle.
+
   Raw ACR string comparisons in
   `authority_session_satisfies_policy` / `local_bound_session_satisfies`,
   raw string interning, and `BTreeSet<Aaguid>` allow/deny checks are covered by
@@ -678,7 +683,9 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   passkey to itself does not suffice. Unit regressions cover TOTP retained and
   removed, and Kani checks the minimal set against an independent closed-form
   five-profile oracle and the cross-mode preservation condition. This remains a
-  classifier contract; #572 must connect its result to #315 before activation.
+  classifier contract. The #572 management paths consume its result for the
+  existing #315 gate; this does not prove the HTTP transaction correspondence or
+  discharge the stronger target-binding obligation.
   Common MFA guarantees are also preserved separately from profile-tag
   reflexivity: if every old accepted ceremony emitted MFA, a new accepted
   non-MFA ceremony is a relaxation, including passkey-only and mixed
@@ -715,9 +722,10 @@ with `acr_values_supported`, the fixed-rank partial order with conditional
   newly achieved ACR). Multi-ceremony factor and recovery interleaving is
   modeled separately under #575. Existing verified
   `9470-101`..`9470-103` rows keep their narrowed scope without expanding the
-  paused product-wide claim, and `management_policy.rs` continues to hydrate
-  `legacy_password_only` until #572 exposes multi-profile configuration;
-  `WEBAUTHN-012` remains `partial`.
+  paused product-wide claim. The #572 configuration loader hydrates the
+  declared multi-profile policy and retains `legacy_password_only` as the
+  fallback when the local-authentication document is absent; this configuration
+  connection adds no formal proof discharge. `WEBAUTHN-012` remains `partial`.
 - **Runtime compatibility and OIDC Core §5.5.1.1 boundary:** For existing
   single-ACR password-only Environments, `ServerConfig::effective_local_auth_policy`
   and `session_acr_satisfies_required` preserve bit-identical pre-#579
@@ -830,3 +838,84 @@ The following are abstractions, not implementation correspondence:
 Signature counters, TOTP replay and BE/BS flags remain with the F\* and Kani
 `local_auth` evidence above. Anti-enumeration and rate limiting are outside
 Tamarin.
+
+## Local-authentication management and serving trust (#572)
+
+The implementation connects `configurationDocument` local-authentication policy,
+policy PATCH and configuration activation to the five-profile classifier and
+installation checks in `policy/local_authentication.rs`. Those paths validate
+RP separation, the declarative `acknowledgeNoRecoveryPath` condition and the
+RC-8 SHA-1 installation gate. Hardware policy pins are checked against a locked
+trust bundle before policy or trust mutations commit. New profiles remain
+disabled by default; reading a policy document does not establish successful
+end-user verification or deployment qualification.
+
+`web/management/local_auth_trust/store.rs` reads a complete trust generation in a
+repeatable-read transaction. Its `store/verification.rs` checks stored metadata
+against the signed MDS payload, configured anchors and authenticated DER CRLs,
+including persisted issuer chains, CRL numbers, signatures, paths and current
+validity. An uploaded chain does not become a configured trust anchor. The DER
+admission profile is bounded and accepts its supported v2 CRL extension profile;
+it does not claim support for every optional X.509 CRL extension.
+
+`server_runtime.rs` and `main/background_tasks/runtime_config/monitor.rs` invoke
+`AppState::synchronize_local_auth_trust` during startup and the normal monitor
+lifecycle. Synchronization failures invalidate readiness and request restart.
+`AppState::local_auth_trust_inputs` performs a fresh consistent synchronization
+for trust-bearing consumers, and its owned input object's borrow-bound callback
+rechecks current time and trust before yielding `Snapshot` / `Trust` references.
+The adapter contract exists for #577; a mounted WebAuthn ceremony is still absent.
+Explicit replica identities and inventory, current matching observations and the
+configured trust pins gate readiness. An in-process cache is not the only
+rollback floor: PostgreSQL retains revision and MDS serial high-water marks and
+per-issuer CRL number/time watermarks. A separately provisioned, exclusively owned
+local receipt retains high-water history across process restart and a
+database-only restore. Its storage and retention are operator assumptions;
+restoring both database and receipt below their history is outside that
+protection and still requires the controlled restore procedure.
+
+The six trust relations are included in the protected physical catalog and owned
+by the subject NOLOGIN role. CRL high-water updates use a SECURITY DEFINER trigger
+with an atomic conditional UPSERT; serving and management logins have no direct
+watermark write authority. Finite PostgreSQL 18.6 tests check fresh/upgrade/schema
+and actual dump/restore catalog equality, restricted-role provisioning, complete
+restored contents, and competing same-issuer older/equal CRL insertions. These
+SQL fixtures establish catalog, privilege and state-transition observations;
+their stored bytes are not qualified signed MDS/CRL provider evidence.
+
+Recovery permit issue and single-factor revocation handlers hold account,
+management-role and session locks through core mutation, attributable audit and
+COMMIT. Permit issue uses the exact request identifier and a narrow SECURITY
+DEFINER function that returns only approval/expiry timestamps; the separate
+management role does not read recovery-session secrets. Core and management
+audits share the mutation transaction. Factor revocation preserves the
+account-wide TOTP replay floor. Runtime test definitions cover audit-insert
+failure and concurrent management-role/session changes as well as trust reload,
+pin and generation-consistency refusals. Their source presence and the finite
+SQL results do not substitute for acceptance of the complete candidate's runtime
+and CI results.
+
+The `localAuthTrustRefresh` API-key capability permits routine offline MDS/CRL
+refresh and trust reads within its Team; it does not authorize trust-anchor
+administration, recovery permits or policy relaxation. Interactive mutation
+routes retain lifecycle-role and current-session checks; automated refresh uses
+its separate capability scope. The distinct local-auth action names
+in `management/local_auth_actions.rs` target registry version 2; they are not yet
+connected to the canonical management v1 grant evaluator (#314). The test-only
+step-up registry binds administrator, session, action and Environment. Production
+keeps the disabled provider until #315 supplies the actual consumer; exact factor,
+request and mutation-content binding remains under #315. Neither boundary is
+closed by the action enum, a green SQL suite or an ordinary management request.
+
+The #572 policy projection does not enforce
+`passkey.roleDisallowBackupEligible` or
+`passkey.requireMinimumTwoAuthenticators` at runtime. WebAuthn ceremonies (#577)
+and role-transition rechecks (#581) retain those obligations. Optional offline
+trust failures evict the affected Environment's trust inputs and are measured;
+unrelated authentication does not lose readiness. Required hardware trust still
+fails closed at startup and during periodic verification.
+
+This is implementation and finite execution evidence, not a new witnessed or
+qualified supply path, a runtime/proof correspondence result, live Staging
+qualification, release readiness or additional Task 3 proof discharge. Existing
+`partial` statuses and the paused broader product claim remain unchanged.

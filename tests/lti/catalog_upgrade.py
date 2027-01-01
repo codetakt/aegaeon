@@ -56,8 +56,15 @@ BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
 NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
 CHALLENGES = "20261217000000_webauthn_challenges.sql"
 LOCAL_FACTORS = "20261225000000_local_factor_storage.sql"
-FINAL = "20261229000000_local_authority_two_axis.sql"
+LOCAL_AUTHORITY_TWO_AXIS = "20261229000000_local_authority_two_axis.sql"
+FINAL = "20261230000000_local_auth_management.sql"
 CORRUPTIONS = [
+    (
+        "DROP TRIGGER local_auth_anchor_retirement_guard "
+        "ON aegaeon.environment_local_auth_trust_anchors"
+    ),
+    "ALTER TABLE aegaeon.environment_local_auth_crl_highwater ENABLE ROW LEVEL SECURITY",
+    "GRANT INSERT ON aegaeon.environment_local_auth_crl_highwater TO catalog_runtime",
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
         "user_attribute_sources_environment_id_end_user_id_fkey"
@@ -182,6 +189,21 @@ class Fixture:
             "CREATE ROLE catalog_runtime LOGIN; CREATE ROLE catalog_maintenance LOGIN; "
             "CREATE ROLE catalog_bootstrap LOGIN;",
         )
+        # Nix's Unix-trust supplier needs no password. An explicitly supplied
+        # TCP/SCRAM fixture password also authenticates its disposable logins.
+        if password := os.environ.get("PGPASSWORD"):
+            with psycopg.connect(dbname="postgres", autocommit=True) as db:
+                for role in (
+                    "catalog_migration",
+                    "catalog_runtime",
+                    "catalog_maintenance",
+                    "catalog_bootstrap",
+                ):
+                    db.execute(
+                        psycopg.sql.SQL("ALTER ROLE {} PASSWORD {}").format(
+                            psycopg.sql.Identifier(role), psycopg.sql.Literal(password)
+                        )
+                    )
         for name in ["upgraded", "fresh", "from_schema"]:
             sql("postgres", f"CREATE DATABASE {name} OWNER catalog_migration")
             self.provision(name)
@@ -227,6 +249,7 @@ class Fixture:
             NOTIFICATION_WIRE,
             CHALLENGES,
             LOCAL_FACTORS,
+            LOCAL_AUTHORITY_TWO_AXIS,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()

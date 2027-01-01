@@ -50,6 +50,9 @@ mod installation_inventory;
 mod issuer_identity;
 mod key_stores;
 mod key_support;
+mod local_auth_factors;
+mod local_auth_recovery;
+pub mod local_auth_trust;
 pub(crate) mod lti;
 mod normalization;
 mod oauth_profile_store;
@@ -71,6 +74,7 @@ mod scope;
 mod security;
 mod session_support;
 mod state;
+pub mod step_up;
 mod target_scope_boundary;
 mod team_support;
 #[cfg(test)]

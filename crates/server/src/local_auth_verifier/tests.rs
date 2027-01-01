@@ -73,8 +73,18 @@ fn stored<'a>(reg: &'a Registration<'a>) -> Stored<'a> {
 
 #[test]
 fn same_adapter_for_both_rps_and_all_algorithms() {
+    assert_ordinary_passkey_vectors(Trust {
+        roots: &[],
+        crls: &[],
+    });
+}
+
+pub(crate) fn assert_ordinary_passkey_vectors(trust: Trust<'_>) {
     for label in ["p256", "p384", "ed", "admin"] {
-        let mut context = ordinary(label == "admin");
+        let mut context = Context {
+            policy: Policy::Ordinary(trust),
+            ..ordinary(label == "admin")
+        };
         let host = context.binding.rp_id;
         let client = v(&format!("{host}_create"));
         let object = v(&format!("{label}_self"));
@@ -396,6 +406,14 @@ fn hardware_requires_positive_evidence_at_both_ceremonies() {
     ] {
         let snapshot = Snapshot::verify(v(name), 6, NOW, trust).unwrap();
         assert!(snapshot.evidence(&[1; 16], NOW).is_none());
+        // The five blocking reports take effect the following UTC day.
+        assert!(!snapshot.attestation_roots().is_empty(), "{name}");
+        let current = Snapshot::verify(v(name), 6, NOW + 86400, trust).unwrap();
+        assert_eq!(
+            current.attestation_roots().is_empty(),
+            name != "software",
+            "{name}"
+        );
         let qualification = Qualification {
             model: ID,
             digest: snapshot.digest(),

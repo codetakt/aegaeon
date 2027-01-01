@@ -368,3 +368,38 @@ per process has a one-hour lifetime, 30-second progress deadline, ten rows/page,
 manifest before retaining a completed snapshot. See
 [the snapshot contract](../../design/organizations/snapshots.md) for exact framing,
 dependency history and the separate import/activation requirements.
+
+### End-user local authentication trust, factors and recovery permits
+
+All paths below are beneath `/api/v1/teams/{teamId}/environments/{environmentId}`:
+
+| Method | Environment-relative path | Required authority |
+| --- | --- | --- |
+| GET | `localAuthTrustStatus` | Human Team member or same-Team API key with `read` / `localAuthTrustRefresh` |
+| GET | `localAuthTrustAnchors` | Human Team member or same-Team API key with `read` / `localAuthTrustRefresh` |
+| POST | `localAuthTrustAnchors` | Interactive lifecycle admin + `#315` strong step-up + exact `If-Match` |
+| POST | `localAuthTrustAnchors/{anchorId}/retire` | Interactive lifecycle admin + `#315` strong step-up + exact `If-Match` |
+| POST | `localAuthMdsSnapshots` | Interactive lifecycle admin or same-Team API key with `localAuthTrustRefresh` + exact `If-Match` |
+| POST | `localAuthMdsSnapshots/{digest}/activate` | Interactive lifecycle admin or same-Team API key with `localAuthTrustRefresh` + exact `If-Match` |
+| POST | `localAuthCrls` | Interactive lifecycle admin or same-Team API key with `localAuthTrustRefresh` + exact `If-Match` |
+| GET | `users/{userId}/factors` | Human Team member or same-Team API key with `read` |
+| POST | `users/{userId}/factors/webauthn/{factorId}/revoke` | Interactive lifecycle admin (no `#315` step-up required) |
+| POST | `users/{userId}/factors/totp/{factorId}/revoke` | Interactive lifecycle admin (no `#315` step-up required) |
+| POST | `users/{userId}/factors/revokeAll` | Interactive lifecycle admin (no `#315` step-up required) |
+| GET | `recovery-requests/{requestId}` | Interactive lifecycle admin + `#315` strong step-up (exact `requestId` only; rate-limited) |
+| POST | `recovery-requests/{requestId}/permit` | Interactive lifecycle admin + `#315` strong step-up + exact `If-Match` |
+
+Asymmetric `#315` protection:
+- Policy relaxations (`is_policy_relaxation(old, new) == true`), pinned trust-anchor installation/retirement, and recovery-request inspection / permit issuance require verified `#315` phishing-resistant management step-up (`X-Aegaeon-Management-Step-Up`) and fail closed (`403 management_step_up_unavailable`) when `#315` is inactive.
+- Routine offline FIDO MDS v3.1 compact JWS rotations and offline DER v2 CRL refreshes against already-pinned trust anchors do not require `#315` step-up and accept same-Team `#317` service-principal API keys carrying explicit `localAuthTrustRefresh` (`teamAdministration` does not imply this capability).
+- Emergency factor revocations advance per-factor `security_revision` (or `organization_identity_revision` on `revokeAll`) without resetting `end_user_totp_replay_state`.
+- Recovery permits bind `(environment_id, end_user_id, request_id, recovery_session_id, purpose)` with expiry `min(approved_at + permit_ttl, recovery_session_expires_at)` and never expose `recovery_session_id`.
+
+Anchor retirement accepts a reason and optional `retireDependentCrls`
+(default `false`). A dependent CRL or signing snapshot returns HTTP 409
+`trust_anchor_in_use`. For both purposes, `true` supersedes only CRLs
+that lose their issuer path. Issuer rollback floors remain in force. Required
+hardware readiness and active pins still apply atomically.
+
+For end-user factor management, `revokeAll` retires TOTP and WebAuthn factors.
+It does not revoke password credentials.

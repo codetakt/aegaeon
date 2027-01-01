@@ -1,6 +1,6 @@
 # Configure an LTI resource-link Platform
 
-Last updated: 2026-11-05
+Last updated: 2026-12-31
 
 Status: current implementation baseline
 
@@ -296,12 +296,38 @@ With Organizations enabled, both credentials are registered in the selected
 runtime and every physical connection holds its generation fence. The management
 URL uses the primary runtime configuration's captured CA, verified hostname and
 strict URL parameters (only optional `sslmode`, no destination or role overrides).
-Provision ordinary management grants using `provision-runtime.sql` with
-`runtime_role=aegaeon_management`, `authority_runtime_role=aegaeon_runtime` and
-`commit=true`. Catalog preflight still names the primary runtime as the only
-snapshot-entry grantee; the management target also passes the serving-role
-restriction check. Separately grant the required attribute write and lifecycle
-read permissions:
+Provision ordinary grants for both logins while serving writers are stopped.
+Use the same canonical `management_runtime_role` in both calls, and keep
+`authority_runtime_role` set to the primary runtime in each:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v runtime_role=aegaeon_runtime \
+  -v authority_runtime_role=aegaeon_runtime \
+  -v management_runtime_role=aegaeon_management -v commit=true \
+  -f scripts/operations/provision-runtime.sql
+psql -X -v ON_ERROR_STOP=1 -v runtime_role=aegaeon_management \
+  -v authority_runtime_role=aegaeon_runtime \
+  -v management_runtime_role=aegaeon_management -v commit=true \
+  -f scripts/operations/provision-runtime.sql
+```
+
+First validate each invocation without `commit=true`; the script defaults to
+rollback. Reapply both after migration or restoration, including the
+stopped-writer live Staging rehearsal of the same commit. An omitted
+`management_runtime_role` defaults to that invocation's `runtime_role` for
+combined-role compatibility; that default is appropriate for the single-login,
+non-LTI example in the
+[provisioning procedure](../design/organizations/managed-postgres-provisioning.md#ordinary-application-grants),
+not for either call in this split configuration. The explicit split assignment
+idempotently revokes trust-state, anchor, MDS-snapshot and CRL INSERT/UPDATE
+permissions from the primary, including allowed column UPDATE permissions. The
+primary retains trust reads and required replica-observation writes, while the
+management login retains reviewed trust-management writes. Neither login may
+write CRL high-water marks directly.
+
+Catalog preflight still names the primary runtime as the only snapshot-entry
+grantee; the management target also passes the serving-role restriction check.
+Separately grant the required attribute write and lifecycle read permissions:
 
 ```sql
 GRANT INSERT, UPDATE ON aegaeon.user_attribute_sources TO aegaeon_management;

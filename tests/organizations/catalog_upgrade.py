@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -94,8 +95,28 @@ BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
 NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
 CHALLENGES = "20261217000000_webauthn_challenges.sql"
 LOCAL_FACTORS = "20261225000000_local_factor_storage.sql"
-FINAL = "20261229000000_local_authority_two_axis.sql"
+LOCAL_AUTHORITY_TWO_AXIS = "20261229000000_local_authority_two_axis.sql"
+FINAL = "20261230000000_local_auth_management.sql"
 CORRUPTIONS = [
+    "DROP INDEX aegaeon.environment_local_auth_mds_one_active_idx",
+    "DROP INDEX aegaeon.environment_local_auth_crls_active_issuer_idx",
+    "DROP TRIGGER local_auth_crl_history_guard ON aegaeon.environment_local_auth_crls",
+    "DROP TRIGGER local_auth_crl_highwater_guard ON aegaeon.environment_local_auth_crl_highwater",
+    (
+        "DROP TRIGGER local_auth_replica_highwater_guard "
+        "ON aegaeon.environment_local_auth_replica_observations"
+    ),
+    "ALTER TABLE aegaeon.environment_local_auth_trust_anchors OWNER TO catalog_runtime",
+    "ALTER TABLE aegaeon.environment_local_auth_mds_snapshots ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE aegaeon.environment_local_auth_crls DROP COLUMN issuer_chain_der",
+    "GRANT INSERT ON aegaeon.environment_local_auth_crl_highwater TO catalog_runtime",
+    "GRANT UPDATE(crl_number) ON aegaeon.environment_local_auth_crls TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.environment_local_auth_crl_highwater TO catalog_maintenance",
+    "GRANT EXECUTE ON FUNCTION aegaeon.enforce_local_auth_crl_history() TO catalog_runtime",
+    (
+        "DROP FUNCTION aegaeon.issue_local_factor_recovery_permit"
+        "(uuid,uuid,uuid,text,bigint,bigint,uuid,uuid)"
+    ),
     "DROP TRIGGER retired_factor_guard ON aegaeon.end_user_retired_factor_ids",
     "ALTER TABLE aegaeon.end_user_retired_factor_ids ENABLE ROW LEVEL SECURITY",
     "GRANT INSERT ON aegaeon.end_user_retired_factor_ids TO catalog_runtime",
@@ -481,10 +502,11 @@ def check_retired_password_ids(db, user, row, changed):
         else:
             msg = "retired password id reinsertion accepted"
             raise AssertionError(msg)
+        assert "invalid password credential incarnation" in message
 
 
 def check_contact_and_logout_revisions(database, previous):
-    expected_tail = sql("fresh", REVISIONS)[-10:]
+    expected_tail = sql("fresh", REVISIONS)[-11:]
     assert [version for version, _ in expected_tail] == [
         migration.split("_", 1)[0]
         for migration in (
@@ -497,6 +519,7 @@ def check_contact_and_logout_revisions(database, previous):
             NOTIFICATION_WIRE,
             CHALLENGES,
             LOCAL_FACTORS,
+            LOCAL_AUTHORITY_TWO_AXIS,
             FINAL,
         )
     ]
@@ -708,6 +731,7 @@ class Fixture:
             NOTIFICATION_WIRE,
             CHALLENGES,
             LOCAL_FACTORS,
+            LOCAL_AUTHORITY_TWO_AXIS,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -723,6 +747,21 @@ class Fixture:
             "CREATE ROLE catalog_runtime LOGIN; CREATE ROLE catalog_maintenance LOGIN; "
             "CREATE ROLE catalog_bootstrap LOGIN;",
         )
+        # Nix's Unix-trust supplier needs no password. An explicitly supplied
+        # TCP/SCRAM fixture password also authenticates its disposable logins.
+        if password := os.environ.get("PGPASSWORD"):
+            with psycopg.connect(dbname="postgres", autocommit=True) as db:
+                for role in (
+                    "catalog_migration",
+                    "catalog_runtime",
+                    "catalog_maintenance",
+                    "catalog_bootstrap",
+                ):
+                    db.execute(
+                        psycopg.sql.SQL("ALTER ROLE {} PASSWORD {}").format(
+                            psycopg.sql.Identifier(role), psycopg.sql.Literal(password)
+                        )
+                    )
         for name in ["upgraded", "fresh", "from_schema"]:
             sql("postgres", f"CREATE DATABASE {name} OWNER catalog_migration")
             self.provision(name)
@@ -911,6 +950,8 @@ class Fixture:
                         "-v",
                         "authority_runtime_role=catalog_runtime",
                         "-v",
+                        "management_runtime_role=catalog_writer",
+                        "-v",
                         "commit=true",
                         "-f",
                         str(self.args.ordinary_provision),
@@ -1007,6 +1048,7 @@ class Fixture:
             NOTIFICATION_WIRE,
             CHALLENGES,
             LOCAL_FACTORS,
+            LOCAL_AUTHORITY_TWO_AXIS,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -1145,6 +1187,7 @@ class Fixture:
             NOTIFICATION_WIRE.split("_", 1)[0],
             CHALLENGES.split("_", 1)[0],
             LOCAL_FACTORS.split("_", 1)[0],
+            LOCAL_AUTHORITY_TWO_AXIS.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -1320,7 +1363,7 @@ class Fixture:
         shutil.copyfile(self.args.migrations / CHALLENGES, directory / CHALLENGES)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         self.migrate(database, directory)
-        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-2]
+        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-3]
         assert sql(database, preserved) == known
         assert sql(database, occupancy) == counts
 
@@ -1350,11 +1393,18 @@ class Fixture:
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         self.migrate(database, directory)
         assert sql(database, REVISIONS)[:-1] == before
+        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-2]
+        shutil.copyfile(
+            self.args.migrations / LOCAL_AUTHORITY_TWO_AXIS, directory / LOCAL_AUTHORITY_TWO_AXIS
+        )
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        assert sql(database, REVISIONS)[:-2] == before
         assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-1]
         shutil.copyfile(self.args.migrations / FINAL, directory / FINAL)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         self.migrate(database, directory)
-        assert sql(database, REVISIONS)[:-2] == before
+        assert sql(database, REVISIONS)[:-3] == before
         assert sql(database, REVISIONS) == sql("fresh", REVISIONS)
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
         assert sql(database, preserved) == known
@@ -1710,6 +1760,111 @@ def contact_upgrade(fixture):
     assert sql(database, PREFLIGHT) == sql("fresh", PREFLIGHT)
 
 
+def check_local_auth_crl_races(database):  # noqa: PLR0915 — finite real-writer MVCC ceremony
+    """Exercise SQL monotonicity with two real management transactions.
+
+    Fixture DER bytes test storage shape/serialization only; cryptographic CRL
+    authenticity is exercised by the independent verifier integration tests.
+    """
+    environment = uuid.uuid4()
+    tenant = uuid.uuid4()
+    team = uuid.uuid4()
+    suffix = environment.hex
+    insert = """INSERT INTO aegaeon.environment_local_auth_crls
+        (environment_id,purpose,issuer_der_sha256,issuer_display,sha256_digest,
+         crl_der,crl_number,issuer_chain_der,this_update_epoch_secs,next_update_epoch_secs)
+        VALUES(%s,'mds',%s,'SQL concurrency fixture',%s,%s,%s,ARRAY[]::bytea[],100,200)"""
+    with psycopg.connect(dbname=database, autocommit=True) as observer:
+        observer.execute(
+            "INSERT INTO aegaeon.teams(id,name,slug) VALUES(%s,'SQL fixture',%s)",
+            (team, "race-" + suffix),
+        )
+        observer.execute(
+            "INSERT INTO aegaeon.tenants(id,team_id,slug,name,region) "
+            "VALUES(%s,%s,%s,'SQL fixture','local')",
+            (tenant, team, "race-" + suffix),
+        )
+        observer.execute(
+            "INSERT INTO aegaeon.environments(id,tenant_id,name,slug,issuer_host) "
+            "VALUES(%s,%s,'SQL fixture',%s,%s)",
+            (environment, tenant, "race-" + suffix, suffix + ".example"),
+        )
+        if password := os.environ.get("PGPASSWORD"):
+            observer.execute(
+                psycopg.sql.SQL("ALTER ROLE catalog_writer PASSWORD {}").format(
+                    psycopg.sql.Literal(password)
+                )
+            )
+        results = {}
+        for label, candidate in (("older", 1), ("equal", 2)):
+            issuer = hashlib.sha256((suffix + label).encode()).hexdigest()
+
+            def params(number, issuer=issuer):
+                der = f"SQL CRL fixture {number}".encode()
+                return (
+                    environment,
+                    issuer,
+                    hashlib.sha256(der).hexdigest(),
+                    der,
+                    number.to_bytes(20, "big"),
+                )
+
+            def competing_insert(candidate=candidate, params=params):
+                with psycopg.connect(dbname=database, user="catalog_writer") as writer:
+                    try:
+                        writer.execute(insert, params(candidate))
+                        writer.commit()
+                    except psycopg.Error as error:
+                        writer.rollback()
+                        return error.sqlstate, error.diag.message_primary
+                    return "success", "unexpected rollback acceptance"
+
+            with psycopg.connect(dbname=database, user="catalog_writer") as first:
+                holder = first.execute("SELECT pg_backend_pid()").fetchone()[0]
+                first.execute(insert, params(2))
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    competing = executor.submit(competing_insert)
+                    try:
+                        deadline = time.monotonic() + 4
+                        while True:
+                            waiting = observer.execute(
+                                "SELECT EXISTS(SELECT FROM pg_stat_activity "
+                                "WHERE datname=current_database() "
+                                "AND %s=ANY(pg_blocking_pids(pid)))",
+                                (holder,),
+                            ).fetchone()[0]
+                            if waiting:
+                                break
+                            if time.monotonic() >= deadline:
+                                message = "competing CRL insert did not wait for high-water commit"
+                                raise AssertionError(message)
+                            time.sleep(0.01)
+                        assert observer.execute(
+                            "SELECT count(*) FROM aegaeon.environment_local_auth_crl_highwater "
+                            "WHERE environment_id=%s AND issuer_der_sha256=%s",
+                            (environment, issuer),
+                        ).fetchone() == (0,)
+                    finally:
+                        first.commit()
+                    assert competing.result(timeout=5) == (
+                        "P0001",
+                        "local auth CRL rollback or replay rejected",
+                    )
+            assert observer.execute(
+                "SELECT crl_number,this_update_epoch_secs "
+                "FROM aegaeon.environment_local_auth_crl_highwater "
+                "WHERE environment_id=%s AND issuer_der_sha256=%s",
+                (environment, issuer),
+            ).fetchone() == ((2).to_bytes(20, "big"), 100)
+            assert observer.execute(
+                "SELECT count(*) FROM aegaeon.environment_local_auth_crls "
+                "WHERE environment_id=%s AND issuer_der_sha256=%s",
+                (environment, issuer),
+            ).fetchone() == (1,)
+            results[label] = "waited for real writer commit; P0001; number and time retained"
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in [
@@ -1747,7 +1902,9 @@ def main():
         fixture.restore()
         fixture.runtime_activation()
         fixture.challenge_grants()
+        crl_races = check_local_auth_crl_races("fresh")
         result = {
+            "local_auth_crl_highwater_concurrent_rollback_refusals": crl_races,
             "main_baseline": fixture.inventory["revision"],
             "main_migrations": len(fixture.inventory["files"]),
             "final_migrations": len(list(args.migrations.glob("*.sql"))),

@@ -8,6 +8,7 @@ mod tests;
 
 pub(crate) use parser::parse_reviewed_configuration_document;
 pub use parser::parse_runtime_configuration_document;
+pub(crate) use validation::validate_end_user_rp_host_and_origin;
 /// Bind contact verification and recovery policies to the database Environment.
 /// Each optional section is also validated by the typed document parser.
 pub(crate) fn validate_identity_policy_owners(

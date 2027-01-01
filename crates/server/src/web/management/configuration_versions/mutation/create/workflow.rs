@@ -19,6 +19,7 @@ use axum::{http::StatusCode, response::Response};
 use sqlx::PgPool;
 
 pub(super) async fn create_configuration_version_inner(
+    state: &crate::web::AppState,
     pool: &PgPool,
     params: &crate::web::management::TeamEnvironmentPath,
     session: &ManagementSession,
@@ -67,26 +68,7 @@ pub(super) async fn create_configuration_version_inner(
     }
     require_configuration_owner(&req.configuration_document, scope.environment, request_id)?;
     validate_draft(req, &environment_context, request_id)?;
-    let policy =
-        crate::web::management::configuration_documents::require_configuration_policy_for_request(
-            &req.configuration_document,
-            request_id,
-        )?;
-    crate::web::management::target_scope_boundary::validate_policy_scopes(
-        &mut tx,
-        scope.environment,
-        environment_context.active_configuration_version_id,
-        &policy,
-        request_id,
-    )
-    .await?;
-    crate::web::management::brand_assets::pins::require_staged(
-        &mut tx,
-        scope.environment,
-        &req.configuration_document,
-        request_id,
-    )
-    .await?;
+    validate_draft_policy_and_pins(&mut tx, state, &environment_context, req, request_id).await?;
     let prepared_document =
         prepare_configuration_document(&req.configuration_document, request_id)?;
 
@@ -121,6 +103,52 @@ pub(super) async fn create_configuration_version_inner(
     configuration_version_from_row_result(&row, request_id).map_err(|_| {
         management_internal_error(request_id, "Failed to read created configuration version")
     })
+}
+
+async fn validate_draft_policy_and_pins(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    state: &crate::web::AppState,
+    environment_context: &LockedEnvironmentMutationContext,
+    req: &CreateConfigurationVersionRequest,
+    request_id: &str,
+) -> Result<(), Response> {
+    let policy =
+        crate::web::management::configuration_documents::require_configuration_policy_for_request(
+            &req.configuration_document,
+            request_id,
+        )?;
+    if policy.local_authentication.is_some() || state.management.cfg.management_rp_id.is_some() {
+        crate::runtime_configuration::validate_end_user_rp_host_and_origin(
+            &environment_context.issuer_host,
+            &environment_context.issuer_url,
+            state.management.cfg.management_rp_id.as_deref(),
+        )
+        .map_err(|msg| {
+            error_response(
+                StatusCode::BAD_REQUEST,
+                "rp_boundary_conflict",
+                msg,
+                None,
+                Some(request_id),
+            )
+        })?;
+    }
+    crate::web::management::target_scope_boundary::validate_policy_scopes(
+        tx,
+        environment_context.scope.environment,
+        environment_context.active_configuration_version_id,
+        &policy,
+        request_id,
+    )
+    .await?;
+    crate::web::management::brand_assets::pins::require_staged(
+        tx,
+        environment_context.scope.environment,
+        &req.configuration_document,
+        request_id,
+    )
+    .await?;
+    Ok(())
 }
 
 fn validate_draft(

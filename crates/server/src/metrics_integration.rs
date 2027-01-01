@@ -1,9 +1,13 @@
 use aegaeon_observability::metrics::OAuthMetrics;
-use prometheus::{register_histogram, register_int_counter, register_int_counter_vec};
+use prometheus::{
+    register_gauge_vec, register_histogram, register_int_counter, register_int_counter_vec,
+};
 use std::sync::{Arc, OnceLock};
 use tokio::time::{interval, Duration};
 
-use crate::metrics_support::{metric_or_local, OptionalCounter, OptionalHistogram};
+use crate::metrics_support::{
+    metric_or_local, OptionalCounter, OptionalGaugeVec, OptionalHistogram,
+};
 
 /// OAuth metrics integration for server flows
 pub struct MetricsIntegration {
@@ -30,6 +34,126 @@ fn histogram_metric(name: &str, help: &str, buckets: Vec<f64>) -> OptionalHistog
             )
         },
     ))
+}
+
+fn gauge_vec_metric(name: &str, help: &str, labels: &[&str]) -> OptionalGaugeVec {
+    OptionalGaugeVec::new(metric_or_local(
+        register_gauge_vec!(name, help, labels),
+        name,
+        || prometheus::GaugeVec::new(prometheus::Opts::new(name, help), labels),
+    ))
+}
+
+pub const MDS_EXPIRY_WARNING_THRESHOLD_SECS: i64 = 7 * 86_400;
+pub const CRL_EXPIRY_WARNING_THRESHOLD_SECS: i64 = 48 * 3_600;
+
+static WEBAUTHN_MDS_SECONDS_UNTIL_STALE: std::sync::LazyLock<OptionalGaugeVec> =
+    std::sync::LazyLock::new(|| {
+        gauge_vec_metric(
+            "aegaeon_webauthn_mds_seconds_until_stale",
+            "Seconds remaining until the Environment's active FIDO MDS v3.1 snapshot reaches nextUpdate UTC midnight",
+            &["environment_id"],
+        )
+    });
+
+static WEBAUTHN_MDS_SNAPSHOT_SERIAL: std::sync::LazyLock<OptionalGaugeVec> =
+    std::sync::LazyLock::new(|| {
+        gauge_vec_metric(
+            "aegaeon_webauthn_mds_snapshot_serial",
+            "Serial number (no) of the Environment's active FIDO MDS v3.1 snapshot",
+            &["environment_id"],
+        )
+    });
+
+static WEBAUTHN_MDS_STALE: std::sync::LazyLock<OptionalGaugeVec> = std::sync::LazyLock::new(|| {
+    gauge_vec_metric(
+            "aegaeon_webauthn_mds_stale",
+            "1 when the Environment's active FIDO MDS v3.1 snapshot is stale or its signer is revoked, 0 otherwise",
+            &["environment_id"],
+        )
+});
+
+static WEBAUTHN_CRL_MIN_SECONDS_UNTIL_EXPIRED: std::sync::LazyLock<OptionalGaugeVec> =
+    std::sync::LazyLock::new(|| {
+        gauge_vec_metric(
+            "aegaeon_webauthn_crl_min_seconds_until_expired",
+            "Minimum seconds remaining until any active offline WebAuthn MDS or attestation CRL expires",
+            &["environment_id"],
+        )
+    });
+
+static WEBAUTHN_CRL_EXPIRED: std::sync::LazyLock<OptionalGaugeVec> = std::sync::LazyLock::new(
+    || {
+        gauge_vec_metric(
+            "aegaeon_webauthn_crl_expired",
+            "1 when one or more active offline WebAuthn MDS or attestation CRLs have expired, 0 otherwise",
+            &["environment_id"],
+        )
+    },
+);
+
+#[derive(Clone, Copy, Debug)]
+pub struct LocalAuthTrustExpirationSample {
+    pub mds_serial: Option<u64>,
+    pub mds_seconds_until_stale: Option<i64>,
+    pub mds_stale: bool,
+    pub crl_min_seconds_until_expired: Option<i64>,
+    pub crl_any_expired: bool,
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Prometheus gauge values use f64; MDS serials and epoch durations are well below 2^53"
+)]
+pub fn record_local_auth_trust_expiration(
+    environment_id: uuid::Uuid,
+    sample: LocalAuthTrustExpirationSample,
+) {
+    let env_label = environment_id.to_string();
+    let labels = [env_label.as_str()];
+    if let Some(serial) = sample.mds_serial {
+        WEBAUTHN_MDS_SNAPSHOT_SERIAL
+            .with_label_values(&labels)
+            .set(serial as f64);
+    }
+    if let Some(remaining) = sample.mds_seconds_until_stale {
+        WEBAUTHN_MDS_SECONDS_UNTIL_STALE
+            .with_label_values(&labels)
+            .set(remaining as f64);
+        if sample.mds_stale || remaining <= MDS_EXPIRY_WARNING_THRESHOLD_SECS {
+            tracing::warn!(
+                target: "local_auth_trust_expiration",
+                %environment_id,
+                mds_serial = ?sample.mds_serial,
+                seconds_until_stale = remaining,
+                stale = sample.mds_stale,
+                runbook = "Rotate offline FIDO MDS v3.1 snapshot via POST /api/v1/teams/{teamId}/environments/{environmentId}/localAuthMdsSnapshots before nextUpdate 00:00:00 UTC",
+                "offline FIDO MDS snapshot is stale or approaching nextUpdate cutoff"
+            );
+        }
+    }
+    WEBAUTHN_MDS_STALE
+        .with_label_values(&labels)
+        .set(if sample.mds_stale { 1.0 } else { 0.0 });
+
+    if let Some(min_crl_secs) = sample.crl_min_seconds_until_expired {
+        WEBAUTHN_CRL_MIN_SECONDS_UNTIL_EXPIRED
+            .with_label_values(&labels)
+            .set(min_crl_secs as f64);
+        if sample.crl_any_expired || min_crl_secs <= CRL_EXPIRY_WARNING_THRESHOLD_SECS {
+            tracing::warn!(
+                target: "local_auth_trust_expiration",
+                %environment_id,
+                min_seconds_until_expired = min_crl_secs,
+                expired = sample.crl_any_expired,
+                runbook = "Refresh offline MDS and attestation CRLs via POST /api/v1/teams/{teamId}/environments/{environmentId}/localAuthCrls before nextUpdate",
+                "offline WebAuthn CRL is expired or approaching nextUpdate cutoff"
+            );
+        }
+    }
+    WEBAUTHN_CRL_EXPIRED
+        .with_label_values(&labels)
+        .set(if sample.crl_any_expired { 1.0 } else { 0.0 });
 }
 
 static REFRESH_BINDINGS_TOTAL: std::sync::LazyLock<OptionalCounter> =
@@ -327,4 +451,15 @@ pub(crate) fn record_management_session_failure(operation: &'static str, class: 
     MANAGEMENT_SESSION_FAILURES
         .with_label_values(&[operation, class])
         .inc();
+}
+
+/// Optional offline trust is unavailable without stopping unrelated flows.
+pub(crate) fn record_optional_local_auth_trust_failure() {
+    static FAILURES: std::sync::LazyLock<OptionalCounter> = std::sync::LazyLock::new(|| {
+        int_counter_metric(
+            "aegaeon_local_auth_trust_optional_sync_failures_total",
+            "Optional offline trust synchronization failures",
+        )
+    });
+    FAILURES.inc();
 }

@@ -43,6 +43,19 @@ pub(super) fn validate_runtime_configuration_document(
             "issuerUrl does not match environment",
         ));
     }
+    if let Some(local_auth) = &document.policy.local_authentication {
+        validate_local_auth_rp_boundary(issuer_host, issuer_url)?;
+        local_auth
+            .validate(
+                &document.policy.acr_values_supported,
+                document.policy.local_password_acr.as_deref(),
+            )
+            .map_err(|_| {
+                RuntimeConfigurationError::InvalidDocument(
+                    "configurationDocument.policy.localAuthentication is invalid",
+                )
+            })?;
+    }
     if let Some(jit) = document
         .federation
         .as_ref()
@@ -186,4 +199,47 @@ fn is_sensitive_key_store_public_config_key(key: &str) -> bool {
     ]
     .iter()
     .any(|needle| normalized.contains(needle))
+}
+
+pub(crate) fn validate_end_user_rp_host_and_origin(
+    issuer_host: &str,
+    issuer_url: &str,
+    management_rp_id: Option<&str>,
+) -> Result<(), &'static str> {
+    if issuer_host.is_empty()
+        || issuer_host.len() > 253
+        || issuer_host.starts_with('.')
+        || issuer_host.ends_with('.')
+        || issuer_host.parse::<std::net::IpAddr>().is_ok()
+        || !issuer_host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+    {
+        return Err("issuerHost is not a canonical lowercase DNS RP ID");
+    }
+    if issuer_url != format!("https://{issuer_host}") {
+        return Err("issuerUrl must equal exact https://{issuerHost} for WebAuthn RP origin");
+    }
+    if let Some(mgmt_rp) = management_rp_id {
+        if aegaeon_pure::local_auth::challenge::rp_ids_overlap(issuer_host, mgmt_rp) {
+            return Err(
+                "Environment end-user RP ID overlaps with configured management WebAuthn RP ID",
+            );
+        }
+    }
+    Ok(())
+}
+
+fn validate_local_auth_rp_boundary(
+    issuer_host: &str,
+    issuer_url: &str,
+) -> Result<(), RuntimeConfigurationError> {
+    validate_end_user_rp_host_and_origin(issuer_host, issuer_url, None)
+        .map_err(RuntimeConfigurationError::InvalidDocument)
 }

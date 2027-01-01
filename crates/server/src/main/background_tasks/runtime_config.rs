@@ -35,6 +35,13 @@ pub(super) fn spawn_observed_runtime_config_monitor_task(
             && crate::organizations::request_work::async_store::task_owner()?.is_none(),
         "observed monitor requires one Environment, a finite interval and no enclosing work"
     );
+    let interval_secs = if state.management.local_auth_trust_replica.is_some() {
+        interval_secs.min(
+            crate::web::management::local_auth_trust::replica::LOCAL_AUTH_TRUST_SYNC_INTERVAL_SECS,
+        )
+    } else {
+        interval_secs
+    };
     let monitor = RuntimeConfigMonitor::from_state(state, runtime_config);
     let restart = monitor.runtime_restart().clone();
     let issuer_host = monitor.issuer_host().to_owned();

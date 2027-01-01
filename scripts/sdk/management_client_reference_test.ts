@@ -119,6 +119,27 @@ function createFetchQueue(
   return { fetchImpl, calls };
 }
 
+async function testTrustRetirement(): Promise<void> {
+  const queue = createFetchQueue([false, true].map(expected => (call: FetchCall) => {
+    assert.equal(call.method, "POST");
+    assert.ok(call.url.endsWith("/localAuthTrustAnchors/root/retire"));
+    assert.equal(call.headers.get("if-match"), '"revision"');
+    assert.equal(call.headers.get("x-aegaeon-management-step-up"), "proof");
+    assert.deepEqual(parseJsonBody(call), { reason: "rotate", retireDependentCrls: expected });
+    return mockResponse({ jsonBody: { id: "root" } });
+  }));
+  const client = createManagementClient({
+    baseUrl: "https://admin.example.test", fetchImpl: queue.fetchImpl,
+    sessionStore: createInMemoryManagementSessionStore({ origin: "https://admin.example.test", csrfToken: "csrf" }),
+  });
+  const input = { teamId: "team", environmentId: "env", anchorId: "root",
+    ifMatch: '"revision"', stepUpToken: "proof", reason: "rotate" };
+  await client.retireLocalAuthTrustAnchor(input);
+  await client.retireLocalAuthTrustAnchor({ ...input, retireDependentCrls: true });
+  assert.equal(queue.calls.length, 2);
+  pass("Trust retirement requires explicit consent to supersede dependent CRLs");
+}
+
 async function testLtiRegistrationOperations(): Promise<void> {
   const pathParams = { teamId: "team/one", environmentId: "env/one" };
   const clientId = "tool/é?one";
@@ -3072,6 +3093,7 @@ async function main() {
   await testApplicationAuthorization();
   await testOrganizationOperations();
   await testLocalAttributes();
+  await testTrustRetirement();
   await testLtiRegistrationOperations();
   await testAttributeSnapshotDuringCsrfPriming();
 

@@ -52,6 +52,9 @@ def cases():
         ("end_user_recovery_codes", "verifier"),
         ("end_user_webauthn_credentials", "x5c"),
         ("end_user_webauthn_credentials", "public_key"),
+        ("end_user_recovery_requests", "recovery_session_id"),
+        ("end_user_recovery_permits", "recovery_session_id"),
+        ("end_user_recovery_permits", "recovery_session_expires_at"),
     ):
         for route in (
             "set",
@@ -66,6 +69,7 @@ def cases():
         ("end_user_totp_factors", "encrypted_seed"),
         ("end_user_recovery_codes", "lookup_id"),
         ("end_user_recovery_requests", "request_id"),
+        ("end_user_recovery_permits", "request_id"),
     ):
         for route in ("direct", "nested_set"):
             yield f"{table}_column_insert_{route}", table, f"INSERT({column})", route
@@ -167,6 +171,34 @@ def verify_case(db, fixture, names, url, case):
 def verify_factor_management_privileges(fixture, names, url):
     failures = {}
     with psycopg.connect(url, autocommit=True) as db:
+        for table in (
+            "environment_local_auth_trust_state",
+            "environment_local_auth_trust_anchors",
+            "environment_local_auth_mds_snapshots",
+            "environment_local_auth_crls",
+        ):
+            assert db.execute(
+                "SELECT has_any_column_privilege(%s,%s,'INSERT,UPDATE,REFERENCES'),"
+                "has_table_privilege(%s,%s,'DELETE,TRUNCATE,TRIGGER,MAINTAIN')",
+                (names["runtime"], "aegaeon." + table, names["runtime"], "aegaeon." + table),
+            ).fetchone() == (False, False), table
+            assert db.execute(
+                "SELECT has_table_privilege(%s,%s,'SELECT,INSERT')",
+                (names["management"], "aegaeon." + table),
+            ).fetchone() == (True,), table
+        for role in (names["runtime"], names["management"]):
+            assert db.execute(
+                "SELECT has_any_column_privilege(%s,"
+                "'aegaeon.environment_local_auth_crl_highwater','INSERT,UPDATE,REFERENCES'),"
+                "has_table_privilege(%s,'aegaeon.environment_local_auth_crl_highwater',"
+                "'DELETE,TRUNCATE,TRIGGER,MAINTAIN')",
+                (role, role),
+            ).fetchone() == (False, False), role
+            assert db.execute(
+                "SELECT has_function_privilege(%s,'aegaeon.issue_local_factor_recovery_permit"
+                "(uuid,uuid,uuid,text,bigint,bigint,uuid,uuid)','EXECUTE')",
+                (role,),
+            ).fetchone() == (True,), role
         db.execute("CREATE ROLE factor_boundary_reader NOLOGIN")
         db.execute("CREATE ROLE factor_boundary_bridge NOLOGIN")
         for case in cases():

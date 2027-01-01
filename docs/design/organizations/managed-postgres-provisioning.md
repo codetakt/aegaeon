@@ -1,6 +1,6 @@
 # PostgreSQL administrator provisioning boundary
 
-Last updated: 2026-11-19
+Last updated: 2026-12-31
 
 Status: current implementation baseline
 
@@ -141,7 +141,8 @@ ownership provisioning again after migration before the following grants.
 
 With `PGHOST`, `PGDATABASE` and the installation administrator's authentication
 configured securely, apply the reviewed ordinary application allowlist and then
-the protected Organizations grants:
+the protected Organizations grants while serving writers are stopped. The
+following example uses one combined primary-runtime and management login:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -v runtime_role=aegaeon_runtime \
@@ -156,17 +157,47 @@ The first invocation validates the ordinary grants and rolls them back. Both
 scripts default to rollback; `commit=true` explicitly persists the transaction.
 Reapplying these grants is idempotent. They check the subject-ownership privilege
 boundary before and after applying permissions and refuse incompatible existing
-authority rather than silently revoking it.
+authority outside the reviewed split-role narrowing described below.
 
-Apply `provision-organizations.sql` only to the primary runtime login. For a
-distinct management writer, run `provision-runtime.sql` with `runtime_role` set
-to that writer and `authority_runtime_role` set to the primary login. The latter
-defaults to `runtime_role` for the ordinary one-credential procedure. Global
-catalog preflight must retain the actual snapshot-entry grantee; it cannot be
-renamed to the management target. The target independently passes
+Apply `provision-organizations.sql` only to the primary runtime login. When
+primary and management logins are separate, pass the same canonical
+`management_runtime_role` to **both** ordinary provisioning invocations. Set
+`authority_runtime_role` to the primary login in both, including the invocation
+whose `runtime_role` is the management writer:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v runtime_role=aegaeon_runtime \
+  -v authority_runtime_role=aegaeon_runtime \
+  -v management_runtime_role=aegaeon_management -v commit=true \
+  -f scripts/operations/provision-runtime.sql
+psql -X -v ON_ERROR_STOP=1 -v runtime_role=aegaeon_management \
+  -v authority_runtime_role=aegaeon_runtime \
+  -v management_runtime_role=aegaeon_management -v commit=true \
+  -f scripts/operations/provision-runtime.sql
+psql -X -v ON_ERROR_STOP=1 -v runtime_role=aegaeon_runtime -v commit=true \
+  -f scripts/operations/provision-organizations.sql
+```
+
+Validate each ordinary invocation first with `commit=true` omitted, then persist
+both as shown. An omitted `management_runtime_role` defaults to `runtime_role`,
+preserving the combined-role procedure; omitting it independently on the two
+split invocations would retain trust-management writes on the primary login.
+With the explicit split assignment, reapplication revokes the primary login's
+local-auth trust-state, anchor, MDS-snapshot and CRL INSERT/UPDATE grants,
+including the allowlisted column UPDATE grants. It idempotently converges to
+trust reads and the required replica-observation writes for the primary, while
+the canonical management login retains the reviewed trust-management writes.
+Neither login receives direct CRL high-water writes. This intentional narrowing
+is part of the ordinary procedure; unrelated incompatible authority still causes
+preflight refusal.
+
+Global catalog preflight must retain the actual primary snapshot-entry grantee;
+it cannot be renamed to the management target. Each target independently passes
 `subject_history_check_runtime_role` before and after grants. This adds no
-snapshot/history function authority to the management writer. The additional
-LTI writer and lifecycle-read grants are specified in the
+snapshot/history function authority to the management writer. Re-run both
+ordinary invocations after migration or restoration, including in the
+stopped-writer live Staging rehearsal for the same candidate commit. The
+additional LTI writer and lifecycle-read grants are specified in the
 [LTI operator procedure](../../operations/lti-platform.md#release-local-attributes).
 
 The ordinary script explicitly lists the current application tables, grants

@@ -358,6 +358,137 @@ export type StagedBrandAsset = {
   bytes: number;
 };
 
+export type LocalAuthTrustPurpose = "mds" | "attestation";
+
+export type LocalAuthTrustAnchor = {
+  id: string;
+  environmentId: string;
+  purpose: LocalAuthTrustPurpose;
+  label: string;
+  sha256Digest: string;
+  subjectDerSha256: string;
+  spkiDerSha256: string;
+  notBeforeEpochSecs: number;
+  notAfterEpochSecs: number;
+  status: string;
+  createdAt: string;
+  retiredAt?: string | null;
+};
+
+export type ListLocalAuthTrustAnchorsResponse = {
+  trustAnchors: LocalAuthTrustAnchor[];
+  trustFingerprint: string;
+};
+
+export type LocalAuthMdsSnapshotStatus = {
+  serial: number;
+  digest: string;
+  nextUpdateEpochSecs: number;
+  nextUpdate: string;
+  secondsUntilStale: number;
+  warningThresholdReached: boolean;
+  stale: boolean;
+  signerValid: boolean;
+  modelCount: number;
+  active: boolean;
+  stagedAt: string;
+  activatedAt?: string | null;
+};
+
+export type LocalAuthCrlStatus = {
+  id: string;
+  purpose: LocalAuthTrustPurpose;
+  issuer: string;
+  issuerDerSha256: string;
+  digest: string;
+  thisUpdateEpochSecs: number;
+  thisUpdate: string;
+  nextUpdateEpochSecs: number;
+  nextUpdate: string;
+  secondsUntilExpired: number;
+  warningThresholdReached: boolean;
+  expired: boolean;
+};
+
+export type ReplicaDigestAgreementStatus = {
+  expectedTrustFingerprint: string;
+  expectedMdsSerial?: number | null;
+  expectedMdsDigest?: string | null;
+  expectedCrlSetDigest: string;
+  observedReplicaCount: number;
+  agreeingReplicaCount: number;
+  allReplicasAgree: boolean;
+};
+
+export type LocalAuthTrustStatusResponse = {
+  environmentId: string;
+  revision: number;
+  trustFingerprint: string;
+  mdsMaxSerial: number;
+  managementStepUpActive: boolean;
+  acknowledgeNoRecoveryPathActive: boolean;
+  activeMdsSnapshot?: LocalAuthMdsSnapshotStatus | null;
+  activeCrls: LocalAuthCrlStatus[];
+  replicaDigestAgreement: ReplicaDigestAgreementStatus;
+  hygieneWarnings?: string[];
+};
+
+export type UserLocalFactorsResponse = {
+  userId: string;
+  webauthnCredentials: {
+    id: string;
+    credentialIdSha256: string;
+    coseAlgorithm: number;
+    signCount: number;
+    backupEligible: boolean;
+    backupState: boolean;
+    aaguid: string;
+    requestedConveyance: string;
+    registeredAtEpochSecs: number;
+    securityRevision: number;
+    status: string;
+    revokedAtEpochSecs?: number | null;
+  }[];
+  totpFactors: {
+    id: string;
+    algorithm: string;
+    envelopeVersion: number;
+    wrappingKeyId: string;
+    securityRevision: number;
+    status: string;
+    revokedAtEpochSecs?: number | null;
+  }[];
+  recoveryCodes: {
+    activeCount: number;
+    redeemedCount: number;
+    revokedCount: number;
+  };
+};
+
+export type RecoveryPermitPurpose = "webauthn" | "totp";
+
+export type RecoveryRequestInspectionResponse = {
+  environmentId: string;
+  endUserId: string;
+  subject: string;
+  issuedAtEpochSecs: number;
+  recoverySessionExpiresAtEpochSecs: number;
+  passwordVerified: boolean;
+  recoveryCodeVerified: boolean;
+  notificationState: string;
+  permitIssued: boolean;
+  identityVerificationNote: string;
+};
+
+export type IssueRecoveryPermitResponse = {
+  environmentId: string;
+  endUserId: string;
+  purpose: RecoveryPermitPurpose;
+  approvedAtEpochSecs: number;
+  expiresAtEpochSecs: number;
+  approvalEvidenceId: string;
+};
+
 export type CreateConfigurationVersionRequest = {
   baseConfigurationVersionId: string;
   configurationDocument: unknown;
@@ -1298,6 +1429,100 @@ export type ManagementClient = {
     environmentId: string;
     png: string;
   }): Promise<StagedBrandAsset>;
+  getLocalAuthTrustStatus(input: {
+    teamId?: string | null;
+    environmentId: string;
+  }): Promise<LocalAuthTrustStatusResponse>;
+  listLocalAuthTrustAnchors(input: {
+    teamId?: string | null;
+    environmentId: string;
+  }): Promise<ListLocalAuthTrustAnchorsResponse>;
+  createLocalAuthTrustAnchor(input: {
+    teamId?: string | null;
+    environmentId: string;
+    ifMatch: string;
+    stepUpToken?: string | null;
+    purpose: LocalAuthTrustPurpose;
+    label: string;
+    certificateDerBase64: string;
+    reason: string;
+  }): Promise<LocalAuthTrustAnchor>;
+  retireLocalAuthTrustAnchor(input: {
+    teamId?: string | null;
+    environmentId: string;
+    anchorId: string;
+    ifMatch: string;
+    stepUpToken?: string | null;
+    reason: string;
+    retireDependentCrls?: boolean;
+  }): Promise<LocalAuthTrustAnchor>;
+  uploadLocalAuthMdsSnapshot(input: {
+    teamId?: string | null;
+    environmentId: string;
+    ifMatch: string;
+    compactJws: string;
+    activate?: boolean;
+    reason: string;
+  }): Promise<LocalAuthMdsSnapshotStatus>;
+  activateLocalAuthMdsSnapshot(input: {
+    teamId?: string | null;
+    environmentId: string;
+    digest: string;
+    ifMatch: string;
+    reason: string;
+  }): Promise<LocalAuthMdsSnapshotStatus>;
+  uploadLocalAuthCrl(input: {
+    teamId?: string | null;
+    environmentId: string;
+    ifMatch: string;
+    purpose: LocalAuthTrustPurpose;
+    crlDerBase64: string;
+    issuerChainDerBase64?: string[];
+    reason: string;
+  }): Promise<LocalAuthCrlStatus>;
+  getUserLocalFactors(input: {
+    teamId?: string | null;
+    environmentId: string;
+    userId: string;
+  }): Promise<UserLocalFactorsResponse>;
+  revokeUserWebauthnFactor(input: {
+    teamId?: string | null;
+    environmentId: string;
+    userId: string;
+    factorId: string;
+    expectedSecurityRevision: number;
+    reason: string;
+  }): Promise<UserLocalFactorsResponse>;
+  revokeUserTotpFactor(input: {
+    teamId?: string | null;
+    environmentId: string;
+    userId: string;
+    factorId: string;
+    expectedSecurityRevision: number;
+    reason: string;
+  }): Promise<UserLocalFactorsResponse>;
+  revokeAllUserLocalFactors(input: {
+    teamId?: string | null;
+    environmentId: string;
+    userId: string;
+    reason: string;
+  }): Promise<UserLocalFactorsResponse>;
+  getRecoveryRequestByExactId(input: {
+    teamId?: string | null;
+    environmentId: string;
+    requestId: string;
+    stepUpToken?: string | null;
+  }): Promise<RecoveryRequestInspectionResponse>;
+  issueRecoveryPermit(input: {
+    teamId?: string | null;
+    environmentId: string;
+    requestId: string;
+    ifMatch: string;
+    stepUpToken?: string | null;
+    purpose: RecoveryPermitPurpose;
+    permitTtlSeconds?: number | null;
+    reason: string;
+  }): Promise<IssueRecoveryPermitResponse>;
   listConfigurationVersions(input: {
     teamId?: string | null;
     environmentId: string;

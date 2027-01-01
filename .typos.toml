@@ -71,3 +71,9 @@ extend-exclude = [
     "tests/vectors/",
     "tests/verified_core_wasm/vectors/",
 ]
+
+# PostgreSQL truncates generated constraint identifiers to NAMEDATALEN.
+# These exact prefixes occur as catalog JSON names, not prose spellings.
+[type.sql]
+extend-glob = ["*.sql"]
+extend-ignore-re = ['"name":"environment_local_auth_(?:replica_observ|trust_anc)_[a-z_]+"']

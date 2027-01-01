@@ -25,7 +25,7 @@ pub(crate) const CATALOG_OWNER_ROLES: [&str; 2] = [
 ];
 
 fn security_catalog_migration() -> &'static str {
-    crate::organization_schema::component!("local_authority_two_axis_catalog")
+    crate::organization_schema::component!("local_auth_management_catalog")
 }
 
 fn compiled_function_owner(name: &str) -> &'static str {
@@ -107,7 +107,7 @@ fn base_definition_sources() -> [(&'static str, &'static str); 15] {
     ]
 }
 
-fn later_definition_sources() -> [(&'static str, &'static str); 13] {
+fn later_definition_sources() -> [(&'static str, &'static str); 15] {
     [
         (
             MANAGEMENT_MIGRATION,
@@ -152,6 +152,17 @@ fn later_definition_sources() -> [(&'static str, &'static str); 13] {
         ),
         (
             crate::organization_schema::component!("local_factor_catalog"),
+            "CREATE OR REPLACE FUNCTION aegaeon.",
+        ),
+        // Keep the two-axis guard definitions when the following migration
+        // replaces only the catalog checker. A newer checker is not a complete
+        // replacement for every earlier protected function implementation.
+        (
+            crate::organization_schema::component!("local_authority_two_axis_catalog"),
+            "CREATE FUNCTION aegaeon.",
+        ),
+        (
+            crate::organization_schema::component!("local_authority_two_axis_catalog"),
             "CREATE OR REPLACE FUNCTION aegaeon.",
         ),
         (security_catalog_migration(), "CREATE FUNCTION aegaeon."),
@@ -343,6 +354,55 @@ pub(super) fn physical_contract_hash() -> Result<String, HistoryInputError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_axis_guard_definitions_survive_later_catalog_overrides() {
+        let definitions = compiled_definitions().unwrap();
+        let inherited = crate::organization_schema::component!("local_authority_two_axis_catalog");
+        for name in [
+            "subject_history_retired_factor_guard",
+            "subject_history_password_incarnation_guard",
+            "subject_history_factor_guard",
+            "organization_identity_credential_guard",
+        ] {
+            let marker = format!("FUNCTION aegaeon.{name}(");
+            let expected = inherited
+                .split_once(&marker)
+                .unwrap()
+                .1
+                .split_once("$function$;")
+                .unwrap()
+                .0;
+            let actual = definitions[name]
+                .split_once('(')
+                .unwrap()
+                .1
+                .split_once("$function$;")
+                .unwrap()
+                .0;
+            assert_eq!(
+                actual, expected,
+                "two-axis implementation lost from compiled closure"
+            );
+        }
+        let latest = security_catalog_migration()
+            .split_once("FUNCTION aegaeon.subject_history_preflight(")
+            .unwrap()
+            .1
+            .split_once("$function$;")
+            .unwrap()
+            .0;
+        let actual = definitions["subject_history_preflight"]
+            .split_once('(')
+            .unwrap()
+            .1
+            .split_once("$function$;")
+            .unwrap()
+            .0;
+        assert_eq!(
+            actual, latest,
+            "latest checker must still override its predecessor"
+        );
+    }
     #[test]
     fn every_compiled_revision_including_final_hash_is_required() {
         let manifest = "h1:aggregate\n1_first.sql h1:AAAA\n2_final.sql h1:BBBB\n";

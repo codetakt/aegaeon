@@ -36,6 +36,8 @@ fn environment_identity_routes() -> Router<AppState> {
     topology::environment_identity_routes()
         .merge(configuration_versions::routes())
         .merge(super::brand_assets::routes())
+        .merge(super::local_auth_trust::routes())
+        .merge(super::local_auth_recovery::routes())
         .merge(oauth_profiles::routes())
         .merge(connections::routes())
 }
@@ -61,6 +63,7 @@ pub fn router(mgmt: ManagementState) -> Router<AppState> {
         .merge(key_stores::routes())
         .merge(users::routes())
         .merge(user_credentials::routes())
+        .merge(super::local_auth_factors::routes())
         .merge(user_inventory::routes())
         .merge(environment_recovery_routes())
         .merge(account_link::routes())

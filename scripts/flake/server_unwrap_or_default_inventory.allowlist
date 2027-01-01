@@ -71,3 +71,15 @@ crates/server/src/web/management/brand_assets/pins.rs:    let hashes = refs.map(
 
 # A presentation with no configured favicon contributes an empty HTML fragment.
 crates/server/src/web/presentation.rs:            .unwrap_or_default();
+
+# A first observation has no process-local high-water entry. Database floors,
+# full trust authentication and the independently provisioned durable receipt
+# are checked before this empty accumulator is advanced. Lock, read and decode
+# failures propagate; they never become a new observation.
+crates/server/src/web/management/local_auth_trust/replica.rs:            .unwrap_or_default();
+
+# A successfully opened explicit genesis receipt may not yet contain this
+# environment. Only that absent map entry starts an empty accumulator. Missing,
+# malformed, replaced or foreign receipts fail before this point; existing
+# entries are checked before advance, including retired-issuer CRL floors.
+crates/server/src/web/management/local_auth_trust/replica/receipt.rs:        let next = previous.unwrap_or_default().advance(bundle);

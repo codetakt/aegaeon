@@ -4,6 +4,12 @@
 mod certificate;
 mod metadata;
 mod storage;
+pub(crate) use certificate::crl_reaches_anchor;
+pub use certificate::{
+    inspect_and_authenticate_crl_der, inspect_structural_crl_der, inspect_trust_anchor_der,
+    VerifiedCrlInfo, VerifiedTrustAnchorInfo,
+};
+pub(crate) use metadata::mds_reaches_anchor;
 pub use metadata::Snapshot;
 
 use aegaeon_crypto::{hash::sha256_digest, public_key::validate_ec_verification_point, signature};
@@ -374,3 +380,5 @@ impl Context<'_> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::assert_ordinary_passkey_vectors;

@@ -227,3 +227,45 @@ async fn postgres_organizations_runtime_assembly_unbound_bootstrap_refused() -> 
     .await;
     f.cleanup(result.map_err(Into::into)).await
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL and Redis; running monitor rechecks installation RP boundaries"]
+async fn shared_redis_organizations_observed_monitor_rejects_installation_rp_conflict() -> TestResult
+{
+    let f = Fixture::new().await?;
+    let control = witness(&f).await?;
+    let mut state = test_app_state(f.pool.clone(), &f.env)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    state.management = state
+        .management
+        .clone()
+        .with_management_rp_id(Some(f.env.issuer_host.clone()));
+    let result = async {
+        let configuration = loaded(&f).await?;
+        let monitor = RuntimeConfigMonitor::from_state(&state, &configuration);
+        control.run(monitor.check_revision()).await?;
+        anyhow::ensure!(state.runtime_restart.is_requested());
+        anyhow::ensure!(matches!(
+            state
+                .runtime_restart
+                .request()
+                .ok_or_else(|| anyhow::anyhow!("restart request"))?
+                .reason(),
+            RuntimeRestartReason::RuntimeAuthorityUnavailable { .. }
+        ));
+        anyhow::ensure!(control.pending().await? == 0);
+        anyhow::ensure!(
+            state
+                .runtime_authority
+                .revision()?
+                .active_configuration_document_fingerprint()
+                == configuration.active_configuration_document_fingerprint
+        );
+        Ok(())
+    }
+    .await;
+    state.db_pool.close().await;
+    let cleanup = control.finish().await.map_err(Into::into);
+    f.cleanup(result.map_err(Into::into).and(cleanup)).await
+}

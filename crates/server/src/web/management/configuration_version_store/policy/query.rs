@@ -99,6 +99,7 @@ SELECT
   upstream_jwks_cache_max_entries
 , token_exchange
 , client_credentials
+, local_authentication
 FROM aegaeon.environment_policies
 WHERE environment_id = $1
 ";

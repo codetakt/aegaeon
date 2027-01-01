@@ -40,6 +40,7 @@ mod local_auth;
 mod local_auth_audit;
 mod local_auth_recovery;
 mod local_auth_support;
+mod local_auth_trust_runtime;
 mod logout_confirmation;
 mod logout_context;
 mod logout_dispatch;

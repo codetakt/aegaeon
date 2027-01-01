@@ -16,6 +16,11 @@ These variables control the management API served under `/api/v1/*` (control pla
 
 | Variable | Default | Scope | Notes |
 | --- | --- | --- | --- |
+| `AEGAEON_LOCAL_AUTH_EXPECTED_REPLICA_IDS` | `[]` | `system` | JSON array of up to 256 unique stable replica IDs. Startup validates this inventory. Agreement requires fresh observations from the expected replicas. |
+| `AEGAEON_LOCAL_AUTH_REPLICA_ID` | _unset_ | `system` | Stable ID for this serving replica, 1–128 ASCII letters, digits or `._-`. Set together with the receipt path. Startup requires membership in the expected inventory. |
+| `AEGAEON_LOCAL_AUTH_TRUST_RECEIPT` | _unset_ | `system` | Absolute path to the pre-provisioned durable local trust receipt for this replica. Startup rejects a relative path or an incomplete ID and path pair. |
+| `AEGAEON_MANAGEMENT_WEBAUTHN_RP_ID` | _unset_ | `control-plane` | Management WebAuthn relying party ID. The server checks for overlap with the end-user RP ID during policy activation and runtime validation. |
+| `AEGAEON_RC8_TOTP_SHA1_CONTRACT_CONFIRMED` | `false` | `system` | Set `true` only after confirming the RC-8 provider contract for TOTP with SHA-1. Empty or `false` leaves the gate closed. Any other value fails startup. |
 | `AEGAEON_MANAGEMENT_ALLOWED_ORIGINS` | _removed_ | `control-plane` | Removed startup-environment fallback. Comma-separated browser origins (scheme+host+port) that are allowed to call write endpoints. In the supported server runtime, `aegaeon.control_plane_policies.management_allowed_origins` is authoritative. |
 | `AEGAEON_MANAGEMENT_COOKIE_SECURE` | _removed_ | `system` | Removed legacy bootstrap override. Management cookies always include the `Secure` attribute; startup fails closed if this variable is present. |
 | `AEGAEON_MANAGEMENT_ISSUER_BASE_DOMAIN` | _removed_ | `control-plane` | Removed startup-environment fallback. DNS base domain used when generating issuer hosts for new Environments (the issuer host itself is stored per Environment). In the supported server runtime, `aegaeon.control_plane_policies.management_issuer_base_domain` is authoritative. |

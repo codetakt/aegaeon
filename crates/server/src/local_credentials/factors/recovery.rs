@@ -1,6 +1,9 @@
 //! No application session or recovery shortcuts. The caller independently
 //! authorizes approval and supplies only references to its verified evidence.
-use super::{async_store, exactly_one, AccountFactors, FactorError, PgConnection, Row, Uuid};
+use super::{
+    async_store, exactly_one, AccountFactors, FactorError, PgConnection, Postgres, Row,
+    Transaction, Uuid,
+};
 use crate::dcr_persistence::admitted_connection::AdmittedConnection;
 use crate::local_credentials::{hash_password, verify_password_or_dummy};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -304,22 +307,64 @@ impl AccountFactors {
             return Err(FactorError::Invalid);
         }
         self.write(async |db| {
-            exactly_one(sqlx::query(concat!("INSERT INTO aegaeon.end_user_recovery_permits
-                (environment_id,end_user_id,request_id,recovery_session_id,recovery_session_expires_at,
-                 purpose,approved_at,permit_ttl,expires_at,approved_by,approval_evidence_id)
-                SELECT environment_id,end_user_id,request_id,recovery_session_id,recovery_session_expires_at,
-                       $4,$5,$6,LEAST(recovery_session_expires_at,$5::bigint+$6::bigint),$7,$8
-                FROM aegaeon.end_user_recovery_requests
-                WHERE environment_id=$1 AND end_user_id=$2 AND request_id=$3
-                  AND issued_at<=$5 AND $5<recovery_session_expires_at AND closed_at IS NULL
-                  AND (notification_state='delivered' AND notified_at<=$5
-                    OR notification_state='not_applicable' AND ", no_notification_contact!(), ")
-                ON CONFLICT DO NOTHING"))
-                .bind(self.environment).bind(self.user).bind(request_id).bind(kind.purpose())
-                .bind(now).bind(i64::from(ttl.get())).bind(approval.administrator_id).bind(approval.evidence_id)
-                .execute(&mut *db).await?.rows_affected())?;
-            self.recovery_audit(db,"auth.local.factorRecovery.approved.v1",approval).await
-        }).await
+            self.approve_on(db, request_id, kind, now, ttl, approval)
+                .await
+                .map(|_| ())
+        })
+        .await
+    }
+
+    /// Enroll a verified management decision in its caller-owned transaction.
+    /// The executor copies the browser-session secret only inside PostgreSQL;
+    /// neither this API nor a management role needs to select that secret.
+    pub(crate) async fn approve_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        request_id: Uuid,
+        kind: FactorKind,
+        now: i64,
+        ttl: NonZeroU32,
+        approval: RecoveryApproval,
+    ) -> Result<(i64, i64), FactorError> {
+        self.lock_account_on(tx).await?;
+        self.approve_on(tx, request_id, kind, now, ttl, approval)
+            .await
+    }
+
+    async fn approve_on(
+        &self,
+        db: &mut PgConnection,
+        request_id: Uuid,
+        kind: FactorKind,
+        now: i64,
+        ttl: NonZeroU32,
+        approval: RecoveryApproval,
+    ) -> Result<(i64, i64), FactorError> {
+        if now < 0
+            || request_id.is_nil()
+            || approval.administrator_id.is_nil()
+            || approval.evidence_id.is_nil()
+        {
+            return Err(FactorError::Invalid);
+        }
+        let times = sqlx::query_as(
+            "SELECT approved_at,expires_at FROM aegaeon.issue_local_factor_recovery_permit(
+                $1,$2,$3,$4,$5,$6,$7,$8)",
+        )
+        .bind(self.environment)
+        .bind(self.user)
+        .bind(request_id)
+        .bind(kind.purpose())
+        .bind(now)
+        .bind(i64::from(ttl.get()))
+        .bind(approval.administrator_id)
+        .bind(approval.evidence_id)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or(FactorError::Invalid)?;
+        self.recovery_audit(db, "auth.local.factorRecovery.approved.v1", approval)
+            .await?;
+        Ok(times)
     }
 
     /// Obtain a stored permit only through its authenticated recovery session.

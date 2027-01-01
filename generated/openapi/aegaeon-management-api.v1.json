@@ -6694,6 +6694,918 @@
         }
       }
     },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/localAuthCrls": {
+      "post": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "upload_local_auth_crl",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact strong trust ETag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadLocalAuthCrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Offline DER v2 CRL verified and activated for issuer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalAuthCrlStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid, expired, future, partial, or unauthenticated CRL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Environment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Missing pinned trust anchors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Missing If-Match header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/localAuthMdsSnapshots": {
+      "post": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "upload_local_auth_mds_snapshot",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact strong trust ETag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadLocalAuthMdsSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Offline FIDO MDS v3.1 snapshot verified, staged, and optionally activated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalAuthMdsSnapshotStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid, stale, revoked, or rolled-back MDS snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Environment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Missing pinned MDS trust anchors or CRLs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Missing If-Match header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/localAuthMdsSnapshots/{digest}/activate": {
+      "post": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "activate_local_auth_mds_snapshot",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact strong trust ETag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "description": "64-character lowercase SHA-256 hex digest of staged MDS compact JWS",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateLocalAuthMdsSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Staged offline FIDO MDS v3.1 snapshot activated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalAuthMdsSnapshotStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid, stale, or rolled-back MDS snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Staged MDS snapshot not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Missing If-Match header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/localAuthTrustAnchors": {
+      "get": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "list_local_auth_trust_anchors",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pinned MDS and attestation trust anchors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListLocalAuthTrustAnchorsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Environment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "create_local_auth_trust_anchor",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Origin header (must match admin console origin)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact strong trust ETag from localAuthTrustStatus or localAuthTrustAnchors",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Aegaeon-Management-Step-Up",
+            "in": "header",
+            "description": "Verified #315 phishing-resistant management step-up evidence token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLocalAuthTrustAnchorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Pinned trust anchor registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalAuthTrustAnchor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid certificate or request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or #315 management step-up unavailable/missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Environment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate trust anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Missing If-Match header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/localAuthTrustAnchors/{anchorId}/retire": {
+      "post": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "retire_local_auth_trust_anchor",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Origin header (must match admin console origin)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact strong trust ETag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Aegaeon-Management-Step-Up",
+            "in": "header",
+            "description": "Verified #315 phishing-resistant management step-up evidence token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "anchorId",
+            "in": "path",
+            "description": "Trust anchor identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireLocalAuthTrustAnchorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pinned trust anchor retired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalAuthTrustAnchor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or #315 management step-up unavailable/missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Trust anchor not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Trust anchor required by active MDS snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Missing If-Match header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/localAuthTrustStatus": {
+      "get": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "get_local_auth_trust_status",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Offline FIDO MDS v3.1, CRL expiry, replica digest agreement, and #315 hygiene status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalAuthTrustStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Environment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/teams/{teamId}/environments/{environmentId}/lti/registrations": {
       "get": {
         "tags": [
@@ -7632,6 +8544,306 @@
           },
           "412": {
             "description": "ETag precondition failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/recovery-requests/{requestId}": {
+      "get": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "get_recovery_request_by_exact_id",
+        "parameters": [
+          {
+            "name": "X-Aegaeon-Management-Step-Up",
+            "in": "header",
+            "description": "Verified #315 phishing-resistant management step-up evidence token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "description": "Exact pending recovery request identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact pending recovery request details (never exposes recovery_session_id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryRequestInspectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid requestId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or #315 management step-up unavailable/missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pending recovery request not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lookup rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/recovery-requests/{requestId}/permit": {
+      "post": {
+        "tags": [
+          "localAuthentication"
+        ],
+        "operationId": "issue_recovery_permit",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Origin header (must match admin console origin)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Exact strong ETag from recovery-request inspection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Aegaeon-Management-Step-Up",
+            "in": "header",
+            "description": "Verified #315 phishing-resistant management step-up evidence token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "description": "Exact pending recovery request identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueRecoveryPermitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Single-use factor-enrollment recovery permit issued with expiry min(approved_at + permit_ttl, recovery_session_expires_at)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueRecoveryPermitResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or #315 management step-up unavailable/missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pending recovery request not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Permit already issued or request not approvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Missing If-Match header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lookup rate limit exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -9494,6 +10706,501 @@
           },
           "404": {
             "description": "Active password credential not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/users/{userId}/factors": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "get_user_local_factors",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "End-user WebAuthn, TOTP, and recovery-code metadata (no secrets or verifiers)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLocalFactorsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/users/{userId}/factors/revokeAll": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "revoke_all_user_local_factors",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Origin header (must match admin console origin)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeAllEndUserFactorsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "All active local factors retired and organization_identity_revision advanced while preserving TOTP replay floor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLocalFactorsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/users/{userId}/factors/totp/{factorId}/revoke": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "revoke_user_totp_factor",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Origin header (must match admin console origin)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "factorId",
+            "in": "path",
+            "description": "TOTP factor identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeEndUserFactorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "TOTP factor revoked while preserving account TOTP replay/lockout state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLocalFactorsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Factor already revoked or expectedSecurityRevision mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request admission or required store unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/environments/{environmentId}/users/{userId}/factors/webauthn/{factorId}/revoke": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "revoke_user_webauthn_factor",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Origin header (must match admin console origin)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "description": "Team identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "environmentId",
+            "in": "path",
+            "description": "Environment identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "factorId",
+            "in": "path",
+            "description": "WebAuthn factor identifier (UUIDv4)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeEndUserFactorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "WebAuthn factor revoked under two-axis security_revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLocalFactorsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Factor already revoked or expectedSecurityRevision mismatch",
             "content": {
               "application/json": {
                 "schema": {
@@ -20046,6 +21753,18 @@
         },
         "additionalProperties": false
       },
+      "ActivateLocalAuthMdsSnapshotRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "ActivateLtiRegistrationRequest": {
         "type": "object",
         "required": [
@@ -20150,7 +21869,8 @@
           "read",
           "auditRead",
           "teamAdministration",
-          "organizationAuditExport"
+          "organizationAuditExport",
+          "localAuthTrustRefresh"
         ]
       },
       "ApplicationAuthorizationClaims": {
@@ -21323,6 +23043,31 @@
         },
         "additionalProperties": false
       },
+      "CreateLocalAuthTrustAnchorRequest": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "label",
+          "certificateDerBase64",
+          "reason"
+        ],
+        "properties": {
+          "certificateDerBase64": {
+            "type": "string",
+            "description": "Standard Base64-encoded X.509 v3 DER CA certificate."
+          },
+          "label": {
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/LocalAuthTrustPurpose"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateOAuthProfileRequest": {
         "type": "object",
         "required": [
@@ -21717,6 +23462,136 @@
           }
         },
         "additionalProperties": false
+      },
+      "EndUserRecoveryCodeInventorySummary": {
+        "type": "object",
+        "required": [
+          "activeCount",
+          "redeemedCount",
+          "revokedCount"
+        ],
+        "properties": {
+          "activeCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "redeemedCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "revokedCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "EndUserTotpFactorMetadata": {
+        "type": "object",
+        "required": [
+          "id",
+          "algorithm",
+          "envelopeVersion",
+          "wrappingKeyId",
+          "securityRevision",
+          "status"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "envelopeVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revokedAtEpochSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "securityRevision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "wrappingKeyId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EndUserWebAuthnFactorMetadata": {
+        "type": "object",
+        "required": [
+          "id",
+          "credentialIdSha256",
+          "coseAlgorithm",
+          "signCount",
+          "backupEligible",
+          "backupState",
+          "aaguid",
+          "requestedConveyance",
+          "registeredAtEpochSecs",
+          "securityRevision",
+          "status"
+        ],
+        "properties": {
+          "aaguid": {
+            "type": "string"
+          },
+          "backupEligible": {
+            "type": "boolean"
+          },
+          "backupState": {
+            "type": "boolean"
+          },
+          "coseAlgorithm": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "credentialIdSha256": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "registeredAtEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requestedConveyance": {
+            "type": "string"
+          },
+          "revokedAtEpochSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "securityRevision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "signCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
       },
       "Entitlement": {
         "type": "object",
@@ -22571,6 +24446,66 @@
         },
         "additionalProperties": false
       },
+      "IssueRecoveryPermitRequest": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "reason"
+        ],
+        "properties": {
+          "permitTtlSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/RecoveryPermitPurpose"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "IssueRecoveryPermitResponse": {
+        "type": "object",
+        "required": [
+          "environmentId",
+          "endUserId",
+          "purpose",
+          "approvedAtEpochSecs",
+          "expiresAtEpochSecs",
+          "approvalEvidenceId"
+        ],
+        "properties": {
+          "approvalEvidenceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "approvedAtEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "endUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresAtEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/RecoveryPermitPurpose"
+          }
+        }
+      },
       "IssueRecoveryTokenRequest": {
         "type": "object",
         "properties": {
@@ -22962,6 +24897,24 @@
           }
         }
       },
+      "ListLocalAuthTrustAnchorsResponse": {
+        "type": "object",
+        "required": [
+          "trustAnchors",
+          "trustFingerprint"
+        ],
+        "properties": {
+          "trustAnchors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalAuthTrustAnchor"
+            }
+          },
+          "trustFingerprint": {
+            "type": "string"
+          }
+        }
+      },
       "ListOAuthProfilesResponse": {
         "type": "object",
         "required": [
@@ -23168,6 +25121,492 @@
             "type": "string"
           }
         }
+      },
+      "LocalAuthCrlStatus": {
+        "type": "object",
+        "required": [
+          "crlNumber",
+          "id",
+          "purpose",
+          "issuer",
+          "issuerDerSha256",
+          "digest",
+          "thisUpdateEpochSecs",
+          "thisUpdate",
+          "nextUpdateEpochSecs",
+          "nextUpdate",
+          "secondsUntilExpired",
+          "warningThresholdReached",
+          "expired"
+        ],
+        "properties": {
+          "crlNumber": {
+            "type": "string",
+            "description": "Exact nonnegative CRLNumber as a decimal string (up to 20 DER octets)."
+          },
+          "digest": {
+            "type": "string"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "issuerDerSha256": {
+            "type": "string"
+          },
+          "nextUpdate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nextUpdateEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/LocalAuthTrustPurpose"
+          },
+          "secondsUntilExpired": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "thisUpdate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "thisUpdateEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "warningThresholdReached": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LocalAuthMdsSnapshotStatus": {
+        "type": "object",
+        "required": [
+          "serial",
+          "digest",
+          "nextUpdateEpochSecs",
+          "nextUpdate",
+          "secondsUntilStale",
+          "warningThresholdReached",
+          "stale",
+          "signerValid",
+          "modelCount",
+          "active",
+          "stagedAt"
+        ],
+        "properties": {
+          "activatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "modelCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "nextUpdate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nextUpdateEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "secondsUntilStale": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "serial": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "signerValid": {
+            "type": "boolean"
+          },
+          "stagedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "warningThresholdReached": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LocalAuthTrustAnchor": {
+        "type": "object",
+        "required": [
+          "id",
+          "environmentId",
+          "purpose",
+          "label",
+          "sha256Digest",
+          "subjectDerSha256",
+          "spkiDerSha256",
+          "notBeforeEpochSecs",
+          "notAfterEpochSecs",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "notAfterEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "notBeforeEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/LocalAuthTrustPurpose"
+          },
+          "retiredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "sha256Digest": {
+            "type": "string"
+          },
+          "spkiDerSha256": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "subjectDerSha256": {
+            "type": "string"
+          }
+        }
+      },
+      "LocalAuthTrustPurpose": {
+        "type": "string",
+        "enum": [
+          "mds",
+          "attestation"
+        ]
+      },
+      "LocalAuthTrustStatusResponse": {
+        "type": "object",
+        "required": [
+          "environmentId",
+          "revision",
+          "trustFingerprint",
+          "mdsMaxSerial",
+          "managementStepUpActive",
+          "acknowledgeNoRecoveryPathActive",
+          "activeCrls",
+          "replicaDigestAgreement"
+        ],
+        "properties": {
+          "acknowledgeNoRecoveryPathActive": {
+            "type": "boolean"
+          },
+          "activeCrls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalAuthCrlStatus"
+            }
+          },
+          "activeMdsSnapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LocalAuthMdsSnapshotStatus"
+              }
+            ]
+          },
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hygieneWarnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "managementStepUpActive": {
+            "type": "boolean"
+          },
+          "mdsMaxSerial": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "replicaDigestAgreement": {
+            "$ref": "#/components/schemas/ReplicaDigestAgreementStatus"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "trustFingerprint": {
+            "type": "string"
+          }
+        }
+      },
+      "LocalAuthenticationHardwarePolicy": {
+        "type": "object",
+        "properties": {
+          "allowedAaguids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attestationTrustAnchorDigests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "crlDigests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deniedAaguids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "disallowBackupEligible": {
+            "type": "boolean"
+          },
+          "mdsSnapshotDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mdsTrustAnchorDigests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "minimumMdsSerial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalAuthenticationPasskeyPolicy": {
+        "type": "object",
+        "properties": {
+          "disallowBackupEligible": {
+            "type": "boolean"
+          },
+          "multifactorEligible": {
+            "type": "boolean"
+          },
+          "requireMinimumTwoAuthenticators": {
+            "type": "boolean"
+          },
+          "roleDisallowBackupEligible": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalAuthenticationPolicy": {
+        "type": "object",
+        "properties": {
+          "hardware": {
+            "$ref": "#/components/schemas/LocalAuthenticationHardwarePolicy"
+          },
+          "minimumProfile": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LocalAuthenticationProfileName"
+              }
+            ]
+          },
+          "passkey": {
+            "$ref": "#/components/schemas/LocalAuthenticationPasskeyPolicy"
+          },
+          "profiles": {
+            "$ref": "#/components/schemas/LocalAuthenticationProfiles"
+          },
+          "pubKeyCredParams": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/LocalAuthenticationRecoveryPolicy"
+          },
+          "requirePhishingResistant": {
+            "type": "boolean"
+          },
+          "totp": {
+            "$ref": "#/components/schemas/LocalAuthenticationTotpPolicy"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalAuthenticationProfileName": {
+        "type": "string",
+        "enum": [
+          "passwordOnly",
+          "passwordPlusTotp",
+          "passwordPlusSecurityKey",
+          "passkeyUv",
+          "attestedHardwareKey"
+        ]
+      },
+      "LocalAuthenticationProfileRule": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "acr": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalAuthenticationProfiles": {
+        "type": "object",
+        "properties": {
+          "attestedHardwareKey": {
+            "$ref": "#/components/schemas/LocalAuthenticationProfileRule"
+          },
+          "passkeyUv": {
+            "$ref": "#/components/schemas/LocalAuthenticationProfileRule"
+          },
+          "passwordOnly": {
+            "$ref": "#/components/schemas/LocalAuthenticationProfileRule"
+          },
+          "passwordPlusSecurityKey": {
+            "$ref": "#/components/schemas/LocalAuthenticationProfileRule"
+          },
+          "passwordPlusTotp": {
+            "$ref": "#/components/schemas/LocalAuthenticationProfileRule"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalAuthenticationRecoveryPolicy": {
+        "type": "object",
+        "properties": {
+          "acknowledgeNoRecoveryPath": {
+            "type": "boolean"
+          },
+          "lockoutDurationSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "maxFailedAttempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "maxPendingAggregate": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "maxPendingPasswordVerifiedPerAccount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "maxPendingPerSource": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "maxPendingUnauthenticatedPerAccount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "recoveryPermitTtlSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "recoverySessionTtlSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalAuthenticationTotpPolicy": {
+        "type": "object",
+        "properties": {
+          "allowSha1Compatibility": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "OAuthProfile": {
         "type": "object",
@@ -24417,6 +26856,16 @@
             "format": "int32",
             "minimum": 0
           },
+          "localAuthentication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LocalAuthenticationPolicy"
+              }
+            ]
+          },
           "localPasswordAcr": {
             "type": [
               "string",
@@ -25036,6 +27485,16 @@
             "format": "int32",
             "minimum": 0
           },
+          "localAuthentication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LocalAuthenticationPolicy"
+              }
+            ]
+          },
           "localPasswordAcr": {
             "type": [
               "string",
@@ -25464,6 +27923,64 @@
         },
         "additionalProperties": false
       },
+      "RecoveryPermitPurpose": {
+        "type": "string",
+        "enum": [
+          "webauthn",
+          "totp"
+        ]
+      },
+      "RecoveryRequestInspectionResponse": {
+        "type": "object",
+        "required": [
+          "environmentId",
+          "endUserId",
+          "subject",
+          "issuedAtEpochSecs",
+          "recoverySessionExpiresAtEpochSecs",
+          "passwordVerified",
+          "recoveryCodeVerified",
+          "notificationState",
+          "permitIssued",
+          "identityVerificationNote"
+        ],
+        "properties": {
+          "endUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "environmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "identityVerificationNote": {
+            "type": "string"
+          },
+          "issuedAtEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "notificationState": {
+            "type": "string"
+          },
+          "passwordVerified": {
+            "type": "boolean"
+          },
+          "permitIssued": {
+            "type": "boolean"
+          },
+          "recoveryCodeVerified": {
+            "type": "boolean"
+          },
+          "recoverySessionExpiresAtEpochSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
       "RecoveryToken": {
         "type": "object",
         "required": [
@@ -25650,6 +28167,51 @@
         },
         "additionalProperties": false
       },
+      "ReplicaDigestAgreementStatus": {
+        "type": "object",
+        "required": [
+          "expectedTrustFingerprint",
+          "expectedCrlSetDigest",
+          "observedReplicaCount",
+          "agreeingReplicaCount",
+          "allReplicasAgree"
+        ],
+        "properties": {
+          "agreeingReplicaCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "allReplicasAgree": {
+            "type": "boolean"
+          },
+          "expectedCrlSetDigest": {
+            "type": "string"
+          },
+          "expectedMdsDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expectedMdsSerial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "expectedTrustFingerprint": {
+            "type": "string"
+          },
+          "observedReplicaCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "ResolveAccountLinkConflictRequest": {
         "type": "object",
         "required": [
@@ -25733,6 +28295,52 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetireLocalAuthTrustAnchorRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "retireDependentCrls": {
+            "type": "boolean",
+            "description": "Supersede orphaned CRLs of either purpose atomically. Preserve issuer floors and signing dependencies.",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevokeAllEndUserFactorsRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevokeEndUserFactorRequest": {
+        "type": "object",
+        "required": [
+          "expectedSecurityRevision",
+          "reason"
+        ],
+        "properties": {
+          "expectedSecurityRevision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -26560,6 +29168,54 @@
         },
         "additionalProperties": false
       },
+      "UploadLocalAuthCrlRequest": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "crlDerBase64",
+          "reason"
+        ],
+        "properties": {
+          "crlDerBase64": {
+            "type": "string",
+            "description": "Standard Base64-encoded X.509 v2 complete DER CRL."
+          },
+          "issuerChainDerBase64": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional standard Base64-encoded intermediate CA certificates chaining\nthe CRL issuer to a pinned trust anchor."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/LocalAuthTrustPurpose"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadLocalAuthMdsSnapshotRequest": {
+        "type": "object",
+        "required": [
+          "compactJws",
+          "reason"
+        ],
+        "properties": {
+          "activate": {
+            "type": "boolean"
+          },
+          "compactJws": {
+            "type": "string",
+            "description": "Operator-supplied offline FIDO MDS v3.1 compact JWS string."
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "User": {
         "type": "object",
         "required": [
@@ -26711,6 +29367,36 @@
           },
           "source": {
             "type": "string"
+          }
+        }
+      },
+      "UserLocalFactorsResponse": {
+        "type": "object",
+        "required": [
+          "userId",
+          "webauthnCredentials",
+          "totpFactors",
+          "recoveryCodes"
+        ],
+        "properties": {
+          "recoveryCodes": {
+            "$ref": "#/components/schemas/EndUserRecoveryCodeInventorySummary"
+          },
+          "totpFactors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndUserTotpFactorMetadata"
+            }
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "webauthnCredentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndUserWebAuthnFactorMetadata"
+            }
           }
         }
       },
@@ -26939,6 +29625,10 @@
     {
       "name": "users",
       "description": "User operations (Phase 1 minimal)"
+    },
+    {
+      "name": "localAuthentication",
+      "description": "End-user FIDO2/WebAuthn, TOTP, offline MDS/CRL trust, and #315-gated recovery permits"
     },
     {
       "name": "audit",

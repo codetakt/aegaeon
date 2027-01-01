@@ -5,6 +5,9 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
+import secrets
+import socket as socket_module
 import subprocess
 import tempfile
 import uuid
@@ -322,7 +325,11 @@ def verify_roles(database_url, names):
                 "WHERE table_schema='aegaeon' AND table_name=%s AND grantee=%s "
                 "ORDER BY privilege_type",
                 (table, names["runtime"]),
-            ).fetchall() == [("INSERT",), ("SELECT",)]
+            ).fetchall() == (
+                [("SELECT",)]
+                if table == "end_user_recovery_permits"
+                else [("INSERT",), ("SELECT",)]
+            )
             for kind in ("maintenance",):
                 assert db.execute(
                     """SELECT has_table_privilege(%s,%s,
@@ -336,6 +343,9 @@ def verify_roles(database_url, names):
             ("end_user_recovery_codes", "verifier"),
             ("end_user_webauthn_credentials", "public_key"),
             ("end_user_webauthn_credentials", "x5c"),
+            ("end_user_recovery_requests", "recovery_session_id"),
+            ("end_user_recovery_permits", "recovery_session_id"),
+            ("end_user_recovery_permits", "recovery_session_expires_at"),
         ]:
             assert not db.execute(
                 "SELECT has_column_privilege(%s,%s,%s,'SELECT')",
@@ -511,14 +521,21 @@ def prepare_source(args, root):
     return fixture
 
 
-def run_case(args, setting):
+def run_case(args, setting):  # noqa: PLR0915 — owned supplier start, evidence, and mandatory stop
     with tempfile.TemporaryDirectory(prefix="aegaeon-nonsuper-") as temporary:
         root = Path(temporary)
-        socket = root / "socket"
-        socket.mkdir()
         data = root / "data"
         fixture = prepare_source(args, root)
         log = (root / "commands.log").open("w")
+        password = secrets.token_urlsafe(32)
+        password_file = root / "password"
+        password_file.write_text(password + "\n")
+        password_file.chmod(0o600)
+        with socket_module.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        prior_password = os.environ.get("PGPASSWORD")
+        started = False
 
         def command(*arguments):
             subprocess.run(  # noqa: S603 - fixed pinned tools and owned paths
@@ -529,29 +546,35 @@ def run_case(args, setting):
                 timeout=60,
             )
 
-        command(
-            "initdb",
-            "-D",
-            str(data),
-            "--no-locale",
-            "--encoding=UTF8",
-            "-A",
-            "trust",
-            "-U",
-            "postgres",
-        )
-        with (data / "postgresql.conf").open("a") as config:
-            config.write(
-                f"\nlisten_addresses=''\nunix_socket_directories='{socket}'\n"
-                f"port=55479\ncreaterole_self_grant='{setting}'\n"
-            )
-        command("pg_ctl", "-D", str(data), "-l", str(root / "postgres.log"), "-w", "start")
         try:
-            url = (
-                f"postgresql://postgres@localhost/postgres?host={socket}&port=55479&sslmode=disable"
+            command(
+                "initdb",
+                "-D",
+                str(data),
+                "--no-locale",
+                "--encoding=UTF8",
+                "--auth-local=scram-sha-256",
+                "--auth-host=scram-sha-256",
+                "--pwfile",
+                str(password_file),
+                "-U",
+                "postgres",
             )
+            with (data / "postgresql.conf").open("a") as config:
+                config.write(
+                    f"\nlisten_addresses='127.0.0.1'\nunix_socket_directories=''\n"
+                    f"port={port}\ncreaterole_self_grant='{setting}'\n"
+                )
+            os.environ["PGPASSWORD"] = password
+            command("pg_ctl", "-D", str(data), "-l", str(root / "postgres.log"), "-w", "start")
+            started = True
+            url = f"postgresql://postgres@127.0.0.1:{port}/postgres?sslmode=disable"
             with psycopg.connect(url, autocommit=True) as bootstrap:
-                bootstrap.execute("CREATE ROLE fixture_dba LOGIN NOSUPERUSER CREATEDB CREATEROLE")
+                bootstrap.execute(
+                    sql.SQL(
+                        "CREATE ROLE fixture_dba LOGIN NOSUPERUSER CREATEDB CREATEROLE PASSWORD {}"
+                    ).format(sql.Literal(password))
+                )
                 version = bootstrap.execute("SHOW server_version").fetchone()[0]
             failures = prepare_and_verify(root, fixture, log, url)
             return {
@@ -561,9 +584,15 @@ def run_case(args, setting):
                 "refusals": failures,
                 "actual_rds": False,
                 "owned_supplier_stopped": True,
+                "transport": "TCP loopback SCRAM",
             }
         finally:
-            command("pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop")
+            if started:
+                command("pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop")
+            if prior_password is None:
+                os.environ.pop("PGPASSWORD", None)
+            else:
+                os.environ["PGPASSWORD"] = prior_password
             log.close()
 
 

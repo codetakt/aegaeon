@@ -28,8 +28,15 @@ pub(in crate::web::management::configuration_versions) async fn create_configura
             Ok(session) => session,
             Err(resp) => return resp,
         };
-    match create_configuration_version_inner(pool, &params, &session, &req, ctx.request_id.as_str())
-        .await
+    match create_configuration_version_inner(
+        &state,
+        pool,
+        &params,
+        &session,
+        &req,
+        ctx.request_id.as_str(),
+    )
+    .await
     {
         Ok(configuration_version) => {
             (StatusCode::CREATED, Json(configuration_version)).into_response()

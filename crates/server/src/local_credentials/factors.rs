@@ -2,7 +2,7 @@
 //! issued here. The caller supplies authenticated scope, time and policy.
 use crate::dcr_persistence::admitted_connection::AdmittedConnection;
 use crate::organizations::request_work::async_store;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -69,15 +69,7 @@ impl AccountFactors {
         let mut connection = AdmittedConnection::acquire(&self.pool).await?;
         let result = tokio::time::timeout(Duration::from_secs(5), async {
             let mut tx = connection.begin().await?;
-            sqlx::query(
-                "SELECT id FROM aegaeon.end_users
-                         WHERE environment_id=$1 AND id=$2 AND status='ACTIVE' FOR UPDATE",
-            )
-            .bind(self.environment)
-            .bind(self.user)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(FactorError::Invalid)?;
+            self.lock_account_on(&mut tx).await?;
             let value = action(&mut tx).await?;
             async_store::admit_current_commit()?;
             tx.commit().await?;
@@ -88,10 +80,51 @@ impl AccountFactors {
         result.map_err(|_| FactorError::Unavailable)?
     }
 
+    pub(crate) async fn lock_account_on(&self, db: &mut PgConnection) -> Result<(), FactorError> {
+        async_store::ensure_environment_if_scoped(self.environment)?;
+        sqlx::query(
+            "SELECT id FROM aegaeon.end_users
+             WHERE environment_id=$1 AND id=$2 AND status='ACTIVE' FOR UPDATE",
+        )
+        .bind(self.environment)
+        .bind(self.user)
+        .fetch_optional(db)
+        .await?
+        .ok_or(FactorError::Invalid)?;
+        Ok(())
+    }
+
     /// Revoke exactly the observed incarnation. Preserve its tombstone and
     /// the independent account-wide TOTP floor and failure budget.
     pub async fn revoke(
         &self,
+        kind: FactorKind,
+        factor: Incarnation,
+        now: i64,
+    ) -> Result<(), FactorError> {
+        if now < 0 {
+            return Err(FactorError::Invalid);
+        }
+        self.write(async |db| self.revoke_on(db, kind, factor, now).await)
+            .await
+    }
+
+    /// The caller owns the transaction, management authorization and audit.
+    /// No result from this method implies that the outer transaction committed.
+    pub(crate) async fn revoke_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        kind: FactorKind,
+        factor: Incarnation,
+        now: i64,
+    ) -> Result<(), FactorError> {
+        self.lock_account_on(tx).await?;
+        self.revoke_on(tx, kind, factor, now).await
+    }
+
+    async fn revoke_on(
+        &self,
+        db: &mut PgConnection,
         kind: FactorKind,
         factor: Incarnation,
         now: i64,
@@ -107,18 +140,15 @@ impl AccountFactors {
                 SET revoked_at=$5,security_revision=CASE WHEN security_revision<9223372036854775807 THEN security_revision+1 ELSE security_revision END
                 WHERE environment_id=$1 AND end_user_id=$2 AND id=$3 AND security_revision=$4 AND revoked_at IS NULL",
         };
-        self.write(async |db| {
-            let result = sqlx::query(query)
-                .bind(self.environment)
-                .bind(self.user)
-                .bind(factor.id)
-                .bind(factor.revision)
-                .bind(now)
-                .execute(db)
-                .await?;
-            exactly_one(result.rows_affected())
-        })
-        .await
+        let result = sqlx::query(query)
+            .bind(self.environment)
+            .bind(self.user)
+            .bind(factor.id)
+            .bind(factor.revision)
+            .bind(now)
+            .execute(db)
+            .await?;
+        exactly_one(result.rows_affected())
     }
 }
 

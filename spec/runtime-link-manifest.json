@@ -278,7 +278,7 @@
       "critical": false
     },
     "crates/server/src/policy.rs": {
-      "sha256": "269bc56d46e4510d69d44239c170041749c21173230ab040a162d8a87110e784",
+      "sha256": "8d805d47741da4aec329167b02122c0644150aa8222e2e56bf69ada3b4e66fb6",
       "entries": [
         "v21-034"
       ],
@@ -323,7 +323,7 @@
       "critical": false
     },
     "crates/server/src/web/mod.rs": {
-      "sha256": "a9be6326978a1e358a80e51263fa5a5962f712d64e352852fa94187688e3cb9a",
+      "sha256": "1f153b793a42cdfbca523fb30f83e7c66f401feb4ff163029becc5135de402a9",
       "entries": [
         "6749-014",
         "7523-101",

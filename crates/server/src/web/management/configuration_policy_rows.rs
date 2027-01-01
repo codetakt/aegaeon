@@ -32,6 +32,7 @@ pub(super) fn policy_document_from_environment_policy_row(
     Ok(PolicyDocument {
         token_exchange: decoder.exchange_field()?,
         client_credentials: decoder.client_credentials_field()?,
+        local_authentication: decoder.local_authentication_field()?,
         pkce_required: base.pkce_required,
         dcr_enabled: base.dcr_enabled,
         dcr_everparse_runtime_enabled: base.dcr_everparse_runtime_enabled,
