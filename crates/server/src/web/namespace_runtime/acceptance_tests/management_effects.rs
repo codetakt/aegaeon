@@ -25,17 +25,19 @@ async fn pg_namespace_management_session_actions_preserve_commands_audit_and_ses
         state.oidc.sessions = Some(OidcSessionStore::new_process_local_for_tests());
         state.validate_subject_namespace().await?;
         let (user, subject) = m::user(&state, &env).await?;
+        let proof = m::local_proof(&state, &env, user, &subject).await?;
         let key = m::human_session(&state, &env).await?;
         let now = crate::util::now_unix_epoch_secs()?;
         let sid = state
             .browser_auth
             .auth_sessions
-            .try_create_async(
+            .try_create_bound_async(
                 subject.clone(),
                 crate::web::auth_session::AuthSessionTimes::local(now),
-                None,
-                None,
-                None,
+                crate::web::auth_session::SessionAuthentication {
+                    local: Some(proof.clone()),
+                    ..Default::default()
+                },
             )
             .await?
             .ok_or("session missing")?;

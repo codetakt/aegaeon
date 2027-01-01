@@ -47,10 +47,10 @@ pub(super) async fn complete(
     };
     sqlx::query("UPDATE aegaeon.verified_contacts SET revoked_at=$3 WHERE environment_id=$1 AND end_user_id=$2 AND revoked_at IS NULL")
         .bind(context.environment).bind(authority.end_user_id()).bind(now).execute(&mut **tx).await?;
-    let inserted = sqlx::query("INSERT INTO aegaeon.verified_contacts(id,environment_id,end_user_id,contact_revision,address,proof_id,proof_purpose,verified_at,configuration_version_id,deployment_id,runtime_generation,local_credential_id,identity_revision,recovery_eligible,notification_eligible) VALUES($1,$2,$3,$4,$5,$6,'contact_change',$7,$8,$9,$10,$11,$12,true,true) ON CONFLICT (environment_id,comparison_key) WHERE revoked_at IS NULL DO NOTHING")
+    let inserted = sqlx::query("INSERT INTO aegaeon.verified_contacts(id,environment_id,end_user_id,contact_revision,address,proof_id,proof_purpose,verified_at,configuration_version_id,deployment_id,runtime_generation,local_credential_id,local_authority,identity_revision,recovery_eligible,notification_eligible) VALUES($1,$2,$3,$4,$5,$6,'contact_change',$7,$8,$9,$10,$11,$12,$13,true,true) ON CONFLICT (environment_id,comparison_key) WHERE revoked_at IS NULL DO NOTHING")
         .bind(result.contact_id).bind(context.environment).bind(authority.end_user_id()).bind(result.revision).bind(&stored.binding.address)
         .bind(id).bind(now).bind(context.configuration).bind(context.selection.deployment_id()).bind(context.selection.generation())
-        .bind(authority.credential_id()).bind(authority.identity_revision()).execute(&mut **tx).await?;
+        .bind(authority.primary_factor_id()).bind(serde_json::to_value(authority)?).bind(authority.identity_revision()).execute(&mut **tx).await?;
     if inserted.rows_affected() == 0 {
         return Err(AuthorityError::Conflict.into());
     }

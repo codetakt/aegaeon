@@ -61,6 +61,7 @@ async fn device_response_and_saved_token_describe_committed_sender_binding() -> 
                 &state,
                 &ctx,
                 ApprovedDeviceGrant {
+                    authentication: Default::default(),
                     client_id: "device-client".into(),
                     user_id: "user".into(),
                     scope: Some("read".into()),

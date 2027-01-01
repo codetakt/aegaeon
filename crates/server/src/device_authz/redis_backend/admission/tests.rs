@@ -182,7 +182,7 @@ fn changed_admission_fields_retain_approval_until_exact_snapshot_is_restored() -
             .arg(&original)
             .query::<usize>(&mut conn)?;
         ensure!(
-            matches!(fixture.poll(&mut conn, &admission)?, DevicePollResult::Approved { user_id, scope: saved_scope, resource: saved_resource, client_id }
+            matches!(fixture.poll(&mut conn, &admission)?, DevicePollResult::Approved { user_id, scope: saved_scope, resource: saved_resource, client_id, .. }
                 if user_id == SUBJECT && client_id == CLIENT && saved_scope.as_deref() == scope && saved_resource.as_deref() == resource),
             "{field}: exact restoration must redeem the original grant"
         );
@@ -237,6 +237,7 @@ fn concurrent_polls_with_same_admitted_snapshot_have_one_consuming_winner() -> R
                 scope,
                 resource,
                 client_id,
+                ..
             } if user_id == SUBJECT
                 && client_id == CLIENT
                 && scope.as_deref() == Some("openid")

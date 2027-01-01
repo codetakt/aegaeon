@@ -114,3 +114,45 @@ fn redis_device_code_store_shares_poll_backoff_and_single_use() -> DeviceTestRes
     ));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires AEGAEON_TEST_REDIS_URL"]
+async fn shared_redis_device_approval_preserves_upstream_authentication_context() -> DeviceTestResult
+{
+    let url = std::env::var("AEGAEON_TEST_REDIS_URL").map_err(|err| err.to_string())?;
+    let key = format!("device-context:{{{}}}", uuid::Uuid::new_v4());
+    let first = redis_device_code_store_for_test(&url, &key, 0)?;
+    let second = redis_device_code_store_for_test(&url, &key, 0)?;
+    let response = first.create(
+        "client",
+        Some("openid"),
+        None,
+        "https://issuer.example/device",
+    );
+    assert!(
+        second
+            .try_approve_session_async(
+                response.user_code.clone(),
+                "subject".into(),
+                None,
+                Some(1_700_000_000),
+                Some("urn:acr:upstream".into()),
+                Some(vec!["pwd".into(), "otp".into()])
+            )
+            .await?
+    );
+    let DevicePollResult::Approved { authentication, .. } =
+        first.try_poll(&response.device_code, "client", None, None)?
+    else {
+        return Err("approval missing".into());
+    };
+    assert_eq!(authentication.auth_time_epoch_secs, Some(1_700_000_000));
+    assert_eq!(authentication.acr.as_deref(), Some("urn:acr:upstream"));
+    assert_eq!(authentication.amr, Some(vec!["pwd".into(), "otp".into()]));
+    assert!(matches!(
+        second.try_poll(&response.device_code, "client", None, None)?,
+        DevicePollResult::ExpiredToken
+    ));
+    clear_redis_device_code_store_for_test(&url, &key)?;
+    Ok(())
+}

@@ -87,14 +87,19 @@ async fn load_refresh_token_for_client(
         &refresh.user_id,
     )
     .await?;
-    super::offline_permission::token_publication(
+    Box::pin(super::offline_permission::token_publication(
         state,
         &state.tokens.issuer.token_store,
         refresh.offline_dependency.as_deref(),
+        super::offline_permission::LocalAuthentication {
+            authority: refresh.local_authentication.as_ref(),
+            authenticated_at: Some(refresh.auth_time_epoch_secs),
+            acr: refresh.acr.as_deref(),
+        },
         &ctx.client_id,
         &refresh.user_id,
         &mut application_guard,
-    )
+    ))
     .await?;
     Ok(ValidatedRefreshGrant {
         application_guard,

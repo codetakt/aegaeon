@@ -55,6 +55,7 @@ async fn execute(
         domain_id: input.domain_id,
     };
     let runtime = invitations::delegated::Runtime {
+        local_policy: state.cfg.effective_local_auth_policy(),
         store: &state.tokens.store,
         admission: &owner,
         issuer: &state.issuer,

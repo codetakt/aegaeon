@@ -16,6 +16,41 @@ use super::action_admission::{
 };
 use super::response::{device_result_page_response, device_result_response};
 
+fn verified_claims(
+    session: &crate::web::auth_session::AuthSession,
+    environment: uuid::Uuid,
+) -> crate::device_authz::DeviceAuthentication {
+    use crate::device_authz::DeviceAuthentication;
+    use crate::web::auth_session::AuthenticationOrigin;
+    let auth_time = i64::try_from(session.auth_time_epoch_secs).ok();
+    if let Some(local) = &session.local_authentication {
+        return DeviceAuthentication {
+            auth_time_epoch_secs: auth_time,
+            acr: session.acr.clone(),
+            amr: Some(local.amr_strings()),
+        };
+    }
+    // Browser session defaults (including iat) are not upstream evidence.
+    let Some(AuthenticationOrigin::Upstream { connection_id }) = session.origin else {
+        return DeviceAuthentication::default();
+    };
+    let Some(facts) = session.original_authentication.as_ref().filter(|facts| {
+        facts.context.environment_id == environment
+            && facts.context.connection_id == connection_id
+            && auth_time == Some(facts.auth_time)
+            && i64::try_from(session.created_at_epoch_secs).is_ok_and(|created| {
+                facts.matches_session(&session.user_id, facts.auth_time, created)
+            })
+    }) else {
+        return DeviceAuthentication::default();
+    };
+    DeviceAuthentication {
+        auth_time_epoch_secs: Some(facts.auth_time),
+        acr: facts.acr.clone(),
+        amr: facts.amr.clone(),
+    }
+}
+
 pub(in crate::web) async fn device_approve(
     State(state): State<AppState>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
@@ -77,13 +112,16 @@ pub(in crate::web) async fn device_approve(
         return response;
     }
 
+    let claims = verified_claims(&session, state.environment_id);
     let approved = match state
         .device
         .code_store
-        .try_approve_async(
+        .try_approve_with_policy_async(
             user_code.clone(),
             session.user_id.clone(),
             session.local_authentication,
+            claims,
+            Some(&state.cfg.effective_local_auth_policy()),
         )
         .await
     {
@@ -217,5 +255,63 @@ pub(in crate::web) async fn device_deny(
             "The code is invalid, expired, or has already been used.",
         );
         device_result_response(StatusCode::BAD_REQUEST, html)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verified_claims;
+    use crate::device_authz::DeviceAuthentication;
+    use crate::organizations::authentication::OriginalAuthentication;
+    use crate::web::auth_session::{AuthSession, AuthenticationOrigin};
+    use uuid::Uuid;
+
+    #[test]
+    fn upstream_device_approval_omits_session_defaults() {
+        let environment = Uuid::new_v4();
+        let mut verified =
+            OriginalAuthentication::fixture(environment, Uuid::new_v4(), "user", 900, 1000);
+        let mut session = AuthSession {
+            origin: Some(AuthenticationOrigin::Upstream {
+                connection_id: verified.context.connection_id,
+            }),
+            user_id: "user".into(),
+            created_at_epoch_secs: 1000,
+            auth_time_epoch_secs: 900,
+            expires_at_epoch_secs: 1200,
+            acr: Some("default".into()),
+            amr: Some(vec!["pwd".into()]),
+            upstream_owner: None,
+            original_authentication: None,
+            local_authentication: None,
+            claim_release_policy: None,
+            upstream_logout: None,
+        };
+        assert_eq!(
+            verified_claims(&session, environment),
+            DeviceAuthentication::default()
+        );
+        session.original_authentication = Some(verified.clone());
+        assert_eq!(
+            verified_claims(&session, environment),
+            DeviceAuthentication {
+                auth_time_epoch_secs: Some(900),
+                acr: verified.acr.take(),
+                amr: verified.amr.take(),
+            }
+        );
+        session.original_authentication = Some(verified);
+        assert_eq!(
+            verified_claims(&session, environment),
+            DeviceAuthentication {
+                auth_time_epoch_secs: Some(900),
+                ..Default::default()
+            }
+        );
+        session.auth_time_epoch_secs = 1000;
+        assert_eq!(
+            verified_claims(&session, environment),
+            DeviceAuthentication::default()
+        );
     }
 }

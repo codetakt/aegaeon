@@ -5,10 +5,24 @@ use crate::organizations::{
 };
 
 async fn select(f: &Fixture, root: &RootAuthority) -> Result<SelectedAuthority, RepositoryError> {
+    select_under_policy(
+        f,
+        root,
+        &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+    )
+    .await
+}
+
+async fn select_under_policy(
+    f: &Fixture,
+    root: &RootAuthority,
+    policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+) -> Result<SelectedAuthority, RepositoryError> {
     let mut tx = f.pool.begin().await?;
     let result = selected::authorize(
         &mut tx,
         SelectionInput {
+            local_policy: policy,
             original: root,
             authenticated: &root.ceiling.binding,
             request: &AccessRequest {
@@ -33,7 +47,15 @@ async fn current(
     now: i64,
 ) -> Result<bool, RepositoryError> {
     let mut tx = f.pool.begin().await?;
-    let result = selected::is_current(&mut tx, selected, root, &root.ceiling.binding, now).await?;
+    let result = selected::is_current(
+        &mut tx,
+        selected,
+        root,
+        &root.ceiling.binding,
+        now,
+        &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+    )
+    .await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -82,7 +104,7 @@ async fn shared_redis_organizations_selected_refuses_tampering_stale_policy_and_
                 .await?
                 .bind("root", 1000)?;
             let original = select(&f, &root).await?;
-            assert_eq!(original.version, 2);
+            assert_eq!(original.version, 3);
             assert_eq!(original.epoch, root.consent.epoch);
             for field in ["deployment_id", "epoch", "primary_id", "token_store_id"] {
                 let mut changed_root = root.clone();
@@ -131,7 +153,15 @@ async fn shared_redis_organizations_selected_refuses_tampering_stale_policy_and_
                 .execute(&mut *tx)
                 .await?;
             assert!(matches!(
-                selected::is_current(&mut tx, &original, &root, &root.ceiling.binding, 130).await,
+                selected::is_current(
+                    &mut tx,
+                    &original,
+                    &root,
+                    &root.ceiling.binding,
+                    130,
+                    &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default()
+                )
+                .await,
                 Err(RepositoryError::Storage(sqlx::Error::Protocol(_)))
             ));
             tx.rollback().await?;
@@ -239,3 +269,75 @@ async fn shared_redis_organizations_selected_introspection_recipients_do_not_inh
 }
 
 mod history;
+
+#[tokio::test]
+#[ignore = "requires isolated restricted PostgreSQL and actual Redis witness"]
+async fn shared_redis_organizations_selected_local_policy_changes_reject_retained_authority(
+) -> TestResult {
+    use crate::local_credentials::LocalCredentialAuthority;
+    use aegaeon_pure::local_auth::policy::{LocalAuthPolicy, LocalAuthProfile};
+    let f = Fixture::new().await?;
+    let result = f.in_epoch(async {
+        consent::setup(&f).await?;
+        let factor = Uuid::new_v4();
+        sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(id,end_user_id,password_hash) VALUES($1,$2,'unused-policy-fixture')")
+            .bind(factor).bind(f.users[1]).execute(&f.pool).await?;
+        let subject = format!("organization-user-{}", f.users[1]);
+        let local = LocalCredentialAuthority::new_v2_password_only(f.env.issuer_url.clone(), f.env.environment_id, f.users[1], subject, 1, factor, 1)?;
+        let policy = LocalAuthPolicy::default();
+        let root = consent::capture_with_local(&f, &consent::request(&f), Some(&local), &policy).await?.bind("local-policy-root", 1000)?;
+        let selected = select_under_policy(&f, &root, &policy).await?;
+        let upstream = consent::capture(&f, &consent::request(&f)).await?.bind("upstream-policy-root", 1000)?;
+        let upstream_selected = select(&f, &upstream).await?;
+        let before = serde_json::to_value((&root, &selected))?;
+        let mut mapped = policy.clone();
+        mapped.password_only.acr = Some("urn:test:acr:pwd".into());
+        mapped.password_plus_totp.enabled = true;
+        mapped.password_plus_totp.acr = Some("urn:test:acr:totp".into());
+        assert!(select_under_policy(&f,&root,&mapped).await.is_err());
+        let mapped_root = consent::capture_with_local(&f,&consent::request(&f),Some(&local),&mapped)
+            .await?.bind("mapped-policy-root",1000)?;
+        let retained = select_under_policy(&f,&mapped_root,&mapped).await?;
+        std::mem::swap(&mut mapped.password_only.acr,&mut mapped.password_plus_totp.acr);
+        assert!(select_under_policy(&f,&mapped_root,&mapped).await.is_err());
+        let mut tx = f.pool.begin().await?;
+        assert!(!selected::is_current(&mut tx,&retained,&mapped_root,&mapped_root.ceiling.binding,130,&mapped).await?);
+        tx.rollback().await?;
+        retained.validate_history_binding(&mapped_root,&mapped_root.ceiling.binding,120)?;
+        for change in [0, 1, 2] {
+            let mut strict = policy.clone();
+            match change {
+                0 => {
+                    strict.password_only.acr = Some("urn:test:acr:pwd".into());
+                    strict.password_plus_totp.enabled = true;
+                    strict.password_plus_totp.acr = Some("urn:test:acr:totp".into());
+                    strict.minimum_profile = Some(LocalAuthProfile::PasswordPlusTotp);
+                }
+                1 => {
+                    strict.password_only.enabled = false;
+                    strict.passkey_uv.enabled = true;
+                    strict.passkey_uv.acr = Some("urn:test:acr:passkey".into());
+                    strict.require_phishing_resistant = true;
+                }
+                _ => {
+                    strict.password_only.enabled = false;
+                    strict.password_plus_totp.enabled = true;
+                    strict.password_plus_totp.acr = Some("urn:test:acr:totp".into());
+                }
+            }
+            assert!(strict.validate(&["urn:test:acr:pwd".into(), "urn:test:acr:totp".into(), "urn:test:acr:passkey".into()]).is_ok());
+            let mut tx = f.pool.begin().await?;
+            assert!(!selected::is_current(&mut tx, &selected, &root, &root.ceiling.binding, 130, &strict).await?);
+            assert!(selected::is_current(&mut tx, &upstream_selected, &upstream, &upstream.ceiling.binding, 130, &strict).await?);
+            tx.rollback().await?;
+            assert!(select_under_policy(&f, &root, &strict).await.is_err());
+            assert!(consent::capture_with_local(&f, &consent::request(&f), Some(&local), &strict).await.is_err());
+            // Policy affects live authority, not structural historical custody.
+            selected.validate_history_binding(&root, &root.ceiling.binding, 120)?;
+        }
+        assert!(current(&f, &root, &selected, 130).await?);
+        assert_eq!(before, serde_json::to_value((&root, &selected))?);
+        Ok(())
+    }).await;
+    f.cleanup(result).await
+}

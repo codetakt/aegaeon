@@ -1,6 +1,7 @@
 use super::{policy, registration, Binding, GrantKind, Request};
 use crate::authcode::types::DpopKeyThumbprint;
 use crate::remembered_consent::{self, Authority, Ceiling, Grant, OrganizationAuthority};
+use aegaeon_pure::local_auth::policy::LocalAuthPolicy;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgTransaction, Row};
 use std::{
@@ -9,11 +10,52 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Origin {
-    Local,
+    Local(Box<crate::local_credentials::LocalCredentialAuthority>),
     Upstream(Box<crate::organizations::authentication::UpstreamOwner>),
+    /// Pre-#580 persisted `"origin": "local"` representation without embedded
+    /// factor provenance: decodes without `503` storage/codec failures and
+    /// deterministically evaluates as inactive (`Ok(false)` / `invalid_grant`).
+    LegacyUnboundLocal,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum TaggedOrigin {
+    Local(Box<crate::local_credentials::LocalCredentialAuthority>),
+    Upstream(Box<crate::organizations::authentication::UpstreamOwner>),
+}
+
+impl Serialize for Origin {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Local(local) => TaggedOrigin::Local(local.clone()).serialize(serializer),
+            Self::Upstream(upstream) => {
+                TaggedOrigin::Upstream(upstream.clone()).serialize(serializer)
+            }
+            Self::LegacyUnboundLocal => serializer.serialize_str("local"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Origin {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.as_str() == Some("local") {
+            return Ok(Self::LegacyUnboundLocal);
+        }
+        match serde_json::from_value::<TaggedOrigin>(value).map_err(serde::de::Error::custom)? {
+            TaggedOrigin::Local(local) => Ok(Self::Local(local)),
+            TaggedOrigin::Upstream(upstream) => Ok(Self::Upstream(upstream)),
+        }
+    }
 }
 
 /// Private issuer metadata carried from code publication through each descendant.
@@ -22,6 +64,8 @@ pub(crate) enum Origin {
 pub struct Dependency {
     pub(crate) binding: Binding,
     pub(crate) origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) local_acr: Option<String>,
     pub(crate) authority: Authority,
     pub(crate) ceiling: Ceiling,
     pub(crate) client_id: String,
@@ -30,6 +74,13 @@ pub struct Dependency {
     pub(crate) approval_id: Option<Uuid>,
     pub(crate) auth_time: i64,
     pub(crate) expires_at: i64,
+}
+
+// Native writers must use the policy read under the registration locks,
+// never an absent policy or a snapshot taken before the transaction.
+enum Publication<'a> {
+    Runtime(&'a LocalAuthPolicy),
+    Native(Option<&'a crate::application_authorization::grant::Grant>),
 }
 
 impl Dependency {
@@ -96,6 +147,7 @@ impl Dependency {
         &self,
         tx: &mut PgTransaction<'_>,
         issuer: &str,
+        local_policy: &LocalAuthPolicy,
     ) -> sqlx::Result<bool> {
         let authority = &self.authority;
         let environment = authority.environment_id;
@@ -117,30 +169,65 @@ impl Dependency {
         if owner.is_none() {
             return Ok(false);
         }
-        if let Origin::Upstream(facts) = &self.origin {
-            if facts.context.environment_id != environment
-                || facts.subject != subject
-                || facts.identity_revision != authority.identity_revision
-                || facts.current_owner(tx, issuer, self.auth_time).await?
-                    != Some(authority.end_user_id)
-            {
-                return Ok(false);
+        match &self.origin {
+            Origin::LegacyUnboundLocal => return Ok(false),
+            Origin::Local(local) => {
+                if local.environment_id() != environment
+                    || local.end_user_id() != authority.end_user_id
+                    || local.identity_revision() != authority.identity_revision
+                    || local.issuer() != issuer
+                    || !local.session_satisfies_policy(
+                        local_policy,
+                        self.local_acr.as_deref(),
+                        None,
+                    )
+                    || !local
+                        .current_under_policy_on(
+                            tx,
+                            subject,
+                            Some(local_policy),
+                            Some(self.auth_time),
+                            true,
+                        )
+                        .await?
+                {
+                    return Ok(false);
+                }
+            }
+            Origin::Upstream(facts) => {
+                if self.local_acr.is_some()
+                    || facts.context.environment_id != environment
+                    || facts.subject != subject
+                    || facts.identity_revision != authority.identity_revision
+                    || facts.current_owner(tx, issuer, self.auth_time).await?
+                        != Some(authority.end_user_id)
+                {
+                    return Ok(false);
+                }
             }
         }
         Ok(true)
     }
 
-    pub(crate) async fn live(
+    pub(crate) async fn live_with_policy(
         &self,
         tx: &mut PgTransaction<'_>,
         environment: Uuid,
         client_id: &str,
         subject: &str,
+        local_policy: &LocalAuthPolicy,
     ) -> sqlx::Result<bool> {
-        Box::pin(self.live_with_projection(tx, environment, client_id, subject, None)).await
+        Box::pin(self.live(
+            tx,
+            environment,
+            client_id,
+            subject,
+            Publication::Runtime(local_policy),
+        ))
+        .await
     }
 
-    pub(crate) async fn live_with_projection(
+    pub(crate) async fn live_for_native_publication(
         &self,
         tx: &mut PgTransaction<'_>,
         environment: Uuid,
@@ -148,6 +235,54 @@ impl Dependency {
         subject: &str,
         projection: Option<&crate::application_authorization::grant::Grant>,
     ) -> sqlx::Result<bool> {
+        Box::pin(self.live(
+            tx,
+            environment,
+            client_id,
+            subject,
+            Publication::Native(projection),
+        ))
+        .await
+    }
+
+    async fn approval_current(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        local_policy: &LocalAuthPolicy,
+    ) -> sqlx::Result<bool> {
+        if let Some(id) = self.approval_id {
+            let expected_kind = match &self.origin {
+                Origin::Local(_) => remembered_consent::OriginKind::Local,
+                Origin::Upstream(_) => remembered_consent::OriginKind::Upstream,
+                Origin::LegacyUnboundLocal => return Ok(false),
+            };
+            let approval = remembered_consent::lock_live_for_origin_with_policy(
+                tx,
+                &self.authority,
+                Some(expected_kind),
+                Some(id),
+                &self.ceiling,
+                Some(local_policy),
+            )
+            .await?;
+            if approval.is_none_or(|a| a.expires_at < self.expires_at) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn live(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        environment: Uuid,
+        client_id: &str,
+        subject: &str,
+        publication: Publication<'_>,
+    ) -> sqlx::Result<bool> {
+        if matches!(self.origin, Origin::LegacyUnboundLocal) {
+            return Ok(false);
+        }
         let authority = &self.authority;
         if self.client_id != client_id
             || self.subject != subject
@@ -166,7 +301,15 @@ impl Dependency {
         if current.client_id != client_id || current.binding != *registration {
             return Ok(false);
         }
-        if let Some(projection) = projection {
+        let active;
+        let local_policy = match publication {
+            Publication::Runtime(policy) => policy,
+            Publication::Native(_) => {
+                active = current.policy.effective_local_auth_policy();
+                &active
+            }
+        };
+        if let Publication::Native(Some(projection)) = publication {
             if projection.client_id != client_id
                 || projection.subject != subject
                 || !crate::application_authorization::store::lock_current_in_tx(
@@ -201,7 +344,10 @@ impl Dependency {
         {
             return Ok(false);
         }
-        if !self.subject_current(tx, &current.issuer).await? {
+        if !self
+            .subject_current(tx, &current.issuer, local_policy)
+            .await?
+        {
             return Ok(false);
         }
         if let Grant::OrganizationOffline { organization } = &authority.grant {
@@ -209,12 +355,8 @@ impl Dependency {
                 return Ok(false);
             }
         }
-        if let Some(id) = self.approval_id {
-            let approval =
-                remembered_consent::lock_live(tx, authority, Some(id), &self.ceiling).await?;
-            if approval.is_none_or(|a| a.expires_at < self.expires_at) {
-                return Ok(false);
-            }
+        if !self.approval_current(tx, local_policy).await? {
+            return Ok(false);
         }
         // Membership, roles and the saved decision can each have waited on a writer.
         // Check the shortest grant deadline with the database clock after those locks.

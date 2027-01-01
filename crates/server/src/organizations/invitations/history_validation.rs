@@ -132,11 +132,21 @@ fn challenge(data: &Value, scope: Scope) -> Result<()> {
     let issued: i64 = field(data, "issued_at")?;
     let expires: i64 = field(data, "expires_at")?;
     require(
-        recipient.binding.scope == scope
+        ((recipient.version == 0 && recipient.local_authentication.is_none())
+            || recipient.version == 1)
+            && recipient.binding.scope == scope
             && (1..i64::MAX).contains(&recipient.identity_revision)
             && recipient.auth_time > 0
             && recipient.auth_time <= issued
-            && expires <= recipient.expires_at,
+            && expires <= recipient.expires_at
+            && (recipient.local_authentication.is_some() || recipient.local_acr.is_none())
+            && recipient.local_authentication.as_ref().is_none_or(|local| {
+                local.environment_id() == scope.environment_id
+                    && local.end_user_id() == recipient.binding.user_id
+                    && local.identity_revision() == recipient.identity_revision
+                    && local.issuer() == recipient.binding.issuer
+                    && local.matches_subject(&recipient.binding.subject)
+            }),
     )
 }
 
@@ -158,12 +168,19 @@ fn identity_request(data: &Value) -> Result<()> {
                     && !result.user_id.is_nil()
                     && !result.credential_id.is_nil()
                     && (1..i64::MAX).contains(&result.identity_revision)
+                    && result
+                        .credential_security_revision
+                        .is_none_or(|rev| (1..=i64::MAX).contains(&rev))
                     && !result.subject.is_empty()
                     && result.subject.len() <= 2048
                     && !result.subject.chars().any(char::is_control)
                     && target.is_none_or(|id| id == result.user_id)
                     && revision.is_none_or(|before| {
-                        before.checked_add(1) == Some(result.identity_revision)
+                        if result.credential_security_revision.is_some() {
+                            before == result.identity_revision
+                        } else {
+                            before.checked_add(1) == Some(result.identity_revision)
+                        }
                     }),
             )
         }

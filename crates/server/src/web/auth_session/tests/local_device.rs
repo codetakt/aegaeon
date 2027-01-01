@@ -140,7 +140,7 @@ fn output(
         audience: CLIENT.into(),
         sender_binding: None,
         authorization_details: None,
-        auth_time_epoch_secs: None,
+        auth_time_epoch_secs: Some(1_700_000_000),
         acr: None,
         issued_at: now,
         expires_at: now + Duration::from_secs(300),
@@ -194,7 +194,41 @@ async fn pg_local_device_approval_and_publication_reject_reset() -> TestResult {
         assert!(state.clients.try_register(client)?);
         state.validate_subject_namespace().await?;
         let sid=publish(&state.browser_auth.auth_sessions,SUBJECT,authority.clone()).await?;
+        let direct = create(&state).await?;
+        let when = i64::try_from(crate::util::now_unix_epoch_secs()?)?;
+        assert!(!state.device.code_store.try_approve_session_async(
+            direct.user_code.clone(), SUBJECT.into(), Some(authority.clone()),
+            Some(when), None, Some(vec!["otp".into()])).await?);
+        assert!(state.device.code_store.try_approve_session_async(
+            direct.user_code, SUBJECT.into(), Some(authority.clone()), Some(when), None, None).await?);
+        let DevicePollResult::Approved { authentication, .. } = state.device.code_store
+            .try_poll_async(direct.device_code, CLIENT.into(), None, None).await? else {
+            return Err("public approval was not available".into());
+        };
+        assert_eq!(authentication.auth_time_epoch_secs,Some(when));
+        assert_eq!(authentication.amr,Some(authority.amr_strings()));
         let live=create(&state).await?;
+        let mut changed = state.clone();
+        let policy = &mut Arc::make_mut(&mut changed.cfg).local_auth_policy;
+        policy.password_only.acr = Some("urn:test:pwd".into());
+        policy.password_plus_totp.enabled = true;
+        policy.password_plus_totp.acr = Some("urn:test:totp".into());
+        assert!(policy.validate(&["urn:test:pwd".into(),"urn:test:totp".into()]).is_ok());
+        assert!(!state.device.code_store.try_approve_with_policy_async(
+            live.user_code.clone(), SUBJECT.into(), Some(authority.clone()),
+            crate::device_authz::DeviceAuthentication {
+                auth_time_epoch_secs:Some(1_700_000_000), acr:Some("urn:test:totp".into()), amr:None,
+            },Some(policy)).await?);
+        // Pin each configuration generation. An invalid namespace would
+        // reject before the approval transaction and mask policy regressions.
+        changed.device.rate_limiter = Arc::new(crate::device_authz::VerificationRateLimiter::new_process_local_for_tests());
+        changed.validate_subject_namespace().await?;
+        assert_eq!(approve(&changed,&sid,&live).await?,StatusCode::BAD_REQUEST);
+        Arc::make_mut(&mut changed.cfg).local_auth_policy.password_only =
+            aegaeon_pure::local_auth::policy::ProfileConfig::disabled();
+        changed.validate_subject_namespace().await?;
+        assert_eq!(approve(&changed,&sid,&live).await?,StatusCode::BAD_REQUEST);
+        // Rejected approvals leave the original challenge pending.
         assert_eq!(approve(&state,&sid,&live).await?,StatusCode::OK);
         let (status,body)=poll(&state,&live).await?;assert_eq!(status,StatusCode::OK,"{body}");
         let token=body["access_token"].as_str().ok_or("token missing")?.to_owned();

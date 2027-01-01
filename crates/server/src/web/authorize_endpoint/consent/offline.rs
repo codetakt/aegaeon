@@ -232,6 +232,11 @@ pub(super) async fn evaluate_on(
         privileges,
     };
     let dep = Dependency {
+        local_acr: session
+            .local_authentication
+            .as_ref()
+            .and(session.session_acr.as_ref())
+            .cloned(),
         origin,
         binding: binding.clone(),
         authority,
@@ -243,19 +248,28 @@ pub(super) async fn evaluate_on(
         auth_time: session.auth_time_epoch_secs,
         expires_at,
     };
+    let active_local_policy = state.cfg.effective_local_auth_policy();
     if !dep
-        .live(
+        .live_with_policy(
             tx,
             state.environment_id,
             &ctx.req.client_id,
             &session.user_id,
+            &active_local_policy,
         )
         .await
         .map_err(|_| storage::unavailable())?
     {
         return Err(changed(state, ctx));
     }
-    let result = apply_decision(tx, dep, action, conditions.lifetime_seconds).await?;
+    let result = apply_decision(
+        tx,
+        dep,
+        action,
+        conditions.lifetime_seconds,
+        &active_local_policy,
+    )
+    .await?;
     if matches!(&result, Outcome::Ready(_))
         && crate::web::saved_permissions::browser_owner(state, tx, sid)
             .await
@@ -278,23 +292,48 @@ async fn apply_decision(
     mut dep: Dependency,
     action: Action,
     lifetime_seconds: i32,
+    active_local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
 ) -> Result<Outcome, Response> {
+    let (origin_kind, origin_binding) = match &dep.origin {
+        crate::offline_consent::Origin::Local(local) => (
+            remembered_consent::OriginKind::Local,
+            remembered_consent::OriginBinding::Local((**local).clone(), dep.local_acr.clone()),
+        ),
+        crate::offline_consent::Origin::Upstream(_) => (
+            remembered_consent::OriginKind::Upstream,
+            remembered_consent::OriginBinding::Upstream,
+        ),
+        crate::offline_consent::Origin::LegacyUnboundLocal => return Err(storage::invalid()),
+    };
     let approval = match action {
         Action::Once => return Ok(Outcome::Ready(Box::new(dep))),
         Action::Find => None,
         Action::Remember => {
-            match remembered_consent::remember(tx, &dep.authority, &dep.ceiling, lifetime_seconds)
-                .await
-                .map_err(|_| storage::unavailable())?
+            match remembered_consent::remember_with_origin(
+                tx,
+                &dep.authority,
+                &origin_binding,
+                &dep.ceiling,
+                lifetime_seconds,
+            )
+            .await
+            .map_err(|_| storage::unavailable())?
             {
                 remembered_consent::Decision::AtCapacity => return Ok(Outcome::AtCapacity),
                 remembered_consent::Decision::Remembered(id) => Some(id),
             }
         }
     };
-    let approval = remembered_consent::lock_live(tx, &dep.authority, approval, &dep.ceiling)
-        .await
-        .map_err(|_| storage::unavailable())?;
+    let approval = remembered_consent::lock_live_for_origin_with_policy(
+        tx,
+        &dep.authority,
+        Some(origin_kind),
+        approval,
+        &dep.ceiling,
+        Some(active_local_policy),
+    )
+    .await
+    .map_err(|_| storage::unavailable())?;
     let Some(approval) = approval else {
         return if matches!(action, Action::Find) {
             Ok(Outcome::Missing)

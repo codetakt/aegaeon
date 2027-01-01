@@ -131,7 +131,7 @@
       "critical": false
     },
     "crates/server/src/authcode/token.rs": {
-      "sha256": "f707c0f3e7a9b9db2d2d8f0b4467c737b61b425f101dc39a688746b746c92a0a",
+      "sha256": "934d3f3d4d0b9bd5a456c845f032e7a29e7996a98c2f18b35b0c7aac598e6de8",
       "entries": [
         "6749-008",
         "7636-006",
@@ -152,7 +152,7 @@
       "critical": false
     },
     "crates/server/src/authcode/token/tests/oidc_id_token.rs": {
-      "sha256": "ebf1bb81890d1c20bce464b7dcbe3e7cd7a89b065d1efe23c53aa928103f763f",
+      "sha256": "655424b3ca8cd45d14f78e393ff77af8a4a41c47c491973bd73aef55b5870a28",
       "entries": [
         "OIDC-1-001",
         "OIDC-1-003",
@@ -196,7 +196,7 @@
       "critical": false
     },
     "crates/server/src/device_authz.rs": {
-      "sha256": "2e5181b3f66b07009787e517fcfc8d63af2fca7095caad2c0def7b33d9b454b7",
+      "sha256": "9a5e23f3d184a86ec5ec244793f18b295e5ff6d51209f5051dca6f48b92837f2",
       "entries": [
         "8628-101",
         "8628-102",
@@ -382,7 +382,7 @@
       "critical": false
     },
     "crates/server/src/web/token_lifecycle.rs": {
-      "sha256": "6ac3cd63326e2e645e155da55bcc1f95b194cbcac46508ad5ab570a2eedec9a4",
+      "sha256": "0726c2d7b877eddff0c3f8c0100d4d731e30e6ecf222d2122a17359fb6e8301a",
       "entries": [
         "7009-002",
         "7009-003",

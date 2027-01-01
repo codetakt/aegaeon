@@ -1,6 +1,7 @@
 //! Selection and approval retain the browser session and actual serving epoch.
 use super::*;
 use crate::organizations::witness::tests::caller_fixture::CallerFixture;
+use uuid::Uuid;
 
 fn rejected(status: StatusCode, body: &str) -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -39,6 +40,25 @@ pub(super) async fn pending(
     Ok(transaction(&consent)?.to_owned())
 }
 
+async fn bound_password_session(
+    state: &AppState,
+    authority: &crate::local_credentials::LocalCredentialAuthority,
+) -> TestResult<String> {
+    state
+        .browser_auth
+        .auth_sessions
+        .try_create_bound_async(
+            authority.subject().to_owned(),
+            crate::web::AuthSessionTimes::local(crate::util::now_unix_epoch_secs()?),
+            crate::web::auth_session::SessionAuthentication {
+                local: Some(authority.clone()),
+                ..Default::default()
+            },
+        )
+        .await?
+        .ok_or_else(|| "bound browser session missing".into())
+}
+
 #[tokio::test]
 #[ignore = "requires isolated restricted PostgreSQL and Redis; actual browser session expiry"]
 async fn shared_redis_organizations_selection_and_approval_refuse_expired_browser_session(
@@ -56,8 +76,16 @@ async fn shared_redis_organizations_selection_and_approval_refuse_expired_browse
         Box::pin(async {
             let key = aegaeon_crypto::signing::Ed25519SigningKey::generate()?;
             let uri = selector_uri(&state, &key)?;
+            let subject = format!("organization-user-{}", f.users[1]);
+            let password = Uuid::new_v4().to_string();
+            sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES($1,$2,'ACTIVE')")
+                .bind(f.users[1]).bind(crate::local_credentials::hash_password(&password)?)
+                .execute(&f.pool).await?;
+            let authority = crate::local_credentials::authenticate_local_user(
+                &f.pool, &state.issuer, &subject, &password,
+            ).await?.ok_or("password verification")?.authority;
             for approval in [false, true] {
-                let sid = session(&state, format!("organization-user-{}", f.users[1])).await?;
+                let sid = bound_password_session(&state, &authority).await?;
                 let token = pending(&state, &sid, &uri, approval).await?;
                 // Expire this session in the real production PostgreSQL backend.
                 // Keep the browser cookie and pending choice/approval unchanged.
@@ -73,7 +101,7 @@ async fn shared_redis_organizations_selection_and_approval_refuse_expired_browse
                 ];
                 let (status, body) = page(&state, &sid, "/auth/consent", Some(&form)).await?;
                 rejected(status, &body)?;
-                let replacement = session(&state, format!("organization-user-{}", f.users[1])).await?;
+                let replacement = bound_password_session(&state, &authority).await?;
                 let (status, body) = page(&state, &replacement, "/auth/consent", Some(&form)).await?;
                 rejected(status, &body)?;
                 let fresh = pending(&state, &replacement, &uri, true).await?;

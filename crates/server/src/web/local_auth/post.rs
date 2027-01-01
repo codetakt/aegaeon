@@ -126,7 +126,7 @@ async fn complete_authorization_login(
     sid: &str,
     now: u64,
 ) -> Result<Option<crate::web::presentation::Locale>, Response> {
-    if let Some(ctx) = super::super::authorize_reauthentication::complete(
+    if let Some(completed) = super::super::authorize_reauthentication::complete(
         state,
         headers,
         submission.return_to.as_deref(),
@@ -135,6 +135,12 @@ async fn complete_authorization_login(
     )
     .await?
     {
+        let ctx = match completed {
+            super::super::authorize_reauthentication::LocalLoginCompletion::Ready(ctx) => ctx,
+            super::super::authorize_reauthentication::LocalLoginCompletion::Restart(locale) => {
+                return Ok(locale);
+            }
+        };
         let selected_acr =
             crate::web::authorize_endpoint::authorize_selected_acr(state, &ctx, &state.issuer)?;
         complete_stepup_for_bound_request(

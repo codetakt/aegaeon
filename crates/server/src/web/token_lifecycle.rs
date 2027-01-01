@@ -36,6 +36,11 @@ use client_auth::{
 };
 pub(super) use forms::{parse_introspect_form, parse_revoke_form};
 use forms::{required_lifecycle_token, IntrospectForm};
+#[cfg(test)]
+pub(in crate::web) use introspection::{
+    active_introspection_body as active_introspection_body_for_tests,
+    finalize_introspection_response as finalize_introspection_response_for_tests,
+};
 use introspection::{
     active_introspection_body, finalize_introspection_response,
     introspection_token_visible_to_client, require_introspection_token,

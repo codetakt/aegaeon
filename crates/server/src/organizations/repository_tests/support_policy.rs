@@ -88,6 +88,7 @@ pub(super) async fn capture(
     let value = crate::organizations::consent::capture(
         &mut tx,
         CaptureContext {
+            local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
             environment_id: f.env.environment_id,
             issuer: &f.env.issuer_url,
             client_id: "consent-client",
@@ -96,6 +97,8 @@ pub(super) async fn capture(
             auth_time: 100,
             captured_at: now,
             original_authentication: evidence,
+            local_acr: None,
+            local_authentication: None,
         },
         request,
     )

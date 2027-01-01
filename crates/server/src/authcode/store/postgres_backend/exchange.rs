@@ -30,9 +30,9 @@ impl PostgresTokenStoreBackend {
             token_consistency::refresh_token_covers_access_token(&current, &access, &meta)
                 .map_err(str::to_string)?;
             self.extend_family(&mut tx, &access, &meta, None).await?;
-            self.insert_access(&mut tx, &access, &meta, observed.row.subject_generation)
+            Box::pin(self.insert_access(&mut tx, &access, &meta, observed.row.subject_generation))
                 .await?;
-            if !self.offline_current(&mut tx, &meta).await? {
+            if !Box::pin(self.offline_current(&mut tx, &meta)).await? {
                 return Err("offline consent is no longer current".into());
             }
             self.check_descendant(&mut tx, &access, &meta, Some(&current))
@@ -123,10 +123,9 @@ impl PostgresTokenStoreBackend {
             let (_, now) = clock(&mut tx).await?;
             validate_exchange_commit(&access, &output, &subject, parent.as_ref(), now)?;
             self.extend_family(&mut tx, &access, &output, None).await?;
-            self.insert_access(&mut tx, &access, &output, generation)
-                .await?;
+            Box::pin(self.insert_access(&mut tx, &access, &output, generation)).await?;
             // The subject projection is the authority from which the output was narrowed.
-            if !self.offline_current(&mut tx, &subject).await? {
+            if !Box::pin(self.offline_current(&mut tx, &subject)).await? {
                 return Err(Error::from("offline consent is no longer current"));
             }
             self.check_descendant(&mut tx, &access, &output, parent.as_ref())

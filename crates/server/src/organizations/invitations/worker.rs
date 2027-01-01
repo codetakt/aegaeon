@@ -139,7 +139,7 @@ pub(crate) async fn admit_send_current(
         let row=sqlx::query("SELECT recipient_binding,invitation_delivery_revision,issued_at,expires_at FROM aegaeon.organization_invitation_challenges WHERE id=$1")
             .bind(id).fetch_one(&mut **tx).await?;
         let recipient: Recipient = serde_json::from_value(row.try_get("recipient_binding")?)?;
-        recipient.check(tx, claim.scope, now).await?;
+        recipient.check(tx, claim.scope, now, runtime).await?;
         require(
             row.try_get::<i64, _>("invitation_delivery_revision")? == stored.delivery_revision
                 && cap::is_live(

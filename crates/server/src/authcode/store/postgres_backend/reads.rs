@@ -5,7 +5,7 @@ use crate::local_credentials::LocalCredentialAuthority;
 enum CredentialDependency {
     Missing,
     Nonlocal,
-    Local(LocalCredentialAuthority, String),
+    Local(LocalCredentialAuthority, String, Option<i64>),
 }
 
 pub(super) struct Observed {
@@ -50,23 +50,31 @@ impl Observed {
         if !LocalCredentialAuthority::dependency_present(payload).map_err(|_| unavailable())? {
             return Ok(CredentialDependency::Missing);
         }
-        let (authority, subject) = match self.row.kind {
+        let (authority, subject, authenticated_at) = match self.row.kind {
             1 => {
                 let raw: AccessToken =
                     serde_json::from_str(&self.row.payload).map_err(|_| unavailable())?;
                 let (_, meta) = self.row.access(requested.unwrap_or(&raw.token))?;
-                (meta.local_authentication, meta.user_id)
+                (
+                    meta.local_authentication,
+                    meta.user_id,
+                    meta.auth_time_epoch_secs,
+                )
             }
             2 => {
                 let raw: RefreshToken =
                     serde_json::from_str(&self.row.payload).map_err(|_| unavailable())?;
                 let token = self.row.refresh(requested.unwrap_or(&raw.token))?;
-                (token.local_authentication, token.user_id)
+                (
+                    token.local_authentication,
+                    token.user_id,
+                    Some(token.auth_time_epoch_secs),
+                )
             }
             _ => return Err(unavailable()),
         };
         Ok(match authority {
-            Some(authority) => CredentialDependency::Local(authority, subject),
+            Some(authority) => CredentialDependency::Local(authority, subject, authenticated_at),
             None => CredentialDependency::Nonlocal,
         })
     }
@@ -80,8 +88,9 @@ impl Observed {
         self.credential_active = match self.credential_dependency(requested)? {
             CredentialDependency::Missing => return Ok(false),
             CredentialDependency::Nonlocal => true,
-            CredentialDependency::Local(authority, subject) => authority
-                .current_on(connection, &subject, false)
+            CredentialDependency::Local(_, _, None) => false,
+            CredentialDependency::Local(authority, subject, authenticated_at) => authority
+                .current_under_policy_on(connection, &subject, None, authenticated_at, false)
                 .await
                 .map_err(|_| unavailable())?,
         };
@@ -94,15 +103,30 @@ impl Observed {
         subject: &str,
     ) -> Result<(), String> {
         let mut local = Vec::new();
+        let mut cutoffs = std::collections::HashMap::new();
         for (index, row) in rows.iter_mut().enumerate() {
             match row.credential_dependency(None)? {
                 CredentialDependency::Missing => {}
                 CredentialDependency::Nonlocal => row.credential_active = true,
-                CredentialDependency::Local(authority, token_subject) => {
+                CredentialDependency::Local(_, _, None) => {}
+                CredentialDependency::Local(authority, token_subject, Some(authenticated_at)) => {
                     if token_subject != subject {
                         return Err(unavailable());
                     }
-                    local.push((index, authority));
+                    let key = (authority.end_user_id(), authority.environment_id());
+                    let cutoff = if let Some(cutoff) = cutoffs.get(&key) {
+                        *cutoff
+                    } else {
+                        let cutoff: Option<i64> = sqlx::query_scalar(
+                        "SELECT organization_reauthentication_after FROM aegaeon.end_users WHERE id=$1 AND environment_id=$2",
+                    ).bind(authority.end_user_id()).bind(authority.environment_id())
+                        .fetch_optional(&mut *connection).await.map_err(|_| unavailable())?;
+                        cutoffs.insert(key, cutoff);
+                        cutoff
+                    };
+                    if cutoff.is_some_and(|cutoff| authenticated_at > cutoff) {
+                        local.push((index, authority));
+                    }
                 }
             }
         }

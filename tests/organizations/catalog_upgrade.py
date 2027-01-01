@@ -93,8 +93,15 @@ PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
 BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
 NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
 CHALLENGES = "20261217000000_webauthn_challenges.sql"
-FINAL = "20261225000000_local_factor_storage.sql"
+LOCAL_FACTORS = "20261225000000_local_factor_storage.sql"
+FINAL = "20261229000000_local_authority_two_axis.sql"
 CORRUPTIONS = [
+    "DROP TRIGGER retired_factor_guard ON aegaeon.end_user_retired_factor_ids",
+    "ALTER TABLE aegaeon.end_user_retired_factor_ids ENABLE ROW LEVEL SECURITY",
+    "GRANT INSERT ON aegaeon.end_user_retired_factor_ids TO catalog_runtime",
+    "GRANT UPDATE ON aegaeon.end_user_retired_factor_ids TO catalog_runtime",
+    "GRANT DELETE ON aegaeon.end_user_retired_factor_ids TO catalog_runtime",
+    "GRANT SELECT ON aegaeon.end_user_retired_factor_ids TO catalog_maintenance",
     "ALTER TABLE aegaeon.end_user_totp_factors OWNER TO catalog_runtime",
     "ALTER TABLE aegaeon.end_user_recovery_requests OWNER TO catalog_runtime",
     "DROP TRIGGER password_incarnation_guard ON aegaeon.end_user_password_credentials",
@@ -220,6 +227,64 @@ def sql(database, statement, parameters=None):
         return cursor.fetchall() if cursor.description else None
 
 
+def expect_factor_refusal(statement, reason):
+    try:
+        sql("factor_shapes", statement)
+    except psycopg.errors.RaiseException as error:
+        message = str(error)
+    else:
+        message = "unexpected factor mutation"
+        raise AssertionError(message)
+    assert reason in message
+
+
+def check_factor_definitions(identity):
+    for statement in (
+        "UPDATE aegaeon.end_user_webauthn_credentials SET credential_id=decode('cafe','hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET cose_algorithm=-7",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET public_key=decode('02','hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET aaguid=decode(repeat('02',16),'hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET rp_id_hash=decode(repeat('cd',32),'hex')",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET x5c=NULL",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET requested_conveyance='none',x5c=NULL",
+        "UPDATE aegaeon.end_user_webauthn_credentials SET registered_at=2",
+    ):
+        expect_factor_refusal(
+            statement,
+            "immutable WebAuthn definition",
+        )
+    sql(
+        "factor_shapes",
+        "INSERT INTO aegaeon.end_user_totp_replay_state (environment_id,end_user_id) "
+        "VALUES (%s,%s) ON CONFLICT DO NOTHING",
+        identity,
+    )
+    sql(
+        "factor_shapes",
+        """INSERT INTO aegaeon.end_user_totp_factors
+        (environment_id,end_user_id,id,envelope_version,wrapping_key_id,encrypted_seed)
+        VALUES (%s,%s,gen_random_uuid(),1,gen_random_uuid(),decode(repeat('01',60),'hex'))""",
+        identity,
+    )
+    expect_factor_refusal(
+        "UPDATE aegaeon.end_user_totp_factors SET algorithm='SHA1',security_revision=2",
+        "immutable TOTP definition",
+    )
+    expect_factor_refusal(
+        "UPDATE aegaeon.end_user_totp_factors SET wrapping_key_id=gen_random_uuid()",
+        "incomplete TOTP rewrap",
+    )
+    expect_factor_refusal(
+        "UPDATE aegaeon.end_user_totp_factors SET encrypted_seed=decode(repeat('02',60),'hex')",
+        "incomplete TOTP rewrap",
+    )
+    assert sql(
+        "factor_shapes",
+        """UPDATE aegaeon.end_user_totp_factors SET wrapping_key_id=gen_random_uuid(),
+        encrypted_seed=decode(repeat('02',60),'hex') RETURNING security_revision""",
+    ) == [(1,)]
+
+
 def check_factor_shape_restore(fixture):
     sql("postgres", "CREATE DATABASE factor_shapes TEMPLATE upgraded")
     identity = sql(
@@ -248,6 +313,7 @@ def check_factor_shape_restore(fixture):
     # A maximally bounded, compressible value must round-trip through COPY.
     chain = [bytes([i]) * 16384 for i in range(6)]
     sql("factor_shapes", statement, (*identity, chain))
+    check_factor_definitions(identity)
     sql("factor_shapes", "UPDATE aegaeon.end_user_webauthn_credentials SET sign_count=1")
     try:
         sql("factor_shapes", "UPDATE aegaeon.end_user_webauthn_credentials SET sign_count=1")
@@ -324,8 +390,10 @@ def check_password_incarnation():
 
 def check_password_reset_and_revoke(db, user, row):
     before = db.execute(
-        "SELECT organization_identity_revision FROM aegaeon.end_users WHERE id=%s", (user,)
-    ).fetchone()[0]
+        "SELECT organization_identity_revision, organization_reauthentication_after "
+        "FROM aegaeon.end_users WHERE id=%s",
+        (user,),
+    ).fetchone()
     changed = db.execute(
         "UPDATE aegaeon.end_user_password_credentials SET password_hash='replacement', "
         "id=gen_random_uuid(), security_revision=security_revision+1 "
@@ -334,36 +402,89 @@ def check_password_reset_and_revoke(db, user, row):
     ).fetchone()
     assert changed[0] != row[0]
     assert changed[1] == 2
-    try:
-        with db.transaction():
-            db.execute(
+    assert db.execute(
+        "SELECT factor_kind, retired_at IS NOT NULL "
+        "FROM aegaeon.end_user_retired_factor_ids WHERE factor_id=%s",
+        (row[0],),
+    ).fetchone() == ("password", True)
+    assert db.execute(
+        "SELECT factor_kind, retired_at IS NULL "
+        "FROM aegaeon.end_user_retired_factor_ids WHERE factor_id=%s",
+        (changed[0],),
+    ).fetchone() == ("password", True)
+    for forbidden in (
+        (
+            (
                 "UPDATE aegaeon.end_user_password_credentials SET security_revision=1 "
-                "WHERE end_user_id=%s",
-                (user,),
-            )
-    except psycopg.errors.RaiseException as error:
-        message = str(error)
-    else:
-        message = "revision regression accepted"
-        raise AssertionError(message)
-    assert "invalid password credential incarnation" in message
-    db.execute(
-        "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED', "
-        "security_revision=security_revision+1 WHERE end_user_id=%s",
-        (user,),
-    )
+                "WHERE end_user_id=%s"
+            ),
+            (user,),
+        ),
+        (
+            (
+                "UPDATE aegaeon.end_user_password_credentials SET password_hash='reused-id', "
+                "id=%s, security_revision=security_revision+1 WHERE end_user_id=%s"
+            ),
+            (row[0], user),
+        ),
+    ):
+        try:
+            with db.transaction():
+                db.execute(forbidden[0], forbidden[1])
+        except psycopg.errors.RaiseException as error:
+            message = str(error)
+        else:
+            message = f"forbidden password update accepted: {forbidden[0]}"
+            raise AssertionError(message)
+        assert "invalid password credential incarnation" in message
+    check_retired_password_ids(db, user, row, changed)
     current = db.execute(
         "SELECT organization_identity_revision, organization_reauthentication_after "
         "FROM aegaeon.end_users WHERE id=%s",
         (user,),
     ).fetchone()
-    assert current[0] == before + 2
-    assert current[1] > 0
+    assert current == before
     db.rollback()
 
 
+def check_retired_password_ids(db, user, row, changed):
+    db.execute(
+        "UPDATE aegaeon.end_user_password_credentials SET status='REVOKED', "
+        "security_revision=security_revision+1 WHERE end_user_id=%s",
+        (user,),
+    )
+    try:
+        with db.transaction():
+            db.execute(
+                "UPDATE aegaeon.end_user_password_credentials SET status='ACTIVE', "
+                "security_revision=security_revision+1 WHERE end_user_id=%s",
+                (user,),
+            )
+    except psycopg.errors.RaiseException as error:
+        message = str(error)
+    else:
+        msg = "reactivation without rotating password id accepted"
+        raise AssertionError(msg)
+    assert "invalid password credential incarnation" in message
+    db.execute("DELETE FROM aegaeon.end_user_password_credentials WHERE end_user_id=%s", (user,))
+    for reused in (row[0], changed[0]):
+        try:
+            with db.transaction():
+                db.execute(
+                    "INSERT INTO aegaeon.end_user_password_credentials"
+                    "(id, end_user_id, password_hash, status) "
+                    "VALUES (%s, %s, 'reinsert', 'ACTIVE')",
+                    (reused, user),
+                )
+        except psycopg.errors.RaiseException as error:
+            message = str(error)
+        else:
+            msg = "retired password id reinsertion accepted"
+            raise AssertionError(msg)
+
+
 def check_contact_and_logout_revisions(database, previous):
-    expected_tail = sql("fresh", REVISIONS)[-9:]
+    expected_tail = sql("fresh", REVISIONS)[-10:]
     assert [version for version, _ in expected_tail] == [
         migration.split("_", 1)[0]
         for migration in (
@@ -375,6 +496,7 @@ def check_contact_and_logout_revisions(database, previous):
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
             CHALLENGES,
+            LOCAL_FACTORS,
             FINAL,
         )
     ]
@@ -585,6 +707,7 @@ class Fixture:
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
             CHALLENGES,
+            LOCAL_FACTORS,
             FINAL,
         }
         assert baseline_names <= candidate_names
@@ -883,6 +1006,7 @@ class Fixture:
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
             CHALLENGES,
+            LOCAL_FACTORS,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()
@@ -1020,6 +1144,7 @@ class Fixture:
             BRAND_ASSETS.split("_", 1)[0],
             NOTIFICATION_WIRE.split("_", 1)[0],
             CHALLENGES.split("_", 1)[0],
+            LOCAL_FACTORS.split("_", 1)[0],
             FINAL.split("_", 1)[0],
         ]
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
@@ -1195,7 +1320,7 @@ class Fixture:
         shutil.copyfile(self.args.migrations / CHALLENGES, directory / CHALLENGES)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         self.migrate(database, directory)
-        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-1]
+        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-2]
         assert sql(database, preserved) == known
         assert sql(database, occupancy) == counts
 
@@ -1221,10 +1346,15 @@ class Fixture:
         self.run(["pg_dump", "-Fc", "--file", str(dump), database])
         physical = sql(database, PHYSICAL)
         before = sql(database, REVISIONS)
-        shutil.copyfile(self.args.migrations / FINAL, directory / FINAL)
+        shutil.copyfile(self.args.migrations / LOCAL_FACTORS, directory / LOCAL_FACTORS)
         self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
         self.migrate(database, directory)
         assert sql(database, REVISIONS)[:-1] == before
+        assert sql(database, REVISIONS) == sql("fresh", REVISIONS)[:-1]
+        shutil.copyfile(self.args.migrations / FINAL, directory / FINAL)
+        self.run(["atlas", "migrate", "hash", "--dir", f"file://{directory}"])
+        self.migrate(database, directory)
+        assert sql(database, REVISIONS)[:-2] == before
         assert sql(database, REVISIONS) == sql("fresh", REVISIONS)
         assert sql(database, PHYSICAL) == sql("fresh", PHYSICAL)
         assert sql(database, preserved) == known

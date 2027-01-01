@@ -60,6 +60,33 @@ async fn exchange_and_observe(
         state.tokens.validator.introspect_token(token),
         json!({"active":false})
     );
+    let (stored, meta) = state
+        .tokens
+        .validator
+        .validate_bearer_token_with_meta_async(format!("Bearer {token}"))
+        .await?;
+    let meta = meta.ok_or("selected metadata")?;
+    assert!(
+        crate::web::offline_permission::current(state, &meta)
+            .await
+            .map_err(|_| "offline currentness unavailable")?,
+        "selected token offline authority"
+    );
+    assert!(
+        crate::web::organization_authority::current(state, &meta, Some(RS))
+            .await
+            .map_err(|_| "recipient currentness unavailable")?,
+        "selected token resource-server recipient"
+    );
+    state
+        .tokens
+        .validator
+        .validate_refresh_parent_async(&meta)
+        .await?;
+    state
+        .tokens
+        .validator
+        .validate_stored_access_token_jwt(&stored, Some(&meta))?;
     inspect(state, token, RS, true).await?;
     inspect(state, token, OWNER, false).await?;
     let (status, body) = select(state, token, key, IDENTIFIER).await?;

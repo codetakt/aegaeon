@@ -42,7 +42,7 @@ impl PostgresTokenStoreBackend {
             crate::organizations::request_work::async_store::admit_current_commit()
                 .map_err(|_| unavailable())?;
             let mut tx = connection.begin().await.map_err(|_| unavailable())?;
-            let parent = self.rotation_parent(&mut tx, requested).await?;
+            let parent = Box::pin(self.rotation_parent(&mut tx, requested)).await?;
             // A confirmed reused-parent denial must survive the error response.
             tx.commit().await.map_err(|_| unavailable())?;
             Ok::<_, String>(parent)
@@ -75,7 +75,7 @@ impl PostgresTokenStoreBackend {
         let result=tokio::time::timeout(Duration::from_secs(5),async {
             crate::organizations::request_work::async_store::admit_current_commit().map_err(|_|unavailable())?;
             let mut tx=connection.begin().await.map_err(|_|unavailable())?;
-            let mut parent=match self.rotation_parent(&mut tx,requested).await? {
+            let mut parent=match Box::pin(self.rotation_parent(&mut tx,requested)).await? {
                 Ok(parent)=>parent,Err(error)=>{tx.commit().await.map_err(|_|unavailable())?;return Ok(Err(error));}
             };
             if !valid_successor(&parent,&refresh)? {return Ok(Err(Error::InconsistentGrant));}
@@ -84,8 +84,8 @@ impl PostgresTokenStoreBackend {
             parent.rotated=true;
             sqlx::query("UPDATE aegaeon.runtime_token_capabilities SET rotated=true,payload=$3 WHERE namespace=$1 AND token_digest=$2")
                 .bind(self.database.namespace.as_ref()).bind(sha256_digest(requested.as_bytes()).as_slice()).bind(encode(&parent)?).execute(&mut *tx).await.map_err(|_|unavailable())?;
-            self.insert_refresh(&mut tx,&refresh,generation).await?;self.insert_access(&mut tx,&access,&meta,generation).await?;
-            if !self.offline_current(&mut tx, &meta).await? { return Ok(Err(Error::Invalid)); }
+            Box::pin(self.insert_refresh(&mut tx,&refresh,generation)).await?;Box::pin(self.insert_access(&mut tx,&access,&meta,generation)).await?;
+            if !Box::pin(self.offline_current(&mut tx, &meta)).await? { return Ok(Err(Error::Invalid)); }
             let (now,_)=clock(&mut tx).await?;
             let current=self.load_on(&mut tx,&refresh.token,false).await?.ok_or_else(unavailable)?;
             if now>=micros(parent.expires_at)?||now>=micros(meta.expires_at)?||now>=micros(refresh.expires_at)?||current.current_refresh(&refresh.token)?.is_none() {return Ok(Err(Error::Expired));}
@@ -116,6 +116,14 @@ fn valid_successor(parent: &RefreshToken, next: &RefreshToken) -> Result<bool, S
     expected.token = next.token.clone();
     expected.rotation_count = count;
     expected.rotated = false;
+    // Old local grants predate AMR persistence. Only the bound factors can
+    // supply a missing value. Existing claims remain immutable.
+    if expected.amr.is_none() && next.amr.is_some() {
+        expected.amr = parent
+            .local_authentication
+            .as_ref()
+            .map(|proof| proof.amr_strings());
+    }
     // Existing bearer refresh may acquire the validated sender binding at rotation.
     expected.sender_binding.clone_from(&next.sender_binding);
     Ok(serde_json::to_value(expected).map_err(|_| unavailable())?

@@ -32,12 +32,12 @@ impl TokenValidator {
             }
             (Some(grant), Some(selected)) => {
                 grant.has_client_scope_ceiling()
-                    && selected.version == 2
                     && selected.epoch.is_some()
-                    && grant
-                        .organization
-                        .as_ref()
-                        .is_some_and(|original| selected.epoch == original.consent.epoch)
+                    && grant.organization.as_ref().is_some_and(|original| {
+                        original.consent.require_current_epoch().is_ok()
+                            && selected.version == original.consent.version
+                            && selected.epoch == original.consent.epoch
+                    })
             }
         };
         if valid {

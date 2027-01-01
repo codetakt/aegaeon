@@ -40,23 +40,42 @@ impl FreshLocalAuthentication {
         let started = Instant::now();
         let mut connection = AdmittedConnection::acquire(pool).await?;
         let result = async {
-            if !authority.current_on(connection.as_mut()?, &authority.subject, false).await? {
+            let Some((credential_id, expected_revision)) = authority.password_factor() else {
+                let _ = verify_password_or_dummy(password, None);
+                return Ok(None);
+            };
+            if !authority
+                .current_on(connection.as_mut()?, authority.subject(), false)
+                .await?
+            {
                 let _ = verify_password_or_dummy(password, None);
                 return Ok(None);
             }
             let hash: Option<String> = sqlx::query_scalar(
-                "SELECT password_hash FROM aegaeon.end_user_password_credentials WHERE id=$1 AND end_user_id=$2 AND status='ACTIVE'",
-            ).bind(authority.credential_id).bind(authority.end_user_id)
-                .fetch_optional(connection.as_mut()?).await?;
+                "SELECT password_hash FROM aegaeon.end_user_password_credentials
+                 WHERE id=$1 AND end_user_id=$2 AND status='ACTIVE'
+                   AND ($3::bigint IS NULL OR security_revision=$3)",
+            )
+            .bind(credential_id)
+            .bind(authority.end_user_id())
+            .bind(expected_revision)
+            .fetch_optional(connection.as_mut()?)
+            .await?;
             let hash = hash.map(Zeroizing::new);
             if !verify_password_or_dummy(password, hash.as_ref().map(|v| v.as_str()))
                 || started.elapsed() >= LIFETIME
-                || !authority.current_on(connection.as_mut()?, &authority.subject, false).await?
+                || !authority
+                    .current_on(connection.as_mut()?, authority.subject(), false)
+                    .await?
             {
                 return Ok(None);
             }
-            Ok(Some(Self { authority: authority.clone(), started }))
-        }.await;
+            Ok(Some(Self {
+                authority: authority.clone(),
+                started,
+            }))
+        }
+        .await;
         connection.release().await;
         crate::organizations::request_work::async_store::task_owner()?;
         result
@@ -74,7 +93,7 @@ impl FreshLocalAuthentication {
         }
         let current = self
             .authority
-            .current_on(connection, &self.authority.subject, true)
+            .current_on(connection, self.authority.subject(), true)
             .await?;
         Ok(current && self.started.elapsed() < LIFETIME)
     }

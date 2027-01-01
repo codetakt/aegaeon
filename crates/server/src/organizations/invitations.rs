@@ -79,16 +79,26 @@ pub async fn read(
     Ok(load_authorized(tx, scope, id).await?.invitation)
 }
 
+const fn is_zero_u32(version: &u32) -> bool {
+    *version == 0
+}
+
 /// Facts established by the authenticated recipient boundary on every call.
 /// Deserializing this value is never authentication. It is retained only for
 /// exact challenge/replay matching and does not select an identity by email.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipient {
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub version: u32,
     pub binding: Binding,
     pub identity_revision: i64,
     pub auth_time: i64,
     pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_acr: Option<String>,
 }
 
 impl Recipient {
@@ -97,12 +107,38 @@ impl Recipient {
         tx: &mut Transaction<'_, Postgres>,
         scope: Scope,
         now: i64,
+        runtime: Option<&delegated::Runtime<'_>>,
     ) -> Result<(), RepositoryError> {
         self.binding.validate()?;
-        require(self.binding.scope == scope && now >= 0 && now < self.expires_at)?;
+        require(
+            self.version == 1 && self.binding.scope == scope && now >= 0 && now < self.expires_at,
+        )?;
         require(serde_json::to_vec(self)?.len() <= 4096)?;
         super::identity::require_current(tx, &self.binding, self.identity_revision, self.auth_time)
-            .await
+            .await?;
+        if let Some(local) = &self.local_authentication {
+            // A stored local recipient is authority, not just historical data.
+            // Every live use needs the active runtime policy, including delivery.
+            let policy = &runtime.ok_or(AuthorityError::Forbidden)?.local_policy;
+            require(
+                local.environment_id() == scope.environment_id
+                    && local.end_user_id() == self.binding.user_id
+                    && local.identity_revision() == self.identity_revision
+                    && local.issuer() == self.binding.issuer
+                    && local.matches_subject(&self.binding.subject)
+                    && local.session_satisfies_policy(policy, self.local_acr.as_deref(), None)
+                    && local
+                        .current_under_policy_on(
+                            tx,
+                            &self.binding.subject,
+                            Some(policy),
+                            Some(self.auth_time),
+                            true,
+                        )
+                        .await?,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -432,3 +468,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod policy_tests;

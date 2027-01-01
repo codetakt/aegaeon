@@ -80,6 +80,7 @@ async fn same_second(f: &Fixture, state: &AppState, language: &'static str) -> T
     let hash = crate::local_credentials::hash_password(&password)?;
     sqlx::query("INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash) VALUES($1,$2)")
         .bind(f.users[1]).bind(hash).execute(&f.pool).await?;
+    set_cutoff(f, i64::try_from(crate::util::now_unix_epoch_secs()?)?).await?;
     let initial = signed_selection(state, &key).await?;
     let page = browser.request(state, &initial, None).await?;
     assert_eq!(page.status, StatusCode::FOUND, "{}", page.body);
@@ -96,15 +97,28 @@ async fn same_second(f: &Fixture, state: &AppState, language: &'static str) -> T
         .cookies
         .get("aegaeon_auth_session")
         .ok_or("session cookie")?;
-    let auth = state
+    let binding = state
         .browser_auth
         .auth_sessions
-        .try_get_async(sid.clone())
+        .try_reauthentication_binding(sid.clone())
         .await?
-        .ok_or("login session")?;
-    let cutoff = i64::try_from(auth.auth_time_epoch_secs)?;
+        .ok_or("login receipt binding")?;
+    let cutoff = binding["auth_time"]
+        .as_i64()
+        .ok_or("saved authentication time")?;
     // Pin the independent primary cutoff to exactly the genuine issuer login time.
     set_cutoff(f, cutoff).await?;
+    if language == "en" {
+        assert!(
+            state
+                .browser_auth
+                .auth_sessions
+                .try_get_async(sid.clone())
+                .await?
+                .is_none(),
+            "receipt recovery must not reactivate the contained PostgreSQL session"
+        );
+    }
     let original = browser.clone();
     let deadline = sqlx::query_scalar::<_, String>(
         "SELECT expires_at::text FROM aegaeon.authorization_logins WHERE environment_id=$1",
@@ -229,6 +243,15 @@ async fn shared_redis_organizations_japanese_manual_sign_in_after_cutoff() -> Te
 async fn check_same_second(language: &'static str) -> TestResult {
     let f = Fixture::with_identifier(IDENTIFIER).await?;
     let mut state = configured_discovery(&f).await?;
+    if language == "en" {
+        let namespace =
+            crate::config::RuntimeStateNamespace::from_environment_id(state.environment_id);
+        state.browser_auth.auth_sessions = Arc::new(crate::web::AuthSessionStore::from_postgres(
+            &crate::management::types::PolicyDocument::default(),
+            state.db_pool.clone(),
+            &namespace,
+        )?);
+    }
     request_objects::shared_request_stores(&mut state).await?;
     request_objects::register_request_key(&f).await?;
     let result = fixture::in_epoch(&state, Box::pin(same_second(&f, &state, language))).await;

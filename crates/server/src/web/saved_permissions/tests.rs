@@ -293,3 +293,91 @@ async fn pg_saved_permissions_revoke_rolls_back_if_the_session_expires_during_a_
     read.rollback().await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; account cutoff must fence listing and exact-row revocation"]
+async fn pg_saved_permissions_account_cutoff_refuses_old_session_reads_and_mutation() -> TestResult
+{
+    let pool = test_pg_pool().await?.ok_or("PostgreSQL")?;
+    let env = setup_test_environment(&pool).await?;
+    let mut state = test_app_state(pool.clone(), &env).await?;
+    let namespace = crate::config::RuntimeStateNamespace::from_environment_id(env.environment_id);
+    state.browser_auth.auth_sessions = std::sync::Arc::new(
+        crate::web::AuthSessionStore::postgres_for_contact_tests(state.db_pool.clone(), &namespace),
+    );
+    let (user, sid, revision) = account_with_age(&state, 5).await?;
+    let mut authority = register(&state.db_pool, env.environment_id, user).await?;
+    authority.identity_revision = revision;
+    let mut tx = state.db_pool.begin().await?;
+    let approvals::Decision::Remembered(id) =
+        approvals::remember(&mut tx, &authority, &ceiling(), 3600).await?
+    else {
+        return Err("approval".into());
+    };
+    tx.commit().await?;
+    let path = format!("{PATH}/{id}");
+    let cookie = format!("{}={sid}", crate::web::AUTH_SESSION_COOKIE_NAME);
+    assert_eq!(
+        request(&state, PATH, &cookie, None, "en").await?.status(),
+        StatusCode::OK
+    );
+    let form = request(&state, &path, &cookie, None, "en").await?;
+    let csrf_cookie = form.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .ok_or("csrf cookie")?
+        .to_owned();
+    let contents = html(form).await?;
+    let body = serde_urlencoded::to_string([
+        ("csrf_token", hidden(&contents, "csrf_token")?),
+        ("confirmation", hidden(&contents, "confirmation")?),
+    ])?;
+    let session = state
+        .browser_auth
+        .auth_sessions
+        .try_get_async(sid)
+        .await?
+        .ok_or("session")?;
+    sqlx::query("UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1")
+        .bind(user)
+        .bind(i64::try_from(session.auth_time_epoch_secs)?)
+        .execute(&state.db_pool)
+        .await?;
+    let unchanged: i64 = sqlx::query_scalar(
+        "SELECT organization_identity_revision FROM aegaeon.end_users WHERE id=$1",
+    )
+    .bind(user)
+    .fetch_one(&state.db_pool)
+    .await?;
+    assert_eq!(unchanged, revision);
+    assert_eq!(
+        request(&state, PATH, &cookie, None, "en").await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&state, &path, &cookie, None, "en").await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let result = request(
+        &state,
+        &path,
+        &format!("{cookie}; {csrf_cookie}"),
+        Some((&state.issuer, &body)),
+        "en",
+    )
+    .await?;
+    assert!(matches!(
+        result.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ));
+    let live: bool = sqlx::query_scalar(
+        "SELECT revoked_at IS NULL FROM aegaeon.remembered_consents WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&state.db_pool)
+    .await?;
+    assert!(live);
+    pool.close().await;
+    Ok(())
+}

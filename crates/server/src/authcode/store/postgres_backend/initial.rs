@@ -19,8 +19,8 @@ impl PostgresTokenStoreBackend {
             crate::organizations::request_work::async_store::admit_current_commit()
                 .map_err(|_| unavailable())?;
             let mut tx = connection.begin().await.map_err(|_| unavailable())?;
-            self.publish_initial(&mut tx, &grant).await?;
-            if !self.offline_current(&mut tx, &grant.meta).await? {
+            Box::pin(self.publish_initial(&mut tx, &grant)).await?;
+            if !Box::pin(self.offline_current(&mut tx, &grant.meta)).await? {
                 return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into());
             }
             self.check_initial_deadline(&mut tx, &grant).await?;
@@ -71,9 +71,9 @@ impl PostgresTokenStoreBackend {
                 let oidc=oidc.postgres_commit().ok_or_else(unavailable)?;
                 if stored.code().auth_session_id.as_ref().is_none_or(|sid|sha256_digest(sid.as_bytes())!=oidc.auth_digest) {return Err(unavailable());}
             }
-            self.publish_initial(&mut tx,&grant).await?;
+            Box::pin(self.publish_initial(&mut tx,&grant)).await?;
             if let Some(oidc)=&commit.oidc_session {oidc.postgres_commit().ok_or_else(unavailable)?.bind_on(&mut tx,true).await?;}
-            if !self.offline_current(&mut tx, &grant.meta).await? { return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into()); }
+            if !Box::pin(self.offline_current(&mut tx, &grant.meta)).await? { return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into()); }
             let now=self.check_initial_deadline(&mut tx,&grant).await?;
             if now>=row.2 {return Err(AUTHORIZATION_CODE_GRANT_CODE_MISSING.into());}
             sqlx::query("DELETE FROM aegaeon.runtime_authorization_codes WHERE namespace=$1 AND token_digest=$2").bind(self.database.namespace.as_ref()).bind(digest.as_slice()).execute(&mut *tx).await.map_err(|_|unavailable())?;
@@ -106,10 +106,9 @@ impl PostgresTokenStoreBackend {
                 .bind(ns).bind(&f.reference.id).bind(client.as_slice()).bind(subject.as_slice()).bind(micros(f.retain_until)?).bind(generation).execute(&mut *tx).await.map_err(|_|unavailable())?;
         }
         if let Some(refresh) = &grant.refresh {
-            self.insert_refresh(tx, refresh, generation).await?;
+            Box::pin(self.insert_refresh(tx, refresh, generation)).await?;
         }
-        self.insert_access(tx, &grant.access, &grant.meta, generation)
-            .await
+        Box::pin(self.insert_access(tx, &grant.access, &grant.meta, generation)).await
     }
 
     pub(super) async fn check_initial_deadline(
@@ -156,10 +155,17 @@ impl PostgresTokenStoreBackend {
         token_consistency::bearer_metadata_matches_access_token(access, meta)
             .map_err(str::to_string)?;
         if let Some(authority) = &meta.local_authentication {
-            if !authority
-                .current_on(tx, &meta.user_id, true)
-                .await
-                .map_err(|_| unavailable())?
+            if meta.auth_time_epoch_secs.is_none()
+                || !authority
+                    .current_under_policy_on(
+                        tx,
+                        &meta.user_id,
+                        None,
+                        meta.auth_time_epoch_secs,
+                        true,
+                    )
+                    .await
+                    .map_err(|_| unavailable())?
             {
                 return Err("local authentication is no longer current".into());
             }
@@ -184,10 +190,17 @@ impl PostgresTokenStoreBackend {
         generation: uuid::Uuid,
     ) -> Result<(), String> {
         if let Some(authority) = &refresh.local_authentication {
-            if !authority
-                .current_on(tx, &refresh.user_id, true)
-                .await
-                .map_err(|_| unavailable())?
+            if refresh.auth_time_epoch_secs < 0
+                || !authority
+                    .current_under_policy_on(
+                        tx,
+                        &refresh.user_id,
+                        None,
+                        Some(refresh.auth_time_epoch_secs),
+                        true,
+                    )
+                    .await
+                    .map_err(|_| unavailable())?
             {
                 return Err("local authentication is no longer current".into());
             }

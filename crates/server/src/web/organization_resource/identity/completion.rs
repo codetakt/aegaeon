@@ -88,6 +88,7 @@ fn witness_error(state: &AppState, failure: &crate::organizations::witness::Erro
 impl Completion<'_> {
     fn runtime(&self) -> Runtime<'_> {
         Runtime {
+            local_policy: self.command.state.cfg.effective_local_auth_policy(),
             store: &self.command.state.tokens.store,
             admission: &self.command.admission.0,
             issuer: &self.command.state.issuer,

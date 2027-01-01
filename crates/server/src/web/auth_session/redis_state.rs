@@ -26,6 +26,8 @@ pub(super) struct StoredAuthSession {
     pub(super) expires_at_epoch_secs: u64,
     pub(super) acr: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) amr: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) upstream_owner: Option<super::UpstreamOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) original_authentication:
@@ -162,6 +164,7 @@ impl StoredAuthSession {
             auth_time_epoch_secs: session.auth_time_epoch_secs,
             expires_at_epoch_secs: session.expires_at_epoch_secs,
             acr: session.acr.clone(),
+            amr: session.amr.clone(),
             origin: session.origin,
             upstream_owner: session.upstream_owner.clone(),
             original_authentication: session.original_authentication.clone(),
@@ -174,7 +177,29 @@ impl StoredAuthSession {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn to_session_strict(&self) -> Option<AuthSession> {
+        if self.origin == Some(super::AuthenticationOrigin::Local)
+            && self.local_authentication.is_none()
+        {
+            return None;
+        }
+        self.to_session_inner()
+    }
+
+    #[cfg(test)]
     pub(super) fn to_session(&self) -> Option<AuthSession> {
+        #[cfg(not(test))]
+        {
+            self.to_session_strict()
+        }
+        #[cfg(test)]
+        {
+            self.to_session_inner()
+        }
+    }
+
+    pub(super) fn to_session_inner(&self) -> Option<AuthSession> {
         if self.upstream_owner.as_ref().is_some_and(|owner| {
             self.original_authentication.is_some()
                 || self.local_authentication.is_some()
@@ -200,6 +225,19 @@ impl StoredAuthSession {
                 return None;
             }
         }
+        let amr = match (
+            &self.local_authentication,
+            &self.original_authentication,
+            &self.amr,
+        ) {
+            (Some(local), _, None) => Some(local.amr_strings()),
+            (Some(local), _, Some(amr)) if *amr == local.amr_strings() => Some(amr.clone()),
+            (Some(_), _, Some(_)) => return None,
+            (None, Some(orig), None) => orig.amr.clone(),
+            (None, Some(orig), Some(amr)) if orig.amr.as_ref() == Some(amr) => Some(amr.clone()),
+            (None, Some(_), Some(_)) => return None,
+            (None, None, amr) => amr.clone(),
+        };
         let upstream_logout = match &self.upstream_logout {
             Some(session) => Some(session.to_session()?),
             None => None,
@@ -210,6 +248,7 @@ impl StoredAuthSession {
             auth_time_epoch_secs: self.auth_time_epoch_secs,
             expires_at_epoch_secs: self.expires_at_epoch_secs,
             acr: self.acr.clone(),
+            amr,
             origin: self.origin,
             upstream_owner: self.upstream_owner.clone(),
             original_authentication: self.original_authentication.clone(),

@@ -291,6 +291,21 @@ impl AuthSessionStore {
         }
     }
 
+    /// Receipt binding only: this metadata cannot establish live authority.
+    /// Factor/cutoff checks remain mandatory before any authorization decision.
+    pub(super) async fn try_reauthentication_binding(
+        &self,
+        sid: String,
+    ) -> Result<Option<serde_json::Value>, String> {
+        match &self.backend {
+            AuthSessionBackend::Postgres(backend) => backend.reauthentication_binding(&sid).await,
+            #[cfg(test)]
+            _ => Ok(self.try_get_async(sid.clone()).await?.map(|session| {
+                super::authorize_reauthentication::session_snapshot(&sid, &session)
+            })),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn try_create(
         &self,
@@ -307,6 +322,7 @@ impl AuthSessionStore {
                 origin: AuthenticationOrigin::Local,
                 local: None,
                 acr,
+                amr: None,
                 claim_release_policy,
                 upstream_logout,
                 upstream_owner: None,
@@ -363,12 +379,28 @@ impl AuthSessionStore {
         times: AuthSessionTimes,
         authentication: SessionAuthentication,
     ) -> Result<Option<AuthSession>, String> {
+        self.prepare_with_mode(user_id, times, authentication, cfg!(not(test)))
+    }
+
+    pub(super) fn prepare_with_mode(
+        &self,
+        user_id: &str,
+        times: AuthSessionTimes,
+        authentication: SessionAuthentication,
+        strict_unbound: bool,
+    ) -> Result<Option<AuthSession>, String> {
         if authentication.upstream_owner.as_ref().is_some_and(|owner| {
             authentication.original.is_some()
                 || authentication.local.is_some()
                 || !owner.matches_session(Some(authentication.origin), user_id)
         }) {
             return Ok(None);
+        }
+        if strict_unbound
+            && authentication.origin == AuthenticationOrigin::Local
+            && authentication.local.is_none()
+        {
+            return Err("missing local authentication binding".into());
         }
         if authentication.local.as_ref().is_some_and(|local| {
             authentication.origin != AuthenticationOrigin::Local
@@ -389,6 +421,19 @@ impl AuthSessionStore {
         }) {
             return Err("invalid original authentication binding".into());
         }
+        let amr = match (
+            &authentication.local,
+            &authentication.original,
+            authentication.amr,
+        ) {
+            (Some(local), _, None) => Some(local.amr_strings()),
+            (Some(local), _, Some(amr)) if amr == local.amr_strings() => Some(amr),
+            (Some(_), _, Some(_)) => return Err("invalid local authentication amr".into()),
+            (None, Some(orig), None) => orig.amr.clone(),
+            (None, Some(orig), Some(amr)) if orig.amr.as_ref() == Some(&amr) => Some(amr),
+            (None, Some(_), Some(_)) => return Err("invalid original authentication amr".into()),
+            (None, None, amr) => amr,
+        };
         let Some(expires_at_epoch_secs) = times.created_at_epoch_secs.checked_add(self.ttl_secs)
         else {
             return Ok(None);
@@ -400,6 +445,7 @@ impl AuthSessionStore {
             auth_time_epoch_secs: times.auth_time_epoch_secs,
             expires_at_epoch_secs,
             acr: authentication.acr,
+            amr,
             claim_release_policy: authentication.claim_release_policy,
             upstream_logout: authentication.upstream_logout,
             upstream_owner: authentication.upstream_owner,
@@ -451,6 +497,7 @@ impl AuthSessionStore {
                 origin: AuthenticationOrigin::Local,
                 local: None,
                 acr,
+                amr: None,
                 claim_release_policy,
                 upstream_logout,
                 upstream_owner: None,

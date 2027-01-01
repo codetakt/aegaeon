@@ -11,10 +11,34 @@ use super::types::{
     RedeemedRecoveryToken,
 };
 
+pub(crate) async fn has_active_password_credential(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r"
+SELECT EXISTS (
+  SELECT 1
+  FROM aegaeon.end_users u
+  JOIN aegaeon.end_user_password_credentials pc
+    ON pc.end_user_id = u.id
+   AND pc.status = 'ACTIVE'
+  WHERE u.id = $1
+    AND u.status = 'ACTIVE'
+)
+        ",
+    )
+    .bind(user_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 /// # Errors
 ///
 /// Returns any `SQLx` error produced while revoking existing tokens or inserting
-/// the new recovery token record.
+/// the new recovery token record. Refuses `PasswordReset` token issuance unless
+/// the account currently has an `ACTIVE` password credential row (preventing
+/// password attachment to passkey-only, federated-only, or password-revoked accounts).
 pub async fn issue_recovery_token(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
@@ -24,6 +48,13 @@ pub async fn issue_recovery_token(
     revoked_by_administrator_id: Option<Uuid>,
 ) -> Result<IssuedRecoveryToken, sqlx::Error> {
     super::environment::ensure_user_if_scoped(tx, user_id).await?;
+    if purpose == RecoveryTokenPurpose::PasswordReset
+        && !has_active_password_credential(tx, user_id).await?
+    {
+        return Err(sqlx::Error::Protocol(
+            "password reset requires an existing active password credential".into(),
+        ));
+    }
     sqlx::query(
         r"
 UPDATE aegaeon.end_user_recovery_tokens
@@ -161,37 +192,79 @@ RETURNING
     row.as_ref().map(recovery_token_record_from_row).transpose()
 }
 
+// Activation redemption already holds the end-user row lock. Update first so
+// the INSERT trigger claims an ID only when a credential row is actually born.
 async fn upsert_password_credential(
     tx: &mut Transaction<'_, Postgres>,
     end_user_id: Uuid,
     new_password_hash: &str,
 ) -> Result<(), sqlx::Error> {
     super::environment::ensure_user_if_scoped(tx, end_user_id).await?;
-    sqlx::query(
+    let updated = sqlx::query(
         r"
+UPDATE aegaeon.end_user_password_credentials
+SET id = gen_random_uuid(),
+    security_revision = CASE WHEN security_revision < 9223372036854775807
+        THEN security_revision + 1 ELSE security_revision END,
+    password_hash = $2,
+    status = 'ACTIVE',
+    revoked_by_administrator_id = NULL,
+    last_used_at = NULL,
+    updated_at = now()
+WHERE end_user_id = $1
+        ",
+    )
+    .bind(end_user_id)
+    .bind(new_password_hash)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+
+    if updated == 0 {
+        sqlx::query(
+            r"
 INSERT INTO aegaeon.end_user_password_credentials (
   end_user_id,
   password_hash,
   status
 )
 VALUES ($1, $2, 'ACTIVE')
-ON CONFLICT (end_user_id) DO UPDATE
+            ",
+        )
+        .bind(end_user_id)
+        .bind(new_password_hash)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn rotate_active_password_credential(
+    tx: &mut Transaction<'_, Postgres>,
+    end_user_id: Uuid,
+    new_password_hash: &str,
+) -> Result<bool, sqlx::Error> {
+    super::environment::ensure_user_if_scoped(tx, end_user_id).await?;
+    let affected = sqlx::query(
+        r"
+UPDATE aegaeon.end_user_password_credentials
 SET id = gen_random_uuid(),
-    security_revision = CASE WHEN end_user_password_credentials.security_revision < 9223372036854775807
-        THEN end_user_password_credentials.security_revision + 1 ELSE end_user_password_credentials.security_revision END,
-    password_hash = EXCLUDED.password_hash,
-    status = 'ACTIVE',
-    revoked_by_administrator_id = NULL,
+    security_revision = CASE WHEN security_revision < 9223372036854775807
+        THEN security_revision + 1 ELSE security_revision END,
+    password_hash = $2,
     last_used_at = NULL,
     updated_at = now()
+WHERE end_user_id = $1
+  AND status = 'ACTIVE'
         ",
     )
     .bind(end_user_id)
     .bind(new_password_hash)
     .execute(&mut **tx)
-    .await?;
+    .await?
+    .rows_affected();
 
-    Ok(())
+    Ok(affected == 1)
 }
 
 macro_rules! eligible_recovery_token_query {
@@ -210,7 +283,16 @@ WHERE rt.token_hash = $1
   AND u.environment_id = $3
   AND (
     ($2::aegaeon.end_user_recovery_token_purpose = 'activation' AND u.status = 'INVITED')
-    OR ($2::aegaeon.end_user_recovery_token_purpose = 'password_reset' AND u.status = 'ACTIVE')
+    OR (
+      $2::aegaeon.end_user_recovery_token_purpose = 'password_reset'
+      AND u.status = 'ACTIVE'
+      AND EXISTS (
+        SELECT 1
+        FROM aegaeon.end_user_password_credentials pc
+        WHERE pc.end_user_id = u.id
+          AND pc.status = 'ACTIVE'
+      )
+    )
   )
 "
     };
@@ -338,7 +420,19 @@ WHERE id = $1
         .execute(&mut *tx)
         .await?;
 
-        upsert_password_credential(&mut tx, end_user_id, new_password_hash).await?;
+        match purpose {
+            RecoveryTokenPurpose::Activation => {
+                upsert_password_credential(&mut tx, end_user_id, new_password_hash).await?;
+            }
+            RecoveryTokenPurpose::PasswordReset => {
+                if !rotate_active_password_credential(&mut tx, end_user_id, new_password_hash)
+                    .await?
+                {
+                    tx.rollback().await?;
+                    return Ok(None);
+                }
+            }
+        }
 
         if purpose == RecoveryTokenPurpose::Activation {
             sqlx::query(
@@ -372,29 +466,26 @@ WHERE end_user_id = $1
         .execute(&mut *tx)
         .await?;
 
-        let (credential_id, identity_revision): (Uuid, i64) = sqlx::query_as(
-            "SELECT pc.id,u.organization_identity_revision
-             FROM aegaeon.end_user_password_credentials pc
-             JOIN aegaeon.end_users u ON u.id=pc.end_user_id
-             WHERE u.id=$1 AND pc.status='ACTIVE' AND u.status='ACTIVE'",
-        )
-        .bind(end_user_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let authority = super::LocalCredentialAuthority {
-            version: 1,
-            issuer: issuer.to_owned(),
-            environment_id: environment.environment_id,
+        let (credential_id, security_revision, identity_revision): (Uuid, i64, i64) =
+            sqlx::query_as(
+                "SELECT pc.id,pc.security_revision,u.organization_identity_revision
+                 FROM aegaeon.end_user_password_credentials pc
+                 JOIN aegaeon.end_users u ON u.id=pc.end_user_id
+                 WHERE u.id=$1 AND pc.status='ACTIVE' AND u.status='ACTIVE'",
+            )
+            .bind(end_user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let authority = super::LocalCredentialAuthority::new_v2_password_only(
+            issuer.to_owned(),
+            environment.environment_id,
             end_user_id,
-            subject: subject.clone(),
-            credential_id,
+            subject.clone(),
             identity_revision,
-        };
-        if !authority.matches_subject(&subject) {
-            return Err(sqlx::Error::Protocol(
-                "invalid local credential authority".into(),
-            ));
-        }
+            credential_id,
+            security_revision,
+        )
+        .map_err(|msg| sqlx::Error::Protocol(msg.into()))?;
         crate::organizations::request_work::async_store::admit_current_commit()?;
         tx.commit().await?;
 

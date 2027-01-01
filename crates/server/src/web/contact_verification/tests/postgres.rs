@@ -18,6 +18,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 use zeroize::Zeroizing;
 
+mod containment;
 mod delivery;
 mod guards;
 mod races;
@@ -208,13 +209,24 @@ async fn binding(state: &AppState, account: &Account) -> TestResult<BrowserBindi
 async fn pg_contact_browser_forms_session_locks_and_durable_budgets() -> TestResult {
     let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
     let admin = test_admin_pool(&pool).await?;
-    let result = exercise(&pool, &admin).await;
+    let result = exercise(&pool, &admin, false).await;
     admin.close().await;
     pool.close().await;
     result
 }
 
-async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
+#[tokio::test]
+#[ignore = "requires PostgreSQL and Redis for contact admission with non-SQL session storage"]
+async fn shared_redis_contact_rechecks_local_factors_and_cutoff() -> TestResult {
+    let pool = test_pg_pool().await?.ok_or("PostgreSQL required")?;
+    let admin = test_admin_pool(&pool).await?;
+    let result = exercise(&pool, &admin, true).await;
+    admin.close().await;
+    pool.close().await;
+    result
+}
+
+async fn exercise(pool: &PgPool, admin: &PgPool, non_sql: bool) -> TestResult {
     let env = setup_test_environment(pool).await?;
     let previous: Option<(Uuid, Uuid)> =
         sqlx::query_as("SELECT deployment_id,generation FROM aegaeon_lifecycle.current")
@@ -272,6 +284,11 @@ async fn exercise(pool: &PgPool, admin: &PgPool) -> TestResult {
             Some(env.environment_id),
             CapacityClass::Ordinary,
             move || async move {
+                if non_sql {
+                    return containment::non_sql_sessions(&state, &admin, &namespace)
+                        .await
+                        .map_err(|e| e.to_string());
+                }
                 cases(&state, &admin, selection, &ring, &received)
                     .await
                     .map_err(|e| e.to_string())
@@ -366,6 +383,7 @@ async fn cases(
     );
     guards::cases(state, admin).await?;
     races::cases(state, admin, selection, ring).await?;
+    containment::account_cutoff(state, selection, ring).await?;
     guards::stronger_policy(state, admin).await?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 # Organizations identity lifecycle
 
-Last updated: 2026-12-25
+Last updated: 2026-12-31
 
 Status: active plan
 
@@ -22,13 +22,21 @@ parent or refreshing a token never advances authentication time.
 Forward migration adds `organization_identity_revision` (initially 1) and
 `organization_reauthentication_after` to users. New users begin with cutoff 0;
 existing users receive the migration cutoff, requiring later authentication
-before their first Organizations approval. Database
-triggers monotonically advance the revision and cutoff on status or subject
-changes and password credential creation, replacement, revocation or removal.
-Changing password use timestamps does not advance them. Credential ownership
-cannot be reassigned. The password incarnation guard applies to UPDATE.
-DELETE and INSERT still advance the account-wide identity revision. The
-individual factor transition in #580 must also fence reuse of retired IDs. Existing identities, subject ownership and memberships
+before their first Organizations approval. Database triggers monotonically advance the account revision and cutoff on
+account-wide status or subject changes and lost-factor recovery, while password,
+WebAuthn and TOTP creation, replacement, revocation or removal stay on the
+factor axis (`id`, `security_revision`, active status, and globally serialized
+factor UUID incarnation/retirement records in
+`aegaeon.end_user_retired_factor_ids`) without invalidating
+sessions or grants backed exclusively by unaffected factors. Changing password
+use timestamps does not rotate credentials or advance account counters.
+Credential ownership cannot be reassigned. The `aegaeon_subject_owner`-owned
+`SECURITY DEFINER` factor incarnation triggers claim every factor UUID on
+`INSERT` or ID-rotating `UPDATE` via the `end_user_retired_factor_ids` primary
+key and record `retired_at` on rotation or `DELETE` (cascading only when the
+owning `end_users` row is deleted), so concurrent transactions cannot reuse any
+active or retired `(factor_id, security_revision)` and `runtime_role` requires
+read-only `SELECT` visibility with no direct ledger mutation privilege. Existing identities, subject ownership and memberships
 remain intact; status restoration does not restore previous authority.
 
 The cutoff is the primary database clock rounded down to epoch seconds. Since
@@ -78,9 +86,28 @@ Retiring a connection, failing to establish fresh authentication or prohibiting
 interaction ends that attempt. A terminal identity revision remains an authority
 denial.
 
-The SQL trigger functions execute with the caller's permissions and fixed
-`pg_catalog, pg_temp` search path. They have no public executable entry or new
-security-definer authority. Trigger installation needs table TRIGGER and function
+Completed local-login receipts are distinct from live browser authority.
+A binding-only read validates the unexpired stored session envelope and row
+bindings, then returns only the snapshot used to match the completed receipt.
+It does not return an authorizing `AuthSession` or `LocalCredentialAuthority`.
+If the account cutoff, a factor change or the active policy invalidates that
+session, an interactive Organization code/consent request can restart local
+sign-in only when the current policy permits that method. The existing receipt
+is rotated by compare-and-swap, preserving the validated request and original
+expiry; only one concurrent request obtains the replacement handles.
+`LocalLoginCompletion::Restart` carries only the locale, while `Ready` requires
+live authority and the matching receipt binding before the step-up adapter can
+run. Receipt metadata cannot issue a code, token or step-up completion. Missing,
+expired or malformed session rows are rejected, and federated receipts retain
+their provider-specific path.
+
+The account-axis SQL trigger functions execute with the caller's permissions and
+fixed `pg_catalog, pg_temp` search path, while
+`subject_history_password_incarnation_guard` and `subject_history_factor_guard`
+execute as `aegaeon_subject_owner` `SECURITY DEFINER` triggers with fixed
+`pg_catalog, pg_temp` search path and zero `PUBLIC`/`runtime` `EXECUTE`
+grants so `aegaeon.end_user_retired_factor_ids` remains unmodifiable by
+runtime DML. Trigger installation needs table TRIGGER and function
 EXECUTE privileges as specified by the
 [PostgreSQL 18 CREATE TRIGGER contract](https://www.postgresql.org/docs/18/sql-createtrigger.html).
 The restricted-runtime integration test must exercise actual firing after
@@ -96,12 +123,34 @@ contract; identity counters alone do not establish restore safety.
 
 ## Identity revision and reauthentication cutoff consumers
 
-The password incarnation migration keeps the existing account-wide password
-trigger. The two columns in this inventory are `organization_identity_revision`
-and `organization_reauthentication_after`. Group A includes any path capable
-of carrying a local authentication dependency. Before changing the trigger in
-Issue #580, preserve and recheck the exact factor ID and security revision on those
-paths in addition to the account check. Invalidate ambiguous old records.
+`20261229000000_local_authority_two_axis.sql` removes the account-wide bump from
+`organization_identity_credential_guard` now that every Group A path preserves
+and rechecks `LocalCredentialAuthority` v2 (`achieved_profile`, verified `amr`,
+and `1..=2` `(kind, factor_id, security_revision)` entries) alongside the
+account check. The two account columns in this inventory remain
+`organization_identity_revision` and `organization_reauthentication_after`.
+Ambiguous pre-v2 remembered consents (`origin_kind = 'ambiguous'`), pre-#580
+`"origin": "local"` offline dependencies (`Origin::LegacyUnboundLocal`, which
+decodes without `503` storage errors and deterministically returns
+`invalid_grant` / inactive), pre-#580 `organizations::consent::Consent`
+(`version == 2`) and `invitations::Recipient` (`version == 0`) records on live
+evaluation (while remaining valid for historical snapshot custody), v1 contact
+verification bindings, pending invitation password-recovery rows without
+`(target_credential_id, target_credential_revision)`, and unbound local sessions
+fail closed, while valid tagged v1 `LocalCredentialAuthority` payloads remain
+readable strictly as `PasswordOnly` (`["pwd"]`) against live password UUID
+rotation during rolling drain. Before applying
+`20261229000000_local_authority_two_axis.sql`, stop old writers, drain old
+readers, and verify [the session origin inventory](../../../scripts/operations/inventory-browser-session-origins.sql)
+returns no row (meaning zero `ambiguous_sessions` and zero
+`unupgraded_local_sessions`) for each serving PostgreSQL `namespace`—and drain
+or expire any Redis (`auth_session:*` keyspace) or process-local browser
+sessions separately—before multi-factor profile activation. Because new v2
+`LocalCredentialAuthority`, `Origin::Local(...)`, `Consent` v3, `Recipient` v1,
+and device approval payloads cannot be parsed by pre-#580 binaries, rollback
+after new writers open requires stopping all writers and restoring the pre-cutover
+full database backup onto a fresh database together with clearing external
+Redis/process-local session and token stores.
 Group B relies on account events or independent upstream evidence. An
 upstream-only proof must still check its connection, link and subject.
 The classification applies to each use, even where the implementation
@@ -111,15 +160,16 @@ Paths below are relative to `crates/server/src`.
 
 | Group | Reader | Obligation |
 | --- | --- | --- |
-| A | `local_credentials/authentication.rs` | Capture the verified password incarnation and identity together and compare them again when recording use. |
-| A | `local_credentials/authority.rs`, `local_credentials/mutation.rs`, `local_credentials/fresh.rs` | Compare the live dependency and issue the replacement dependency from the committed password write. Preserve it through session, code, token, device, refresh and recovery paths. |
-| A | `web/authorize_endpoint/consent/offline.rs`, `offline_consent/dependency.rs` | Capture at approval and recheck before offline use, including remembered consent and Organizations grants. A current account alone cannot renew a password-bound approval. |
-| A | `web/hosted/authority.rs` | Gate existing session reuse at hosted entry, including invitation subject and verified address selection. |
-| A | `organizations/identity.rs` | The shared revision and cutoff check covers locally authorized approvals and their descendants. Bind local evidence through exchange, introspection, resource access and delegated invitation acceptance. Upstream-only callers retain the account check. |
-| A | `organizations/invitations/enrollment.rs`, `organizations/invitations/enrollment/durable.rs` | Capture and recheck the password recovery target before durable delivery. Preserve the exact target incarnation through pending requests. |
-| A | `organizations/invitations/enrollment/completion.rs` | Validate the prior target, capture the newly issued credential and bind replay to the actual password result. A new registration has no prior credential. |
-| A | contact_primitives/verification/requests.rs, completion.rs, messages.rs, delivery.rs, browser.rs | Persist and recheck the typed local authority in contact_verifications.binding. Migrate its JSON version and the single verified_contacts.local_credential_id before accepting passwordless proofs. Preserve the notification authority revision binding. |
-| A | password_recovery/budgets.rs | Its retained attempt can contain LocalCredentialAuthority. Recheck the exact account and contributing factors before spending or replaying an attempt. |
+| A | `local_credentials/authentication.rs` | Capture the verified password incarnation and identity together in `LocalCredentialAuthority` v2 and compare them again when recording use. |
+| A | `local_credentials/authority.rs`, `local_credentials/mutation.rs`, `local_credentials/fresh.rs` | Compare every contributing live factor `(kind, factor_id, security_revision)`, non-retirement in `end_user_retired_factor_ids`, and active `LocalAuthPolicy`, and issue replacement dependencies from committed factor writes. Require and update only an existing `ACTIVE` password row on password-reset issuance and redemption (refusing passkey-only, all-WebAuthn-revoked, federated-only, and `REVOKED`-password accounts). Preserve typed v2 authority and verified `amr` through session, code, ID Token, JWT Access Token, introspection, device, refresh and recovery paths across PostgreSQL, Redis and process-local stores. |
+| A | `web/authorize_endpoint/consent/offline.rs`, `offline_consent/dependency.rs`, `remembered_consent/store.rs`, `web/saved_permissions.rs` | Bind `Origin::Local(Box<LocalCredentialAuthority>)` and `remembered_consents.(origin_kind, local_authentication)` at approval and recheck both live factors and active `LocalAuthPolicy` at `/authorize` silent reuse, `/auth/permissions` overview/detail listing, and HTTP offline token publication (`offline_permission::hold`). Decode legacy `"origin": "local"` payloads as `Origin::LegacyUnboundLocal` (always inactive / `invalid_grant`). |
+| A | `web/auth_session.rs`, `web/auth_session/postgres/reads.rs`, `web/authorize_endpoint/session.rs` | Require bound local authority and saved authentication time at live reuse, including the account cutoff, factor currentness and active policy. Receipt-only snapshots are continuation metadata and can only bind or restart authentication; they cannot authorize a grant. |
+| A | `web/hosted/authority.rs` | Gate existing local session reuse at hosted entry on both the account cutoff and live `LocalCredentialAuthority` + active `LocalAuthPolicy`, including invitation subject and verified address selection. |
+| A | `organizations/identity.rs`, `organizations/consent.rs`, `organizations/selected.rs`, `organizations/invitations.rs` | Capture `local_authentication` on locally authorized `Consent` v3 and `invitations::Recipient` v1 records (failing closed on live evaluation of ambiguous pre-#580 `Consent` v2 or `Recipient` v0) and recheck live factor + account liveness through exchange, introspection, resource access, retained delegated invitations and recipient challenge delivery/acceptance, with active `LocalAuthPolicy` enforced at consent capture, selected-authority reuse, retained delegated invitation checks, recipient challenge delivery/acceptance, `/authorize`, and token publication boundaries. Historical custody validation does not establish live authority. Upstream-only callers retain the account check. |
+| A | `organizations/invitations/enrollment.rs`, `organizations/invitations/enrollment/durable.rs` | Capture `(target_user_id, target_identity_revision, target_credential_id, target_credential_revision)` and recheck the exact password incarnation before durable delivery. |
+| A | `organizations/invitations/enrollment/completion.rs` | Validate and atomically update the exact prior active password incarnation (`Purpose::PasswordRecovery`), record `(credential_id, credential_security_revision)` on `CompletionResult`, and bind replay to the committed password result. |
+| A | `contact_primitives/verification/requests.rs`, `completion.rs`, `messages.rs`, `delivery.rs`, `browser.rs` | Persist and recheck `Binding` v2 with v2 `LocalCredentialAuthority` and active `LocalAuthPolicy`, record `verified_contacts.(local_credential_id, local_authority)`, and preserve notification authority bindings. |
+| A | `password_recovery/budgets.rs` | Its retained attempt can contain `LocalCredentialAuthority`. Recheck the exact account and all contributing factors before spending or replaying an attempt. |
 | B | `web/upstream_callback/authentication.rs`, `organizations/authentication/upstream_owner.rs` | Capture and recheck the linked upstream owner, including original authentication time at reuse. |
 | B | `organizations/operators/mutations/support_policy/current.rs` | Revalidate independent provider evidence, current account link and account cutoff for support actions. |
 | B | `organizations/snapshot/sections.rs`, `organizations/snapshot/staging/contracts.rs` | Export and type-check identity fields for reconciliation. A snapshot cannot authenticate a user. |

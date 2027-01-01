@@ -26,6 +26,13 @@ async fn pg_namespace_recovery_retains_token_and_csrf_then_matching_permit_redee
                 .bind(id)
                 .execute(&state.db_pool)
                 .await?;
+        } else {
+            sqlx::query(
+                "INSERT INTO aegaeon.end_user_password_credentials(end_user_id,password_hash,status) VALUES($1,'initial-fixture-hash','ACTIVE')",
+            )
+            .bind(id)
+            .execute(&state.db_pool)
+            .await?;
         }
         let mut tx = state.db_pool.begin().await?;
         let token =
@@ -74,13 +81,26 @@ async fn pg_namespace_recovery_retains_token_and_csrf_then_matching_permit_redee
             let untouched: bool = sqlx::query_scalar("SELECT redeemed_at IS NULL AND revoked_at IS NULL FROM aegaeon.end_user_recovery_tokens WHERE id=$1")
                 .bind(uuid::Uuid::parse_str(&token.id)?).fetch_one(&state.db_pool).await?;
             assert!(untouched);
-            let credentials: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1",
-            )
-            .bind(id)
-            .fetch_one(&state.db_pool)
-            .await?;
-            assert_eq!(credentials, 0);
+            match purpose {
+                RecoveryTokenPurpose::Activation => {
+                    let credentials: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1",
+                    )
+                    .bind(id)
+                    .fetch_one(&state.db_pool)
+                    .await?;
+                    assert_eq!(credentials, 0);
+                }
+                RecoveryTokenPurpose::PasswordReset => {
+                    let hash: String = sqlx::query_scalar(
+                        "SELECT password_hash FROM aegaeon.end_user_password_credentials WHERE end_user_id=$1 AND status='ACTIVE'",
+                    )
+                    .bind(id)
+                    .fetch_one(&state.db_pool)
+                    .await?;
+                    assert_eq!(hash, "initial-fixture-hash");
+                }
+            }
         }
         let response = match purpose {
             RecoveryTokenPurpose::Activation => {

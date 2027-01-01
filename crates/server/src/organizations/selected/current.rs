@@ -8,8 +8,9 @@ pub(crate) async fn is_current(
     original: &RootAuthority,
     authenticated: &Binding,
     now: i64,
+    local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
 ) -> Result<bool, RepositoryError> {
-    match check(tx, selected, original, authenticated, now).await {
+    match check(tx, selected, original, authenticated, now, local_policy).await {
         Ok(()) => Ok(true),
         Err(RepositoryError::Authority(_)) => Ok(false),
         Err(error) => Err(error),
@@ -22,12 +23,14 @@ async fn check(
     original: &RootAuthority,
     authenticated: &Binding,
     now: i64,
+    local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
 ) -> Result<(), RepositoryError> {
     selected.validate_binding(original, authenticated, now)?;
     let decision = &selected.decision;
     let recomputed = authorize(
         tx,
         SelectionInput {
+            local_policy,
             original,
             authenticated,
             request: &AccessRequest {

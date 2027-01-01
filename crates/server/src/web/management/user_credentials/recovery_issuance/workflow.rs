@@ -41,6 +41,7 @@ pub(super) async fn issue_recovery_token_inner(
     )
     .await?;
     require_recovery_state(&identity.status, purpose, request_id)?;
+    ensure_password_reset_eligible(&mut tx, user_id, purpose, request_id).await?;
 
     let ttl_policy =
         load_recovery_token_ttl_policy_in_transaction(&mut tx, context.environment_id, request_id)
@@ -102,6 +103,37 @@ pub(super) async fn issue_recovery_token_inner(
         request_id,
     )
     .await
+}
+
+async fn ensure_password_reset_eligible(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    purpose: RecoveryTokenPurpose,
+    request_id: &str,
+) -> Result<(), Response> {
+    if purpose == RecoveryTokenPurpose::PasswordReset
+        && !local_credentials::has_active_password_credential(tx, user_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, request_id, "failed to check active password credential");
+                error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "Failed to issue recovery token",
+                    None,
+                    Some(request_id),
+                )
+            })?
+    {
+        return Err(error_response(
+            StatusCode::CONFLICT,
+            "invalid_state",
+            "Password reset tokens require an active password credential",
+            None,
+            Some(request_id),
+        ));
+    }
+    Ok(())
 }
 
 fn require_recovery_state(

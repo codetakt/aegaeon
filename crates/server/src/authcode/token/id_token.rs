@@ -59,6 +59,7 @@ pub(super) struct IdTokenBuildInput<'a> {
     pub(super) nonce: Option<&'a str>,
     pub(super) auth_time_epoch_secs: i64,
     pub(super) acr: Option<&'a str>,
+    pub(super) amr: Option<&'a [String]>,
     pub(super) access_token: &'a str,
     pub(super) code: &'a str,
 }
@@ -138,6 +139,9 @@ impl TokenIssuer {
         // supported, it must match one of the requested values or fail closed.
         if let Some(acr_value) = input.acr.filter(|value| !value.trim().is_empty()) {
             builder = builder.acr(acr_value.to_string());
+        }
+        if let Some(amr_values) = input.amr.filter(|values| !values.is_empty()) {
+            builder = builder.amr(amr_values.to_vec());
         }
 
         if let Some(sid) = input.session_id {

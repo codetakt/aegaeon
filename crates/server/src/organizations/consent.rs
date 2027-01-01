@@ -123,6 +123,10 @@ pub(crate) struct Consent {
     pub captured_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_authentication: Option<super::authentication::OriginalAuthentication>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_acr: Option<String>,
     pub memberships: BTreeMap<Uuid, MembershipCeiling>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub support: BTreeMap<Uuid, SupportCeiling>,
@@ -136,19 +140,21 @@ pub(crate) struct RootAuthority {
 }
 
 impl Consent {
+    fn has_matching_epoch(&self) -> bool {
+        self.epoch
+            .as_ref()
+            .is_some_and(|epoch| epoch.environment_id() == self.scope.environment_id)
+    }
+
     fn valid_epoch_shape(&self) -> bool {
-        self.version == 2
-            && self
-                .epoch
-                .as_ref()
-                .is_some_and(|epoch| epoch.environment_id() == self.scope.environment_id)
+        self.version == 3 && self.has_matching_epoch()
     }
 
     pub(crate) fn require_current_epoch(&self) -> Result<(), AuthorityError> {
         let owner = super::request_work::async_store::current_owner()
             .map_err(|_| AuthorityError::Forbidden)?;
         require(
-            self.version == 2
+            self.version == 3
                 && self.epoch.as_ref().is_some_and(|epoch| {
                     epoch.environment_id() == self.scope.environment_id
                         && epoch.matches_owner(&owner)
@@ -169,7 +175,13 @@ impl Consent {
         &self,
         ceiling: &AuthorizationCeiling,
     ) -> Result<(), AuthorityError> {
-        require((self.version == 1 && self.epoch.is_none()) || self.valid_epoch_shape())?;
+        require(
+            (self.version == 1 && self.epoch.is_none() && self.local_authentication.is_none())
+                || (self.version == 2
+                    && self.has_matching_epoch()
+                    && self.local_authentication.is_none())
+                || self.valid_epoch_shape(),
+        )?;
         require(self.reconstruct_ceiling(&ceiling.binding.root_id, ceiling.expires_at)? == *ceiling)
     }
 
@@ -196,16 +208,7 @@ impl Consent {
                         .filter(|s| s.administrative_access)
                         .count(),
         )?;
-        if let Some(evidence) = &self.original_authentication {
-            require(
-                evidence.matches_session(&self.subject, self.auth_time, self.captured_at)
-                    && evidence.matches_identity(
-                        self.scope.environment_id,
-                        self.user_id,
-                        self.identity_revision,
-                    ),
-            )?;
-        }
+        self.validate_authentication_evidence()?;
         if !self.support.is_empty() {
             let evidence = self
                 .original_authentication
@@ -271,5 +274,32 @@ impl Consent {
                 <= 64 * 1024,
         )?;
         Ok(ceiling)
+    }
+
+    fn validate_authentication_evidence(&self) -> Result<(), AuthorityError> {
+        if let Some(evidence) = &self.original_authentication {
+            require(
+                self.local_authentication.is_none()
+                    && evidence.matches_session(&self.subject, self.auth_time, self.captured_at)
+                    && evidence.matches_identity(
+                        self.scope.environment_id,
+                        self.user_id,
+                        self.identity_revision,
+                    ),
+            )?;
+        }
+        require(self.local_authentication.is_some() || self.local_acr.is_none())?;
+        if let Some(local) = &self.local_authentication {
+            require(
+                self.original_authentication.is_none()
+                    && self.support.is_empty()
+                    && local.environment_id() == self.scope.environment_id
+                    && local.end_user_id() == self.user_id
+                    && local.identity_revision() == self.identity_revision
+                    && local.issuer() == self.issuer
+                    && local.matches_subject(&self.subject),
+            )?;
+        }
+        Ok(())
     }
 }

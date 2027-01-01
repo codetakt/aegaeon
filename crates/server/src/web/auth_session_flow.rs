@@ -53,14 +53,17 @@ pub(super) fn normalized_acr(value: Option<&str>) -> Option<String> {
 ///   origin) remain separately attributable and use exact-string comparison
 ///   only; local profile dominance is never synthesized from an upstream ACR
 ///   label or `OriginalAuthentication`.
-/// - Local sessions carrying typed credential provenance (`bound_local_profile`,
-///   derived from `LocalCredentialAuthority::achieved_profile` — `PasswordOnly`
-///   for v1 today and all five profiles under #580 v2) delegate to
+/// - Local sessions carrying typed credential provenance (`bound_local_authority`
+///   / `bound_local_profile`, across all five profiles under #580 v2) delegate
+///   to [`LocalCredentialAuthority::session_satisfies_policy`] /
 ///   [`LocalAuthPolicy::local_bound_session_satisfies`], rejecting stale
 ///   sessions if an ACR string was renamed, retired, or reassigned to a
-///   stronger profile (even across `#315`-approved or multi-step transitions).
-/// - Unbound ACR-only test fixtures (`bound_local_profile == None`) delegate to
-///   [`LocalAuthPolicy::local_session_satisfies`].
+///   stronger profile, or if `PasskeyUv` `amr` no longer matches
+///   `policy.passkey.multifactor_eligible`.
+/// - Unbound local sessions (`None`) are rejected unconditionally in production
+///   and under every non-legacy policy, permitting ACR-only `#[cfg(test)]`
+///   protocol fixtures solely under legacy single-ACR password-only mode.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn session_acr_satisfies_required(
     policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
     origin: Option<super::auth_session::AuthenticationOrigin>,
@@ -68,6 +71,26 @@ pub(super) fn session_acr_satisfies_required(
     bound_local_profile: Option<aegaeon_pure::local_auth::policy::LocalAuthProfile>,
     achieved_acr: Option<&str>,
     required_acr: Option<&str>,
+) -> bool {
+    session_acr_satisfies_required_with_mode(
+        policy,
+        origin,
+        has_original_authentication,
+        bound_local_profile,
+        achieved_acr,
+        required_acr,
+        cfg!(not(test)),
+    )
+}
+
+pub(super) fn session_acr_satisfies_required_with_mode(
+    policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    origin: Option<super::auth_session::AuthenticationOrigin>,
+    has_original_authentication: bool,
+    bound_local_profile: Option<aegaeon_pure::local_auth::policy::LocalAuthProfile>,
+    achieved_acr: Option<&str>,
+    required_acr: Option<&str>,
+    strict_unbound: bool,
 ) -> bool {
     if origin != Some(super::auth_session::AuthenticationOrigin::Local)
         || has_original_authentication
@@ -81,7 +104,57 @@ pub(super) fn session_acr_satisfies_required(
         Some(achieved_profile) => {
             policy.local_bound_session_satisfies(achieved_profile, achieved_acr, required_acr)
         }
-        None => policy.local_session_satisfies(achieved_acr, required_acr),
+        None if strict_unbound => false,
+        None => {
+            policy.is_legacy_password_only_mode()
+                && policy.local_session_satisfies(achieved_acr, required_acr)
+        }
+    }
+}
+
+pub(super) fn session_authority_acr_satisfies_required(
+    policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    origin: Option<super::auth_session::AuthenticationOrigin>,
+    has_original_authentication: bool,
+    bound_local_authority: Option<&crate::local_credentials::LocalCredentialAuthority>,
+    achieved_acr: Option<&str>,
+    required_acr: Option<&str>,
+) -> bool {
+    session_authority_acr_satisfies_required_with_mode(
+        policy,
+        origin,
+        has_original_authentication,
+        bound_local_authority,
+        achieved_acr,
+        required_acr,
+        cfg!(not(test)),
+    )
+}
+
+pub(super) fn session_authority_acr_satisfies_required_with_mode(
+    policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    origin: Option<super::auth_session::AuthenticationOrigin>,
+    has_original_authentication: bool,
+    bound_local_authority: Option<&crate::local_credentials::LocalCredentialAuthority>,
+    achieved_acr: Option<&str>,
+    required_acr: Option<&str>,
+    strict_unbound: bool,
+) -> bool {
+    if origin != Some(super::auth_session::AuthenticationOrigin::Local)
+        || has_original_authentication
+    {
+        let Some(required) = normalized_acr(required_acr) else {
+            return true;
+        };
+        return achieved_acr == Some(required.as_str());
+    }
+    match bound_local_authority {
+        Some(authority) => authority.session_satisfies_policy(policy, achieved_acr, required_acr),
+        None if strict_unbound => false,
+        None => {
+            policy.is_legacy_password_only_mode()
+                && policy.local_session_satisfies(achieved_acr, required_acr)
+        }
     }
 }
 
@@ -90,13 +163,11 @@ pub(super) fn auth_session_acr_satisfies_required(
     session: Option<&AuthSession>,
     required_acr: Option<&str>,
 ) -> bool {
-    session_acr_satisfies_required(
+    session_authority_acr_satisfies_required(
         policy,
         session.and_then(|s| s.origin),
         session.is_some_and(|s| s.original_authentication.is_some()),
-        session
-            .and_then(|s| s.local_authentication.as_ref())
-            .map(crate::local_credentials::LocalCredentialAuthority::achieved_profile),
+        session.and_then(|s| s.local_authentication.as_ref()),
         session.and_then(|s| s.acr.as_deref()),
         required_acr,
     )
@@ -171,6 +242,7 @@ pub(super) async fn create_local_auth_session_or_error_response_async(
         SessionAuthentication {
             origin: super::auth_session::AuthenticationOrigin::Local,
             acr,
+            amr: Some(authority.amr_strings()),
             claim_release_policy: None,
             upstream_logout: None,
             upstream_owner: None,
@@ -497,5 +569,43 @@ mod tests {
             None,
             None,
         ));
+
+        // Production strict_unbound=true rejects unbound local sessions even under legacy mode.
+        assert!(!session_acr_satisfies_required_with_mode(
+            &legacy,
+            Some(AuthenticationOrigin::Local),
+            false,
+            None,
+            None,
+            None,
+            true,
+        ));
+        assert!(!session_authority_acr_satisfies_required_with_mode(
+            &legacy,
+            Some(AuthenticationOrigin::Local),
+            false,
+            None,
+            None,
+            None,
+            true,
+        ));
+        assert!(session_acr_satisfies_required_with_mode(
+            &legacy,
+            Some(AuthenticationOrigin::Local),
+            false,
+            None,
+            None,
+            None,
+            false,
+        ));
+        let store = AuthSessionStore::new_process_local_for_tests();
+        assert!(store
+            .prepare_with_mode(
+                "strict-user",
+                AuthSessionTimes::local(1_700_000_000),
+                SessionAuthentication::default(),
+                true,
+            )
+            .is_err());
     }
 }

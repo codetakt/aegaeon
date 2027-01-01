@@ -15,7 +15,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod browser;
-pub(crate) use browser::{policy as browser_policy, BrowserBinding};
+#[cfg(test)]
+pub(crate) use browser::policy as browser_policy;
+pub(crate) use browser::{session_policy as browser_session_policy, BrowserBinding};
 mod completion;
 mod context;
 mod delivery;

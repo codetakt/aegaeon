@@ -88,7 +88,7 @@ async fn pg_namespace_sql_par_jar_consent_publish_code_atomically() -> TestResul
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL with restricted runtime; real SQL consent/code/refresh HTTP flow"]
 async fn pg_namespace_sql_consent_code_and_refresh_http() -> TestResult {
-    exercise_publication(true, true).await
+    Box::pin(exercise_publication(true, true)).await
 }
 
 async fn exercise_publication(postgres: bool, redeem: bool) -> TestResult {
@@ -116,23 +116,23 @@ async fn exercise_publication(postgres: bool, redeem: bool) -> TestResult {
         };
         for denied in unavailable_states(&state) {
             unavailable(
-                super::support::authorize(
+                Box::pin(super::support::authorize(
                     State(denied),
                     remote(),
                     headers.clone(),
                     OriginalUri(uri.parse()?),
-                )
+                ))
                 .await,
             )
             .await?;
             assert!(consent_rows(&state).await?.is_empty());
         }
-        let response = super::support::authorize(
+        let response = Box::pin(super::support::authorize(
             State(state.clone()),
             remote(),
             headers.clone(),
             OriginalUri(uri.parse()?),
-        )
+        ))
         .await;
         let html = body(response, StatusCode::OK).await?;
         let transaction = html
@@ -148,19 +148,22 @@ async fn exercise_publication(postgres: bool, redeem: bool) -> TestResult {
         assert_eq!(before.len(), 1);
         for denied in unavailable_states(&state) {
             unavailable(
-                web::authorize_endpoint::consent_submit(
+                Box::pin(web::authorize_endpoint::consent_submit(
                     State(denied),
                     headers.clone(),
                     Ok(Form(form.clone())),
-                )
+                ))
                 .await,
             )
             .await?;
             assert_eq!(consent_rows(&state).await?, before);
         }
-        let response =
-            web::authorize_endpoint::consent_submit(State(state.clone()), headers, Ok(Form(form)))
-                .await;
+        let response = Box::pin(web::authorize_endpoint::consent_submit(
+            State(state.clone()),
+            headers,
+            Ok(Form(form)),
+        ))
+        .await;
         let result: Value = serde_json::from_str(&body(response, StatusCode::OK).await?)?;
         let code = result["code"]
             .as_str()

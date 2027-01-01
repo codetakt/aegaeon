@@ -82,6 +82,7 @@ async fn commit_legacy_output(
             exchange_subject: subject.clone(),
             auth_time_epoch_secs: subject.auth_time_epoch_secs,
             acr: subject.acr.clone(),
+            amr: subject.amr.clone(),
         },
     )
     .await;

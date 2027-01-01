@@ -64,6 +64,7 @@ async fn select(
     let result = selected::authorize(
         &mut tx,
         SelectionInput {
+            local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
             original: root,
             authenticated: &root.ceiling.binding,
             request: &request,
@@ -83,7 +84,15 @@ async fn current(
     now: i64,
 ) -> Result<bool, RepositoryError> {
     let mut tx = f.pool.begin().await?;
-    let result = selected::is_current(&mut tx, selected, root, &root.ceiling.binding, now).await?;
+    let result = selected::is_current(
+        &mut tx,
+        selected,
+        root,
+        &root.ceiling.binding,
+        now,
+        &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+    )
+    .await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -170,11 +179,16 @@ async fn shared_redis_organizations_support_grants_policy_disable_stays_revocabl
             sqlx::query("SET TRANSACTION READ ONLY")
                 .execute(&mut *tx)
                 .await?;
-            assert!(
-                selected::is_current(&mut tx, &selected, &root, &root.ceiling.binding, 140)
-                    .await
-                    .is_err()
-            );
+            assert!(selected::is_current(
+                &mut tx,
+                &selected,
+                &root,
+                &root.ceiling.binding,
+                140,
+                &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default()
+            )
+            .await
+            .is_err());
             tx.rollback().await?;
             assert!(
                 current(&f, &root, &selected, 140).await?,

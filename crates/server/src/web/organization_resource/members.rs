@@ -283,7 +283,7 @@ async fn transaction(
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut connection = admission.0.connection(&state.db_pool).await.map_err(|_| unavailable(state))?;
         let mut tx = connection.begin().await.map_err(|_| unavailable(state))?;
-        if !selected::is_current(&mut tx, authority, original, &binding, now).await.map_err(|_| unavailable(state))? {
+        if !selected::is_current(&mut tx, authority, original, &binding, now, &state.cfg.effective_local_auth_policy()).await.map_err(|_| unavailable(state))? {
             return Err(error(state, StatusCode::UNAUTHORIZED, "invalid_token"));
         }
         let management: Option<bool> = sqlx::query_scalar("SELECT management FROM aegaeon.authorization_domain_targets WHERE environment_id=$1 AND domain_id=$2 AND audience=$3 COLLATE \"C\" FOR SHARE")

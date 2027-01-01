@@ -59,20 +59,29 @@ async fn publish(f: &Fixture, state: &AppState, kind: GrantKind) -> TestResult {
     let audience = crate::resource_audience::organizations(&state.issuer);
     let (status, child) = exchange(state, &key, access, &audience).await?;
     assert_eq!(status, StatusCode::OK, "exchange: {}", child["error"]);
-    let id = state
+    let dependency = state
         .tokens
         .store
         .try_get_bearer_meta_async(access.to_owned())
         .await?
         .and_then(|m| m.offline_dependency)
-        .and_then(|d| d.approval_id)
-        .ok_or("saved approval")?;
+        .ok_or("offline dependency")?;
+    let id = dependency.approval_id.ok_or("saved approval")?;
     let pending = push(state, &key, kind, Some("none"), scopes(kind)).await?;
     let unused = issued_code(
         &browser.request(state, &pending.uri, None).await?,
         &state.issuer,
     )?;
     let root = rotated["refresh_token"].as_str().ok_or("rotated root")?;
+    Box::pin(reject_disabled_profile(
+        state,
+        &key,
+        &pending,
+        &unused,
+        root,
+        &dependency,
+    ))
+    .await?;
     super::lifecycle::withdraw_while_refresh_waits(f, state, &key, id, root).await?;
     let (status, denied) = redeem(state, &key, &pending, &unused).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -98,5 +107,146 @@ async fn publish(f: &Fixture, state: &AppState, kind: GrantKind) -> TestResult {
         .await?
         .0
         .is_client_error());
+    Ok(())
+}
+
+// Model a previously enabled profile with live factors. The web session still
+// satisfies the password policy, so only the native approval check can reject it.
+async fn reject_disabled_profile(
+    state: &AppState,
+    key: &Ed25519KeyData,
+    pending: &Pushed,
+    code: &str,
+    root: &str,
+    dependency: &crate::offline_consent::Dependency,
+) -> TestResult {
+    use crate::local_credentials::{
+        LocalCredentialAuthority, LocalFactorKind, VerifiedLocalFactor,
+    };
+    use aegaeon_pure::local_auth::policy::{AmrValue, LocalAuthProfile, ProfileConfig};
+    let crate::offline_consent::Origin::Local(local) = &dependency.origin else {
+        return Err("local dependency required".into());
+    };
+    let (password, Some(revision)) = local.password_factor().ok_or("password")? else {
+        return Err("v2 password required".into());
+    };
+    let env = state.environment_id;
+    let owner = local.end_user_id();
+    let totp = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO aegaeon.end_user_totp_replay_state(environment_id,end_user_id) VALUES ($1,$2)",
+    )
+    .bind(env)
+    .bind(owner)
+    .execute(&state.db_pool)
+    .await?;
+    sqlx::query("INSERT INTO aegaeon.end_user_totp_factors(environment_id,end_user_id,id,envelope_version,wrapping_key_id,encrypted_seed) VALUES ($1,$2,$3,1,gen_random_uuid(),$4)")
+        .bind(env).bind(owner).bind(totp).bind(aegaeon_crypto::rand::random_array::<64>().as_slice())
+        .execute(&state.db_pool).await?;
+    let combined = LocalCredentialAuthority::new_v2(
+        local.issuer().to_owned(),
+        env,
+        owner,
+        local.subject().to_owned(),
+        local.identity_revision(),
+        LocalAuthProfile::PasswordPlusTotp,
+        vec![AmrValue::Pwd, AmrValue::Otp, AmrValue::Mfa],
+        vec![
+            VerifiedLocalFactor {
+                kind: LocalFactorKind::Password,
+                factor_id: password,
+                security_revision: revision,
+            },
+            VerifiedLocalFactor {
+                kind: LocalFactorKind::Totp,
+                factor_id: totp,
+                security_revision: 1,
+            },
+        ],
+    )?;
+    let admin = crate::web::test_support::test_admin_pool(&state.db_pool).await?;
+    let approval = dependency.approval_id.ok_or("approval")?;
+    let update = "UPDATE aegaeon.remembered_consents SET local_authentication=$2 WHERE id=$1";
+    let original: Value = sqlx::query_scalar(
+        "SELECT local_authentication FROM aegaeon.remembered_consents WHERE id=$1",
+    )
+    .bind(approval)
+    .fetch_one(&admin)
+    .await?;
+    let mut saved = serde_json::to_value(&combined)?;
+    saved["local_acr"] = serde_json::json!("urn:test:otp");
+    assert_eq!(
+        sqlx::query(update)
+            .bind(approval)
+            .bind(saved)
+            .execute(&admin)
+            .await?
+            .rows_affected(),
+        1
+    );
+    let mut enabled = state.cfg.effective_local_auth_policy();
+    enabled.password_only.acr = Some("urn:test:pwd".into());
+    enabled.password_plus_totp = ProfileConfig::enabled_with_acr("urn:test:otp");
+    assert!(enabled
+        .validate(&["urn:test:pwd".into(), "urn:test:otp".into()])
+        .is_ok());
+    let mut tx = state.db_pool.begin().await?;
+    let client = &dependency.client_id;
+    let subject = &dependency.subject;
+    let mut stronger = dependency.clone();
+    stronger.origin = crate::offline_consent::Origin::Local(Box::new(combined));
+    for stale_acr in [None, enabled.password_only.acr.clone()] {
+        stronger.local_acr = stale_acr;
+        assert!(
+            !stronger
+                .live_with_policy(&mut tx, env, client, subject, &enabled)
+                .await?
+        );
+    }
+    stronger
+        .local_acr
+        .clone_from(&enabled.password_plus_totp.acr);
+    assert!(
+        stronger
+            .live_with_policy(&mut tx, env, client, subject, &enabled)
+            .await?
+    );
+    assert!(
+        !stronger
+            .live_for_native_publication(&mut tx, env, client, subject, None)
+            .await?
+    );
+    tx.rollback().await?;
+    for (status, response) in [
+        redeem(state, key, pending, code).await?,
+        refresh(state, key, root).await?,
+    ] {
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(response["error"], "invalid_grant");
+    }
+    assert!(state
+        .tokens
+        .issuer
+        .code_store
+        .try_get_code_async(code.to_owned())
+        .await?
+        .is_some());
+    assert!(
+        !state
+            .tokens
+            .store
+            .try_is_refresh_revoked_async(root.to_owned())
+            .await?
+    );
+    assert_eq!(
+        sqlx::query(update)
+            .bind(approval)
+            .bind(original)
+            .execute(&admin)
+            .await?
+            .rows_affected(),
+        1
+    );
+    admin.close().await;
     Ok(())
 }

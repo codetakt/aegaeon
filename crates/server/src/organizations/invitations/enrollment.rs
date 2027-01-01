@@ -53,6 +53,7 @@ struct Pending {
     org: Organization,
     purpose: Purpose,
     target: Option<(Uuid, i64)>,
+    target_credential: Option<(Uuid, i64)>,
     expires: i64,
     result: Option<CompletionResult>,
     revision: i64,
@@ -138,11 +139,16 @@ pub(crate) async fn request(
         return Ok(old.try_get("id")?);
     }
     capacity(tx, input.scope, input.invitation).await?;
-    let target = match input.purpose {
-        Purpose::Registration => None,
+    let (target, target_credential) = match input.purpose {
+        Purpose::Registration => (None, None),
         Purpose::PasswordRecovery => {
             let identifier = input.login_identifier.unwrap_or(&stored.recipient);
-            find_target(tx, input.scope, identifier, &stored.recipient).await?
+            match find_target(tx, input.scope, identifier, &stored.recipient).await? {
+                Some((user_id, revision, cred_id, cred_rev)) => {
+                    (Some((user_id, revision)), Some((cred_id, cred_rev)))
+                }
+                None => (None, None),
+            }
         }
     };
     let id = Uuid::new_v4();
@@ -151,10 +157,10 @@ pub(crate) async fn request(
         .checked_add(cap::IDENTITY_PROOF_SECONDS)
         .ok_or(AuthorityError::Exhausted)?
         .min(stored.invitation.expires_at);
-    sqlx::query("INSERT INTO aegaeon.organization_identity_requests(id,environment_id,domain_id,invitation_id,invitation_delivery_revision,policy_revision,purpose,request_key,request_digest,target_user_id,target_identity_revision,issued_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
+    sqlx::query("INSERT INTO aegaeon.organization_identity_requests(id,environment_id,domain_id,invitation_id,invitation_delivery_revision,policy_revision,purpose,request_key,request_digest,target_user_id,target_identity_revision,target_credential_id,target_credential_revision,issued_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)")
         .bind(id).bind(input.scope.environment_id).bind(input.scope.domain_id).bind(input.invitation)
         .bind(stored.delivery_revision).bind(policy_revision).bind(input.purpose.key()).bind(input.key).bind(digest.as_slice())
-        .bind(target.map(|v|v.0)).bind(target.map(|v|v.1)).bind(input.now).bind(expires).execute(&mut **tx).await?;
+        .bind(target.map(|v|v.0)).bind(target.map(|v|v.1)).bind(target_credential.map(|v|v.0)).bind(target_credential.map(|v|v.1)).bind(input.now).bind(expires).execute(&mut **tx).await?;
     let actor = audit::executor(
         &stored,
         input.request_id,
@@ -230,10 +236,10 @@ async fn find_target(
     scope: Scope,
     identifier: &str,
     address: &str,
-) -> Result<Option<(Uuid, i64)>, RepositoryError> {
+) -> Result<Option<(Uuid, i64, Uuid, i64)>, RepositoryError> {
     // Match ordinary password login before considering mailbox ownership, so
     // ambiguity is refused instead of choosing whichever account has a proof.
-    let rows = sqlx::query(r#"SELECT u.id,u.organization_identity_revision AS revision,u.email,p.email_verified,p.verified_delivery_address
+    let rows = sqlx::query(r#"SELECT u.id,u.organization_identity_revision AS revision,c.id AS credential_id,c.security_revision AS credential_security_revision,u.email,p.email_verified,p.verified_delivery_address
         FROM aegaeon.end_users u
         JOIN aegaeon.end_user_password_credentials c ON c.end_user_id=u.id AND c.status='ACTIVE'
         LEFT JOIN aegaeon.end_user_profiles p ON p.end_user_id=u.id
@@ -247,10 +253,20 @@ async fn find_target(
     }
     let row = &rows[0];
     let revision: i64 = row.try_get("revision")?;
-    Ok(
-        (verified_address(row, address)? && (1..i64::MAX).contains(&revision))
-            .then(|| (row.get("id"), revision)),
-    )
+    let credential_id: Uuid = row.try_get("credential_id")?;
+    let credential_security_revision: i64 = row.try_get("credential_security_revision")?;
+    Ok((verified_address(row, address)?
+        && (1..i64::MAX).contains(&revision)
+        && !credential_id.is_nil()
+        && credential_security_revision >= 1)
+        .then(|| {
+            (
+                row.get("id"),
+                revision,
+                credential_id,
+                credential_security_revision,
+            )
+        }))
 }
 
 fn verified_address(row: &sqlx::postgres::PgRow, address: &str) -> Result<bool, sqlx::Error> {
@@ -306,6 +322,18 @@ async fn pending(
         .map(serde_json::from_value)
         .transpose()?;
     require((row.try_get::<String, _>("state")? == "completed") == result.is_some())?;
+    let target_user: Option<Uuid> = row.try_get("target_user_id")?;
+    let target_revision: Option<i64> = row.try_get("target_identity_revision")?;
+    let target_credential_id: Option<Uuid> = row.try_get("target_credential_id")?;
+    let target_credential_revision: Option<i64> = row.try_get("target_credential_revision")?;
+    let has_target_user = target_user.is_some();
+    let has_target_credential = target_credential_id.is_some();
+    require(has_target_user == target_revision.is_some())?;
+    require(has_target_credential == target_credential_revision.is_some())?;
+    require(!has_target_credential || has_target_user)?;
+    if result.is_none() && target_user.is_some() && target_credential_id.is_none() {
+        return Err(AuthorityError::Forbidden.into());
+    }
     Ok(Pending {
         id,
         invitation: stored,
@@ -313,9 +341,8 @@ async fn pending(
         purpose,
         expires,
         result,
-        target: row
-            .try_get::<Option<Uuid>, _>("target_user_id")?
-            .zip(row.try_get("target_identity_revision")?),
+        target: target_user.zip(target_revision),
+        target_credential: target_credential_id.zip(target_credential_revision),
         revision: row.try_get("delivery_revision")?,
         policy_revision: row.try_get("policy_revision")?,
         delivered_at: row.try_get("delivered_at")?,

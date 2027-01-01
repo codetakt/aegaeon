@@ -53,6 +53,7 @@ fn basic_device_flow() {
             scope,
             resource,
             client_id,
+            ..
         } if user_id == "user123"
             && scope.as_deref() == Some("openid")
             && resource.is_none()

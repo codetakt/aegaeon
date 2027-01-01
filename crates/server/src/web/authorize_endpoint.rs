@@ -31,7 +31,8 @@ use session::{
 };
 
 pub(in crate::web) use session::{
-    authorize_requested_max_age, authorize_selected_acr, stepup_request_id,
+    authorize_requested_max_age, authorize_selected_acr, recheck_live_local_session,
+    stepup_request_id,
 };
 
 async fn load_authorize_local_profile(

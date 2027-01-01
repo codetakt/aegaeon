@@ -90,6 +90,7 @@ pub(super) async fn current(
     let mut tx = connection.begin().await?;
     let offer = if let Some(link) = invitation {
         let runtime = invitations::delegated::Runtime {
+            local_policy: state.cfg.effective_local_auth_policy(),
             store: &state.tokens.store,
             issuer: &state.issuer,
             admission: &admission.0,
@@ -204,9 +205,13 @@ async fn entry_session(
     if session.expires_at_epoch_secs <= u64::try_from(now()?).map_err(|_| Error::Unavailable)? {
         return Ok(None);
     }
+    if session.origin.is_none() && session.original_authentication.is_none() {
+        return Ok(None);
+    }
+    let local_policy = state.cfg.effective_local_auth_policy();
     let mut connection = admission.0.connection(&state.db_pool).await?;
     let mut tx = connection.begin().await?;
-    let user: Option<Uuid> = sqlx::query_scalar(
+    let mut user: Option<Uuid> = sqlx::query_scalar(
         "SELECT u.id FROM aegaeon.end_users u
          WHERE u.environment_id=$1 AND u.subject=$2 COLLATE \"C\" AND u.status='ACTIVE'
            AND u.organization_reauthentication_after < $3 FOR SHARE",
@@ -216,6 +221,30 @@ async fn entry_session(
     .bind(i64::try_from(session.auth_time_epoch_secs).map_err(|_| Error::Unavailable)?)
     .fetch_optional(&mut *tx)
     .await?;
+    if user.is_some()
+        && session.origin == Some(crate::web::auth_session::AuthenticationOrigin::Local)
+    {
+        let local_live = match session.local_authentication.as_ref() {
+            Some(local)
+                if local.environment_id() == state.environment_id
+                    && local.issuer() == state.issuer.as_str() =>
+            {
+                local
+                    .current_under_policy_on(
+                        &mut tx,
+                        &session.user_id,
+                        Some(&local_policy),
+                        None,
+                        true,
+                    )
+                    .await?
+            }
+            _ => false,
+        };
+        if !local_live {
+            user = None;
+        }
+    }
     let same = match (user, &flow.expected_subject) {
         (None, _) => None,
         (Some(_), Some((subject, _))) => Some(*subject == session.user_id),

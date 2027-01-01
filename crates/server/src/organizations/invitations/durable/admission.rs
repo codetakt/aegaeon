@@ -182,7 +182,7 @@ pub(super) async fn challenge_state(
     let row = sqlx::query("SELECT recipient_binding,invitation_delivery_revision,issued_at,expires_at,delivery_revision,delivered_at,capability_hash FROM aegaeon.organization_invitation_challenges WHERE environment_id=$1 AND domain_id=$2 AND invitation_id=$3 AND id=$4 FOR UPDATE")
         .bind(scope.environment_id).bind(scope.domain_id).bind(invitation).bind(id).fetch_one(&mut **tx).await?;
     let recipient: Recipient = serde_json::from_value(row.try_get("recipient_binding")?)?;
-    recipient.check(tx, scope, now).await?;
+    recipient.check(tx, scope, now, runtime).await?;
     let expires_at = row.try_get("expires_at")?;
     let revision = row.try_get("delivery_revision")?;
     require(

@@ -231,6 +231,7 @@ async fn transaction(
         .ok_or_else(|| unavailable(state))?;
     let expected = super::super::organization_authority::projection(state)?;
     let runtime = delegated::Runtime {
+        local_policy: state.cfg.effective_local_auth_policy(),
         store: &state.tokens.store,
         admission: &admission.0,
         issuer: &state.issuer,
@@ -241,9 +242,16 @@ async fn transaction(
         .await
         .map_err(|_| unavailable(state))?;
     let mut tx = connection.begin().await.map_err(|_| unavailable(state))?;
-    if !selected::is_current(&mut tx, selected, original, &binding, now)
-        .await
-        .map_err(|_| unavailable(state))?
+    if !selected::is_current(
+        &mut tx,
+        selected,
+        original,
+        &binding,
+        now,
+        &state.cfg.effective_local_auth_policy(),
+    )
+    .await
+    .map_err(|_| unavailable(state))?
     {
         return Err(error(state, StatusCode::UNAUTHORIZED, "invalid_token"));
     }

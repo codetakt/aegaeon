@@ -94,11 +94,19 @@ async fn challenge(
     .await?;
     let binding: requests::Binding = serde_json::from_value(raw)?;
     require(
-        binding.authority.environment_id() == context.environment
+        binding.version == 2
+            && !binding.authority.is_legacy_v1()
+            && binding.authority.environment_id() == context.environment
             && binding.authority.issuer() == context.issuer
             && binding
                 .authority
-                .current_on(tx, binding.authority.subject(), true)
+                .current_under_policy_on(
+                    tx,
+                    binding.authority.subject(),
+                    Some(&context.local_auth_policy),
+                    None,
+                    true,
+                )
                 .await?,
     )?;
     browser::check(binding.browser.as_ref(), tx, context, &binding.authority).await?;

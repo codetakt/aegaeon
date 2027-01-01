@@ -161,6 +161,11 @@ impl TokenIssuer {
         validate_offline_code(&code, sender_binding, issue_refresh_tokens)?;
         require_organization_lineage(&code, issue_refresh_tokens)?;
 
+        let resolved_amr = code.amr.clone().or_else(|| {
+            code.local_authentication
+                .as_ref()
+                .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+        });
         let audience = self.authorization_code_audience(&code, selected_resource.as_deref())?;
         let issue_context =
             issuance::GrantIssueContext::from_code(&code, selected_resource.as_deref());
@@ -198,6 +203,7 @@ impl TokenIssuer {
                     expires_in,
                     auth_time_epoch_secs: Some(code.auth_time_epoch_secs),
                     acr: code.acr.as_deref(),
+                    amr: resolved_amr.as_deref(),
                     cnf,
                 },
                 code.authorization_details.as_ref(),
@@ -230,6 +236,7 @@ impl TokenIssuer {
             authorization_details: code.authorization_details,
             auth_time_epoch_secs: code.auth_time_epoch_secs,
             acr: code.acr,
+            amr: resolved_amr,
             local_authentication: code.local_authentication,
             auth_session_id: code.auth_session_id,
             local_profile: code.local_profile,

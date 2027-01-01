@@ -18,6 +18,7 @@ pub(super) struct GrantIssueContext<'a> {
     pub(super) authorization_details: Option<&'a Value>,
     pub(super) auth_time_epoch_secs: i64,
     pub(super) acr: Option<&'a str>,
+    pub(super) amr: Option<&'a [String]>,
     pub(super) local_authentication: Option<&'a crate::local_credentials::LocalCredentialAuthority>,
     pub(super) auth_session_id: Option<&'a str>,
     pub(super) local_profile: Option<&'a OidcProfileClaims>,
@@ -41,6 +42,7 @@ impl<'a> GrantIssueContext<'a> {
             authorization_details: code.authorization_details.as_ref(),
             auth_time_epoch_secs: code.auth_time_epoch_secs,
             acr: code.acr.as_deref(),
+            amr: code.amr.as_deref(),
             local_authentication: code.local_authentication.as_ref(),
             auth_session_id: code.auth_session_id.as_deref(),
             local_profile: code.local_profile.as_ref(),
@@ -89,6 +91,10 @@ impl TokenIssuer {
             refresh.expires_at = refresh.expires_at.min(root.expires_at);
         }
         refresh.local_authentication = ctx.local_authentication.cloned();
+        refresh.amr = ctx.amr.map(<[String]>::to_vec).or_else(|| {
+            ctx.local_authentication
+                .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+        });
         refresh.claim_release_policy = ctx.claim_release_policy.cloned();
         refresh.target_context = Some(RefreshTargetContext {
             version: 1,
@@ -198,6 +204,7 @@ impl TokenIssuer {
                 nonce: ctx.nonce,
                 auth_time_epoch_secs: ctx.auth_time_epoch_secs,
                 acr: ctx.acr,
+                amr: ctx.amr,
                 access_token,
                 code,
             },
@@ -233,6 +240,7 @@ impl TokenIssuer {
                 nonce: ctx.nonce,
                 auth_time_epoch_secs: ctx.auth_time_epoch_secs,
                 acr: ctx.acr,
+                amr: ctx.amr,
                 access_token,
                 code,
             },
@@ -272,6 +280,10 @@ pub(super) fn bearer_meta_for_authorization_code_grant(
         .exchange_grant
         .map(|grant| grant.attenuate(&meta.granted_scopes));
     meta.local_authentication = ctx.local_authentication.cloned();
+    meta.amr = ctx.amr.map(<[String]>::to_vec).or_else(|| {
+        ctx.local_authentication
+            .map(crate::local_credentials::LocalCredentialAuthority::amr_strings)
+    });
     meta.claim_release_policy = ctx.claim_release_policy.cloned();
     meta
 }

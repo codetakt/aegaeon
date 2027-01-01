@@ -244,21 +244,37 @@ async fn fetch(
                 Action::Revoked
             }
             Some(id) => {
-                let item = approvals::get(&mut tx, state.environment_id, owner, id)
-                    .await
-                    .map_err(|_| DOWN)?
-                    .ok_or(StatusCode::NOT_FOUND)?;
+                let active_policy = state.cfg.effective_local_auth_policy();
+                let item = approvals::get_with_policy(
+                    &mut tx,
+                    state.environment_id,
+                    owner,
+                    id,
+                    Some(&active_policy),
+                )
+                .await
+                .map_err(|_| DOWN)?
+                .ok_or(StatusCode::NOT_FOUND)?;
                 if method == Method::HEAD {
                     Action::Head
                 } else {
                     Action::Confirm(item)
                 }
             }
-            None => Action::List(
-                approvals::list(&mut tx, state.environment_id, owner, after)
+            None => {
+                let active_policy = state.cfg.effective_local_auth_policy();
+                Action::List(
+                    approvals::list_with_policy(
+                        &mut tx,
+                        state.environment_id,
+                        owner,
+                        after,
+                        Some(&active_policy),
+                    )
                     .await
                     .map_err(|_| DOWN)?,
-            ),
+                )
+            }
         };
         // A row lock prevents session deletion, but the clock can cross the
         // session deadline while the approval row is locked by another request.

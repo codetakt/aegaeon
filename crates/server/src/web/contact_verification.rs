@@ -123,11 +123,17 @@ async fn browser(state: &AppState, headers: &HeaderMap) -> Result<Browser, Conta
     {
         return Err(invalid());
     }
-    let (selection, local_acr) =
-        verification::browser_policy(&state.db_pool, state.environment_id, &state.issuer)
-            .await
-            .map_err(|error| repository_error(&error))?;
-    if session.acr != local_acr {
+    let (selection, current) = verification::browser_session_policy(
+        &state.db_pool,
+        state.environment_id,
+        &state.issuer,
+        authority,
+        session.acr.as_deref(),
+        i64::try_from(session.auth_time_epoch_secs).map_err(|_| invalid())?,
+    )
+    .await
+    .map_err(|error| repository_error(&error))?;
+    if !current {
         return Err(invalid());
     }
     let binding = state

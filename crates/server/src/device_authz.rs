@@ -23,7 +23,7 @@ mod codes;
 mod csrf;
 mod postgres;
 mod rate_limit;
-pub(crate) use postgres::PostgresDeviceGrantCommit;
+pub(crate) use postgres::{DeviceApprovalContext, PostgresDeviceGrantCommit};
 mod redis_backend;
 mod rendering;
 mod store;
@@ -44,7 +44,8 @@ pub use rate_limit::VerificationRateLimiter;
 pub use rendering::{render_confirm_page, render_result_page, render_user_code_form};
 pub use store::DeviceCodeStore;
 pub use types::{
-    DeviceAuthorizationResponse, DeviceAuthzStatus, DevicePollResult, DeviceUserCodeLookup,
+    DeviceAuthentication, DeviceAuthorizationResponse, DeviceAuthzStatus, DevicePollResult,
+    DeviceUserCodeLookup,
 };
 
 #[cfg(test)]

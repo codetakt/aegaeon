@@ -119,6 +119,7 @@ fn make_test_code(state: Option<&str>, nonce: Option<&str>) -> AuthorizationCode
         local_authentication: None,
         storage_version: 3,
         offline_dependency: None,
+        amr: None,
         dpop_jkt: None,
         application_grant: None,
         exchange_grant: None,

@@ -51,12 +51,26 @@ impl BrowserBinding {
         let payload = payload.ok_or(AuthorityError::Forbidden)?;
         require(sha256_digest(payload.as_bytes()) == self.payload_digest)?;
         let saved: serde_json::Value = serde_json::from_str(&payload)?;
+        let authenticated_at = saved["auth_time_epoch_secs"]
+            .as_i64()
+            .ok_or(AuthorityError::Forbidden)?;
+        require(
+            local
+                .current_under_policy_on(
+                    tx,
+                    local.subject(),
+                    Some(&context.local_auth_policy),
+                    Some(authenticated_at),
+                    true,
+                )
+                .await?,
+        )?;
         require(
             saved["local_authentication"] == serde_json::to_value(local)?
                 && saved["user_id"].as_str() == Some(local.subject())
                 && saved["original_authentication"].is_null()
                 && saved["upstream_logout"].is_null()
-                && saved["acr"].as_str() == context.local_acr.as_deref(),
+                && context.session_acr_matches(local, saved["acr"].as_str()),
         )
     }
 }
@@ -73,6 +87,7 @@ pub(super) async fn check(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) async fn policy(
     pool: &PgPool,
     environment: Uuid,
@@ -86,6 +101,40 @@ pub(crate) async fn policy(
         require(context.issuer == issuer)?;
         tx.rollback().await?;
         Ok((context.selection, context.local_acr))
+    }
+    .await;
+    connection.release().await;
+    result
+}
+
+pub(crate) async fn session_policy(
+    pool: &PgPool,
+    environment: Uuid,
+    issuer: &str,
+    local: &LocalCredentialAuthority,
+    session_acr: Option<&str>,
+    authenticated_at: i64,
+) -> Result<(Selection, bool), RepositoryError> {
+    let mut connection =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(pool).await?;
+    let result = async {
+        let mut tx = connection.begin().await?;
+        let context = Context::environment(&mut tx, environment).await?;
+        require(context.issuer == issuer)?;
+        let ok = !local.is_legacy_v1()
+            && local.environment_id() == environment
+            && local.issuer() == issuer
+            && context.session_acr_matches(local, session_acr)
+            && Box::pin(local.current_under_policy_on(
+                &mut tx,
+                local.subject(),
+                Some(&context.local_auth_policy),
+                Some(authenticated_at),
+                true,
+            ))
+            .await?;
+        tx.rollback().await?;
+        Ok((context.selection, ok))
     }
     .await;
     connection.release().await;

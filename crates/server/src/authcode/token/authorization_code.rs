@@ -20,6 +20,7 @@ pub struct AuthorizationCodeIssueInput {
     pub pkce_required: bool,
     pub auth_time_epoch_secs: i64,
     pub acr: Option<String>,
+    pub amr: Option<Vec<String>>,
     pub auth_session_id: Option<String>,
     pub local_profile: Option<OidcProfileClaims>,
     pub claim_release_policy: Option<UpstreamClaimReleasePolicy>,
@@ -45,6 +46,7 @@ impl AuthorizationCodeIssueInput {
             pkce_required,
             auth_time_epoch_secs,
             acr: None,
+            amr: None,
             local_authentication: None,
             auth_session_id: None,
             local_profile: None,
@@ -267,6 +269,7 @@ impl TokenIssuer {
             pkce_required,
             auth_time_epoch_secs,
             acr,
+            amr,
             local_authentication,
             auth_session_id,
             local_profile,
@@ -334,27 +337,21 @@ impl TokenIssuer {
             self.authorization_code_ttl_secs,
         );
 
+        if code.amr.is_none() {
+            code.amr = amr;
+        } else if let Some(explicit_amr) = amr {
+            if code.amr.as_ref() != Some(&explicit_amr) {
+                return Err(AuthorizationCodeIssueError::InvalidOrganizationApproval);
+            }
+        }
         code.exchange_grant =
             self.capture_code_exchange_authority(&code, &audience, &exchange_scope_ceiling);
-        if let Some(deadline) = hosted_invitation_deadline {
-            let unavailable = || {
-                AuthorizationCodeIssueError::InvalidTarget(
-                    "hosted invitation grant unavailable".into(),
-                )
-            };
-            if deadline <= SystemTime::now()
-                || application_grant.is_some()
-                || organization_approval.is_some()
-                || code.authorization_details.is_some()
-            {
-                return Err(unavailable());
-            }
-            let grant = code.exchange_grant.as_mut().ok_or_else(unavailable)?;
-            if !grant.restrict_hosted_invitation(deadline) {
-                return Err(unavailable());
-            }
-            code.expires_at = code.expires_at.min(deadline);
-        }
+        Self::apply_hosted_invitation_deadline(
+            &mut code,
+            hosted_invitation_deadline,
+            application_grant.is_some(),
+            organization_approval.is_some(),
+        )?;
         attach_organization_approval(&mut code, organization_approval.as_ref())?;
         if let Some(dep) = offline_dependency {
             attach_offline_approval(&mut code, dep, &audience)?;
@@ -362,6 +359,33 @@ impl TokenIssuer {
         code.application_grant = application_grant;
         let redirect_uri = code.redirect_uri.clone();
         Ok((code, redirect_uri))
+    }
+
+    fn apply_hosted_invitation_deadline(
+        code: &mut AuthorizationCode,
+        hosted_invitation_deadline: Option<SystemTime>,
+        has_application_grant: bool,
+        has_organization_approval: bool,
+    ) -> Result<(), AuthorizationCodeIssueError> {
+        let Some(deadline) = hosted_invitation_deadline else {
+            return Ok(());
+        };
+        let unavailable = || {
+            AuthorizationCodeIssueError::InvalidTarget("hosted invitation grant unavailable".into())
+        };
+        if deadline <= SystemTime::now()
+            || has_application_grant
+            || has_organization_approval
+            || code.authorization_details.is_some()
+        {
+            return Err(unavailable());
+        }
+        let grant = code.exchange_grant.as_mut().ok_or_else(unavailable)?;
+        if !grant.restrict_hosted_invitation(deadline) {
+            return Err(unavailable());
+        }
+        code.expires_at = code.expires_at.min(deadline);
+        Ok(())
     }
 
     fn capture_code_exchange_authority(

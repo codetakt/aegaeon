@@ -95,6 +95,7 @@ fn assert_approved(
         scope,
         resource,
         client_id,
+        ..
     } = result
     else {
         return Err(format!("expected an approved device grant, got {result:?}"));

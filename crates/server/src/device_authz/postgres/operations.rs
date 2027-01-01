@@ -37,15 +37,15 @@ impl PostgresDeviceCodeStore {
                 0=>DevicePollResult::AuthorizationPending,
                 2=>{sqlx::query("DELETE FROM aegaeon.runtime_device_codes WHERE namespace=$1 AND device_digest=$2").bind(self.database.namespace.as_ref()).bind(&row.device_digest).execute(&mut *tx).await.map_err(|_|unavailable())?;DevicePollResult::AccessDenied},
                 1=> {
-                    if !row.current_approval_on(&mut tx).await? {
+                    let Some(approval) = row.current_approval_on(&mut tx,self.database.environment).await? else {
                         tx.commit().await.map_err(|_|unavailable())?;
                         return Ok((DevicePollResult::InvalidGrant,None));
-                    }
+                    };
                     let audience=match input.policy.map(|p|p.resolve(&row.client_id,row.scope.as_deref(),row.resource.as_deref())).transpose() {
                         Ok(audience)=>audience,
                         Err(_)=>{tx.commit().await.map_err(|_|unavailable())?;return Ok((DevicePollResult::InvalidTarget,None));}
                     };
-                    let approved=DevicePollResult::Approved{user_id:row.subject.clone().ok_or_else(unavailable)?,scope:row.scope.clone(),resource:row.resource.clone(),client_id:row.client_id.clone()};
+                    let approved=DevicePollResult::Approved{user_id:row.subject.clone().ok_or_else(unavailable)?,scope:row.scope.clone(),resource:row.resource.clone(),client_id:row.client_id.clone(),authentication:approval.authentication()};
                     if input.consume {
                         sqlx::query("DELETE FROM aegaeon.runtime_device_codes WHERE namespace=$1 AND device_digest=$2").bind(self.database.namespace.as_ref()).bind(&row.device_digest).execute(&mut *tx).await.map_err(|_|unavailable())?;
                     } else {receipt=Some(PostgresDeviceGrantCommit{database:self.database.clone(),expected:row.clone(),audience:audience.ok_or_else(unavailable)?});}
@@ -66,6 +66,8 @@ impl PostgresDeviceCodeStore {
         user_code: &str,
         subject: Option<&str>,
         local_authentication: Option<crate::local_credentials::LocalCredentialAuthority>,
+        authentication: crate::device_authz::DeviceAuthentication,
+        runtime: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
     ) -> Result<bool, String> {
         let mut connection = AdmittedConnection::acquire(&self.database.pool)
             .await
@@ -76,14 +78,19 @@ impl PostgresDeviceCodeStore {
             let key=sha256_digest(normalize_user_code(user_code).as_bytes());
             let Some(row)=sqlx::query_as::<_,Record>("SELECT * FROM aegaeon.runtime_device_codes WHERE namespace=$1 AND user_digest=$2 FOR UPDATE").bind(self.database.namespace.as_ref()).bind(key.as_slice()).fetch_optional(&mut *tx).await.map_err(|_|unavailable())? else {return Ok(false);};
             if row.status!=0 || clock(&mut tx).await?>=row.expires_us {return Ok(false);}
-            if let Some(local) = &local_authentication {
-                if !local.current_on(&mut tx, subject.ok_or_else(unavailable)?, true).await.map_err(|_|unavailable())? {
+            let approval = if let Some(owner) = subject {
+                let mut evidence = super::records::ApprovalAuthentication {
+                    version: 1, local_authentication, auth_time_epoch_secs: authentication.auth_time_epoch_secs,
+                    acr: authentication.acr, amr: authentication.amr,
+                };
+                if !evidence.current_on(&mut tx, owner, self.database.environment, runtime).await? {
                     return Ok(false);
                 }
-            }
-            let approval = subject.map(|_| serde_json::to_string(&super::records::ApprovalAuthentication {
-                version: 1, local_authentication,
-            })).transpose().map_err(|_|unavailable())?;
+                if let Some(local) = &evidence.local_authentication {
+                    evidence.amr = Some(local.amr_strings());
+                }
+                Some(serde_json::to_string(&evidence).map_err(|_|unavailable())?)
+            } else { None };
             sqlx::query("UPDATE aegaeon.runtime_device_codes SET status=$3,subject=$4,approval_authentication=$5 WHERE namespace=$1 AND user_digest=$2")
                 .bind(self.database.namespace.as_ref()).bind(key.as_slice()).bind(if subject.is_some(){1i16}else{2i16}).bind(subject).bind(approval).execute(&mut *tx).await.map_err(|_|unavailable())?;
             if clock(&mut tx).await?>=row.expires_us {return Ok(false);}

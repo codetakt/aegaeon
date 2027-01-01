@@ -111,7 +111,7 @@ async fn inspect(state: &AppState, token: &str, client: &str, active: bool) -> T
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "introspection: {body}");
-        assert_eq!(body["active"], active, "{body}");
+        assert_eq!(body["active"], active, "signed={signed}: {body}");
         if !active {
             assert_eq!(body, json!({"active":false}));
         } else {
@@ -186,7 +186,13 @@ async fn shared_redis_organizations_selected_sender_replay_storage_and_metadata_
                 .store
                 .try_get_bearer_meta(token)?
                 .ok_or("metadata")?;
-            for field in ["details", "snapshot", "root", "authentication"] {
+            for field in [
+                "details",
+                "snapshot",
+                "legacy-selected",
+                "root",
+                "authentication",
+            ] {
                 let mut corrupt = original.clone();
                 match field {
                     "details" => {
@@ -194,6 +200,13 @@ async fn shared_redis_organizations_selected_sender_replay_storage_and_metadata_
                             json!("other")
                     }
                     "snapshot" => corrupt.selected_organization = None,
+                    "legacy-selected" => {
+                        corrupt
+                            .selected_organization
+                            .as_mut()
+                            .ok_or("snapshot")?
+                            .version = 2
+                    }
                     "root" => corrupt.exchange_grant = None,
                     _ => corrupt.auth_time_epoch_secs = Some(1),
                 }

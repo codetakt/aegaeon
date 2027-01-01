@@ -57,7 +57,10 @@ pub(super) async fn verified(
 ) -> Result<Verified, RepositoryError> {
     let stored = load(tx, input.scope, input.invitation_id).await?;
     let org = current_with_runtime(tx, input.scope, &stored, input.now, runtime).await?;
-    input.recipient.check(tx, input.scope, input.now).await?;
+    input
+        .recipient
+        .check(tx, input.scope, input.now, runtime)
+        .await?;
     if !matches_secret(
         input.scope,
         input.invitation_id,

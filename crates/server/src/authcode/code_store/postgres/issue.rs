@@ -120,7 +120,12 @@ impl PostgresAuthCodeBackend {
             crate::organizations::request_work::async_store::admit_current_commit().map_err(|_| unavailable())?;
             let mut tx = connection.begin().await.map_err(|_| unavailable())?;
             if let Some(authority) = &code.local_authentication {
-                if !authority.current_on(&mut tx, &code.user_id, true).await.map_err(|_| unavailable())? {
+                let policy = browser
+                    .as_ref()
+                    .map(crate::web::OfflineBrowser::effective_local_auth_policy);
+                if code.auth_time_epoch_secs < 0
+                    || policy.as_ref().is_some_and(|policy| !authority.session_satisfies_policy(policy, code.acr.as_deref(), None))
+                    || !authority.current_under_policy_on(&mut tx, &code.user_id, policy.as_ref(), Some(code.auth_time_epoch_secs), true).await.map_err(|_| unavailable())? {
                     return Err(unavailable().into());
                 }
             }

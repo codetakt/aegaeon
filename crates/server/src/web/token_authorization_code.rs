@@ -43,14 +43,19 @@ async fn publication_guard(
         &code.user_id,
     )
     .await?;
-    super::offline_permission::token_publication(
+    Box::pin(super::offline_permission::token_publication(
         state,
         &state.tokens.issuer.token_store,
         code.offline_dependency.as_deref(),
+        super::offline_permission::LocalAuthentication {
+            authority: code.local_authentication.as_ref(),
+            authenticated_at: Some(code.auth_time_epoch_secs),
+            acr: code.acr.as_deref(),
+        },
         &ctx.client_id,
         &code.user_id,
         &mut guard,
-    )
+    ))
     .await?;
     Ok(guard)
 }

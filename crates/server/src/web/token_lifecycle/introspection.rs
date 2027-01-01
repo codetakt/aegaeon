@@ -61,6 +61,9 @@ fn augment_introspection_body_with_meta(
     if let Some(acr) = meta.acr.as_ref() {
         body["acr"] = json!(acr);
     }
+    if let Some(amr) = meta.amr.as_ref().filter(|values| !values.is_empty()) {
+        body["amr"] = json!(amr);
+    }
     if let Some(binding) = meta.sender_binding.as_ref() {
         match binding {
             SenderBinding::DPoP { jkt } => {
@@ -152,7 +155,7 @@ fn access_token_introspection_exp(access_token: &AccessToken) -> Option<u64> {
     created_at_epoch_secs.checked_add(access_token.expires_in)
 }
 
-pub(super) async fn active_introspection_body(
+pub(in crate::web) async fn active_introspection_body(
     state: &AppState,
     access_token: &AccessToken,
     meta: Option<&BearerTokenMeta>,
@@ -213,7 +216,7 @@ pub(super) async fn active_introspection_body(
     Ok(body)
 }
 
-pub(super) fn finalize_introspection_response(
+pub(in crate::web) fn finalize_introspection_response(
     state: &AppState,
     representation: Representation,
     body: Value,

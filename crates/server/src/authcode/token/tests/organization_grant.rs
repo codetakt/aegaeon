@@ -20,9 +20,11 @@ fn input() -> Result<AuthorizationCodeIssueInput, String> {
         .map_err(|e| e.to_string())?;
     let epoch = owner.epoch_binding().map_err(|e| e.to_string())?.clone();
     let mut approval = Consent {
+        local_acr: None,
         support: BTreeMap::new(),
         original_authentication: None,
-        version: 2,
+        local_authentication: None,
+        version: 3,
         epoch: Some(epoch.clone()),
         request,
         scope: Scope {

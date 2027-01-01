@@ -55,7 +55,8 @@ PALETTE = "20261208030000_hosted_palette_acknowledgment.sql"
 BRAND_ASSETS = "20261208040000_hosted_brand_assets.sql"
 NOTIFICATION_WIRE = "20261208050000_notification_wire_formats.sql"
 CHALLENGES = "20261217000000_webauthn_challenges.sql"
-FINAL = "20261225000000_local_factor_storage.sql"
+LOCAL_FACTORS = "20261225000000_local_factor_storage.sql"
+FINAL = "20261229000000_local_authority_two_axis.sql"
 CORRUPTIONS = [
     (
         "ALTER TABLE aegaeon.user_attribute_sources DROP CONSTRAINT "
@@ -225,6 +226,7 @@ class Fixture:
             BRAND_ASSETS,
             NOTIFICATION_WIRE,
             CHALLENGES,
+            LOCAL_FACTORS,
         ]
         for name in [*predecessors, FINAL]:
             source = (self.args.migrations / name).read_text()

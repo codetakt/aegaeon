@@ -14,13 +14,13 @@ mod state;
 mod types;
 
 pub use self::authentication::authenticate_local_user;
-pub use self::authority::LocalCredentialAuthority;
+pub use self::authority::{LocalCredentialAuthority, VerifiedLocalFactor};
 pub use self::environment::load_runtime_environment_context;
 pub use self::fresh::FreshLocalAuthentication;
 pub use self::identity::{normalize_email, normalize_subject};
 #[cfg(test)]
 use self::identity::{normalize_login_identifier, LoginIdentifier};
-pub(crate) use self::mutation::recovery_token_is_eligible;
+pub(crate) use self::mutation::{has_active_password_credential, recovery_token_is_eligible};
 pub use self::mutation::{
     issue_recovery_token, redeem_recovery_token, revoke_password_credential, revoke_recovery_token,
 };
@@ -39,6 +39,7 @@ pub use self::types::{
     PASSWORD_STATUS_ACTIVE, PASSWORD_STATUS_REVOKED, RECOVERY_STATUS_ACTIVE,
     RECOVERY_STATUS_EXPIRED, RECOVERY_STATUS_REDEEMED, RECOVERY_STATUS_REVOKED,
 };
+pub use aegaeon_pure::local_auth::authority::LocalFactorKind;
 
 #[cfg(test)]
 mod tests {

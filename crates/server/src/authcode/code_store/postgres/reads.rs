@@ -54,7 +54,13 @@ async fn current(
     if let Some(code) = stored.as_ref().map(StoredAuthorizationCode::code) {
         if let Some(authority) = &code.local_authentication {
             if !authority
-                .current_on(connection, &code.user_id, lock)
+                .current_under_policy_on(
+                    connection,
+                    &code.user_id,
+                    None,
+                    Some(code.auth_time_epoch_secs),
+                    lock,
+                )
                 .await
                 .map_err(|_| unavailable())?
             {

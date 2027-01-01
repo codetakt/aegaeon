@@ -48,7 +48,7 @@ Audience: contributors, maintainers
 | `docs/specs/oidc-rp-brokering-spec.md` | spec | OIDC RP Brokering Specification | current implementation baseline | 2026-10-13 | Product / Engineering | implementers, reviewers |
 | `docs/specs/openid-federation-spec.md` | spec | OpenID Connect Federation 1.0 Runtime Specification | current implementation baseline | 2026-10-27 | Product / Engineering | implementers, reviewers |
 | `docs/specs/organizations.md` | spec | Aegaeon Organizations v1 | active plan | 2026-11-04 | Engineering / Verification | implementers, protocol reviewers, integrators |
-| `docs/specs/primary-authority-local-credential-plane.md` | spec | Primary Authority Local Credential Plane Specification | current implementation baseline | 2026-11-17 | Product / Engineering | implementers, reviewers |
+| `docs/specs/primary-authority-local-credential-plane.md` | spec | Primary Authority Local Credential Plane Specification | current implementation baseline | 2026-12-30 | Product / Engineering | implementers, reviewers |
 | `docs/specs/primary-authority-user-management.md` | spec | Primary Authority User Management Specification | current implementation baseline | 2026-07-07 | Product / Engineering | implementers, reviewers |
 | `docs/specs/verified-core-abi.md` | spec | Verified Core ABI Snapshot (v1) | current implementation baseline | 2026-07-07 | Product / Engineering | implementers, reviewers |
 | `docs/specs/verified-core-wasm.md` | spec | Verified Core WASM Extraction | current implementation baseline | 2026-09-07 | Product / Engineering | implementers, reviewers |
@@ -89,7 +89,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/http-boundary.md` | design | Organizations HTTP Boundary | active plan | 2026-11-05 | Engineering / Verification | implementers, reviewers, operators |
 | `docs/design/organizations/identity-creation.md` | design | Retained identity creation | active plan | 2026-10-31 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/identity-enrollment.md` | design | Invitation-linked registration and recovery | active plan | 2026-11-20 | Engineering | implementers, operators and security reviewers |
-| `docs/design/organizations/identity-lifecycle.md` | design | Organizations identity lifecycle | active plan | 2026-12-25 | Engineering | implementers, operators and security reviewers |
+| `docs/design/organizations/identity-lifecycle.md` | design | Organizations identity lifecycle | active plan | 2026-12-31 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/implementation-history.md` | design | Organizations implementation history | historical record | 2026-11-04 | Engineering | implementers, reviewers |
 | `docs/design/organizations/implementation-status.md` | design | Organizations Implementation Status | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers and operators |
 | `docs/design/organizations/import-activation.md` | design | Organizations inactive import and restore boundary | historical record | 2026-11-04 | Engineering | implementers, operators and security reviewers |

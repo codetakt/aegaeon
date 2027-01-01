@@ -2,13 +2,75 @@ use super::*;
 use crate::authcode::types::{AccessToken, BearerTokenMeta};
 use crate::local_credentials::LocalCredentialAuthority;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ApprovalAuthentication {
     pub version: u8,
     #[serde(deserialize_with = "LocalCredentialAuthority::deserialize_dependency")]
     pub local_authentication: Option<LocalCredentialAuthority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_time_epoch_secs: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amr: Option<Vec<String>>,
 }
+impl ApprovalAuthentication {
+    pub(super) fn authentication(&self) -> crate::device_authz::DeviceAuthentication {
+        crate::device_authz::DeviceAuthentication {
+            auth_time_epoch_secs: self.auth_time_epoch_secs,
+            acr: self.acr.clone(),
+            amr: self.amr.clone().or_else(|| {
+                self.local_authentication
+                    .as_ref()
+                    .map(LocalCredentialAuthority::amr_strings)
+            }),
+        }
+    }
+
+    pub(super) async fn current_on(
+        &self,
+        conn: &mut PgConnection,
+        subject: &str,
+        environment: Option<uuid::Uuid>,
+        runtime: Option<&aegaeon_pure::local_auth::policy::LocalAuthPolicy>,
+    ) -> Result<bool, String> {
+        let Some(local) = &self.local_authentication else {
+            return Ok(true);
+        };
+        if self.auth_time_epoch_secs.is_none_or(|t| t <= 0)
+            || environment != Some(local.environment_id())
+            || self
+                .amr
+                .as_ref()
+                .is_some_and(|amr| *amr != local.amr_strings())
+        {
+            return Ok(false);
+        }
+        let active = LocalCredentialAuthority::active_policy_on(conn, local.environment_id())
+            .await
+            .map_err(|_| unavailable())?;
+        // Pin the database configuration and also enforce any tighter runtime
+        // snapshot. Neither can authorize a stale or reassigned profile.
+        for policy in std::iter::once(&active).chain(runtime.filter(|policy| **policy != active)) {
+            if !local.session_satisfies_policy(policy, self.acr.as_deref(), None)
+                || !Box::pin(local.current_under_policy_on(
+                    conn,
+                    subject,
+                    Some(policy),
+                    self.auth_time_epoch_secs,
+                    true,
+                ))
+                .await
+                .map_err(|_| unavailable())?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Record {
     pub device_digest: Vec<u8>,
@@ -55,6 +117,10 @@ impl Record {
                             .subject
                             .as_deref()
                             .is_some_and(|subject| local.matches_subject(subject))
+                            || approval
+                                .amr
+                                .as_ref()
+                                .is_some_and(|amr| *amr != local.amr_strings())
                     })
                 {
                     return Err(unavailable());
@@ -66,17 +132,16 @@ impl Record {
     pub(super) async fn current_approval_on(
         &self,
         conn: &mut PgConnection,
-    ) -> Result<bool, String> {
+        environment: Option<uuid::Uuid>,
+    ) -> Result<Option<ApprovalAuthentication>, String> {
         let Some(approval) = self.approval()? else {
-            return Ok(false);
+            return Ok(None);
         };
-        match approval.local_authentication {
-            Some(local) => local
-                .current_on(conn, self.subject.as_deref().ok_or_else(unavailable)?, true)
-                .await
-                .map_err(|_| unavailable()),
-            None => Ok(true),
-        }
+        let subject = self.subject.as_deref().ok_or_else(unavailable)?;
+        Ok(approval
+            .current_on(conn, subject, environment, None)
+            .await?
+            .then_some(approval))
     }
 }
 /// An approved current-row observation, usable only by the matching SQL grant store.
@@ -87,7 +152,24 @@ pub(crate) struct PostgresDeviceGrantCommit {
     pub(super) expected: Record,
     pub(super) audience: String,
 }
+pub(crate) type DeviceApprovalContext = (
+    Option<LocalCredentialAuthority>,
+    Option<i64>,
+    Option<String>,
+    Option<Vec<String>>,
+);
+
 impl PostgresDeviceGrantCommit {
+    pub(crate) fn approval_context(&self) -> Result<DeviceApprovalContext, String> {
+        let approval = self.expected.approval()?.ok_or_else(unavailable)?;
+        let claims = approval.authentication();
+        Ok((
+            approval.local_authentication,
+            claims.auth_time_epoch_secs,
+            claims.acr,
+            claims.amr,
+        ))
+    }
     pub(crate) fn local_authentication(&self) -> Result<Option<LocalCredentialAuthority>, String> {
         Ok(self
             .expected
@@ -122,7 +204,11 @@ impl PostgresDeviceGrantCommit {
         {
             return Err(unavailable());
         }
-        if !observed.current_approval_on(conn).await? {
+        if observed
+            .current_approval_on(conn, self.database.environment)
+            .await?
+            .is_none()
+        {
             return Err(unavailable());
         }
         Ok(())
