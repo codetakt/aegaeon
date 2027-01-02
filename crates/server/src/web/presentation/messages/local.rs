@@ -79,7 +79,8 @@ local_messages! {
     TotpRotated => totp_rotated,
     TotpRevoked => totp_revoked,
     TotpWaitForNext => totp_wait_for_next,
-    TotpFreshRequired => totp_fresh_required,
+    TotpRefused => totp_refused,
+    TotpRetirementDenied => totp_retirement_denied,
     TotpRecoveryRequired => totp_recovery_required,
     TotpUnavailable => totp_unavailable,
 }

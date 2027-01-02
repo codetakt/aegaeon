@@ -41,7 +41,9 @@ fn failure(state: &AppState, headers: &HeaderMap, status: StatusCode) -> Respons
             LocalMessage::Unavailable,
             match status {
                 StatusCode::BAD_REQUEST => LocalMessage::TotpExpired,
-                StatusCode::FORBIDDEN => LocalMessage::TotpFreshRequired,
+                StatusCode::TOO_MANY_REQUESTS => LocalMessage::TooManyAttempts,
+                StatusCode::SERVICE_UNAVAILABLE => LocalMessage::LocalUnavailable,
+                StatusCode::FORBIDDEN => LocalMessage::TotpRefused,
                 _ => LocalMessage::TotpUnavailable,
             },
             None,
@@ -202,6 +204,9 @@ pub(super) async fn begin_login(
         // finisher still enforces the policy if no dispatcher can do so.
         return None;
     }
+    let Ok(primary_time) = now_epoch_secs() else {
+        return Some(failure(state, headers, StatusCode::SERVICE_UNAVAILABLE));
+    };
     let factor = match active_factor(state, &user.authority).await {
         Ok(v) => v,
         Err(()) => return Some(failure(state, headers, StatusCode::SERVICE_UNAVAILABLE)),
@@ -222,6 +227,7 @@ pub(super) async fn begin_login(
             state,
             headers,
             &user.authority,
+            primary_time,
             factor,
             submission.return_to.clone(),
             submission.requested_acr.clone(),
@@ -240,6 +246,7 @@ async fn begin(
     state: &AppState,
     headers: &HeaderMap,
     password: &LocalCredentialAuthority,
+    primary_time: u64,
     factor: Option<Incarnation>,
     return_to: Option<String>,
     requested_acr: Option<String>,
@@ -247,9 +254,6 @@ async fn begin(
     identifier: &str,
     login: bool,
 ) -> Response {
-    let Ok(primary_time) = now_epoch_secs() else {
-        return failure(state, headers, StatusCode::SERVICE_UNAVAILABLE);
-    };
     let Ok(now) = i64::try_from(primary_time) else {
         return failure(state, headers, StatusCode::SERVICE_UNAVAILABLE);
     };
@@ -296,6 +300,36 @@ pub(super) async fn get(State(state): State<AppState>, headers: HeaderMap) -> Re
     {
         return failure(&state, &headers, StatusCode::NOT_FOUND);
     }
+    management_form(&state, &headers, StatusCode::OK, None).await
+}
+
+async fn retry_management(state: &AppState, headers: &HeaderMap, identifier: &str) -> Response {
+    if let Err(response) = super::local_auth::post::audit_login_failure(
+        state,
+        &state.db_pool,
+        headers,
+        identifier,
+        &super::request_id_from_headers(headers),
+    )
+    .await
+    {
+        return response;
+    }
+    management_form(
+        state,
+        headers,
+        StatusCode::UNAUTHORIZED,
+        Some(LocalMessage::SignInFailed),
+    )
+    .await
+}
+
+async fn management_form(
+    state: &AppState,
+    headers: &HeaderMap,
+    status: StatusCode,
+    message: Option<LocalMessage>,
+) -> Response {
     let Ok(csrf) = state
         .device
         .local_auth_csrf_store
@@ -303,15 +337,15 @@ pub(super) async fn get(State(state): State<AppState>, headers: HeaderMap) -> Re
         .try_generate_async()
         .await
     else {
-        return failure(&state, &headers, StatusCode::SERVICE_UNAVAILABLE);
+        return failure(state, headers, StatusCode::SERVICE_UNAVAILABLE);
     };
     let mut response = local_auth_response(
-        StatusCode::OK,
+        status,
         pages::render(
-            state.presentation_for(&headers, None),
+            state.presentation_for(headers, None),
             pages::Screen::Begin,
             &csrf,
-            None,
+            message,
         ),
     );
     // Chromium otherwise sends Origin: null on the following native POST.
@@ -385,37 +419,30 @@ pub(super) async fn start(
     let Ok(subject) = state.transport.rate_limit_subject(Some(remote), &headers) else {
         return failure(&state, &headers, StatusCode::BAD_REQUEST);
     };
-    if !login_rate_limit_allows_async(
+    match login_rate_limit_allows_async(
         state.device.local_login_rate_limiter.clone(),
         login_rate_limit_keys_for_subject("local-login", &subject, &identifier).to_vec(),
     )
     .await
-    .unwrap_or(false)
     {
-        return failure(&state, &headers, StatusCode::TOO_MANY_REQUESTS);
+        Ok(true) => (),
+        Ok(false) => return failure(&state, &headers, StatusCode::TOO_MANY_REQUESTS),
+        Err(_) => return failure(&state, &headers, StatusCode::SERVICE_UNAVAILABLE),
     }
-    let Ok(Some(user)) = local_credentials::authenticate_local_user(
+    let user = match local_credentials::authenticate_local_user(
         &state.db_pool,
         &state.issuer,
         &identifier,
         &password,
     )
     .await
-    else {
-        return super::local_auth::post::local_login_failure_response(
-            &state,
-            &state.db_pool,
-            &headers,
-            &LocalLoginSubmission {
-                return_to: None,
-                requested_acr: None,
-                identifier,
-                password: String::new(),
-                csrf_token: String::new(),
-            },
-            &super::request_id_from_headers(&headers),
-        )
-        .await;
+    {
+        Ok(Some(user)) => user,
+        Ok(None) => return retry_management(&state, &headers, &identifier).await,
+        Err(_) => return failure(&state, &headers, StatusCode::SERVICE_UNAVAILABLE),
+    };
+    let Ok(primary_time) = now_epoch_secs() else {
+        return failure(&state, &headers, StatusCode::SERVICE_UNAVAILABLE);
     };
     let Ok(factor) = active_factor(&state, &user.authority).await else {
         return failure(&state, &headers, StatusCode::SERVICE_UNAVAILABLE);
@@ -441,6 +468,7 @@ pub(super) async fn start(
         &state,
         &headers,
         &user.authority,
+        primary_time,
         factor,
         None,
         None,
@@ -602,6 +630,7 @@ async fn perform(
                 .verify_totp_for_rotation_authorized(
                     attempt,
                     &pending.password,
+                    pending.primary_time,
                     expected.ok_or(FactorError::Invalid)?,
                 )
                 .await?;
@@ -614,16 +643,15 @@ async fn perform(
                 .revoke_totp_authorized(
                     attempt,
                     &pending.password,
+                    pending.primary_time,
                     expected.ok_or(FactorError::Invalid)?,
-                    async |_| {
-                        // require_totp_password checked the ACTIVE incarnation under this lock.
-                        let policy = state
-                            .cfg
-                            .try_effective_local_auth_policy()
-                            .map_err(|_| FactorError::Unavailable)?;
-                        super::local_password_session_acr_with_policy(&policy, None)
-                            .map(|_| ())
-                            .map_err(|_| FactorError::Invalid)
+                    async |db| {
+                        support::require_remaining_method(
+                            db,
+                            state,
+                            pending.password.environment_id(),
+                        )
+                        .await
                     },
                 )
                 .await?;
@@ -633,6 +661,7 @@ async fn perform(
             .verify_totp_authorized(
                 attempt,
                 &pending.password,
+                pending.primary_time,
                 expected.ok_or(FactorError::Invalid)?,
             )
             .await
@@ -655,6 +684,7 @@ async fn perform(
                     },
                     seed,
                     &pending.password,
+                    pending.primary_time,
                     expected,
                 )
                 .await
@@ -737,23 +767,32 @@ async fn process(
         },
     )
     .await;
-    if !matches!(
-        result,
-        Err(crate::local_credentials::factors::FactorError::Unavailable)
-    ) && support::audit_result(state, headers, &pending, action, &result, now)
-        .await
-        .is_err()
+    use crate::local_credentials::factors::FactorError;
+    // Neither a policy veto nor a storage failure is a bad code. Both
+    // transactions rolled back, including the tentative replay-floor update.
+    if matches!(result, Err(FactorError::RetirementDenied)) {
+        let mut response = local_auth_response(
+            StatusCode::FORBIDDEN,
+            super::render_local_result_page(
+                state.presentation_for(headers, None),
+                LocalMessage::Unavailable,
+                LocalMessage::TotpRetirementDenied,
+                None,
+            ),
+        );
+        clear_pending(&mut response);
+        return response;
+    }
+    if matches!(result, Err(FactorError::Unavailable))
+        || support::audit_result(state, headers, &pending, action, &result, now)
+            .await
+            .is_err()
     {
         let mut response = failure(state, headers, StatusCode::SERVICE_UNAVAILABLE);
         clear_pending(&mut response);
         return response;
     }
     match result {
-        Err(crate::local_credentials::factors::FactorError::Unavailable) => {
-            let mut response = failure(state, headers, StatusCode::SERVICE_UNAVAILABLE);
-            clear_pending(&mut response);
-            response
-        }
         Err(_) => support::failed_attempt(state, headers, pending, now).await,
         Ok(None) if matches!(action, Action::Revoke) => {
             let mut response = local_auth_response(

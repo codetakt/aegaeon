@@ -16,8 +16,10 @@ fn seed_manual_encoding_matches_rfc4648() {
 #[test]
 fn pending_cookie_is_authenticated_scoped_expiring_and_not_plaintext() {
     let keys = TotpKeys::fixture();
+    let issuer = format!("https://{}.example", uuid::Uuid::new_v4());
+    let other = format!("https://{}.example", uuid::Uuid::new_v4());
     let password = LocalCredentialAuthority::new_v2_password_only(
-        "https://issuer.example".into(),
+        issuer.clone(),
         uuid::Uuid::new_v4(),
         uuid::Uuid::new_v4(),
         "user".into(),
@@ -41,26 +43,18 @@ fn pending_cookie_is_authenticated_scoped_expiring_and_not_plaintext() {
         sha1: false,
         device: "d".repeat(43),
     };
-    let raw = p.seal(&keys, "https://issuer.example").unwrap();
+    let raw = p.seal(&keys, &issuer).unwrap();
     assert!(!raw.contains("secret"));
     assert_eq!(
-        Pending::open(&raw, &keys, "https://issuer.example", 100)
-            .unwrap()
-            .seed,
+        Pending::open(&raw, &keys, &issuer, 100).unwrap().seed,
         p.seed
     );
-    assert!(Pending::open(&raw, &keys, "https://other.example", 100).is_err());
-    assert!(Pending::open(&raw, &keys, "https://issuer.example", 300).is_err());
+    assert!(Pending::open(&raw, &keys, &other, 100).is_err());
+    assert!(Pending::open(&raw, &keys, &issuer, 300).is_err());
     let mut changed = raw.into_bytes();
     let i = changed.len() - 8;
     changed[i] = if changed[i] == b'A' { b'B' } else { b'A' };
-    assert!(Pending::open(
-        std::str::from_utf8(&changed).unwrap(),
-        &keys,
-        "https://issuer.example",
-        100
-    )
-    .is_err());
+    assert!(Pending::open(std::str::from_utf8(&changed).unwrap(), &keys, &issuer, 100).is_err());
 }
 #[test]
 fn enrollment_entropy_failure_never_releases_partial_seed() {

@@ -9,8 +9,7 @@ use super::super::{
     render_local_login_form, render_local_result_page, validate_return_to, AppState,
 };
 use crate::web::local_auth_support::{
-    local_auth_response, local_auth_response_with_csrf_cookie, local_password_acr_error_response,
-    try_local_csrf_token_async,
+    local_auth_response, local_password_acr_error_response, try_local_csrf_token_async,
 };
 
 #[derive(Deserialize, Default)]
@@ -75,7 +74,7 @@ pub(in crate::web) async fn local_login_get(
         &headers,
         bound_locale.map(crate::web::presentation::Locale::tag),
     );
-    local_auth_response_with_csrf_cookie(
+    super::login_form_response(
         StatusCode::OK,
         render_local_login_form(
             presentation,

@@ -28,7 +28,9 @@ const proxy = createServer({ key: readFileSync(key), cert: readFileSync(cert) },
   const path = req.url.split("?")[0];
   const upstream = request({ host: "127.0.0.1", port, path: req.url, method: req.method, headers: req.headers }, r => {
     if (path.startsWith("/auth/")) {
-      responses.push({ path, code: r.statusCode, policy: r.headers["content-security-policy"],
+      responses.push({ path, method: req.method,
+        session: (r.headers["set-cookie"] ?? []).some(c => c.startsWith("aegaeon_auth_session=")),
+        code: r.statusCode, policy: r.headers["content-security-policy"],
         referrer: r.headers["referrer-policy"], cache: r.headers["cache-control"], sameOrigin: req.headers.origin === origin });
       console.error("TOTP HTTP", req.method, path, r.statusCode,
         req.method === "POST" ? (req.headers.origin === origin ? "same origin" : "other origin") : "");
@@ -45,7 +47,7 @@ await once(proxy, "listening");
 const fd = openSync(dir, "r");
 const temp = process.platform === "linux" ? "/proc/" + process.pid + "/fd/" + fd : dir;
 const child = spawn(process.env.AEGAEON_CHROMIUM ?? "chromium", [
-  "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+  "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking",
   "--disable-component-update", "--no-proxy-server", "--remote-debugging-pipe",
   "--user-data-dir=" + join(dir, "profile"),
   "--host-resolver-rules=MAP " + host + ":443 127.0.0.1:" + proxy.address().port + ", MAP * ~NOTFOUND",
@@ -115,8 +117,10 @@ async function load(action, expected, status = 200) {
   assert.match(r.cache, /no-store/);
   assert.match(r.policy, /frame-ancestors 'none'/);
   assert.match(r.policy, /script-src 'none'/);
-  if (expected !== "/auth/totp/confirm") assert.equal(r.referrer, "same-origin");
-  if (expected !== "/auth/totp") assert.equal(r.sameOrigin, true);
+  const signedIn = expected === "/auth/totp/verify";
+  if (!signedIn && expected !== "/auth/totp/confirm") assert.equal(r.referrer, "same-origin");
+  if (r.method === "POST") assert.equal(r.sameOrigin, true);
+  assert.equal(r.session, signedIn, "unexpected session publication");
 }
 async function node(selector) {
   const { root } = await call("DOM.getDocument");
@@ -128,7 +132,7 @@ async function type(selector, text) {
   await call("DOM.focus", { nodeId: await node(selector) });
   await call("Input.insertText", { text });
 }
-async function submit(path) {
+async function submit(path, status = 200) {
   const selector = 'form[action="' + path + '"] button';
   const nodeId = await node(selector);
   await call("DOM.scrollIntoViewIfNeeded", { nodeId });
@@ -138,7 +142,7 @@ async function submit(path) {
     for (const type of ["mousePressed", "mouseReleased"]) {
       await call("Input.dispatchMouseEvent", { ...point, type });
     }
-  }, path);
+  }, path, status);
 }
 async function journey() {
   const { targetId } = await call("Target.createTarget", { url: "about:blank" });
@@ -157,12 +161,28 @@ async function journey() {
   const bits = Array.from(match[1], c =>
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
   const seed = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
-  const tag = createHmac("sha256", seed).update(counter).digest();
-  const code = (tag.readUInt32BE(tag.at(-1) & 15) & 0x7fffffff) % 1000000;
-  await type("#totp-confirm-code", String(code).padStart(6, "0"));
+  function digits(step) {
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(step));
+    const tag = createHmac("sha256", seed).update(counter).digest();
+    const code = (tag.readUInt32BE(tag.at(-1) & 15) & 0x7fffffff) % 1000000;
+    return String(code).padStart(6, "0");
+  }
+  const enrolled = Math.floor(Date.now() / 30000);
+  await type("#totp-confirm-code", digits(enrolled));
   await submit("/auth/totp/confirm");
+
+  // Exercise native initial and retry forms with scripting still disabled.
+  await load(() => call("Page.navigate", { url: origin + "/auth/login" }), "/auth/login");
+  await type("#identifier", subject);
+  await type("#password", password + "!");
+  await submit("/auth/login", 401);
+  await type("#identifier", subject);
+  await type("#password", password);
+  await submit("/auth/login");
+  await sleep(1100);
+  await type("#totp-signin-code", digits(Math.max(enrolled + 1, Math.floor(Date.now() / 30000))));
+  await submit("/auth/totp/verify");
 }
 try {
   await journey();

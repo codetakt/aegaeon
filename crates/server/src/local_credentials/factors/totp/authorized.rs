@@ -7,6 +7,7 @@ use aegaeon_pure::local_auth::policy::LocalAuthProfile;
 #[derive(Clone, Copy)]
 pub(super) struct PasswordAuthorization<'a> {
     pub(super) password: &'a LocalCredentialAuthority,
+    pub(super) primary_time: u64,
     pub(super) expected: Option<Incarnation>,
 }
 
@@ -17,12 +18,14 @@ impl AccountFactors {
         &self,
         attempt: TotpAttempt<'_>,
         password: &LocalCredentialAuthority,
+        primary_time: u64,
         expected: Incarnation,
     ) -> Result<Incarnation, FactorError> {
         self.verify_totp_inner(
             attempt,
             Some(PasswordAuthorization {
                 password,
+                primary_time,
                 expected: Some(expected),
             }),
             false,
@@ -36,12 +39,14 @@ impl AccountFactors {
         &self,
         attempt: TotpAttempt<'_>,
         password: &LocalCredentialAuthority,
+        primary_time: u64,
         expected: Incarnation,
     ) -> Result<Incarnation, FactorError> {
         self.verify_totp_inner(
             attempt,
             Some(PasswordAuthorization {
                 password,
+                primary_time,
                 expected: Some(expected),
             }),
             true,
@@ -58,6 +63,7 @@ impl AccountFactors {
         algorithm: SeedAlgorithm,
         seed: Zeroizing<Vec<u8>>,
         password: &LocalCredentialAuthority,
+        primary_time: u64,
         expected: Option<Incarnation>,
     ) -> Result<Incarnation, FactorError> {
         self.enroll_totp_inner(
@@ -65,7 +71,11 @@ impl AccountFactors {
             algorithm,
             seed,
             None,
-            Some(PasswordAuthorization { password, expected }),
+            Some(PasswordAuthorization {
+                password,
+                primary_time,
+                expected,
+            }),
         )
         .await
     }
@@ -76,12 +86,14 @@ impl AccountFactors {
         &self,
         attempt: TotpAttempt<'_>,
         password: &LocalCredentialAuthority,
+        primary_time: u64,
         expected: Incarnation,
         after_retirement: impl AsyncFnOnce(&mut PgConnection) -> Result<(), FactorError>,
     ) -> Result<(), FactorError> {
         let revoked = self
             .write(async |db| {
-                self.require_totp_password(db, password).await?;
+                self.require_totp_password(db, password, primary_time)
+                    .await?;
                 let (factor, key) = self.load_totp_key(db, attempt.policy).await?;
                 if factor != expected {
                     return Err(FactorError::Invalid);
@@ -131,6 +143,7 @@ impl AccountFactors {
         &self,
         db: &mut PgConnection,
         password: &LocalCredentialAuthority,
+        primary_time: u64,
     ) -> Result<(), FactorError> {
         if password.version() != 2
             || password.achieved_profile() != LocalAuthProfile::PasswordOnly
@@ -148,7 +161,14 @@ impl AccountFactors {
         .bind(password.issuer())
         .fetch_one(&mut *db)
         .await?;
-        if !issuer_matches || !password.current_on(db, password.subject(), true).await? {
+        // The password is only the first factor here. Check its original
+        // proof time under the account lock, even for an MFA-only policy.
+        let at = i64::try_from(primary_time).map_err(|_| FactorError::Invalid)?;
+        if !issuer_matches
+            || !password
+                .current_under_policy_on(db, password.subject(), None, Some(at), true)
+                .await?
+        {
             return Err(FactorError::Invalid);
         }
         Ok(())

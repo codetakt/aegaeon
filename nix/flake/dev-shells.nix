@@ -177,6 +177,7 @@ rec {
   };
 
   ci = pkgs.mkShell {
+    AEGAEON_CHROMIUM = lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.chromium}/bin/chromium";
     inputsFrom = [ cargoArtifacts ];
     CC = "${pkgs.stdenv.cc}/bin/cc";
     CXX = "${pkgs.stdenv.cc}/bin/c++";

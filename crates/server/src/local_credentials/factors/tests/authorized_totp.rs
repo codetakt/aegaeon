@@ -1,6 +1,8 @@
 use super::*;
 use crate::local_credentials::LocalCredentialAuthority;
 
+const PRIMARY_TIME: u64 = 3_000;
+
 async fn password(
     store: &AccountFactors,
     admin: &PgPool,
@@ -45,6 +47,7 @@ async fn authorized_enroll(
             SeedAlgorithm::Sha256,
             Zeroizing::new(vec![seed; 32]),
             primary,
+            PRIMARY_TIME,
             expected,
         )
         .await
@@ -112,11 +115,11 @@ async fn pg_local_totp_authorized_primary_scope_and_revocation_precede_budget() 
                     SET status='REVOKED',security_revision=security_revision+1 WHERE end_user_id=$1")
             .bind(first.user).execute(admin).await?;
         let policy = test_policy();
-        assert_eq!(first.verify_totp_authorized(attempt(101, &code(3,101), &policy), &primary, factor).await,
+        assert_eq!(first.verify_totp_authorized(attempt(101, &code(3,101), &policy), &primary, PRIMARY_TIME, factor).await,
             Err(FactorError::Invalid));
-        assert_eq!(first.revoke_totp_authorized(attempt(101, &code(3,101), &policy), &primary, factor, async |_| Ok(())).await,
+        assert_eq!(first.revoke_totp_authorized(attempt(101, &code(3,101), &policy), &primary, PRIMARY_TIME, factor, async |_| Ok(())).await,
             Err(FactorError::Invalid));
-        assert_eq!(first.verify_totp_for_rotation_authorized(attempt(101,&code(3,101),&policy),&primary,factor).await,
+        assert_eq!(first.verify_totp_for_rotation_authorized(attempt(101,&code(3,101),&policy),&primary, PRIMARY_TIME,factor).await,
             Err(FactorError::Invalid));
         assert_eq!(authorized_enroll(first, 101, 4, &primary, Some(factor)).await, Err(FactorError::Invalid));
         assert_eq!(replay(admin).await?, (100,0,None));
@@ -133,19 +136,19 @@ async fn pg_local_totp_authorized_exact_incarnation_and_shared_replay() -> anyho
         let policy = test_policy();
         for stale in [Incarnation { id: Uuid::new_v4(), ..factor },
                       Incarnation { revision: factor.revision+1, ..factor }] {
-            assert_eq!(first.verify_totp_authorized(attempt(101,&code(3,101),&policy),&primary,stale).await,
+            assert_eq!(first.verify_totp_authorized(attempt(101,&code(3,101),&policy),&primary, PRIMARY_TIME,stale).await,
                 Err(FactorError::Invalid));
-            assert_eq!(first.revoke_totp_authorized(attempt(101,&code(3,101),&policy),&primary,stale, async |_| Ok(())).await,
+            assert_eq!(first.revoke_totp_authorized(attempt(101,&code(3,101),&policy),&primary, PRIMARY_TIME,stale, async |_| Ok(())).await,
                 Err(FactorError::Invalid));
             assert_eq!(authorized_enroll(first,101,4,&primary,Some(stale)).await,Err(FactorError::Invalid));
-            assert_eq!(first.verify_totp_for_rotation_authorized(attempt(101,&code(3,101),&policy),&primary,stale).await,
+            assert_eq!(first.verify_totp_for_rotation_authorized(attempt(101,&code(3,101),&policy),&primary, PRIMARY_TIME,stale).await,
                 Err(FactorError::Invalid));
         }
         assert_eq!(replay(admin).await?, (100,0,None));
         let digits = code(3,101);
         let (a,b) = tokio::join!(
-            first.verify_totp_authorized(attempt(101,&digits,&policy),&primary,factor),
-            peer.verify_totp_authorized(attempt(101,&digits,&policy),&primary,factor),
+            first.verify_totp_authorized(attempt(101,&digits,&policy),&primary, PRIMARY_TIME,factor),
+            peer.verify_totp_authorized(attempt(101,&digits,&policy),&primary, PRIMARY_TIME,factor),
         );
         assert!(matches!((a,b),(Ok(v),Err(FactorError::Invalid)) | (Err(FactorError::Invalid),Ok(v)) if v==factor));
         assert_eq!(replay(admin).await?, (101,1,None));
@@ -165,7 +168,12 @@ async fn pg_local_totp_authorized_rotation_and_retirement_never_reset_history() 
         for _ in 0..2 {
             assert_eq!(
                 first
-                    .verify_totp_authorized(attempt(101, &bad, &policy), &primary, old)
+                    .verify_totp_authorized(
+                        attempt(101, &bad, &policy),
+                        &primary,
+                        PRIMARY_TIME,
+                        old
+                    )
                     .await,
                 Err(FactorError::Invalid)
             );
@@ -174,6 +182,7 @@ async fn pg_local_totp_authorized_rotation_and_retirement_never_reset_history() 
             .verify_totp_for_rotation_authorized(
                 attempt(101, &code(3, 101), &policy),
                 &primary,
+                PRIMARY_TIME,
                 old,
             )
             .await?;
@@ -183,7 +192,12 @@ async fn pg_local_totp_authorized_rotation_and_retirement_never_reset_history() 
         assert_eq!(replay(admin).await?, (102, 2, None));
         assert_eq!(
             first
-                .verify_totp_authorized(attempt(103, &code(4, 103), &policy), &primary, old)
+                .verify_totp_authorized(
+                    attempt(103, &code(4, 103), &policy),
+                    &primary,
+                    PRIMARY_TIME,
+                    old
+                )
                 .await,
             Err(FactorError::Invalid)
         );
@@ -191,6 +205,7 @@ async fn pg_local_totp_authorized_rotation_and_retirement_never_reset_history() 
             .revoke_totp_authorized(
                 attempt(103, &code(4, 103), &policy),
                 &primary,
+                PRIMARY_TIME,
                 current,
                 async |_| Ok(()),
             )
@@ -232,7 +247,12 @@ async fn pg_local_totp_authorized_lockout_and_failed_enrollment_preserve_budget(
         for _ in 0..3 {
             assert_eq!(
                 first
-                    .verify_totp_authorized(attempt(101, &bad, &policy), &primary, factor)
+                    .verify_totp_authorized(
+                        attempt(101, &bad, &policy),
+                        &primary,
+                        PRIMARY_TIME,
+                        factor
+                    )
                     .await,
                 Err(FactorError::Invalid)
             );
@@ -248,6 +268,7 @@ async fn pg_local_totp_authorized_lockout_and_failed_enrollment_preserve_budget(
                 .revoke_totp_authorized(
                     attempt(103, &code(3, 103), &policy),
                     &primary,
+                    PRIMARY_TIME,
                     factor,
                     async |_| Ok(())
                 )
@@ -306,7 +327,12 @@ async fn pg_local_totp_authorized_commit_failure_returns_no_proof_and_rolls_back
         commit_fault(admin, true).await?;
         assert_eq!(
             first
-                .verify_totp_authorized(attempt(101, &code(3, 101), &policy), &primary, factor)
+                .verify_totp_authorized(
+                    attempt(101, &code(3, 101), &policy),
+                    &primary,
+                    PRIMARY_TIME,
+                    factor
+                )
                 .await,
             Err(FactorError::Unavailable)
         );
@@ -315,6 +341,7 @@ async fn pg_local_totp_authorized_commit_failure_returns_no_proof_and_rolls_back
                 .revoke_totp_authorized(
                     attempt(101, &code(3, 101), &policy),
                     &primary,
+                    PRIMARY_TIME,
                     factor,
                     async |_| Ok(())
                 )
@@ -330,6 +357,7 @@ async fn pg_local_totp_authorized_commit_failure_returns_no_proof_and_rolls_back
                 .verify_totp_for_rotation_authorized(
                     attempt(101, &code(3, 101), &policy),
                     &primary,
+                    PRIMARY_TIME,
                     factor
                 )
                 .await,
@@ -347,7 +375,12 @@ async fn pg_local_totp_authorized_commit_failure_returns_no_proof_and_rolls_back
         commit_fault(admin, false).await?;
         assert_eq!(
             first
-                .verify_totp_authorized(attempt(101, &code(3, 101), &policy), &primary, factor)
+                .verify_totp_authorized(
+                    attempt(101, &code(3, 101), &policy),
+                    &primary,
+                    PRIMARY_TIME,
+                    factor
+                )
                 .await?,
             factor
         );
@@ -379,6 +412,7 @@ async fn pg_local_totp_authorized_statement_failure_rolls_back_floor_and_factor(
                 .revoke_totp_authorized(
                     attempt(101, &code(3, 101), &policy),
                     &primary,
+                    PRIMARY_TIME,
                     factor,
                     async |_| Ok(())
                 )
@@ -397,6 +431,7 @@ async fn pg_local_totp_authorized_statement_failure_rolls_back_floor_and_factor(
             .revoke_totp_authorized(
                 attempt(101, &code(3, 101), &policy),
                 &primary,
+                PRIMARY_TIME,
                 factor,
                 async |_| Ok(()),
             )
@@ -416,9 +451,9 @@ async fn pg_local_totp_authorized_account_cutoff_precedes_budget() -> anyhow::Re
         sqlx::query("UPDATE aegaeon.end_users SET organization_identity_revision=organization_identity_revision+1
                     WHERE id=$1").bind(first.user).execute(admin).await?;
         let policy=test_policy();
-        assert_eq!(first.verify_totp_authorized(attempt(101,&code(3,101),&policy),&primary,factor).await,
+        assert_eq!(first.verify_totp_authorized(attempt(101,&code(3,101),&policy),&primary, PRIMARY_TIME,factor).await,
             Err(FactorError::Invalid));
-        assert_eq!(first.revoke_totp_authorized(attempt(101,&code(3,101),&policy),&primary,factor, async |_| Ok(())).await,
+        assert_eq!(first.revoke_totp_authorized(attempt(101,&code(3,101),&policy),&primary, PRIMARY_TIME,factor, async |_| Ok(())).await,
             Err(FactorError::Invalid));
         assert_eq!(authorized_enroll(first,101,4,&primary,Some(factor)).await,Err(FactorError::Invalid));
         assert_eq!(replay(admin).await?,(100,0,None));
@@ -434,7 +469,7 @@ async fn pg_local_totp_authorized_first_confirmation_preserves_lockout() -> anyh
         let policy=test_policy();let bad=wrong_code(3,100);
         for _ in 0..3 {
             assert_eq!(first.enroll_totp_authorized(attempt(100,&bad,&policy),SeedAlgorithm::Sha256,
-                Zeroizing::new(vec![3;32]),&primary,None).await,Err(FactorError::Invalid));
+                Zeroizing::new(vec![3;32]),&primary, PRIMARY_TIME,None).await,Err(FactorError::Invalid));
         }
         let state: (Option<i64>,i32,Option<i64>)=sqlx::query_as(
             "SELECT last_accepted_step,consecutive_failures,locked_until FROM aegaeon.end_user_totp_replay_state",
@@ -444,7 +479,7 @@ async fn pg_local_totp_authorized_first_confirmation_preserves_lockout() -> anyh
         assert_eq!(authorized_enroll(first,101,3,&primary,None).await,Err(FactorError::Invalid));
         let factor=authorized_enroll(first,104,3,&primary,None).await?;
         assert_eq!(replay(admin).await?,(104,3,Some(3120)));
-        first.verify_totp_authorized(attempt(105,&code(3,105),&policy),&primary,factor).await?;
+        first.verify_totp_authorized(attempt(105,&code(3,105),&policy),&primary, PRIMARY_TIME,factor).await?;
         assert_eq!(replay(admin).await?,(105,0,None));
         Ok(())
     }).await
@@ -492,6 +527,7 @@ async fn pg_local_totp_authorized_clock_skew_is_environment_bounded() -> anyhow:
                     SeedAlgorithm::Sha256,
                     Zeroizing::new(vec![3; 32]),
                     &primary,
+                    PRIMARY_TIME,
                     None
                 )
                 .await,
@@ -503,12 +539,18 @@ async fn pg_local_totp_authorized_clock_skew_is_environment_bounded() -> anyhow:
                 SeedAlgorithm::Sha256,
                 Zeroizing::new(vec![3; 32]),
                 &primary,
+                PRIMARY_TIME,
                 None,
             )
             .await?;
         assert_eq!(replay(admin).await?, (100, 1, None));
         first
-            .verify_totp_authorized(attempt(101, &future, &strict), &primary, factor)
+            .verify_totp_authorized(
+                attempt(101, &future, &strict),
+                &primary,
+                PRIMARY_TIME,
+                factor,
+            )
             .await?;
         let previous = code(3, 102);
         let present = code(3, 103);
@@ -518,21 +560,41 @@ async fn pg_local_totp_authorized_clock_skew_is_environment_bounded() -> anyhow:
         for rejected in [&previous, &future] {
             assert_eq!(
                 first
-                    .verify_totp_authorized(attempt(103, rejected, &strict), &primary, factor)
+                    .verify_totp_authorized(
+                        attempt(103, rejected, &strict),
+                        &primary,
+                        PRIMARY_TIME,
+                        factor
+                    )
                     .await,
                 Err(FactorError::Invalid)
             );
         }
         assert_eq!(replay(admin).await?, (101, 2, None));
         first
-            .verify_totp_authorized(attempt(103, &present, &strict), &primary, factor)
+            .verify_totp_authorized(
+                attempt(103, &present, &strict),
+                &primary,
+                PRIMARY_TIME,
+                factor,
+            )
             .await?;
         let loose = test_policy();
         first
-            .verify_totp_authorized(attempt(105, &code(3, 104), &loose), &primary, factor)
+            .verify_totp_authorized(
+                attempt(105, &code(3, 104), &loose),
+                &primary,
+                PRIMARY_TIME,
+                factor,
+            )
             .await?;
         first
-            .verify_totp_authorized(attempt(105, &code(3, 106), &loose), &primary, factor)
+            .verify_totp_authorized(
+                attempt(105, &code(3, 106), &loose),
+                &primary,
+                PRIMARY_TIME,
+                factor,
+            )
             .await?;
         let invalid = TotpPolicy {
             skew_steps: 2,
@@ -540,7 +602,12 @@ async fn pg_local_totp_authorized_clock_skew_is_environment_bounded() -> anyhow:
         };
         assert_eq!(
             first
-                .verify_totp_authorized(attempt(107, &code(3, 107), &invalid), &primary, factor)
+                .verify_totp_authorized(
+                    attempt(107, &code(3, 107), &invalid),
+                    &primary,
+                    PRIMARY_TIME,
+                    factor
+                )
                 .await,
             Err(FactorError::Invalid)
         );
@@ -551,6 +618,7 @@ async fn pg_local_totp_authorized_clock_skew_is_environment_bounded() -> anyhow:
                 .revoke_totp_authorized(
                     attempt(108, &code(3, 107), &strict),
                     &primary,
+                    PRIMARY_TIME,
                     factor,
                     async |_| Ok(())
                 )
@@ -562,11 +630,76 @@ async fn pg_local_totp_authorized_clock_skew_is_environment_bounded() -> anyhow:
             .revoke_totp_authorized(
                 attempt(108, &code(3, 108), &strict),
                 &primary,
+                PRIMARY_TIME,
                 factor,
                 async |_| Ok(()),
             )
             .await?;
         assert_eq!(replay(admin).await?, (108, 1, None));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn pg_local_totp_authorized_rechecks_password_time_on_all_actions() -> anyhow::Result<()> {
+    in_database(async |admin, first, _| {
+        let primary = password(first, admin).await?;
+        let factor = authorized_enroll(first, 100, 3, &primary, None).await?;
+        let policy = test_policy();
+        // Only the account cutoff changes. The identity revision and both
+        // credential incarnations are still exactly the ones we proved.
+        sqlx::query(
+            "UPDATE aegaeon.end_users SET organization_reauthentication_after=$2 WHERE id=$1",
+        )
+        .bind(first.user)
+        .bind(i64::try_from(PRIMARY_TIME)?)
+        .execute(admin)
+        .await?;
+        let digits = code(3, 101);
+        let check = || attempt(101, &digits, &policy);
+        for proof in [PRIMARY_TIME - 1, PRIMARY_TIME] {
+            assert_eq!(
+                first
+                    .verify_totp_authorized(check(), &primary, proof, factor)
+                    .await,
+                Err(FactorError::Invalid)
+            );
+            assert_eq!(
+                first
+                    .verify_totp_for_rotation_authorized(check(), &primary, proof, factor)
+                    .await,
+                Err(FactorError::Invalid)
+            );
+            assert_eq!(
+                first
+                    .revoke_totp_authorized(check(), &primary, proof, factor, async |_| Ok(()))
+                    .await,
+                Err(FactorError::Invalid)
+            );
+            assert_eq!(
+                first
+                    .enroll_totp_authorized(
+                        attempt(101, &code(4, 101), &policy),
+                        SeedAlgorithm::Sha256,
+                        Zeroizing::new(vec![4; 32]),
+                        &primary,
+                        proof,
+                        Some(factor)
+                    )
+                    .await,
+                Err(FactorError::Invalid)
+            );
+        }
+        assert_active(admin, factor).await?;
+        assert_eq!(replay(admin).await?, (100, 0, None));
+        assert_eq!(
+            first
+                .verify_totp_authorized(check(), &primary, PRIMARY_TIME + 1, factor)
+                .await?,
+            factor
+        );
         Ok(())
     })
     .await

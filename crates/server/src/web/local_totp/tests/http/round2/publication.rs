@@ -4,7 +4,7 @@ use crate::local_credentials::factors::{AccountFactors, FactorKind, TotpAttempt,
 use crate::web::local_totp::{combine, complete, pending::Purpose, TotpKeys};
 use std::num::NonZeroU32;
 
-async fn publication_after_revocation(password: bool) -> TestResult {
+async fn publication_after_revocation(rotate_password_axis: bool) -> TestResult {
     let (state, pool, user, subject) = fixture().await?;
     let mut browser = Browser::default();
     let manage = start_management(&state, &mut browser, &subject).await?;
@@ -34,6 +34,7 @@ async fn publication_after_revocation(password: bool) -> TestResult {
                 policy: &policy,
             },
             &pending.password,
+            pending.primary_time,
             crate::local_credentials::factors::Incarnation {
                 id: expected.0,
                 revision: expected.1,
@@ -41,7 +42,7 @@ async fn publication_after_revocation(password: bool) -> TestResult {
         )
         .await?;
     let valid = combine(&pending.password, factor)?;
-    if password {
+    if rotate_password_axis {
         let hash = crate::local_credentials::hash_password(&Uuid::new_v4().to_string())?;
         sqlx::query("UPDATE aegaeon.end_user_password_credentials SET id=gen_random_uuid(),security_revision=security_revision+1,password_hash=$2,updated_at=clock_timestamp() WHERE end_user_id=$1")
             .bind(user).bind(hash).execute(&pool).await?;

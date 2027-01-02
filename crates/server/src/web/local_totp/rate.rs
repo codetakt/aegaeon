@@ -21,21 +21,11 @@ pub(super) async fn admit(
         .map_err(|_| ())?;
     let keys =
         login_rate_limit_keys_for_subject("local-totp", &subject, pending.password.subject());
-    // IP has a fixed 60-second burst window. The account's failure count never
-    // lengthens this shared NAT budget; exponential buckets are account-bound.
-    if !state
-        .device
-        .local_login_rate_limiter
-        .clone()
-        .try_check_with_limit_async(keys[0].clone(), 60)
-        .await
-        .map_err(|_| ())?
-    {
-        return Ok(false);
-    }
+    // A rejected account or device must not spend another user's NAT budget.
+    let [ip, principal, pair] = keys;
     if !login_rate_limit_allows_async(
         state.device.local_login_rate_limiter.clone(),
-        keys[1..].to_vec(),
+        vec![principal, pair],
     )
     .await
     .map_err(|_| ())?
@@ -61,11 +51,21 @@ pub(super) async fn admit(
         ),
         format!("{prefix}:user:{}", pending.password.end_user_id()),
     ];
-    state
+    if !state
         .device
         .local_login_rate_limiter
         .clone()
         .try_check_backoff_all_async(keys, seconds)
+        .await
+        .map_err(|_| ())?
+    {
+        return Ok(false);
+    }
+    state
+        .device
+        .local_login_rate_limiter
+        .clone()
+        .try_check_with_limit_async(ip, 60)
         .await
         .map_err(|_| ())
 }

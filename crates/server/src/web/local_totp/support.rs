@@ -24,6 +24,54 @@ pub(super) fn first_enrollment_allowed(state: &AppState) -> bool {
     super::super::local_password_session_acr_with_policy(&policy, None).is_ok()
 }
 
+/// The caller holds the account lock and has checked the ACTIVE password.
+/// Lock the policy row until the retirement commits. A NULL document uses
+/// the runtime configuration. Neither stale replicas nor unreadable data
+/// may authorize removal of the last usable sign-in method.
+pub(super) async fn require_remaining_method(
+    db: &mut sqlx::PgConnection,
+    state: &AppState,
+    environment: uuid::Uuid,
+) -> Result<(), FactorError> {
+    use crate::policy::local_authentication::LocalAuthenticationPolicy;
+    use sqlx::Row;
+    // Use the activation lock order. A missing or stale projection is a
+    // storage failure, distinct from an explicitly unconfigured local policy.
+    let version: uuid::Uuid = sqlx::query_scalar(
+        "SELECT active_configuration_version_id FROM aegaeon.environments WHERE id=$1 FOR SHARE",
+    )
+    .bind(environment)
+    .fetch_one(&mut *db)
+    .await?;
+    let row = sqlx::query(
+        "SELECT local_authentication, acr_values_supported, local_password_acr
+           FROM aegaeon.environment_policies
+          WHERE environment_id=$1 AND configuration_version_id=$2 FOR SHARE",
+    )
+    .bind(environment)
+    .bind(version)
+    .fetch_one(db)
+    .await?;
+    let runtime = state
+        .cfg
+        .try_effective_local_auth_policy()
+        .map_err(|_| FactorError::Unavailable)?;
+    let configured: Option<sqlx::types::Json<LocalAuthenticationPolicy>> =
+        row.try_get("local_authentication")?;
+    if let Some(sqlx::types::Json(document)) = configured {
+        let supported: Vec<String> = row.try_get("acr_values_supported")?;
+        let password_acr: Option<String> = row.try_get("local_password_acr")?;
+        let policy = document
+            .validate(&supported, password_acr.as_deref())
+            .map_err(|_| FactorError::Unavailable)?;
+        super::super::local_password_session_acr_with_policy(&policy, None)
+            .map_err(|_| FactorError::RetirementDenied)?;
+    }
+    super::super::local_password_session_acr_with_policy(&runtime, None)
+        .map(|_| ())
+        .map_err(|_| FactorError::RetirementDenied)
+}
+
 async fn account_flag(
     state: &AppState,
     authority: &LocalCredentialAuthority,

@@ -622,7 +622,7 @@
           ])
           ++ [ evercryptLib ];
 
-        devTools = [ rustToolchain ] ++ devToolsCommon;
+        devTools = [ rustToolchain ] ++ devToolsCommon ++ lib.optionals isLinux [ pkgs.chromium ];
         asanDevTools = [ asanRustToolchain ] ++ devToolsCommon;
 
         extractionShellHook =

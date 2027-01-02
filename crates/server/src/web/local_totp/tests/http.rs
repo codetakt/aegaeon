@@ -151,7 +151,24 @@ async fn fixture() -> TestResult<(AppState, sqlx::PgPool, Uuid, String)> {
         acr_values_supported: vec![PASSWORD_ACR.into(), TOTP_ACR.into()],
         ..Default::default()
     };
-    seed_oidc_configuration(&pool, &env, policy, "native-totp").await?;
+    seed_oidc_configuration(&pool, &env, policy.clone(), "native-totp").await?;
+    // Mirror activation's policy projection, including the active version binding.
+    sqlx::query(
+        "INSERT INTO aegaeon.environment_policies
+           (environment_id, configuration_version_id, pkce_required, dcr_enabled,
+            allowed_signing_algorithms, allowed_grant_types, access_token_time_to_live_seconds,
+            refresh_token_time_to_live_seconds, authorization_code_time_to_live_seconds,
+            id_token_time_to_live_seconds, acr_values_supported, local_password_acr, local_authentication)
+         SELECT id, active_configuration_version_id, true, false, ARRAY['RS256'],
+                ARRAY['authorization_code','refresh_token'], 300, 1800, 60, 300, $2, $3, $4
+         FROM aegaeon.environments WHERE id=$1",
+    )
+    .bind(env.environment_id)
+    .bind(&policy.acr_values_supported)
+    .bind(&policy.local_password_acr)
+    .bind(policy.local_authentication.map(sqlx::types::Json))
+    .execute(&pool)
+    .await?;
     let mut state = test_app_state(pool.clone(), &env).await?;
     state.device.totp_keys = Some(Arc::new(super::super::TotpKeys::fixture()));
     let namespace = crate::config::RuntimeStateNamespace::from_environment_id(env.environment_id);
@@ -274,6 +291,10 @@ async fn start_management(
 }
 
 fn decode_seed(html: &str) -> TestResult<Vec<u8>> {
+    decode_seed_with_length(html, 32)
+}
+
+fn decode_seed_with_length(html: &str, expected: usize) -> TestResult<Vec<u8>> {
     let raw = html
         .split("<code dir=\"ltr\">")
         .nth(1)
@@ -296,7 +317,7 @@ fn decode_seed(html: &str) -> TestResult<Vec<u8>> {
             bits &= (1 << count) - 1;
         }
     }
-    assert_eq!(seed.len(), 32);
+    assert_eq!(seed.len(), expected);
     Ok(seed)
 }
 
@@ -613,6 +634,12 @@ async fn pg_shared_redis_native_totp_browser_forms_without_scripts() -> TestResu
     let enrolled: i64 = sqlx::query_scalar("SELECT count(*) FROM aegaeon.end_user_totp_factors WHERE end_user_id=$1 AND revoked_at IS NULL")
         .bind(user).fetch_one(&pool).await?;
     assert_eq!(enrolled, 1);
+    let sessions = state
+        .browser_auth
+        .auth_sessions
+        .try_list_for_user_async(subject)
+        .await?;
+    assert_eq!(sessions.len(), 1);
     pool.close().await;
     Ok(())
 }

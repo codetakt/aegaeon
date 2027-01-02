@@ -3,6 +3,7 @@ use super::*;
 use crate::web::local_totp::{pending::Pending, rate};
 mod audit;
 mod publication;
+mod regressions;
 
 async fn password_login(
     state: &AppState,
@@ -140,6 +141,12 @@ async fn pg_shared_redis_native_totp_backoff_does_not_block_another_account_on_s
     assert!(rate::admit(&state, &HeaderMap::new(), remote, &attacker)
         .await
         .map_err(|()| "attacker budget")?);
+    // More denied retries than the entire 60-request IP allowance.
+    for _ in 0..65 {
+        assert!(!rate::admit(&state, &HeaderMap::new(), remote, &attacker)
+            .await
+            .map_err(|()| "account backoff")?);
+    }
     assert!(rate::admit(&state, &HeaderMap::new(), remote, &peer)
         .await
         .map_err(|()| "peer budget")?);
@@ -181,10 +188,33 @@ async fn pg_shared_redis_native_totp_primary_password_budget_is_shared_with_logi
         )
         .await?;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    private_html(&response)?;
+    assert!(response.body.contains(r#"action="/auth/totp/start""#));
+    assert!(!response.body.contains(r#"action="/auth/login""#));
+    let retry = field(&response.body, "csrf_token")?;
+    assert_ne!(csrf, retry);
+    assert_eq!(
+        browser.0.get(crate::web::local_totp::pending::CSRF),
+        Some(&retry)
+    );
+    let manage = browser
+        .post(
+            &state,
+            "/auth/totp/start",
+            vec![
+                ("csrf_token", &retry),
+                ("identifier", &subject),
+                ("password", password()),
+            ],
+        )
+        .await?;
+    assert_eq!(manage.status, StatusCode::OK);
+    assert!(manage.body.contains(r#"action="/auth/totp/enroll""#));
+    assert!(!browser.0.contains_key(SESSION));
     let n:i64=sqlx::query_scalar("SELECT count(*) FROM aegaeon.audit_events WHERE event_type='auth.local.login.failed.v1' AND environment_id=(SELECT environment_id FROM aegaeon.end_users WHERE subject=$1)")
         .bind(&subject).fetch_one(&pool).await?;
     assert_eq!(n, 1);
-    for _ in 0..9 {
+    for _ in 0..8 {
         assert!(
             crate::web::local_auth_support::login_rate_limit_allows_async(
                 state.device.local_login_rate_limiter.clone(),

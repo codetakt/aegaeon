@@ -369,6 +369,14 @@ async fn pg_shared_redis_native_totp_retain_last_required_factor() -> TestResult
     let (seed, floor) = enroll(&state, &pool, user, &mut browser, page).await?;
     let before = factor(&pool, user).await?;
     let budget = replay(&pool, user).await?;
+    // An absent DB document must still enforce a configured runtime minimum.
+    sqlx::query(
+        "UPDATE aegaeon.environment_policies SET local_authentication=NULL
+        WHERE environment_id=(SELECT environment_id FROM aegaeon.end_users WHERE id=$1)",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await?;
     Arc::make_mut(&mut state.cfg)
         .local_auth_policy
         .minimum_profile = Some(LocalAuthProfile::PasswordPlusTotp);
@@ -385,9 +393,74 @@ async fn pg_shared_redis_native_totp_retain_last_required_factor() -> TestResult
             vec![("csrf_token", &csrf), ("code", &digits)],
         )
         .await?;
-    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert!(denied.body.contains("totp_retirement_denied"));
     assert_eq!(factor(&pool, user).await?, before);
     assert_eq!(replay(&pool, user).await?, budget);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL and Redis"]
+async fn pg_shared_redis_native_totp_recheck_policy_under_lock() -> TestResult {
+    let (state, pool, user, subject) = fixture().await?;
+    let mut browser = Browser::default();
+    let page = start_management(&state, &mut browser, &subject).await?;
+    let (seed, floor) = enroll(&state, &pool, user, &mut browser, page).await?;
+    let before = factor(&pool, user).await?;
+    let budget = replay(&pool, user).await?;
+    let manage = manage_enrolled(&state, &mut browser, &subject).await?;
+    let csrf = field(&manage.body, "csrf_token")?;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let digits = code(&seed, (floor + 1).max(crate::web::now_epoch_secs()? / 30))?;
+    // The live process still accepts password-only. Hold the policy change
+    // open until the retiring transaction is queued behind it.
+    let mut tx = pool.begin().await?;
+    let writer: i32 = sqlx::query_scalar(
+        "UPDATE aegaeon.environment_policies SET local_authentication =
+           jsonb_set(local_authentication,'{minimumProfile}',to_jsonb('passwordPlusTotp'::text))
+         WHERE environment_id=(SELECT environment_id FROM aegaeon.end_users WHERE id=$1)
+         RETURNING pg_backend_pid()",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+    let blocked =
+        async {
+            loop {
+                if sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))",
+            ).bind(writer).fetch_one(&pool).await? { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tx.commit().await
+        };
+    let revoke = browser.post(
+        &state,
+        "/auth/totp/revoke",
+        vec![("csrf_token", &csrf), ("code", &digits)],
+    );
+    let (denied, unlocked) = tokio::join!(
+        revoke,
+        tokio::time::timeout(Duration::from_secs(3), blocked)
+    );
+    unlocked??;
+    let denied = denied?;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert!(denied.body.contains("totp_retirement_denied"));
+    assert!(!denied.body.contains("totp_invalid_code"));
+    assert!(!denied.body.contains("<form"));
+    assert_eq!(factor(&pool, user).await?, before);
+    assert_eq!(replay(&pool, user).await?, budget);
+    let bad: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM aegaeon.audit_events WHERE target_id=$1
+          AND event_type IN ('auth.local.totp.failed.v1','auth.local.totp.revoked.v1')",
+    )
+    .bind(user.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(bad, 0);
     pool.close().await;
     Ok(())
 }

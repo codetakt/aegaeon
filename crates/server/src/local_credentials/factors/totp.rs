@@ -305,7 +305,7 @@ impl AccountFactors {
         drop(seed);
         self.write(async |db| {
             if let Some(authorization) = authorization {
-                self.require_totp_password(db, authorization.password).await?;
+                self.require_totp_password(db, authorization.password, authorization.primary_time).await?;
                 self.require_totp_enrollment_incarnation(db, authorization.expected).await?;
             }
             if let Some(permit) = permit {
@@ -374,7 +374,7 @@ impl AccountFactors {
     ) -> Result<Incarnation, FactorError> {
         self.write(async |db| {
             if let Some(authorization) = authorization {
-                self.require_totp_password(db, authorization.password)
+                self.require_totp_password(db, authorization.password, authorization.primary_time)
                     .await?;
             }
             let (factor, key) = self.load_totp_key(db, attempt.policy).await?;
