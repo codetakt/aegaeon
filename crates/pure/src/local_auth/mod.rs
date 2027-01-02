@@ -6,6 +6,7 @@ pub mod authority;
 mod cbor;
 pub mod challenge;
 pub mod client_data;
+pub mod continuation;
 pub mod cose;
 pub mod counter;
 pub mod flags;

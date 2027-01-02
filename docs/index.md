@@ -88,7 +88,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/durable-notification-delivery.md` | design | Durable notification delivery | current implementation baseline | 2026-12-07 | Engineering | implementers and operators |
 | `docs/design/organizations/durable-replay-decisions.md` | design | Durable replay decisions | active plan | 2026-11-05 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/durable-security-budgets.md` | design | Durable authentication security budgets | active plan | 2026-11-05 | Engineering | implementers, reviewers, operators |
-| `docs/design/organizations/durable-stepup.md` | design | Durable step-up challenges | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers, operators |
+| `docs/design/organizations/durable-stepup.md` | design | Durable step-up challenges | current implementation baseline | 2027-01-01 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/durable-upstream-continuations.md` | design | Durable upstream continuations | current implementation baseline | 2026-11-05 | Engineering | implementers, reviewers, operators |
 | `docs/design/organizations/http-boundary.md` | design | Organizations HTTP Boundary | active plan | 2026-11-05 | Engineering / Verification | implementers, reviewers, operators |
 | `docs/design/organizations/identity-creation.md` | design | Retained identity creation | active plan | 2026-10-31 | Engineering | implementers, operators and security reviewers |
@@ -366,7 +366,7 @@ Audience: contributors, maintainers
 | `docs/verification/claims/crypto-allowlist.md` | claim | Verified Crypto Allowlist (Strong-Constraint Mode) | current implementation baseline | 2026-09-11 | Verification | verification reviewers, maintainers |
 | `docs/verification/claims/crypto-claim-mapping.md` | claim | Crypto Claim Mapping | current implementation baseline | 2026-09-14 | Verification | verification reviewers, maintainers |
 | `docs/verification/claims/formal-claim-overview.md` | claim | Formal Claim Overview | current implementation baseline | 2026-09-07 | Verification | verification reviewers, maintainers |
-| `docs/verification/claims/model-fidelity-register.md` | claim | Model Fidelity Register | current implementation baseline | 2026-12-28 | Verification | verification reviewers, maintainers |
+| `docs/verification/claims/model-fidelity-register.md` | claim | Model Fidelity Register | current implementation baseline | 2027-01-01 | Verification | verification reviewers, maintainers |
 | `docs/verification/claims/sdk-assurance/README.md` | index | SDK Assurance Contract Documents | current implementation baseline | 2026-09-07 | Verification / SDK Engineering / Security | SDK implementers, verification reviewers, release managers |
 | `docs/verification/claims/sdk-assurance/assurance-contract.md` | claim | SDK Assurance Contract | current implementation baseline | 2026-09-07 | Verification / SDK Engineering / Security | SDK implementers, verification reviewers, release managers |
 | `docs/verification/claims/sdk-assurance/contract-status.md` | claim | SDK Assurance Contract Status | snapshot | 2026-09-07 | Verification / SDK Engineering / Security / Release Engineering | maintainers, verification reviewers, release managers |

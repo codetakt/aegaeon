@@ -202,6 +202,9 @@ pub struct ServerConfig {
     /// disable all new WebAuthn/TOTP profiles while preserving legacy single-ACR
     /// password behavior).
     pub local_auth_policy: aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    /// `localAuthentication.passkey.roleDisallowBackupEligible` from the active
+    /// policy document, rechecked against server-resolved roles (#581 F-3).
+    pub(crate) local_auth_role_backup: crate::local_auth_role_assurance::RoleBackupPolicy,
     /// RFC 9470 Step-Up challenge lifetime in seconds.
     pub stepup_challenge_ttl_secs: u64,
     /// Upstream OIDC authorize callback state lifetime in seconds.
@@ -341,6 +344,7 @@ impl ServerConfig {
             default_acr: None,
             local_password_acr: None,
             local_auth_policy: aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+            local_auth_role_backup: crate::local_auth_role_assurance::RoleBackupPolicy::default(),
             stepup_challenge_ttl_secs: DEFAULT_STEPUP_CHALLENGE_TTL_SECS,
             upstream_auth_ttl_secs: DEFAULT_UPSTREAM_AUTH_TTL_SECS,
             upstream_logout_relay_ttl_secs: DEFAULT_UPSTREAM_LOGOUT_RELAY_TTL_SECS,

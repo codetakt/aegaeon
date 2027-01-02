@@ -89,6 +89,7 @@ impl Completion<'_> {
     fn runtime(&self) -> Runtime<'_> {
         Runtime {
             local_policy: self.command.state.cfg.effective_local_auth_policy(),
+            role_backup: self.command.state.cfg.local_auth_role_backup.clone(),
             store: &self.command.state.tokens.store,
             admission: &self.command.admission.0,
             issuer: &self.command.state.issuer,

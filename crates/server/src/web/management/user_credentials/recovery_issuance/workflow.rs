@@ -112,7 +112,7 @@ async fn ensure_password_reset_eligible(
     request_id: &str,
 ) -> Result<(), Response> {
     if purpose == RecoveryTokenPurpose::PasswordReset
-        && !local_credentials::has_active_password_credential(tx, user_id)
+        && !local_credentials::password_reset_permitted(tx, user_id)
             .await
             .map_err(|error| {
                 tracing::error!(error = %error, request_id, "failed to check active password credential");

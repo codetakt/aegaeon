@@ -232,6 +232,7 @@ async fn transaction(
     let expected = super::super::organization_authority::projection(state)?;
     let runtime = delegated::Runtime {
         local_policy: state.cfg.effective_local_auth_policy(),
+        role_backup: state.cfg.local_auth_role_backup.clone(),
         store: &state.tokens.store,
         admission: &admission.0,
         issuer: &state.issuer,
@@ -249,6 +250,7 @@ async fn transaction(
         &binding,
         now,
         &state.cfg.effective_local_auth_policy(),
+        &state.cfg.local_auth_role_backup,
     )
     .await
     .map_err(|_| unavailable(state))?

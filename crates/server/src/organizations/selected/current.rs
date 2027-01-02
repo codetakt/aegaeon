@@ -9,8 +9,19 @@ pub(crate) async fn is_current(
     authenticated: &Binding,
     now: i64,
     local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    role_backup: &crate::local_auth_role_assurance::RoleBackupPolicy,
 ) -> Result<bool, RepositoryError> {
-    match check(tx, selected, original, authenticated, now, local_policy).await {
+    match check(
+        tx,
+        selected,
+        original,
+        authenticated,
+        now,
+        local_policy,
+        role_backup,
+    )
+    .await
+    {
         Ok(()) => Ok(true),
         Err(RepositoryError::Authority(_)) => Ok(false),
         Err(error) => Err(error),
@@ -24,6 +35,7 @@ async fn check(
     authenticated: &Binding,
     now: i64,
     local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    role_backup: &crate::local_auth_role_assurance::RoleBackupPolicy,
 ) -> Result<(), RepositoryError> {
     selected.validate_binding(original, authenticated, now)?;
     let decision = &selected.decision;
@@ -31,6 +43,7 @@ async fn check(
         tx,
         SelectionInput {
             local_policy,
+            role_backup,
             original,
             authenticated,
             request: &AccessRequest {

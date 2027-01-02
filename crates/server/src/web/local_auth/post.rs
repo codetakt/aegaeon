@@ -101,6 +101,13 @@ pub(in crate::web) async fn finish_login(
         Ok(now) => now,
         Err(_) => return clock_error_response(state.issuer.as_str()),
     };
+    // The completed authority conditions any durable step-up transfer; the
+    // session's auth_time stays the primary factor's time (#581 F-4).
+    let authentication = StepUpCompletion {
+        pool,
+        authority: user.authority.clone(),
+        primary_time,
+    };
     let sid = match create_local_auth_session_or_error_response_async(
         &state.browser_auth.auth_sessions,
         state.issuer.as_str(),
@@ -118,7 +125,9 @@ pub(in crate::web) async fn finish_login(
         Err(response) => return response,
     };
     let bound_locale =
-        match complete_authorization_login(state, headers, submission, &sid, now).await {
+        match complete_authorization_login(state, headers, submission, &sid, now, &authentication)
+            .await
+        {
             Ok(locale) => locale,
             Err(response) => return response,
         };
@@ -154,12 +163,97 @@ pub(in crate::web) async fn finish_login(
     }
 }
 
+/// The committed local authentication that may complete a bound step-up.
+struct StepUpCompletion<'a> {
+    pool: &'a PgPool,
+    authority: local_credentials::LocalCredentialAuthority,
+    /// First-factor time of a multi-factor sign-in, also the session's
+    /// `auth_time`; a later factor never refreshes it.
+    primary_time: u64,
+}
+
+impl StepUpCompletion<'_> {
+    /// Whether this authentication may mark the bound challenge complete:
+    /// the achieved profile satisfies the policy and selected ACR, the primary
+    /// `auth_time` is fresh enough for a positive `max_age`, and the subject's
+    /// server-resolved role assurance holds after the ceremony (#581 F-3/F-4).
+    /// Refusing only withholds the transfer; the authorization gate still
+    /// rechecks and `prompt=none` keeps returning `login_required`.
+    async fn accepted(
+        &self,
+        state: &AppState,
+        req: &crate::authcode::types::AuthorizationRequest,
+        selected_acr: Option<&str>,
+        now: u64,
+    ) -> bool {
+        use aegaeon_pure::local_auth::continuation::{
+            stepup_completion_accepted, stepup_completion_max_age, CompletedAuthentication,
+            RoleAssurance,
+        };
+        let policy = state.cfg.effective_local_auth_policy();
+        let roles = &state.cfg.local_auth_role_backup;
+        let resolved = if roles.is_empty() {
+            Ok((RoleAssurance::default(), None))
+        } else {
+            self.resolve_roles(roles).await
+        };
+        let Ok((role, backup_eligible)) = resolved else {
+            tracing::warn!(
+                client_id = %req.client_id,
+                "step-up completion withheld: role assurance could not be resolved"
+            );
+            return false;
+        };
+        stepup_completion_accepted(
+            &policy,
+            CompletedAuthentication {
+                profile: self.authority.achieved_profile(),
+                backup_eligible,
+                auth_time_epoch_secs: self.primary_time,
+            },
+            selected_acr,
+            stepup_completion_max_age(authorize_requested_max_age(req)),
+            now,
+            role,
+        )
+    }
+
+    async fn resolve_roles(
+        &self,
+        roles: &crate::local_auth_role_assurance::RoleBackupPolicy,
+    ) -> Result<
+        (
+            aegaeon_pure::local_auth::continuation::RoleAssurance,
+            Option<bool>,
+        ),
+        sqlx::Error,
+    > {
+        match crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(self.pool)
+            .await
+        {
+            Ok(mut conn) => {
+                let resolved = match conn.as_mut() {
+                    Ok(c) => {
+                        crate::local_auth_role_assurance::resolve_held(c, roles, &self.authority)
+                            .await
+                    }
+                    Err(err) => Err(err),
+                };
+                conn.release().await;
+                resolved
+            }
+            Err(err) => Err(err),
+        }
+    }
+}
+
 async fn complete_authorization_login(
     state: &AppState,
     headers: &HeaderMap,
     submission: &LocalLoginSubmission,
     sid: &str,
     now: u64,
+    authentication: &StepUpCompletion<'_>,
 ) -> Result<Option<crate::web::presentation::Locale>, Response> {
     if let Some(completed) = super::super::authorize_reauthentication::complete(
         state,
@@ -178,15 +272,29 @@ async fn complete_authorization_login(
         };
         let selected_acr =
             crate::web::authorize_endpoint::authorize_selected_acr(state, &ctx, &state.issuer)?;
-        complete_stepup_for_bound_request(
-            state.protocol.stepup_store.as_ref(),
-            headers,
-            &ctx.req,
-            selected_acr.as_deref(),
-            sid,
-            now,
-        )
-        .await;
+        if authentication
+            .accepted(state, &ctx.req, selected_acr.as_deref(), now)
+            .await
+        {
+            complete_stepup_for_bound_request(
+                state.protocol.stepup_store.as_ref(),
+                headers,
+                &ctx.req,
+                selected_acr.as_deref(),
+                sid,
+                now,
+            )
+            .await;
+        } else {
+            crate::metrics_integration::MetricsIntegration::with_global(|metrics| {
+                metrics.record_stepup_event("completion_withheld");
+            });
+            tracing::info!(
+                client_id = %ctx.req.client_id,
+                event = "stepup_completion_withheld",
+                "local sign-in did not satisfy the bound step-up requirement"
+            );
+        }
         return Ok(ctx.locale);
     }
     Ok(None)

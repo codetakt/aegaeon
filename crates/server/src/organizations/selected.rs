@@ -27,6 +27,9 @@ pub(crate) struct SelectedAuthority {
 
 pub(crate) struct SelectionInput<'a> {
     pub local_policy: &'a aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    /// `roleDisallowBackupEligible`, enforced against the roles of the
+    /// server-computed decision (#581 F-3), never a client-named role.
+    pub role_backup: &'a crate::local_auth_role_assurance::RoleBackupPolicy,
     pub original: &'a RootAuthority,
     pub authenticated: &'a Binding,
     pub request: &'a AccessRequest,
@@ -98,6 +101,25 @@ pub(crate) async fn authorize(
                     )
                     .await?,
         )?;
+        if !input.role_backup.is_empty() {
+            // Roles come from the authoritative decision computed above from
+            // current membership or support rows. A role granted after the
+            // ceremony makes a synced (BE=1) or unknown-BE WebAuthn authority
+            // fail here, at issuance and at every use-time recheck.
+            let assurance = input
+                .role_backup
+                .assurance_for(decision.role_versions.keys().map(String::as_str));
+            require(
+                crate::local_auth_role_assurance::assurance_holds(
+                    tx,
+                    input.local_policy,
+                    assurance,
+                    local,
+                    true,
+                )
+                .await?,
+            )?;
+        }
     }
     Ok(SelectedAuthority {
         version: 3,

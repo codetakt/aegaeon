@@ -109,6 +109,8 @@ impl ServerConfig {
                 reason,
             }
         })?;
+        self.local_auth_role_backup =
+            crate::local_auth_role_assurance::RoleBackupPolicy::from_policy_document(policy);
         self.access_token_ttl_secs = u64::from(policy.access_token_time_to_live_seconds);
         self.refresh_token_ttl_secs = u64::from(policy.refresh_token_time_to_live_seconds);
         self.authorization_code_ttl_secs =

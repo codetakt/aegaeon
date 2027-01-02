@@ -64,6 +64,8 @@ pub mod key_encryption;
 #[cfg(test)]
 pub mod key_rotation;
 pub mod kms;
+pub(crate) mod local_auth_ceremonies;
+pub(crate) mod local_auth_role_assurance;
 pub mod local_auth_verifier;
 pub mod local_credentials;
 pub mod lti;

@@ -40,6 +40,7 @@ async fn shared_redis_organizations_invitation_recipient_rechecks_active_policy_
         let mut runtime = delegated::Runtime {
             store: &store, admission: &admission, issuer: &f.env.issuer_url,
             local_policy: LocalAuthPolicy::default(),
+            role_backup: Default::default(),
         };
         let mut tx = f.pool.begin().await?;
         recipient.check(&mut tx, f.organization.scope, 130, Some(&runtime)).await?;
