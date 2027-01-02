@@ -122,9 +122,21 @@ impl<'a> Site<'a> {
     pub(super) fn rp_hash(&self) -> [u8; 32] {
         aegaeon_crypto::hash::sha256_digest(self.rp.as_bytes())
     }
+    // Fetch before taking any account locks. Missing optional inputs only
+    // disqualify routes that actually need hardware evidence.
+    pub(super) async fn for_availability(
+        &self,
+        inputs: Option<OfflineLocalAuthTrustInputs>,
+    ) -> Option<OfflineLocalAuthTrustInputs> {
+        if inputs.is_none() && self.enabled(Mode::Hardware) {
+            trust(self.state).await.ok()
+        } else {
+            inputs
+        }
+    }
     pub(super) fn verify<T>(
         &self,
-        inputs: &OfflineLocalAuthTrustInputs,
+        inputs: Option<&OfflineLocalAuthTrustInputs>,
         p: &Pending,
         id: [u8; 16],
         check: impl FnOnce(&Context<'_>) -> Result<T>,
@@ -150,11 +162,20 @@ impl<'a> Site<'a> {
             };
         }
         if mode.hardware() {
-            self.with_hardware(inputs, id, |hw| verify!(Policy::RequireHardware(hw)))
-        } else {
-            inputs
+            self.with_hardware(inputs.ok_or(Error::Unavailable)?, id, |hw| {
+                verify!(Policy::RequireHardware(hw))
+            })
+        } else if let Some(trusted) = inputs {
+            trusted
                 .with_verified_attestation_trust(|_, trust| verify!(Policy::Ordinary(trust)))
                 .map_err(|_| Error::Unavailable)?
+        } else {
+            // Assertions and none/self attestation need no trust roots.
+            // An unexpected certificate chain cannot validate against this set.
+            verify!(Policy::Ordinary(crate::local_auth_verifier::Trust {
+                roots: &[],
+                crls: &[]
+            }))
         }
     }
 

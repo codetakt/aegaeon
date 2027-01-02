@@ -178,7 +178,8 @@ async fn configured_fixture(
         state.management.local_auth_runtime_policy = Some(Arc::new(policy));
         state.management.local_auth_trust_replica =
             Some(Arc::new(LocalAuthTrustReplica::new("totp-test")));
-        state.device.webauthn_keys = Some(Arc::new(WebAuthnCeremonyKeys::fixture()));
+        state.device.webauthn_keys =
+            Some(Arc::new(WebAuthnCeremonyKeys::fixture_for(&pool).await?));
         state.validate_subject_namespace().await?;
     }
     state.device.totp_keys = Some(Arc::new(super::super::TotpKeys::fixture()));

@@ -68,8 +68,23 @@ impl WebAuthnCeremonyKeys {
         });
     }
     #[cfg(test)]
-    pub(in crate::web) fn fixture() -> Self {
-        Self::parse(&serde_json::json!({"key":aegaeon_crypto::rand::random_base64url(32),"deploymentId":Uuid::new_v4(),"generation":Uuid::new_v4()}).to_string()).unwrap()
+    pub(in crate::web) async fn fixture_for(
+        pool: &sqlx::PgPool,
+    ) -> crate::web::test_support::TestResult<Self> {
+        let (deployment, generation) = sqlx::query_as::<_, (Uuid, Uuid)>(
+            "SELECT deployment_id, generation FROM aegaeon_lifecycle.current WHERE singleton",
+        )
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or_else(|| (Uuid::new_v4(), Uuid::new_v4()));
+        Self::parse(
+            &serde_json::json!({
+                "key":aegaeon_crypto::rand::random_base64url(32),
+                "deploymentId":deployment,"generation":generation
+            })
+            .to_string(),
+        )
+        .ok_or_else(|| "invalid test WebAuthn installation".into())
     }
 }
 

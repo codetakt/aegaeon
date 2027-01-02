@@ -16,7 +16,9 @@ from urllib.parse import unquote, urlsplit
 # Rust input at the same path cannot acquire it.
 HOSTED_PAGE = Path("crates/server/src/web/hosted_page")
 PRESENTATION = Path("crates/server/src/web/presentation")
+WEBAUTHN = Path("crates/server/src/web/local_webauthn")
 EMBEDDED_TEXT = {
+    WEBAUTHN / "ceremony.js": "a649dfe38791c98a458f6a6c2f04dbc65a09de4e67b7d837af6f3c180dee0999",
     HOSTED_PAGE / "landing.js": "dffb6dc83c3dedafea181a425ff41bfdf0873fd6d7e6e4d0a484617b73794e94",
     HOSTED_PAGE / "screens.js": "19358849e5ad65bfe54368a5dcaf1979e6ef80e117ff1a9c2ac4e4600d8e42d3",
     PRESENTATION / "page.css": "ed462ca7732134e03ca7f0b713f2d88621ef530d3074c82d8968dacbfec9c470",

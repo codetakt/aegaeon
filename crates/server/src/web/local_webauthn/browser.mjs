@@ -11,7 +11,7 @@ import { createServer } from "node:https";
 import { request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const { port, origin, subject, password, pki } = JSON.parse(readFileSync(0, "utf8"));
+const { port, origin, subject, password, pki, requestTag } = JSON.parse(readFileSync(0, "utf8"));
 const host = new URL(origin).hostname;
 assert(host.endsWith(".test.example.com"));
 const dir = mkdtempSync(join(tmpdir(), "webauthn-"));
@@ -27,6 +27,7 @@ const responses = [];
 const proxy = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
   if (req.headers.host !== host) { res.writeHead(400).end(); return; }
   const path = req.url.split("?")[0];
+  req.headers["x-request-id"] = requestTag;
   const upstream = request({ host: "127.0.0.1", port, path: req.url, method: req.method, headers: req.headers }, r => {
     if (path.startsWith("/auth/")) {
       responses.push({ path, code: r.statusCode, policy: r.headers["content-security-policy"],

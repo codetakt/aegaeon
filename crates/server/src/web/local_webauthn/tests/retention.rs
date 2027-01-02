@@ -97,7 +97,7 @@ async fn pg_shared_redis_webauthn_unavailable_hardware_allows_independent_passke
     site.policy.attested_hardware_key.enabled = true;
     insert_test_key(&f.pool, &acct, site.rp_hash(), true, site.now).await?;
     let result = acct
-        .write(async |db| store::after_retirement(db, &site, &acct, &inputs).await)
+        .write(async |db| store::after_retirement(db, &site, &acct, Some(&inputs)).await)
         .await;
     assert_eq!(result, Err(FactorError::Unavailable));
     let key = insert_test_key(&f.pool, &acct, site.rp_hash(), false, site.now).await?;
@@ -116,7 +116,7 @@ async fn pg_shared_redis_webauthn_unavailable_hardware_allows_independent_passke
     .bind(site.now)
     .execute(&f.pool)
     .await?;
-    acct.write(async |db| store::after_retirement(db, &site, &acct, &inputs).await)
+    acct.write(async |db| store::after_retirement(db, &site, &acct, Some(&inputs)).await)
         .await?;
     f.pool.close().await;
     Ok(())

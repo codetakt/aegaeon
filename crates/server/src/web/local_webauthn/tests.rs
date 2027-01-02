@@ -54,7 +54,7 @@ async fn fixture_with_minimum(attested: bool, require_two: bool) -> TestResult<F
     local.passkey.require_minimum_two_authenticators = require_two;
     local.recovery.acknowledge_no_recovery_path = true;
     let mut acrs = vec![pwd.into(), PASSKEY.into(), DUAL.into(), totp.into()];
-    let mut keys = WebAuthnCeremonyKeys::fixture();
+    let mut keys = WebAuthnCeremonyKeys::fixture_for(&pool).await?;
     let pki = if attested {
         let p = hardware::provision(&pool, env.environment_id).await?;
         local.profiles.attested_hardware_key = LocalAuthenticationProfileRule {
@@ -236,7 +236,7 @@ async fn pg_shared_redis_webauthn_bound_pending_consume_once() -> TestResult {
         super::audit_failure(&f.state, &fields, &error, Some((f.id, factor)))
             .await
             .unwrap();
-        let recorded:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM aegaeon.audit_events WHERE environment_id=$1 AND event_type=$2 AND outcome='failure' AND target_type='end_user' AND target_id=$3 AND data->>'factor_id'=$4)")
+        let recorded:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM aegaeon.audit_events WHERE environment_id=$1 AND event_type=$2 AND outcome='failure' AND severity='warn' AND target_type='end_user' AND target_id=$3 AND data->>'factor_id'=$4)")
             .bind(f.state.environment_id).bind(format!("auth.local.webauthn.{suffix}.v1")).bind(f.id.to_string()).bind(factor.to_string()).fetch_one(&f.pool).await?;
         assert!(recorded);
     }
@@ -258,13 +258,22 @@ async fn pg_shared_redis_webauthn_browser_ceremonies() -> TestResult {
                 aegaeon_crypto::hash::sha256_digest(pki.mds.as_bytes())
             );
         })?;
+    let (ids, floors) = browser_journey(&f).await?;
+    assert_eq!(floors.len(), 3);
+    validate_hardware_journey(&f, pki, &ids, &floors).await?;
+    f.pool.close().await;
+    Ok(())
+}
+
+async fn browser_journey(f: &Fixture) -> TestResult<(Vec<String>, Vec<u64>)> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let service = crate::web::router::build_router(f.state.clone())
         .into_make_service_with_connect_info::<SocketAddr>();
     let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let request_tag = Uuid::new_v4().to_string();
     let input = serde_json::to_vec(&serde_json::json!({
-        "pki":pki,"port":port,"origin":f.state.issuer.as_str(),"subject":f.subject,"password":f.password
+        "requestTag":request_tag,"pki":f.pki,"port":port,"origin":f.state.issuer.as_str(),"subject":f.subject,"password":f.password
     }))?;
     let mut browser = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
         let mut child = Command::new("node")
@@ -308,7 +317,22 @@ async fn pg_shared_redis_webauthn_browser_ceremonies() -> TestResult {
         output.status.success(),
         "Chromium WebAuthn acceptance failed"
     );
-    let (ids, floors): (Vec<String>, [u64; 3]) = serde_json::from_slice(&output.stdout)?;
+    let requests_ok: bool = sqlx::query_scalar(
+        "SELECT bool_and(CASE WHEN event_type='auth.local.webauthn.registered.v1'
+           THEN request_id=data->>'factor_id' ELSE request_id=$2 END)
+         FROM aegaeon.audit_events WHERE environment_id=$1 AND event_type IN
+         ('auth.local.webauthn.registered.v1','auth.local.webauthn.verified.v1','auth.local.webauthn.revoked.v1')",
+    ).bind(f.state.environment_id).bind(request_tag).fetch_one(&f.pool).await?;
+    assert!(requests_ok);
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+async fn validate_hardware_journey(
+    f: &Fixture,
+    pki: &hardware::Pki,
+    ids: &[String],
+    floors: &[u64],
+) -> TestResult {
     assert_eq!(ids.len(), 4);
     let store = &f.state.browser_auth.auth_sessions;
     let session = store
@@ -340,12 +364,19 @@ async fn pg_shared_redis_webauthn_browser_ceremonies() -> TestResult {
         assert_eq!(authority.achieved_profile(), Profile::AttestedHardwareKey);
         assert_eq!(authority.password_factor().is_some(), index == 3);
         assert!(i64::try_from(session.auth_time_epoch_secs)? > pki.not_after);
+        if index == 2 {
+            review::check_management_proof(
+                f,
+                authority,
+                i64::try_from(session.auth_time_epoch_secs)?,
+            )
+            .await?;
+        }
     }
     let events:Vec<String>=sqlx::query_scalar("SELECT event_type FROM aegaeon.audit_events WHERE environment_id=$1 AND event_type LIKE 'auth.local.webauthn.%'").bind(f.state.environment_id).fetch_all(&f.pool).await?;
     for e in ["registered", "verified", "revoked"] {
         assert!(events.contains(&format!("auth.local.webauthn.{e}.v1")));
     }
-    f.pool.close().await;
     Ok(())
 }
 
@@ -411,7 +442,17 @@ async fn pg_shared_redis_webauthn_retirement_keeps_a_policy_eligible_route() -> 
             Some(Profile::PasswordPlusSecurityKey)
         };
         let attempt = acct
-            .write(async |db| store::retire(db, &site, &acct, id, &inputs).await)
+            .write(async |db| {
+                store::retire(
+                    db,
+                    &site,
+                    &acct,
+                    id,
+                    Some(&inputs),
+                    &Uuid::new_v4().to_string(),
+                )
+                .await
+            })
             .await;
         assert!(
             matches!(attempt, Err(FactorError::RetirementDenied)),
@@ -433,7 +474,15 @@ async fn pg_shared_redis_webauthn_retirement_keeps_a_policy_eligible_route() -> 
                 WHERE environment_id=$1")
                 .bind(env).execute(&f.pool).await?;
             assert_eq!(
-                acct.write(async |db| store::retire(db, &site, &acct, id, &inputs).await)
+                acct.write(async |db| store::retire(
+                    db,
+                    &site,
+                    &acct,
+                    id,
+                    Some(&inputs),
+                    &Uuid::new_v4().to_string()
+                )
+                .await)
                     .await,
                 Err(FactorError::RetirementDenied)
             );
@@ -444,8 +493,18 @@ async fn pg_shared_redis_webauthn_retirement_keeps_a_policy_eligible_route() -> 
             .bind(env)
             .execute(&f.pool)
             .await?;
-            acct.write(async |db| store::retire(db, &site, &acct, id, &inputs).await)
-                .await?;
+            acct.write(async |db| {
+                store::retire(
+                    db,
+                    &site,
+                    &acct,
+                    id,
+                    Some(&inputs),
+                    &Uuid::new_v4().to_string(),
+                )
+                .await
+            })
+            .await?;
         }
     }
     f.pool.close().await;
@@ -453,6 +512,7 @@ async fn pg_shared_redis_webauthn_retirement_keeps_a_policy_eligible_route() -> 
 }
 
 mod retention;
+mod review;
 
 pub(in crate::web) async fn insert_test_key(
     pool: &sqlx::PgPool,

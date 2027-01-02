@@ -1,6 +1,6 @@
 //! Check the post-mutation set while AccountFactors still holds the account lock.
 use super::*;
-use crate::web::local_auth::retirement::{lock, ActivePolicy};
+use crate::web::local_auth::retirement::lock;
 use sqlx::postgres::PgRow;
 
 fn accepted(site: &Site<'_>, active: &ActivePolicy, profile: Profile) -> bool {
@@ -33,8 +33,9 @@ pub(in crate::web) async fn after_totp_retirement(
         Error::Disabled => FactorError::RetirementDenied,
         _ => e.factor(),
     })?;
-    let inputs = inputs.ok_or(FactorError::Unavailable)?;
-    current(db, &site, inputs.revision()).await?;
+    // TOTP retirement uses the intersection of the two policies. An older
+    // DB policy must not relax stricter runtime requirements, or vice versa.
+    locked_binding(db, &site, inputs.map(Inputs::revision)).await?;
     remaining(db, &site, acct, inputs, &active).await
 }
 
@@ -44,7 +45,7 @@ enum Route {
     TrustUnavailable,
 }
 
-fn current_hardware(site: &Site<'_>, inputs: &Inputs, row: &PgRow) -> Checked<Route> {
+fn current_hardware(site: &Site<'_>, inputs: Option<&Inputs>, row: &PgRow) -> Checked<Route> {
     let model = row
         .try_get::<&[u8], _>("aaguid")?
         .try_into()
@@ -53,8 +54,12 @@ fn current_hardware(site: &Site<'_>, inputs: &Inputs, row: &PgRow) -> Checked<Ro
         if stored.eligible || stored.hardware.is_none() {
             return Ok(Route::Invalid);
         }
+        let Some(inputs) = inputs else {
+            return Ok(Route::TrustUnavailable);
+        };
         match site.with_hardware(inputs, model, |hw| {
-            Ok(hw.check_stored(stored, site.rp_hash(), site.now).is_some())
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            Ok(hw.check_stored(stored, site.rp_hash(), now).is_some())
         }) {
             Ok(true) => Ok(Route::Usable),
             Err(Error::Unavailable) => Ok(Route::TrustUnavailable),
@@ -63,11 +68,19 @@ fn current_hardware(site: &Site<'_>, inputs: &Inputs, row: &PgRow) -> Checked<Ro
     })
 }
 
+pub(super) fn check_proof(site: &Site<'_>, inputs: Option<&Inputs>, row: &PgRow) -> Checked<()> {
+    match current_hardware(site, inputs, row)? {
+        Route::Usable => Ok(()),
+        Route::TrustUnavailable => Err(FactorError::Unavailable),
+        Route::Invalid => Err(FactorError::Invalid),
+    }
+}
+
 async fn usable_key(
     db: &mut PgConnection,
     site: &Site<'_>,
     acct: &AccountFactors,
-    inputs: &Inputs,
+    inputs: Option<&Inputs>,
     has_password: bool,
     active: &ActivePolicy,
     row: &PgRow,
@@ -123,22 +136,13 @@ pub(in crate::web::local_webauthn) async fn after_retirement(
     db: &mut PgConnection,
     site: &Site<'_>,
     acct: &AccountFactors,
-    inputs: &Inputs,
+    inputs: Option<&Inputs>,
 ) -> Checked<()> {
     let active = lock(db, acct.environment, &site.policy).await?;
     remaining(db, site, acct, inputs, &active).await
 }
 
-async fn remaining(
-    db: &mut PgConnection,
-    site: &Site<'_>,
-    acct: &AccountFactors,
-    inputs: &Inputs,
-    active: &ActivePolicy,
-) -> Checked<()> {
-    if active.version != site.version {
-        return Err(FactorError::Unavailable);
-    }
+async fn has_password(db: &mut PgConnection, acct: &AccountFactors) -> Checked<bool> {
     let password: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM aegaeon.end_user_password_credentials
         WHERE end_user_id=$1 AND status='ACTIVE')",
@@ -146,6 +150,36 @@ async fn remaining(
     .bind(acct.user)
     .fetch_one(&mut *db)
     .await?;
+    Ok(password)
+}
+
+pub(in crate::web::local_webauthn) async fn minimum(
+    db: &mut PgConnection,
+    site: &Site<'_>,
+    acct: &AccountFactors,
+    inputs: Option<&Inputs>,
+    active: &ActivePolicy,
+) -> Checked<()> {
+    if !site.ext.passkey.require_minimum_two_authenticators || has_password(db, acct).await? {
+        return Ok(());
+    }
+    match remaining(db, site, acct, inputs, active).await {
+        Err(FactorError::RetirementDenied) => Err(FactorError::Invalid),
+        result => result,
+    }
+}
+
+async fn remaining(
+    db: &mut PgConnection,
+    site: &Site<'_>,
+    acct: &AccountFactors,
+    inputs: Option<&Inputs>,
+    active: &ActivePolicy,
+) -> Checked<()> {
+    if active.version != site.version {
+        return Err(FactorError::Unavailable);
+    }
+    let password = has_password(db, acct).await?;
     if password && accepted(site, active, Profile::PasswordOnly) {
         return Ok(());
     }

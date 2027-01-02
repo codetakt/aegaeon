@@ -53,13 +53,13 @@ pub(super) fn failure(state: &AppState, headers: &HeaderMap, e: &Error) -> Respo
             &format!(
                 "<h1>{}</h1><p role=\"alert\">{}</p>",
                 escape(m.wa_title),
-                escape(
-                    if matches!(e, Error::Factor(FactorError::RetirementDenied)) {
-                        m.wa_retirement_denied
-                    } else {
-                        m.wa_failed
-                    }
-                )
+                escape(match e {
+                    Error::Factor(FactorError::RetirementDenied) => m.wa_retirement_denied,
+                    Error::Limited => m.local_too_many_attempts,
+                    Error::Unavailable | Error::Factor(FactorError::Unavailable) =>
+                        m.local_login_unavailable,
+                    _ => m.wa_failed,
+                })
             ),
         )
         .render(),
@@ -113,6 +113,9 @@ fn form(p: &Pending, endpoint: &str) -> String {
 pub(super) fn entry(site: &Site<'_>, p: &Pending, ui: Presentation<'_>) -> Response {
     let m = ui.messages();
     let mut body = String::new();
+    if p.csrf != p.original {
+        let _ = write!(body, r#"<p role="alert">{}</p>"#, escape(m.wa_failed));
+    }
     let password = format!(
         r#"<label>{}<input name="identifier" autocomplete="username" required></label><label>{}<input type="password" name="password" autocomplete="current-password" required></label>"#,
         escape(m.identifier_label),

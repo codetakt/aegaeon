@@ -214,27 +214,29 @@ async fn begin(
         .await
         .map_err(|_| Error::Unavailable)?
         else {
-            return Ok(super::local_auth::post::local_login_failure_response(
+            if let Err(response) = super::local_auth::post::audit_login_failure(
                 state,
                 &state.db_pool,
                 headers,
-                &LocalLoginSubmission {
-                    return_to: None,
-                    requested_acr: None,
-                    identifier,
-                    password: String::new(),
-                    csrf_token: String::new(),
-                },
+                &identifier,
                 &super::request_id_from_headers(headers),
             )
-            .await);
+            .await
+            {
+                return Ok(response);
+            }
+            // Replace only the consumed CSRF token. The original token binds
+            // the authorization continuation, including the requested ACR.
+            p.refresh(&site).await?;
+            let mut response = pages::entry(&site, &p, state.presentation_for(headers, None));
+            *response.status_mut() = StatusCode::UNAUTHORIZED;
+            return p.send(&site, response);
         };
         let acct = store::account(&site, &user.authority)?;
-        p.primary_time = Some(time::OffsetDateTime::now_utc().unix_timestamp());
+        p.primary_time = Some(site.now);
         p.proof = Some(user.authority);
         if first {
-            let inputs = trust(state).await?;
-            return manage_page(&site, headers, p, inputs.revision()).await;
+            return manage_page(&site, headers, p, None).await;
         }
         allowed = store::ids(&site, &acct).await?;
         if allowed.is_empty() {
@@ -266,14 +268,27 @@ async fn manage_page(
     site: &Site<'_>,
     headers: &HeaderMap,
     mut p: Pending,
-    trust: i64,
+    inputs: Option<&OfflineLocalAuthTrustInputs>,
 ) -> Result<Response> {
     p.step = Step::Manage;
     p.original.clear();
     p.return_to = None;
     p.acr = None;
-    p.trust_revision = Some(trust);
-    let ids = store::list(site, &p, trust).await?;
+    // A direct-attestation key may also have been presented in ordinary
+    // mode. The locked authorization below independently checks provenance.
+    let additional;
+    let proof_trust = if store::needs_hardware(site, p.proof()?).await? {
+        if let Some(inputs) = inputs {
+            Some(inputs)
+        } else {
+            additional = trust(site.state).await?;
+            Some(&additional)
+        }
+    } else {
+        None
+    };
+    p.trust_revision = proof_trust.map(OfflineLocalAuthTrustInputs::revision);
+    let ids = store::list(site, &p, proof_trust).await?;
     p.refresh(site).await?;
     p.send(
         site,
@@ -304,16 +319,31 @@ async fn mutate(state: &AppState, headers: &HeaderMap, input: Change) -> Result<
         return Err(Error::Invalid);
     }
     p.validate(&site, &input.csrf_token).await?;
-    let inputs = trust(state).await?;
+    let proof_inputs = if p.trust_revision.is_some() {
+        Some(trust(state).await?)
+    } else {
+        None
+    };
     if input.action == "revoke" {
-        store::revoke(&site, &p, input.id.ok_or(Error::Invalid)?, &inputs).await?;
+        let inputs = site.for_availability(proof_inputs).await;
+        store::revoke(
+            &site,
+            &p,
+            input.id.ok_or(Error::Invalid)?,
+            inputs.as_ref(),
+            &super::request_id_from_headers(headers),
+        )
+        .await?;
         return pages::done(state, headers);
     }
     let mode = Mode::parse(&input.action)?;
     if !site.enabled(mode) {
         return Err(Error::Invalid);
     }
-    let ids = store::list(&site, &p, inputs.revision()).await?;
+    let ids = store::list(&site, &p, proof_inputs.as_ref()).await?;
+    if mode.hardware() && proof_inputs.is_none() {
+        p.trust_revision = Some(trust(state).await?.revision());
+    }
     if input.id.is_some_and(|id| !ids.contains(&id)) {
         return Err(Error::Invalid);
     }
@@ -405,20 +435,28 @@ async fn verify_consumed(
     let site = Site::load(state)?;
     p.check_fresh(&site)?;
     p.validate(&site, &reply.csrf_token).await?;
-    let inputs = trust(state).await?;
+    let request_id = super::request_id_from_headers(headers);
     let Step::Authenticate { mode, manage } = p.step else {
-        store::register(&site, &inputs, &p, &reply).await?;
+        store::register(&site, &p, &reply, &request_id).await?;
         return pages::done(state, headers);
     };
     let acr = site.acr(mode, if manage { None } else { p.acr.as_deref() })?;
-    let proof = store::authenticate(&site, &inputs, &p, &reply, target).await?;
+    let inputs = if mode.hardware() {
+        Some(trust(state).await?)
+    } else if !manage && site.ext.passkey.require_minimum_two_authenticators {
+        site.for_availability(None).await
+    } else {
+        None
+    };
+    let proof =
+        store::authenticate(&site, inputs.as_ref(), &p, &reply, target, &request_id).await?;
     if !mode.password() {
-        // The signed assertion and counter update have committed.
-        p.primary_time = Some(time::OffsetDateTime::now_utc().unix_timestamp());
+        // Keep the exact instant checked against the locked account cutoff.
+        p.primary_time = Some(site.now);
     }
     if manage {
         p.proof = Some(proof);
-        return manage_page(&site, headers, p, inputs.revision()).await;
+        return manage_page(&site, headers, p, inputs.as_ref()).await;
     }
     publish(state, headers, p, proof, acr).await
 }
@@ -496,7 +534,7 @@ async fn audit_failure(
             environment: &environment,
             event_type,
             outcome: "failure",
-            severity: "warning",
+            severity: "warn",
             actor_type: "anonymous",
             actor_id: None,
             target_type: if user.is_some() {

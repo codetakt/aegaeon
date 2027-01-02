@@ -118,6 +118,7 @@ class GeigerTests(unittest.TestCase):
         for relative in (
             web / "hosted_page/landing.js",
             web / "hosted_page/screens.js",
+            web / "local_webauthn/ceremony.js",
             web / "presentation/page.css",
             web / "presentation/aegaeon-mark.svg",
         ):

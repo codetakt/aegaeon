@@ -2,7 +2,10 @@
 document.addEventListener("DOMContentLoaded", () => {
   const panel = document.querySelector("#wa");
   const error = document.querySelector("#failed");
-  if (window.top !== window || !window.isSecureContext || !window.PublicKeyCredential) {
+  if (window.top !== window || !window.isSecureContext || !window.PublicKeyCredential ||
+      typeof PublicKeyCredential.parseCreationOptionsFromJSON !== "function" ||
+      typeof PublicKeyCredential.parseRequestOptionsFromJSON !== "function" ||
+      typeof PublicKeyCredential.prototype?.toJSON !== "function") {
     error.hidden = false;
     return;
   }

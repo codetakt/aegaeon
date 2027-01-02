@@ -68,9 +68,10 @@ of the credential.
 A missing receipt, including after pruning or restoration, or enrollment in
 a password-paired mode prevents passwordless use. The password-paired modes
 still require a current password and a signed assertion with user presence.
-Authentication time is the verified password time at start or the assertion
-commit time for passwordless sign-in. The session lifetime starts at issuance
-after verification, even when the primary proof is older.
+Authentication time is sampled before password verification at start or
+before assertion verification at finish for passwordless sign-in. The same
+instant is checked against the locked account cutoff. The session lifetime
+starts at issuance after verification, even when the primary proof is older.
 
 When the minimum admits `PasswordOnly`, `manage_first` is trust on first use
 (TOFU). A password holder can enroll even a qualified hardware key. The server

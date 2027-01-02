@@ -6,6 +6,7 @@ use crate::local_credentials::{
     factors::{FactorKind, Incarnation},
     VerifiedLocalFactor,
 };
+use crate::web::local_auth::retirement::{self, ActivePolicy};
 use aegaeon_pure::local_auth::{
     attestation,
     authority::LocalFactorKind,
@@ -17,9 +18,9 @@ use aegaeon_pure::local_auth::{
 use sqlx::{PgConnection, Row};
 
 mod availability;
-#[cfg(test)]
-pub(super) use availability::after_retirement;
 pub(in crate::web) use availability::after_totp_retirement;
+#[cfg(test)]
+pub(super) use availability::{after_retirement, minimum};
 
 type Checked<T> = std::result::Result<T, FactorError>;
 pub(super) fn account(site: &Site<'_>, proof: &Authority) -> Result<AccountFactors> {
@@ -36,23 +37,67 @@ pub(super) fn account(site: &Site<'_>, proof: &Authority) -> Result<AccountFacto
     ))
 }
 
-async fn current(db: &mut PgConnection, site: &Site<'_>, trust: i64) -> Checked<()> {
+pub(super) async fn current(
+    db: &mut PgConnection,
+    site: &Site<'_>,
+    revision: Option<i64>,
+) -> Checked<ActivePolicy> {
+    let env = site.state.environment_id;
+    let active = retirement::lock(db, env, &site.policy).await?;
+    if active.version != site.version
+        || active.policy != site.policy
+        || active.document.as_ref().is_some_and(|doc| doc != site.ext)
+    {
+        return Err(FactorError::Unavailable);
+    }
+    locked_binding(db, site, revision).await?;
+    Ok(active)
+}
+
+// Called only after retirement::lock has pinned the environment and policy.
+async fn locked_binding(
+    db: &mut PgConnection,
+    site: &Site<'_>,
+    revision: Option<i64>,
+) -> Checked<()> {
+    let env = site.state.environment_id;
     let keys = site.keys.selection;
     let live:bool=sqlx::query_scalar("SELECT EXISTS(
         SELECT 1 FROM aegaeon.active_runtime_environments e
         LEFT JOIN aegaeon_lifecycle.current g ON g.singleton
-        LEFT JOIN aegaeon.environment_local_auth_trust_state t USING(environment_id)
         WHERE e.environment_id=$1 AND e.configuration_version_id=$2 AND e.issuer_url=$3 COLLATE \"C\"
         AND (g.singleton IS NULL OR (g.deployment_id=$4 AND g.generation=$5))
-        AND COALESCE(t.revision,1)=$6 AND NOT pg_is_in_recovery())")
-        .bind(site.state.environment_id).bind(site.version).bind(site.state.issuer.as_str())
-        .bind(keys.deployment_id()).bind(keys.generation()).bind(trust)
-        .fetch_one(db).await?;
+        AND NOT pg_is_in_recovery())")
+        .bind(env).bind(site.version).bind(site.state.issuer.as_str())
+        .bind(keys.deployment_id()).bind(keys.generation())
+        .fetch_one(&mut *db).await?;
     if !live || site.state.runtime_restart.is_requested() {
         return Err(FactorError::Unavailable);
     }
+    if let Some(expected) = revision {
+        // Management always takes FOR UPDATE on the environment first.
+        // Its conflicting lock also covers a missing trust row and split
+        // serving roles, which lack UPDATE and cannot take FOR SHARE here.
+        let can_lock: bool = sqlx::query_scalar(
+            "SELECT has_any_column_privilege('aegaeon.environment_local_auth_trust_state','UPDATE')"
+        ).fetch_one(&mut *db).await?;
+        let query = if can_lock {
+            "SELECT revision FROM aegaeon.environment_local_auth_trust_state WHERE environment_id=$1 FOR SHARE"
+        } else {
+            "SELECT revision FROM aegaeon.environment_local_auth_trust_state WHERE environment_id=$1"
+        };
+        let actual = sqlx::query_scalar::<_, i64>(query)
+            .bind(env)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(1);
+        if actual != expected {
+            return Err(FactorError::Unavailable);
+        }
+    }
     Ok(())
 }
+
 async fn backup_policy(
     db: &mut PgConnection,
     site: &Site<'_>,
@@ -109,20 +154,21 @@ async fn audit(
     event: &str,
     id: Uuid,
     discoverable_uv: bool,
+    request_id: &str,
 ) -> Checked<()> {
     let mut data = serde_json::json!({"factor":"webauthn","factor_id":id});
     let request = if event == "auth.local.webauthn.registered.v1" {
         data["discoverable_uv"] = serde_json::json!(discoverable_uv);
-        id
+        id.to_string()
     } else {
-        Uuid::new_v4()
+        request_id.to_owned()
     };
     let rows=sqlx::query("INSERT INTO aegaeon.audit_events
             (team_id,tenant_id,environment_id,event_type,category,outcome,severity,occurred_at,
             actor_type,actor_id,target_type,target_id,request_id,data)
             SELECT team_id,tenant_id,environment_id,$2,'authentication','success','info',clock_timestamp(),
             'end_user',$3,'end_user',$3,$4,$5 FROM aegaeon.active_runtime_environments WHERE environment_id=$1")
-        .bind(acct.environment).bind(event).bind(acct.user.to_string()).bind(request.to_string())
+        .bind(acct.environment).bind(event).bind(acct.user.to_string()).bind(request)
         .bind(data).execute(db).await?.rows_affected();
     if rows != 1 {
         return Err(FactorError::Unavailable);
@@ -130,18 +176,26 @@ async fn audit(
     Ok(())
 }
 
-async fn minimum(db: &mut PgConnection, site: &Site<'_>, acct: &AccountFactors) -> Checked<()> {
-    if !site.ext.passkey.require_minimum_two_authenticators {
-        return Ok(());
+// Prefetch only when the proof might require a trust snapshot. A miss
+// never authorizes an operation: authorize reads the locked credential.
+pub(super) async fn needs_hardware(site: &Site<'_>, proof: &Authority) -> Result<bool> {
+    if proof.achieved_profile() == Profile::AttestedHardwareKey {
+        return Ok(true);
     }
-    let ok:bool=sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM aegaeon.end_user_password_credentials
-        WHERE end_user_id=$2 AND status='ACTIVE') OR (SELECT count(*) FROM aegaeon.end_user_webauthn_credentials
-        WHERE environment_id=$1 AND end_user_id=$2 AND revoked_at IS NULL AND rp_id_hash=$3) >= 2")
-        .bind(acct.environment).bind(acct.user).bind(site.rp_hash().as_slice()).fetch_one(db).await?;
-    if !ok {
-        return Err(FactorError::Invalid);
-    }
-    Ok(())
+    let Some(key) = proof.webauthn_factor() else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(
+        "SELECT x5c IS NOT NULL FROM aegaeon.end_user_webauthn_credentials
+        WHERE environment_id=$1 AND end_user_id=$2 AND id=$3 AND revoked_at IS NULL",
+    )
+    .bind(site.state.environment_id)
+    .bind(proof.end_user_id())
+    .bind(key.factor_id)
+    .fetch_optional(&site.state.db_pool)
+    .await
+    .map_err(|_| Error::Unavailable)?
+    .ok_or(Error::Invalid)
 }
 
 /// Only a genuinely first key can be provisioned with just the password.
@@ -151,10 +205,10 @@ async fn authorize(
     site: &Site<'_>,
     p: &Pending,
     acct: &AccountFactors,
-    trust: i64,
+    inputs: Option<&Inputs>,
 ) -> Checked<()> {
-    current(db, site, trust).await?;
-    if p.trust_revision != Some(trust) {
+    current(db, site, inputs.map(Inputs::revision)).await?;
+    if p.trust_revision.is_some() && p.trust_revision != inputs.map(Inputs::revision) {
         return Err(FactorError::Invalid);
     }
     let proof = p.proof.as_ref().ok_or(FactorError::Invalid)?;
@@ -171,10 +225,20 @@ async fn authorize(
         return Err(FactorError::Invalid);
     }
     if let Some(key) = proof.webauthn_factor() {
-        let eligible:bool=sqlx::query_scalar("SELECT backup_eligible FROM aegaeon.end_user_webauthn_credentials
-            WHERE environment_id=$1 AND end_user_id=$2 AND id=$3 AND rp_id_hash=$4 AND revoked_at IS NULL")
-            .bind(acct.environment).bind(acct.user).bind(key.factor_id).bind(site.rp_hash().as_slice()).fetch_one(&mut *db).await?;
-        backup_policy(db, site, acct.user, eligible).await?;
+        let row=sqlx::query("SELECT id,credential_id,public_key,rp_id_hash,cose_algorithm,backup_eligible,requested_conveyance,aaguid,x5c,registered_at,sign_count
+            FROM aegaeon.end_user_webauthn_credentials
+            WHERE environment_id=$1 AND end_user_id=$2 AND id=$3 AND rp_id_hash=$4 AND revoked_at IS NULL FOR SHARE")
+            .bind(acct.environment).bind(acct.user).bind(key.factor_id).bind(site.rp_hash().as_slice())
+            .fetch_optional(&mut *db).await?.ok_or(FactorError::Invalid)?;
+        backup_policy(db, site, acct.user, row.try_get("backup_eligible")?).await?;
+        if proof.achieved_profile() == Profile::AttestedHardwareKey
+            || row.try_get::<Option<Vec<Vec<u8>>>, _>("x5c")?.is_some()
+        {
+            if p.trust_revision.is_none() {
+                return Err(FactorError::Invalid);
+            }
+            availability::check_proof(site, inputs, &row)?;
+        }
     } else {
         let previous:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM aegaeon.end_user_webauthn_credentials WHERE environment_id=$1 AND end_user_id=$2)
             OR EXISTS(SELECT 1 FROM aegaeon.end_user_totp_factors WHERE environment_id=$1 AND end_user_id=$2)
@@ -186,10 +250,14 @@ async fn authorize(
     }
     Ok(())
 }
-pub(super) async fn list(site: &Site<'_>, p: &Pending, trust: i64) -> Result<Vec<Uuid>> {
+pub(super) async fn list(
+    site: &Site<'_>,
+    p: &Pending,
+    inputs: Option<&Inputs>,
+) -> Result<Vec<Uuid>> {
     let acct = account(site, p.proof()?)?;
     Ok(acct.write(async |db|{
-        authorize(db,site,p,&acct,trust).await?;
+        authorize(db,site,p,&acct,inputs).await?;
         Ok(sqlx::query_scalar("SELECT id FROM aegaeon.end_user_webauthn_credentials
             WHERE environment_id=$1 AND end_user_id=$2 AND revoked_at IS NULL AND rp_id_hash=$3 ORDER BY registered_at,id")
             .bind(acct.environment).bind(acct.user).bind(site.rp_hash().as_slice()).fetch_all(db).await?)
@@ -200,7 +268,8 @@ pub(super) async fn retire(
     site: &Site<'_>,
     acct: &AccountFactors,
     id: Uuid,
-    inputs: &Inputs,
+    inputs: Option<&Inputs>,
+    request_id: &str,
 ) -> Checked<()> {
     let revision=sqlx::query_scalar("SELECT security_revision FROM aegaeon.end_user_webauthn_credentials
         WHERE environment_id=$1 AND end_user_id=$2 AND id=$3 AND rp_id_hash=$4 AND revoked_at IS NULL FOR UPDATE")
@@ -213,22 +282,36 @@ pub(super) async fn retire(
     )
     .await?;
     availability::after_retirement(db, site, acct, inputs).await?;
-    audit(db, acct, "auth.local.webauthn.revoked.v1", id, false).await
+    audit(
+        db,
+        acct,
+        "auth.local.webauthn.revoked.v1",
+        id,
+        false,
+        request_id,
+    )
+    .await
 }
-pub(super) async fn revoke(site: &Site<'_>, p: &Pending, id: Uuid, inputs: &Inputs) -> Result<()> {
+pub(super) async fn revoke(
+    site: &Site<'_>,
+    p: &Pending,
+    id: Uuid,
+    inputs: Option<&Inputs>,
+    request_id: &str,
+) -> Result<()> {
     let acct = account(site, p.proof()?)?;
     acct.write(async |db| {
-        authorize(db, site, p, &acct, inputs.revision()).await?;
-        retire(db, site, &acct, id, inputs).await
+        authorize(db, site, p, &acct, inputs).await?;
+        retire(db, site, &acct, id, inputs, request_id).await
     })
     .await?;
     Ok(())
 }
 pub(super) async fn register(
     site: &Site<'_>,
-    inputs: &Inputs,
     p: &Pending,
     cred: &Reply,
+    request_id: &str,
 ) -> Result<()> {
     let Step::Register { mode, replace } = p.step else {
         return Err(Error::Invalid);
@@ -237,9 +320,19 @@ pub(super) async fn register(
     let object = decode(&cred.attestation)?;
     let client = decode(&cred.client)?;
     let id = decode(&cred.id)?;
-    let data = attestation::parse(&object, &site.rp_hash(), !mode.password())
-        .ok_or(Error::Invalid)?
-        .data;
+    let decoded =
+        attestation::parse(&object, &site.rp_hash(), !mode.password()).ok_or(Error::Invalid)?;
+    let certified =
+        mode.hardware() || matches!(decoded.statement, attestation::Statement::Full { .. });
+    let bundle = if certified || p.trust_revision.is_some() {
+        Some(trust(site.state).await?)
+    } else if replace.is_some() {
+        site.for_availability(None).await
+    } else {
+        None
+    };
+    let inputs = bundle.as_ref();
+    let data = decoded.data;
     let model = *data.credential.ok_or(Error::Invalid)?.aaguid;
     let requested = if mode.hardware() {
         Conveyance::Direct
@@ -247,9 +340,9 @@ pub(super) async fn register(
         Conveyance::None
     };
     acct.write(async |db| {
-        authorize(db, site, p, &acct, inputs.revision()).await?;
+        authorize(db, site, p, &acct, inputs).await?;
         let registration = site
-            .verify(inputs, p, model, |context| {
+            .verify(inputs.filter(|_| certified), p, model, |context| {
                 context
                     .register(&client, &object, requested)
                     .ok_or(Error::Invalid)
@@ -272,6 +365,7 @@ pub(super) async fn register(
             "auth.local.webauthn.registered.v1",
             factor.id,
             discoverable_uv,
+            request_id,
         )
         .await?;
         // A large clock discrepancy must not commit a credential whose
@@ -280,7 +374,7 @@ pub(super) async fn register(
             return Err(FactorError::Unavailable);
         }
         if let Some(old) = replace {
-            retire(db, site, &acct, old, inputs).await?;
+            retire(db, site, &acct, old, inputs, request_id).await?;
         }
         Ok(())
     })
@@ -375,10 +469,11 @@ fn authority(
 }
 pub(super) async fn authenticate(
     site: &Site<'_>,
-    inputs: &Inputs,
+    inputs: Option<&Inputs>,
     p: &Pending,
     cred: &Reply,
     target: &mut Option<(Uuid, Uuid)>,
+    request_id: &str,
 ) -> Result<Authority> {
     let Step::Authenticate { mode, manage } = p.step else {
         return Err(Error::Invalid);
@@ -408,7 +503,7 @@ pub(super) async fn authenticate(
         site.now
     };
     let authority=acct.write(async |db|{
-        current(db,site,inputs.revision()).await?;
+        let active = current(db,site,inputs.map(Inputs::revision)).await?;
         let identity=sqlx::query_as::<_,(String,i64)>("SELECT subject,organization_identity_revision FROM aegaeon.end_users
             WHERE environment_id=$1 AND id=$2 AND status='ACTIVE' AND organization_reauthentication_after<$3")
             .bind(acct.environment).bind(acct.user).bind(auth_time).fetch_optional(&mut *db).await?.ok_or(FactorError::Invalid)?;
@@ -419,7 +514,7 @@ pub(super) async fn authenticate(
         let (key,verified,registered_at)=acct.assert_webauthn_on(db,&assertion,handle.as_deref(),|row|{
             let model=row.try_get::<&[u8],_>("aaguid")?.try_into().map_err(|_|FactorError::Invalid)?;
             if !site.ext.pub_key_cred_params.contains(&i32::from(row.try_get::<i16,_>("cose_algorithm")?)){return Err(FactorError::Invalid);}
-            let result=site.verify(inputs,p,model,|ctx|verifier::verified_state(row,ctx,&assertion).map_err(Error::from)).map_err(Error::factor);
+            let result=site.verify(inputs.filter(|_| mode.hardware()),p,model,|ctx|verifier::verified_state(row,ctx,&assertion).map_err(Error::from)).map_err(Error::factor);
             // These two errors are returned only after signature and trust checks.
             if matches!(result, Err(FactorError::SuspectedClone | FactorError::Exhausted)) {
                 *target=Some((acct.user,row.try_get("id")?));
@@ -431,8 +526,8 @@ pub(super) async fn authenticate(
         let amr = verified_amr(mode,site.policy.passkey,registration_uv,verified)?;
         let proof=authority(site,p,mode,acct.user,identity,key,amr)?;
         if !proof.current_under_policy_on(db,proof.subject(),Some(&site.policy),Some(auth_time),true).await? {return Err(FactorError::Invalid)}
-        if !manage{minimum(db,site,&acct).await?;}
-        audit(db,&acct,"auth.local.webauthn.verified.v1",key.id,false).await?;
+        if !manage{availability::minimum(db,site,&acct,inputs,&active).await?;}
+        audit(db,&acct,"auth.local.webauthn.verified.v1",key.id,false,request_id).await?;
         Ok(proof)
     }).await?;
     Ok(authority)
