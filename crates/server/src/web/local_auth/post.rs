@@ -44,6 +44,38 @@ async fn local_login_success_response(
         Ok(acr) => acr,
         Err(_) => return local_password_acr_error_response(presentation),
     };
+    let now = match now_epoch_secs() {
+        Ok(now) => now,
+        Err(_) => return clock_error_response(state.issuer.as_str()),
+    };
+    finish_login(
+        state,
+        pool,
+        headers,
+        submission,
+        user,
+        request_id,
+        session_acr,
+        now,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "committed authentication and original primary time"
+)]
+pub(in crate::web) async fn finish_login(
+    state: &AppState,
+    pool: &PgPool,
+    headers: &HeaderMap,
+    submission: &LocalLoginSubmission,
+    user: local_credentials::AuthenticatedLocalUser,
+    request_id: &str,
+    session_acr: Option<String>,
+    primary_time: u64,
+) -> Response {
+    let presentation = state.presentation_for(headers, None);
     let end_user_id = user.end_user_id.to_string();
     if write_local_auth_audit(
         pool,
@@ -73,7 +105,10 @@ async fn local_login_success_response(
         &state.browser_auth.auth_sessions,
         state.issuer.as_str(),
         user.subject.clone(),
-        AuthSessionTimes::local(now),
+        AuthSessionTimes {
+            created_at_epoch_secs: now,
+            auth_time_epoch_secs: primary_time,
+        },
         session_acr,
         user.authority,
     )
@@ -295,19 +330,19 @@ async fn complete_stepup_for_local_login(
     }
 }
 
-async fn local_login_failure_response(
+pub(in crate::web) async fn audit_login_failure(
     state: &AppState,
     pool: &PgPool,
     headers: &HeaderMap,
-    submission: &LocalLoginSubmission,
+    identifier: &str,
     request_id: &str,
-) -> Response {
+) -> Result<(), Response> {
     let presentation = state.presentation_for(headers, None);
     let environment =
         match load_local_auth_audit_environment(presentation, pool, state.issuer.as_str()).await {
             Ok(Some(environment)) => environment,
-            Ok(None) => return local_auth_unavailable_response(presentation),
-            Err(response) => return response,
+            Ok(None) => return Err(local_auth_unavailable_response(presentation)),
+            Err(response) => return Err(response),
         };
     if write_local_auth_audit(
         pool,
@@ -321,15 +356,29 @@ async fn local_login_failure_response(
             target_type: "environment",
             target_id: Some(&environment.environment_id.to_string()),
             request_id,
-            data: local_login_failure_audit_data(&submission.identifier),
+            data: local_login_failure_audit_data(identifier),
         },
     )
     .await
     .is_err()
     {
-        return local_auth_audit_failure_response(presentation);
+        return Err(local_auth_audit_failure_response(presentation));
     }
+    Ok(())
+}
 
+async fn local_login_failure_response(
+    state: &AppState,
+    pool: &PgPool,
+    headers: &HeaderMap,
+    submission: &LocalLoginSubmission,
+    request_id: &str,
+) -> Response {
+    if let Err(response) =
+        audit_login_failure(state, pool, headers, &submission.identifier, request_id).await
+    {
+        return response;
+    }
     local_login_form_response_async(
         state,
         headers,
@@ -410,6 +459,11 @@ pub(in crate::web) async fn local_login_post(
     .await
     {
         Ok(Some(user)) => {
+            if let Some(response) =
+                super::super::local_totp::begin_login(&state, &headers, &submission, &user).await
+            {
+                return response;
+            }
             local_login_success_response(&state, pool, &headers, &submission, user, &request_id)
                 .await
         }

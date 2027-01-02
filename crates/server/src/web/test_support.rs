@@ -189,6 +189,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
             jwt_introspection: None,
         },
         device: crate::web::DeviceState {
+            totp_keys: None,
             code_store: Arc::new(
                 crate::device_authz::DeviceCodeStore::new_process_local_for_tests(),
             ),

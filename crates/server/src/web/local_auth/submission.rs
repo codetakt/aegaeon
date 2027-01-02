@@ -8,8 +8,7 @@ use super::super::{
 };
 use crate::device_authz::CsrfTokenStore;
 use crate::web::local_auth_support::{
-    local_auth_response, local_auth_response_with_csrf_cookie,
-    local_csrf_store_unavailable_response, try_local_csrf_token_async,
+    local_auth_response, local_csrf_store_unavailable_response, try_local_csrf_token_async,
 };
 use crate::web::normalized_acr;
 use crate::web::presentation::Presentation;
@@ -34,7 +33,7 @@ async fn local_login_form_response(
         Ok(token) => token,
         Err(response) => return response,
     };
-    local_auth_response_with_csrf_cookie(
+    super::login_form_response(
         status,
         render_local_login_form(presentation, return_to, acr, &csrf_token, Some(message)),
         &csrf_token,
@@ -72,7 +71,7 @@ pub(in crate::web::local_auth) async fn local_login_form_response_async(
         headers,
         bound_locale.map(crate::web::presentation::Locale::tag),
     );
-    local_auth_response_with_csrf_cookie(
+    super::login_form_response(
         status,
         render_local_login_form(presentation, return_to, acr, &csrf_token, Some(message)),
         &csrf_token,

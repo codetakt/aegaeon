@@ -538,6 +538,75 @@ connection pools and deferred commit failures. The formal model does not
 cover SQL isolation, failover, decoding, credentials or signatures. Browser
 integration and deployment qualification remain open under #531.
 
+## Local TOTP ceremony information flow
+
+In an optional-MFA environment that accepts `PasswordOnly`, first enrollment
+without prior TOTP history is trust on first use (TOFU). A relying application
+can infer from a subsequent TOTP sign-in that the password holder enrolled a
+factor, without independent assurance of the original enrollment. To exclude
+TOFU, raise `minimumProfile` above password-only and restrict enrollment to the
+invitation or recovery permit path.
+
+`fstar/local_auth/LocalAuth.InfoFlow.fsti` fixes the interface for the
+implementation in `LocalAuth.InfoFlow.fst`. The model records public control,
+audit and error tags and an explicitly released verification-result Boolean.
+For the same public context and released result, `public_noninterference`
+proves equal modeled public observations for arbitrary secrets. This is a
+**type-level model property**: `observe` takes no secret argument. It does not
+establish HTTP noninterference, native timing or provider constant time. Keeping
+the seed fixed also makes the modeled response independent of recovery plaintext
+and session keys.
+
+Authorized private setup-key disclosure includes `Enroll` preparation and the
+`Confirm` / `Rotate` seed pages. `seed_page` explicitly records that admitted
+phase. Private 401 retry and 429 throttle/lockout pages may redisplay the same
+seed after Origin, pending, device and single-use CSRF checks. The model includes
+those error branches and witnesses; sign-in has no seed output. `commit_succeeded`
+is the phase-local publication premise for preparation/retry (including shared
+nonce publication), not an assertion that a new factor INSERT succeeded. Failed
+or unknown storage commits return 503, clear the pending state and release no
+seed or proof. The disclosed seed alone cannot produce a session. Sign-in never
+performs initial enrollment, and self-service enrollment never issues a session.
+
+Abstract audit tags summarize concrete `auth.local.totp.*.v1` events: preparation,
+verification, failure, lockout, throttle and committed lifecycle changes. The
+model does not encode their database schema or exact event multiplicity. Lifecycle
+audits commit atomically with enrollment/rotation/revocation; HTTP failure and
+rate observations are separate fail-closed audit writes. The seed, code and
+pending cookie are absent from audit payloads. PostgreSQL rollback tests and
+production-session publication interleavings check these source correspondences;
+they are not proved by the model. Request-shape denials before identifying an
+account are abstract model observations, not claims of a per-account audit row.
+Whole-HTTP implementation refinement remains unproved.
+
+`compare6_functional` proves byte-vector equality. The fixed-operation and trace
+lemmas establish six abstract byte equalities and six accumulations, visiting
+positions 5 through 0 regardless of either input. Expected decimal digits are
+already formatted inputs at the intended boundary; `code6` itself permits all
+byte values, so ASCII validity is not an interface refinement. The production Rust `code_matches`
+function also performs a public length check, decimal formatting, XOR/OR
+accumulation, ASCII validation and a remaining-digit check. Its machine-domain
+functional contract is checked separately by `totp_six_digits`. For a value in
+0..999999 and its six-byte decimal encoding, both predicates express equality
+with that encoding; the Kani oracle also rejects non-ASCII supplied bytes and
+out-of-range expected values. Source inspection shows six reverse iterations,
+with XOR/OR, ASCII accumulation and division in every iteration and no
+mismatch-dependent return. The F* trace coarsens each iteration to one byte
+equality and one accumulation; it is not an extraction or refinement proof of
+the individual Rust operations. Abstract trace length does not establish native
+instruction counts or physical constant time.
+
+Request validity, authorization, commit success and the released verification
+result are premises supplied by a caller. The model does not prove Origin/CSRF
+checks, password freshness, HTTP rendering and logging correspondence, SQL
+atomicity or replay-floor persistence, HMAC correctness, provider timing or
+compiled-code timing. Seed rendering and the concrete handlers require separate
+source review and integration tests. The model adds no assumed provider axioms
+and does not close the existing broader ceremony and deployment obligations.
+Matrix row 6238-003 remains partial. Both module files are required in pass 2b;
+per-module admission, graph consistency and existing assumption qualification
+remain separate gates with their existing limits.
+
 ## Offline WebAuthn interpretation and verification
 
 The required local-authenticator-state harnesses call production functions

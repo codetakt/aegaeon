@@ -21,6 +21,13 @@ build copy and have separate temporary directories and logs. Admission and
 graph reconstruction run after both workers succeed. The Darwin Nix build and the plain
 shell entry point run the same five passes serially.
 
+The TOTP ceremony information-flow interface and implementation
+(`LocalAuth.InfoFlow.fsti` and `.fst`) are both required inputs of pass 2b.
+Their paired admission uses the same source, result and dependency checks as
+other modules. A runner regression omits the module result despite exit status
+zero and requires rejection. This wiring does not prove the model's
+correspondence to HTTP handlers or native timing.
+
 ## Expected-rejection controls
 
 The Redis flag and authorization revision fixtures run through the same

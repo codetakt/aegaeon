@@ -178,3 +178,37 @@ async fn pg_security_budgets_transaction_outcomes() -> anyhow::Result<()> {
     let cleanup = fixture.finish().await;
     result.and(cleanup)
 }
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; TOTP exponential backoff"]
+async fn pg_totp_backoff_is_shared_atomic_bounded_and_cleaned() -> anyhow::Result<()> {
+    let fixture = Fixture::new().await?;
+    let result=async {
+        let namespace=RuntimeStateNamespace::from_environment_id(Uuid::new_v4());
+        let first=fixture.limiter(&namespace);
+        let second=fixture.limiter(&namespace);
+        for seconds in [1u64,2,4,8,16,32,64] {
+            let key=format!("totp:{seconds}");
+            anyhow::ensure!(first.clone().try_check_backoff_all_async(vec![key.clone()],seconds).await.map_err(anyhow::Error::msg)?);
+            anyhow::ensure!(!second.clone().try_check_backoff_all_async(vec![key],seconds).await.map_err(anyhow::Error::msg)?);
+        }
+        anyhow::ensure!(first.clone().try_check_backoff_all_async(vec!["invalid".into()],0).await.is_err());
+        anyhow::ensure!(first.clone().try_check_backoff_all_async(vec!["invalid".into()],65).await.is_err());
+        let keys=vec!["ip".into(),"device".into(),"account".into()];
+        anyhow::ensure!(first.clone().try_check_backoff_all_async(keys,64).await.map_err(anyhow::Error::msg)?);
+        for exhausted in ["ip","device","account"] {
+            anyhow::ensure!(!second.clone().try_check_backoff_all_async(vec![exhausted.into(),"unused".into()],64).await.map_err(anyhow::Error::msg)?);
+        }
+        anyhow::ensure!(first.clone().try_check_backoff_all_async(vec!["unused".into()],64).await.map_err(anyhow::Error::msg)?);
+        let rows:i64=sqlx::query_scalar("SELECT count(*) FROM aegaeon.runtime_security_budgets").fetch_one(&fixture.pool).await?;
+        anyhow::ensure!(rows==11,"invalid or rejected operations introduced extra buckets");
+        sqlx::query("UPDATE aegaeon.runtime_security_budgets SET expires_at=clock_timestamp()-interval '1 second'").execute(&fixture.pool).await?;
+        first.clone().cleanup_async().await.map_err(anyhow::Error::msg)?;
+        let rows:i64=sqlx::query_scalar("SELECT count(*) FROM aegaeon.runtime_security_budgets").fetch_one(&fixture.pool).await?;
+        anyhow::ensure!(rows==0,"ordinary limiter cleanup must remove TOTP buckets");
+        anyhow::ensure!(second.try_check_backoff_all_async(vec!["ip".into(),"device".into(),"account".into()],1).await.map_err(anyhow::Error::msg)?);
+        Ok(())
+    }.await;
+    let cleanup = fixture.finish().await;
+    result.and(cleanup)
+}

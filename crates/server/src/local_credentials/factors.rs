@@ -18,6 +18,8 @@ pub use totp::{SeedAlgorithm, TotpAttempt, TotpPolicy, WrappingKey, WrappingKeys
 pub enum FactorError {
     #[error("invalid or stale factor")]
     Invalid,
+    #[error("retirement would remove a required sign-in method")]
+    RetirementDenied,
     #[error("factor store unavailable")]
     Unavailable,
     #[error("signature counter exhausted")]

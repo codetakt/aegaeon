@@ -6806,10 +6806,47 @@ global:
   - crates/pure/src/local_auth/tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   - crates/server/src/local_credentials/factors/tests.rs
+  - crates/server/src/local_credentials/factors/tests/authorized_totp.rs
+  - crates/server/src/web/local_totp/tests/http.rs
+  - crates/server/src/web/local_totp/tests/http/lifecycle.rs
+  - crates/server/src/web/local_totp/tests/http/transaction_failures.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - PostgreSQL tests exercise account replay and lockout across enrollment, rotation and revocation. Mounted ceremony verification remains open in Issue 531.
+  - PostgreSQL tests exercise account replay and lockout across enrollment, rotation and revocation. Mounted native HTML forms are implemented, with targeted HTTP, PostgreSQL and Redis test paths listed above. Whole-ceremony closure and deployment qualification under Issue 531 remain separate obligations.
+- id: 6238-003
+  section: 'RFC 6238 local ceremony information-flow profile'
+  requirement: Local policy
+  description: Keep modeled public log, error and control observations independent of secrets after an explicit verification-result release, and compare six bytes with an input-independent abstract operation trace.
+  module: fstar/local_auth/LocalAuth.InfoFlow.fst
+  proof:
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.InfoFlow.fst
+    lemma: public_noninterference
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.InfoFlow.fst
+    lemma: recovery_and_session_secrets_are_never_released
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.InfoFlow.fst
+    lemma: enrollment_release_requires_authorization
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.InfoFlow.fst
+    lemma: compare6_functional
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.InfoFlow.fst
+    lemma: compare6_fixed_operations
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.InfoFlow.fst
+    lemma: compare6_trace_independent
+  tests:
+  - tests/ci/test_fstar_runner.py
+  ci_check: verify-fstar
+  status: partial
+  notes:
+  - The model explicitly releases a verification-result Boolean and an authorized enrollment seed through a private response channel. In the seed-preparation phase, commit_succeeded is a phase-local admission and publication premise for fresh primary authentication (plus old-factor proof for rotation) and committed shared-nonce publication; it does not mean a new factor INSERT has committed. Actual new-seed display precedes possession confirmation and factor insertion. Seed display is an authorized disclosure, not a claim that seeds are never output.
+  - The private response may redisplay the authorized pending seed on 401 or 429 retries and during Rotate confirmation. retry_disclosure_is_nonvacuous witnesses that release. public_noninterference is a type-level property for a fixed operation, public context and released verification result. It constrains modeled public observations for arbitrary seeds, recovery plaintext and session keys, without asserting that every HTTP path refines the model.
+  - The comparison model takes six already formatted bytes and counts six abstract equalities and accumulations. Rust decimal formatting, ASCII validation and truncation are separately checked by totp_six_digits; neither proof establishes HMAC correctness, provider or compiled-code constant time, durable SQL behavior, or HTTP implementation refinement.
+  - Both interface and implementation are required in pass 2b of verify-fstar. Per-module admission and assumption-graph checks remain mandatory; the runner test establishes fail-closed wiring only.
 - id: global-ORG-RECOVERY-HISTORY
   section: Aegaeon recovery history profile
   requirement: project-profile

@@ -44,6 +44,7 @@ if (name == "python3" and args[:1] != ["scripts/tests/check_postgresql_version.p
     and not cleanup_control):
     os.execv(sys.executable, [sys.executable, *args])
 record = {"tool": name, "args": args,
+          "chromium": os.environ.get("AEGAEON_CHROMIUM"),
           "urls": {k: os.environ.get(k) for k in json.loads(os.environ["URL_KEYS"])}}
 with open(os.environ["DRIVER_LOG"], "a") as f:
     f.write(json.dumps(record) + "\n")
@@ -132,7 +133,7 @@ finally:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "commands.jsonl"
-            for name in ("docker", "cargo", "atlas", "psql", "python3"):
+            for name in ("docker", "cargo", "atlas", "psql", "python3", "chromium"):
                 path = root / name
                 path.write_text(f"#!{sys.executable}\n" + MOCK)
                 path.chmod(0o755)
@@ -319,6 +320,20 @@ finally:
                     self.assertEqual(len(cleaned), 0 if confirmation else 1)
                     downs = [r for r in rows if r["tool"] == "docker" and "down" in r["args"]]
                     self.assertEqual(len(downs), int(not test_status and not confirmation))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux Chromium supplier")
+    def test_mixed_other_passes_chromium_to_test_process(self) -> None:
+        for configured in ("", "/pinned/bin/chromium"):
+            with self.subTest(configured=configured):
+                rows = self.run_scope("mixed-other", AEGAEON_CHROMIUM=configured)
+                selected = [row for row in rows if CASES[2] in self.selected(row)]
+                self.assertEqual(len(selected), 1)
+                path = selected[0]["chromium"]
+                if configured:
+                    self.assertEqual(path, configured)
+                else:
+                    self.assertTrue(Path(path).is_absolute())
+                    self.assertEqual(Path(path).name, "chromium")
 
     def test_mixed_uses_only_the_selected_test_redis(self) -> None:
         records = self.run_scope("all")

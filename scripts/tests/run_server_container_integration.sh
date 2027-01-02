@@ -41,6 +41,19 @@ export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 export CC_x86_64_unknown_linux_gnu="${CC_x86_64_unknown_linux_gnu:-clang}"
 export CXX_x86_64_unknown_linux_gnu="${CXX_x86_64_unknown_linux_gnu:-clang++}"
 
+# The mixed database lane drives the native TOTP forms in a real browser.
+if [[ $(uname -s) == Linux && -z ${AEGAEON_CHROMIUM:-} ]]; then
+	case "$SCOPE" in
+	all | mixed | mixed-other)
+		AEGAEON_CHROMIUM=$(command -v chromium) || {
+			echo "Chromium is required for the mixed browser tests" >&2
+			exit 1
+		}
+		export AEGAEON_CHROMIUM
+		;;
+	esac
+fi
+
 if [[ ${1:-} == "--no-run" ]]; then
 	exec cargo test -p aegaeon-server --lib --test dcr_database_test --no-run
 fi

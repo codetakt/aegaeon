@@ -37,6 +37,8 @@ pub(crate) mod hosted;
 pub(crate) mod hosted_oauth;
 mod hosted_page;
 mod local_auth;
+mod local_totp;
+pub use local_totp::TotpKeys;
 mod local_auth_audit;
 mod local_auth_recovery;
 mod local_auth_support;

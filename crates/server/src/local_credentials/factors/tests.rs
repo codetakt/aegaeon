@@ -74,6 +74,7 @@ fn test_policy() -> TotpPolicy<'static> {
             previous: &[],
         },
         compatibility: Default::default(),
+        skew_steps: 1,
         max_failures: n(3),
         lockout_seconds: n(120),
     }
@@ -591,3 +592,5 @@ async fn pg_local_factor_management_containment() -> anyhow::Result<()> {
 
 mod recovery_notifications;
 mod revision_saturation;
+
+mod authorized_totp;

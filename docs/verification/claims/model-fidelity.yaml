@@ -168,6 +168,7 @@ modules:
   fstar/revocation/Revocation.fst: faithful
   fstar/stepup/StepUp.fst: simplified
   fstar/local_auth/LocalAuth.State.fst: simplified
+  fstar/local_auth/LocalAuth.InfoFlow.fst: simplified
   fstar/token/Bearer.Policy.fst: faithful
   fstar/token/Bearer.fst: faithful
   fstar/token/Bearer_validation.fst: toy-stub
