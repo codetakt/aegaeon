@@ -65,6 +65,7 @@ async fn select(
         &mut tx,
         SelectionInput {
             local_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+            role_backup: &crate::local_auth_role_assurance::RoleBackupPolicy::default(),
             original: root,
             authenticated: &root.ceiling.binding,
             request: &request,
@@ -91,6 +92,7 @@ async fn current(
         &root.ceiling.binding,
         now,
         &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+        &crate::local_auth_role_assurance::RoleBackupPolicy::default(),
     )
     .await?;
     tx.commit().await?;
@@ -185,7 +187,8 @@ async fn shared_redis_organizations_support_grants_policy_disable_stays_revocabl
                 &root,
                 &root.ceiling.binding,
                 140,
-                &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default()
+                &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+                &crate::local_auth_role_assurance::RoleBackupPolicy::default(),
             )
             .await
             .is_err());

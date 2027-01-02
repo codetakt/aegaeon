@@ -222,6 +222,14 @@ async fn build_server_runtime_with_inputs(
     bootstrap_config: BootstrapConfig,
     observed: Option<organization_runtime::Startup>,
 ) -> Result<BuiltServerRuntime> {
+    // #581: mount ceremony completions before the active configuration and
+    // its password-recovery guard are validated.
+    if crate::local_auth_ceremonies::mount_local_totp_from_env().map_err(anyhow::Error::msg)? {
+        info!("TOTP sign-in mounted as a password-reset completion ceremony");
+    }
+    if crate::local_auth_ceremonies::mount_local_webauthn_from_env().map_err(anyhow::Error::msg)? {
+        info!("security-key sign-in mounted as a password-reset completion ceremony");
+    }
     let (server_config, db_pool, database_runtime_config) = hydrate_database_runtime(
         bootstrap_config,
         &startup_issuer_host,

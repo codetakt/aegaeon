@@ -4870,6 +4870,7 @@ rfc_9470:
   - "Request Objects supply acr_values/max_age; PAR rejects authorization parameters outside the signed object (RFC 9126 section 3)."
   - "The challenge protocol is wired to authorization (issue and single-use consume) and local authentication (completion with successor-session handoff)."
   - "Local browser sessions wire into the internal five-profile ordered ACR dominance lattice and orthogonal phishing-resistant capability (Issue 579, emitting the actually achieved ACR per OIDC Core §2 and keeping federated/upstream sessions exact-match only); Issue 572 loads declared multi-profile configuration with legacy_password_only as the fallback when the local-authentication document is absent. That configuration connection does not establish mounted multi-factor ceremonies or deployment qualification. Discovery advertises claims_parameter_supported=false; OIDC Core §5.5.1.1 essential claims.id_token.acr rules apply if claims support is ever enabled."
+  - "Issue 581 slice 2: local sign-in transfers a bound completion only when stepup_completion_accepted holds for the achieved profile, selected ACR, primary-factor auth_time against a positive max_age and the server-resolved roleDisallowBackupEligible assurance; the authorization gate and selected Organizations authority recheck that role assurance against live WebAuthn BE. Unit tests and mutants cover the pure decision; HTTP/PostgreSQL tests on a disposable database cover role escalation on the plain, prompt=none, step-up, consent POST and reauthentication-resumption paths. No status or proof claim changes."
 
 - id: 9470-101
   requirement: MUST
@@ -4949,6 +4950,7 @@ rfc_9470:
   - as
   notes:
   - "Unmet step-up issues a bound challenge before local login; authorization proceeds only after fresh-login satisfaction or completed-challenge consumption."
+  - "Issue 581 adds defense in depth outside the cited proofs: completion transfer is conditional on the new local authentication, and a configured roleDisallowBackupEligible role keeps the gate unsatisfied for BE=1 or unknown-BE WebAuthn sessions. prompt=none still returns login_required. These server paths are not modeled by StepUp.fst or stepup_soundness.spthy."
   - "The simplified StepUp.fst model and stepup_acr_enforcement.spthy align the five-profile ordered ACR dominance lattice and orthogonal phishing-resistant requirement without expanding the paused product-wide claim; Issue 572 connects declared configuration to runtime policy, with the legacy fallback preserved. Management mutation step-up still lacks the stronger exact-target binding tracked by Issue 315, and the local-auth action enum is not connected to the canonical v1 grant evaluator (Issue 314); the cited proofs do not discharge those boundaries."
 
 rfc_9701:
@@ -6613,6 +6615,7 @@ global:
   status: partial
   notes:
   - PostgreSQL tests check immutable backup eligibility and backup state publication after verified assertions. The mounted handlers use the same verifier and account transaction. Ceremony lemmas assume abstract providers and storage.
+  - Issue 581 reads the stored backup_eligible of the exact contributing credential revision for roleDisallowBackupEligible rechecks; a missing or revoked row is unknown BE and fails closed. The mounted WebAuthn ceremonies (#577) and the live-session /authorize recheck use the same held-role condition (membership state other than removed).
 - id: WEBAUTHN-004
   section: 'WebAuthn assertion verification, local signature counter policy'
   requirement: Local policy
@@ -6814,9 +6817,13 @@ global:
   - crates/server/src/local_credentials/authority.rs
   - crates/server/src/web/auth_session_flow.rs
   - crates/server/src/web/authorize_endpoint/session.rs
+  - crates/pure/src/local_auth/continuation/tests.rs
+  - crates/server/src/local_auth_ceremonies.rs
+  - crates/server/src/local_auth_role_assurance.rs
   ci_check: kani-verification
   status: partial
   notes:
+  - Issue 581 slices 1-2 add mounted-ceremony admission for password recovery and contact verification on try_effective_local_auth_policy (a conversion failure is refused), PasswordReset x PasswordPlusTotp registration when the TOTP keyring is present at startup, a one-call PasswordPlusSecurityKey mount hook for #577, passkey-only reset refusal at token issuance, redemption and recovery-budget delivery, and server-resolved roleDisallowBackupEligible rechecks. Evidence is pure unit tests, mutants, SQL checks and HTTP/PostgreSQL escalation tests; the Kani harnesses and F* models do not cover continuation admission or role rechecks.
   - Pure lattice, relaxation classifier, typed v2 LocalCredentialAuthority five-profile/factor/AMR binding, and two-axis revocation propagation (#579/#571/#580); Issue 572 connects management policy/configuration, offline trust ingestion and serving-replica synchronization, with lifecycle-role/current-session authorization, exact If-Match and asymmetric step-up gates. Its local-auth registry-v2 identifiers still require canonical v1 grant-evaluator integration (#314), and exact mutation-target binding remains under #315; mounted WebAuthn/TOTP/recovery ceremonies (#576-#578/#581), complete runtime acceptance and final closure (#573) remain open under Issue 531. is_policy_relaxation flags single-step ACR swaps, bidirectional reassignments, in-place ACR renames on enabled profiles, and duplicate enabled ACR mappings for #315 gating; LocalCredentialAuthority v2 binds achieved_profile, verified RFC 8176 amr, and 1..=2 (kind, factor_id, security_revision) entries across sessions, codes, tokens, consents, Organizations, hosted entry, and contacts (rejecting unbound local sessions in production and under all non-legacy policies, and enforcing acr_for_profile(achieved_profile) == session_acr plus PasskeyUv amr parity on every live check while pure legacy_password_only mode preserves pre-#579 omitted-request / exact-match compatibility).
   - Discovery advertises claims_parameter_supported=false; voluntary acr_values emit the actually achieved ACR (OIDC Core §2) and federated/upstream sessions remain separately attributable exact-match only.
 - id: 6238-002
@@ -6846,6 +6853,7 @@ global:
   status: partial
   notes:
   - PostgreSQL tests exercise account replay and lockout across enrollment, rotation and revocation. Mounted native HTML forms are implemented, with targeted HTTP, PostgreSQL and Redis test paths listed above. Whole-ceremony closure and deployment qualification under Issue 531 remain separate obligations.
+  - Issue 581 registers TOTP sign-in as a password-reset completion only when AEGAEON_TOTP_WRAPPING_KEYS is present at startup, after #576 R2 limited sign-in to an already enrolled factor. The reset-then-TOTP HTTP path is not yet tested end to end.
 - id: 6238-003
   section: 'RFC 6238 local ceremony information-flow profile'
   requirement: Local policy

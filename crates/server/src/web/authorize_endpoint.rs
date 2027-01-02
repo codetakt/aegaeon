@@ -1,6 +1,8 @@
 mod consent;
 mod hosted;
 mod issue;
+#[cfg(test)]
+mod role_recheck_tests;
 mod session;
 
 pub(super) use consent::submit as consent_submit;

@@ -11,6 +11,7 @@ pub(crate) struct Runtime<'a> {
     pub admission: &'a Admission,
     pub issuer: &'a str,
     pub local_policy: aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    pub role_backup: crate::local_auth_role_assurance::RoleBackupPolicy,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -152,6 +153,7 @@ impl Retained {
                 binding,
                 self.selected.issued_at,
                 &runtime.local_policy,
+                &runtime.role_backup,
             )
             .await?,
         )?;

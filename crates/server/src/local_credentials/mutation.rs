@@ -11,7 +11,24 @@ use super::types::{
     RedeemedRecoveryToken,
 };
 
-pub(crate) async fn has_active_password_credential(
+/// Whether a password reset may act on `user_id` (#321/#581 F-6): only an
+/// active account that already holds an `ACTIVE` password row qualifies. A
+/// passkey-only or otherwise password-less account is refused, so a reset
+/// never creates the first password credential.
+pub(crate) async fn password_reset_permitted(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    use aegaeon_pure::local_auth::continuation::{reset_permitted, ResetTarget};
+    let target = if has_active_password_credential(tx, user_id).await? {
+        ResetTarget::HasPassword
+    } else {
+        ResetTarget::NoPassword
+    };
+    Ok(reset_permitted(target))
+}
+
+async fn has_active_password_credential(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
@@ -49,7 +66,7 @@ pub async fn issue_recovery_token(
 ) -> Result<IssuedRecoveryToken, sqlx::Error> {
     super::environment::ensure_user_if_scoped(tx, user_id).await?;
     if purpose == RecoveryTokenPurpose::PasswordReset
-        && !has_active_password_credential(tx, user_id).await?
+        && !password_reset_permitted(tx, user_id).await?
     {
         return Err(sqlx::Error::Protocol(
             "password reset requires an existing active password credential".into(),
@@ -425,8 +442,11 @@ WHERE id = $1
                 upsert_password_credential(&mut tx, end_user_id, new_password_hash).await?;
             }
             RecoveryTokenPurpose::PasswordReset => {
-                if !rotate_active_password_credential(&mut tx, end_user_id, new_password_hash)
-                    .await?
+                // Apply boundary: recheck under the row locks; a reset only
+                // replaces an existing password and never inserts one.
+                if !password_reset_permitted(&mut tx, end_user_id).await?
+                    || !rotate_active_password_credential(&mut tx, end_user_id, new_password_hash)
+                        .await?
                 {
                     tx.rollback().await?;
                     return Ok(None);

@@ -1,6 +1,6 @@
 # Durable step-up challenges
 
-Last updated: 2026-11-05
+Last updated: 2027-01-01
 
 Status: current implementation baseline
 
@@ -40,6 +40,42 @@ produce a completed successor. The current flow can leave an unused original
 completion or pending successor; their expiry and the authorization gate bound
 their use. HTTP delivery is not exactly once. Diagnostics retain request/challenge
 correlation and fixed error categories without bearer IDs or opaque backend errors.
+
+## Local ceremony conditions (#581)
+
+A local sign-in transfers a bound completion only when the new authentication
+satisfies the request under `stepup_completion_accepted`: the achieved profile
+meets the Environment policy and selected ACR, the session's primary-factor
+`auth_time` meets a positive `max_age`, and the subject's server-resolved role
+assurance still holds. A multi-factor sign-in keeps the first factor's time as
+`auth_time`; `max_age=0` remains enforced by the gate's fresh re-authentication
+marker. Withholding a transfer never issues a session ACR; the gate rechecks
+and `prompt=none` still returns `login_required`.
+
+`localAuthentication.passkey.roleDisallowBackupEligible` is enforced from
+server state only. During a hosted WebAuthn ceremony, after a ceremony, when
+an existing local session is rechecked at `/authorize`, and at the step-up gate
+the role keys come from the subject's non-removed memberships; at selected
+Organizations issuance and use they come from the server-computed decision. A
+listed role refuses a WebAuthn authority whose live credential row is `BE=1`,
+missing or revoked. A role granted after sign-in or after a challenge was
+issued is therefore refused at completion and again at use: the live-session
+recheck drops such a session before any step-up decision, so a plain request,
+`prompt=none` (`login_required`), `acr_values` and `max_age` step-up all
+require a fresh sign-in that the ceremony itself refuses for a `BE=1` key. An
+empty list performs no extra query.
+
+Migration note: with the #581 guard, password recovery and contact
+verification admit an extended local-authentication policy only through a
+mounted completion ceremony, and a document whose local policy cannot be
+converted is refused. A previously accepted configuration with
+`minimumProfile` above `passwordOnly` and `defaultAcr` equal to
+`localPasswordAcr` is now refused, because no completion can satisfy both
+after a reset. Correct `defaultAcr` or the minimum before upgrading. TOTP is
+mounted for password reset only when `AEGAEON_TOTP_WRAPPING_KEYS` is present
+at startup, and password plus security key only when
+`AEGAEON_WEBAUTHN_CEREMONY_KEYS` is present; processes started without the
+corresponding keys keep refusing such policies.
 
 ## Resources and recovery
 

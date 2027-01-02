@@ -91,6 +91,7 @@ pub(super) async fn current(
     let offer = if let Some(link) = invitation {
         let runtime = invitations::delegated::Runtime {
             local_policy: state.cfg.effective_local_auth_policy(),
+            role_backup: state.cfg.local_auth_role_backup.clone(),
             store: &state.tokens.store,
             issuer: &state.issuer,
             admission: &admission.0,

@@ -1,6 +1,7 @@
 //! Explicit Environment policy; absence disables password recovery.
 use crate::management::types::PolicyDocument;
 use crate::organizations::AuthorityError;
+use aegaeon_pure::local_auth::continuation::{Continuation, MountedCeremonies};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -16,9 +17,21 @@ pub struct Configuration {
 
 impl Configuration {
     /// # Errors
-    /// Refuses unknown versions, unbounded proof lifetimes and
-    /// authentication policies requiring an unimplemented stronger factor.
+    /// Refuses unknown versions, unbounded proof lifetimes and authentication
+    /// policies that no mounted password-based ceremony can complete after a
+    /// reset (#581).
     pub fn validate(&self, policy: &PolicyDocument) -> Result<(), AuthorityError> {
+        self.validate_with(
+            policy,
+            crate::local_auth_ceremonies::mounted(Continuation::PasswordReset),
+        )
+    }
+
+    pub(crate) fn validate_with(
+        &self,
+        policy: &PolicyDocument,
+        mounted: MountedCeremonies,
+    ) -> Result<(), AuthorityError> {
         if self.version != 1
             || self.environment_id.is_nil()
             || !(60..=900).contains(&self.proof_ttl_seconds)
@@ -27,13 +40,9 @@ impl Configuration {
                 .budget_key_sha256
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || policy
-                .default_acr
-                .as_ref()
-                .is_some_and(|required| Some(required) != policy.local_password_acr.as_ref())
         {
             return Err(AuthorityError::Invalid);
         }
-        Ok(())
+        crate::local_auth_ceremonies::admit(policy, mounted, Continuation::PasswordReset)
     }
 }

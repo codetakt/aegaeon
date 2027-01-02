@@ -1,6 +1,6 @@
 # Model Fidelity Register
 
-Last updated: 2026-12-28
+Last updated: 2027-01-01
 
 Status: current implementation baseline
 
@@ -1007,7 +1007,17 @@ request and mutation-content binding remains under #315. Neither boundary is
 closed by the action enum, a green SQL suite or an ordinary management request.
 
 The hosted WebAuthn ceremonies enforce the role-based backup eligibility
-and two-authenticator settings. Continuing role checks belong to #581. Optional offline
+and two-authenticator settings. The #581 candidate continues the
+`roleDisallowBackupEligible` check on the server: after a local ceremony before
+a step-up completion is transferred, at every live `/authorize` session reuse
+(including resumption after reauthentication and the consent POST), at the
+authorization step-up gate, and at selected Organizations issuance and use.
+Role keys come from current membership rows (any state other than `removed`)
+or the server-computed decision, and the backup-eligibility fact from the exact
+live WebAuthn credential row (missing or revoked rows fail closed). That
+evidence is pure unit tests, mutants, SQL checks of the query shapes and
+HTTP/PostgreSQL escalation tests on a disposable database; no Kani harness,
+F* module or Tamarin model represents the role recheck. Optional offline
 trust failures evict the affected Environment's trust inputs and are measured;
 unrelated authentication does not lose readiness. Required hardware trust still
 fails closed at startup and during periodic verification.

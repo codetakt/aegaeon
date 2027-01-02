@@ -110,7 +110,7 @@ async fn current_admitted(
                 return Ok(None);
             }
         }
-        if !selected::is_current(&mut tx, authority, original, &binding, now, &state.cfg.effective_local_auth_policy())
+        if !selected::is_current(&mut tx, authority, original, &binding, now, &state.cfg.effective_local_auth_policy(), &state.cfg.local_auth_role_backup)
             .await
             .map_err(|_| unavailable(state))?
         {

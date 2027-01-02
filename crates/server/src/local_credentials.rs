@@ -20,10 +20,10 @@ pub use self::fresh::FreshLocalAuthentication;
 pub use self::identity::{normalize_email, normalize_subject};
 #[cfg(test)]
 use self::identity::{normalize_login_identifier, LoginIdentifier};
-pub(crate) use self::mutation::{has_active_password_credential, recovery_token_is_eligible};
 pub use self::mutation::{
     issue_recovery_token, redeem_recovery_token, revoke_password_credential, revoke_recovery_token,
 };
+pub(crate) use self::mutation::{password_reset_permitted, recovery_token_is_eligible};
 pub(crate) use self::password::verify_password_or_dummy;
 pub use self::password::{
     hash_password, validate_password, verify_password, MAX_PASSWORD_BYTES, MIN_PASSWORD_BYTES,

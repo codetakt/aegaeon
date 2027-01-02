@@ -1,6 +1,7 @@
 //! Explicit Environment contact verification, independent of signup/recovery.
 use crate::management::types::PolicyDocument;
 use crate::organizations::AuthorityError;
+use aegaeon_pure::local_auth::continuation::{Continuation, MountedCeremonies};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -24,19 +25,27 @@ pub enum Authentication {
 
 impl Configuration {
     /// # Errors
-    /// Refuses unsupported versions, bounds and stronger default
-    /// authentication requirements that a local password cannot satisfy.
+    /// Refuses unsupported versions, bounds and default authentication
+    /// requirements that no mounted fresh re-authentication ceremony can
+    /// satisfy (#581).
     pub fn validate(&self, policy: &PolicyDocument) -> Result<(), AuthorityError> {
+        self.validate_with(
+            policy,
+            crate::local_auth_ceremonies::mounted(Continuation::ContactVerification),
+        )
+    }
+
+    pub(crate) fn validate_with(
+        &self,
+        policy: &PolicyDocument,
+        mounted: MountedCeremonies,
+    ) -> Result<(), AuthorityError> {
         if self.version != 1
             || self.environment_id.is_nil()
             || !(60..=900).contains(&self.proof_ttl_seconds)
-            || policy
-                .default_acr
-                .as_ref()
-                .is_some_and(|required| Some(required) != policy.local_password_acr.as_ref())
         {
             return Err(AuthorityError::Invalid);
         }
-        Ok(())
+        crate::local_auth_ceremonies::admit(policy, mounted, Continuation::ContactVerification)
     }
 }

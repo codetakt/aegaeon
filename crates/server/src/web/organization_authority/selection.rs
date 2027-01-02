@@ -39,6 +39,7 @@ pub(in crate::web) async fn select(
             &mut tx,
             selected::SelectionInput {
                 local_policy: &state.cfg.effective_local_auth_policy(),
+                role_backup: &state.cfg.local_auth_role_backup,
                 original,
                 authenticated,
                 request,

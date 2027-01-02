@@ -237,27 +237,101 @@ pub(in crate::web) async fn recheck_live_local_session(
             .map_err(|err| {
                 auth_session_store_lookup_error_response(issuer_base, &err.to_string())
             })?;
+    let roles = &state.cfg.local_auth_role_backup;
     let live_res = match conn.as_mut() {
-        Ok(c) => {
-            local
-                .current_under_policy_on(
-                    c,
-                    &session.user_id,
-                    Some(local_auth_policy),
-                    Some(authenticated_at),
-                    false,
-                )
-                .await
-        }
-        Err(err) => Err(err),
+        Ok(c) => match local
+            .current_under_policy_on(
+                c,
+                &session.user_id,
+                Some(local_auth_policy),
+                Some(authenticated_at),
+                false,
+            )
+            .await
+        {
+            // #581-H1: a live session is also rechecked against the roles
+            // the subject holds now, so a role granted after sign-in (or
+            // during a step-up whose completion issued a fresh session)
+            // cannot be satisfied by a backup-eligible or unknown-BE
+            // credential on any authorization path.
+            // A storage failure of this read is `503 temporarily_unavailable`
+            // and never a usable or a dropped session; only a successful
+            // read that refuses the role drops the session (re-authentication).
+            Ok(true) if !roles.is_empty() => crate::local_auth_role_assurance::held_roles_permit(
+                c,
+                local_auth_policy,
+                roles,
+                local,
+            )
+            .await
+            .map(|holds| {
+                if holds {
+                    LiveLocalSession::Current
+                } else {
+                    LiveLocalSession::RoleAssuranceUnsatisfied
+                }
+            })
+            .map_err(|_| LiveRecheckError::RoleAssurance),
+            Ok(true) => Ok(LiveLocalSession::Current),
+            Ok(false) => Ok(LiveLocalSession::Stale),
+            Err(err) => Err(LiveRecheckError::Session(err)),
+        },
+        Err(err) => Err(LiveRecheckError::Session(err)),
     };
     conn.release().await;
-    let live = live_res
-        .map_err(|err| auth_session_store_lookup_error_response(issuer_base, &err.to_string()))?;
-    if !live {
-        *current_session = None;
+    let live = live_res.map_err(|err| match err {
+        LiveRecheckError::Session(err) => {
+            auth_session_store_lookup_error_response(issuer_base, &err.to_string())
+        }
+        LiveRecheckError::RoleAssurance => role_assurance_recheck_error_response(issuer_base),
+    })?;
+    match live {
+        LiveLocalSession::Current => {}
+        LiveLocalSession::Stale => *current_session = None,
+        LiveLocalSession::RoleAssuranceUnsatisfied => {
+            crate::metrics_integration::MetricsIntegration::with_global(|metrics| {
+                metrics.record_stepup_event("role_assurance_unsatisfied");
+            });
+            tracing::info!(
+                event = "session_role_assurance_unsatisfied",
+                "local session does not satisfy the subject's current role assurance"
+            );
+            *current_session = None;
+        }
     }
     Ok(())
+}
+
+/// Outcome of the live recheck of a local browser session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveLocalSession {
+    Current,
+    Stale,
+    RoleAssuranceUnsatisfied,
+}
+
+/// Which read of the live recheck failed.
+enum LiveRecheckError {
+    Session(sqlx::Error),
+    RoleAssurance,
+}
+
+/// The role-assurance read could not be completed: the session is neither
+/// used nor treated as refused (#581-H1).
+fn role_assurance_recheck_error_response(issuer_base: &str) -> Response {
+    tracing::error!(
+        operation = "session_role_recheck",
+        "local session role assurance recheck failed"
+    );
+    crate::metrics_integration::MetricsIntegration::with_global(|metrics| {
+        metrics.record_stepup_event("role_assurance_unavailable");
+    });
+    no_cache_json_error_with_iss(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "temporarily_unavailable",
+        Some("role assurance recheck unavailable"),
+        issuer_base,
+    )
 }
 
 pub(super) async fn resolve_authorize_session_state(
@@ -444,6 +518,54 @@ async fn try_advance_stepup_challenge(
     Ok(StepUpGateStoreOutcome::Issued(challenge))
 }
 
+/// Recheck `roleDisallowBackupEligible` against the subject's roles as
+/// currently resolved on the server (#581 F-3). A role granted after a
+/// challenge was issued, or a synced or unknown-BE WebAuthn credential, keeps
+/// the step-up unsatisfied. Without a configured role list nothing is read.
+async fn stepup_role_assurance_holds(
+    state: &AppState,
+    ctx: &AuthorizeRequestContext,
+    local_auth_policy: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    session: &AuthorizeSessionState,
+    issuer_base: &str,
+) -> Result<bool, Response> {
+    let roles = &state.cfg.local_auth_role_backup;
+    let Some(local) = session.local_authentication.as_ref() else {
+        return Ok(true);
+    };
+    if roles.is_empty() {
+        return Ok(true);
+    }
+    let mut conn =
+        crate::dcr_persistence::admitted_connection::AdmittedConnection::acquire(&state.db_pool)
+            .await
+            .map_err(|err| {
+                stepup_store_operation_error_response(issuer_base, "role_recheck", &err.to_string())
+            })?;
+    let result = match conn.as_mut() {
+        Ok(c) => {
+            crate::local_auth_role_assurance::held_roles_permit(c, local_auth_policy, roles, local)
+                .await
+        }
+        Err(err) => Err(err),
+    };
+    conn.release().await;
+    let holds = result.map_err(|err| {
+        stepup_store_operation_error_response(issuer_base, "role_recheck", &err.to_string())
+    })?;
+    if !holds {
+        crate::metrics_integration::MetricsIntegration::with_global(|metrics| {
+            metrics.record_stepup_event("role_assurance_unsatisfied");
+        });
+        tracing::info!(
+            client_id = %ctx.client_id_for_error,
+            event = "stepup_role_assurance_unsatisfied",
+            "step-up session does not satisfy the subject's current role assurance"
+        );
+    }
+    Ok(holds)
+}
+
 pub(super) async fn authorize_stepup_gate(
     state: &AppState,
     ctx: &AuthorizeRequestContext,
@@ -458,6 +580,9 @@ pub(super) async fn authorize_stepup_gate(
     // or freshness. It may have been completed before the positive age limit.
     let local_auth_policy = state.cfg.effective_local_auth_policy();
     if !authorize_session_satisfies_stepup(&local_auth_policy, ctx, decision, session) {
+        return Ok(false);
+    }
+    if !stepup_role_assurance_holds(state, ctx, &local_auth_policy, session, issuer_base).await? {
         return Ok(false);
     }
     if decision.needs_login {

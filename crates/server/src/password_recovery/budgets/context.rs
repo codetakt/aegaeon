@@ -31,6 +31,11 @@ pub(super) async fn validate(
     if let Some(account) = attempt.account {
         require(account.environment_id() == attempt.environment && account.issuer() == issuer)?;
         require(account.current_on(tx, account.subject(), true).await?)?;
+        // #581 F-6: a reset email is only delivered or verified for an account
+        // that already holds a password row; passkey-only accounts are refused.
+        require(
+            crate::local_credentials::password_reset_permitted(tx, account.end_user_id()).await?,
+        )?;
     }
     let digest = key.digest();
     sqlx::query("INSERT INTO aegaeon.password_recovery_budget_keys(environment_id,key_digest) VALUES($1,$2) ON CONFLICT DO NOTHING")

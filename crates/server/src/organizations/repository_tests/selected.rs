@@ -23,6 +23,7 @@ async fn select_under_policy(
         &mut tx,
         SelectionInput {
             local_policy: policy,
+            role_backup: &crate::local_auth_role_assurance::RoleBackupPolicy::default(),
             original: root,
             authenticated: &root.ceiling.binding,
             request: &AccessRequest {
@@ -54,6 +55,7 @@ async fn current(
         &root.ceiling.binding,
         now,
         &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+        &crate::local_auth_role_assurance::RoleBackupPolicy::default(),
     )
     .await?;
     tx.commit().await?;
@@ -159,7 +161,8 @@ async fn shared_redis_organizations_selected_refuses_tampering_stale_policy_and_
                     &root,
                     &root.ceiling.binding,
                     130,
-                    &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default()
+                    &aegaeon_pure::local_auth::policy::LocalAuthPolicy::default(),
+                    &crate::local_auth_role_assurance::RoleBackupPolicy::default(),
                 )
                 .await,
                 Err(RepositoryError::Storage(sqlx::Error::Protocol(_)))
@@ -301,7 +304,7 @@ async fn shared_redis_organizations_selected_local_policy_changes_reject_retaine
         std::mem::swap(&mut mapped.password_only.acr,&mut mapped.password_plus_totp.acr);
         assert!(select_under_policy(&f,&mapped_root,&mapped).await.is_err());
         let mut tx = f.pool.begin().await?;
-        assert!(!selected::is_current(&mut tx,&retained,&mapped_root,&mapped_root.ceiling.binding,130,&mapped).await?);
+        assert!(!selected::is_current(&mut tx,&retained,&mapped_root,&mapped_root.ceiling.binding,130,&mapped,&Default::default()).await?);
         tx.rollback().await?;
         retained.validate_history_binding(&mapped_root,&mapped_root.ceiling.binding,120)?;
         for change in [0, 1, 2] {
@@ -327,8 +330,8 @@ async fn shared_redis_organizations_selected_local_policy_changes_reject_retaine
             }
             assert!(strict.validate(&["urn:test:acr:pwd".into(), "urn:test:acr:totp".into(), "urn:test:acr:passkey".into()]).is_ok());
             let mut tx = f.pool.begin().await?;
-            assert!(!selected::is_current(&mut tx, &selected, &root, &root.ceiling.binding, 130, &strict).await?);
-            assert!(selected::is_current(&mut tx, &upstream_selected, &upstream, &upstream.ceiling.binding, 130, &strict).await?);
+            assert!(!selected::is_current(&mut tx, &selected, &root, &root.ceiling.binding, 130, &strict, &Default::default()).await?);
+            assert!(selected::is_current(&mut tx, &upstream_selected, &upstream, &upstream.ceiling.binding, 130, &strict, &Default::default()).await?);
             tx.rollback().await?;
             assert!(select_under_policy(&f, &root, &strict).await.is_err());
             assert!(consent::capture_with_local(&f, &consent::request(&f), Some(&local), &strict).await.is_err());

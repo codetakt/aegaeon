@@ -108,17 +108,15 @@ async fn backup_policy(
         return Ok(());
     }
     let policy = &site.ext.passkey;
+    // #581: the same held-role condition as the `/authorize` recheck.
     if policy.disallow_backup_eligible
-        || (!policy.role_disallow_backup_eligible.is_empty()
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM aegaeon.organization_memberships
-          WHERE environment_id=$1 AND end_user_id=$2 AND state='active' AND roles ?| $3)",
-            )
-            .bind(site.state.environment_id)
-            .bind(user)
-            .bind(&policy.role_disallow_backup_eligible)
-            .fetch_one(db)
-            .await?)
+        || crate::local_auth_role_assurance::holds_listed_role(
+            db,
+            site.state.environment_id,
+            user,
+            &policy.role_disallow_backup_eligible,
+        )
+        .await?
     {
         return Err(FactorError::Invalid);
     }
