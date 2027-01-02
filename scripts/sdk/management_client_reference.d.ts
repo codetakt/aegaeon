@@ -1432,11 +1432,11 @@ export type ManagementClient = {
   getLocalAuthTrustStatus(input: {
     teamId?: string | null;
     environmentId: string;
-  }): Promise<LocalAuthTrustStatusResponse>;
+  }): Promise<LocalAuthTrustStatusResponse & { etag: string | null }>;
   listLocalAuthTrustAnchors(input: {
     teamId?: string | null;
     environmentId: string;
-  }): Promise<ListLocalAuthTrustAnchorsResponse>;
+  }): Promise<ListLocalAuthTrustAnchorsResponse & { etag: string | null }>;
   createLocalAuthTrustAnchor(input: {
     teamId?: string | null;
     environmentId: string;
@@ -1512,7 +1512,7 @@ export type ManagementClient = {
     environmentId: string;
     requestId: string;
     stepUpToken?: string | null;
-  }): Promise<RecoveryRequestInspectionResponse>;
+  }): Promise<RecoveryRequestInspectionResponse & { etag: string | null }>;
   issueRecoveryPermit(input: {
     teamId?: string | null;
     environmentId: string;

@@ -93,7 +93,7 @@ impl ManagementState {
         let sessions =
             ManagementSessionStore::from_postgres(&cfg, pool.clone(), runtime_state_namespace)?;
         let local_auth_trust_replica = match (&cfg.local_auth_replica_id, &cfg.local_auth_trust_receipt) {
-            (Some(id), Some(path)) => Some(Arc::new(crate::web::management::local_auth_trust::replica::LocalAuthTrustReplica::from_receipt(id, path)
+            (Some(id), Some(path)) => Some(Arc::new(crate::web::management::local_auth_trust::replica::LocalAuthTrustReplica::from_receipt(id, &cfg.local_auth_expected_replica_ids, path)
                 .map_err(|error| ConfigError::InvalidValue {
                     key: "AEGAEON_LOCAL_AUTH_TRUST_RECEIPT".to_string(), value: "<persistent receipt>".to_string(), reason: error.to_string(),
                 })?)),

@@ -6744,6 +6744,14 @@
         "responses": {
           "201": {
             "description": "Offline DER v2 CRL verified and activated for issuer",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6885,6 +6893,14 @@
         "responses": {
           "201": {
             "description": "Offline FIDO MDS v3.1 snapshot verified, staged, and optionally activated",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7035,6 +7051,14 @@
         "responses": {
           "200": {
             "description": "Staged offline FIDO MDS v3.1 snapshot activated",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7147,6 +7171,14 @@
         "responses": {
           "200": {
             "description": "Pinned MDS and attestation trust anchors",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7264,6 +7296,14 @@
         "responses": {
           "201": {
             "description": "Pinned trust anchor registered",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7433,6 +7473,14 @@
         "responses": {
           "200": {
             "description": "Pinned trust anchor retired",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7555,6 +7603,14 @@
         "responses": {
           "200": {
             "description": "Offline FIDO MDS v3.1, CRL expiry, replica digest agreement, and #315 hygiene status",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8615,6 +8671,14 @@
         "responses": {
           "200": {
             "description": "Exact pending recovery request details (never exposes recovery_session_id)",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag for optimistic concurrency"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

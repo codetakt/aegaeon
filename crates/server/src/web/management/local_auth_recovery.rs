@@ -431,7 +431,7 @@ async fn issue_recovery_permit_inner(
         scope.environment,
         http_req_id,
     )?;
-    let now = current_epoch_i64(http_req_id)?;
+    let now = super::local_auth_trust::locked_epoch(&mut tx, http_req_id).await?;
     // Resolve only the exact request's account, then take the common writer
     // lock before locking its recovery request. Self-service writers take this
     // same account -> request order.
@@ -453,12 +453,12 @@ async fn issue_recovery_permit_inner(
         http_req_id,
     )
     .await?;
-    if inspection.end_user_id != end_user_uuid.to_string() {
-        return Err(management_internal_error(
-            http_req_id,
-            "Recovery account changed",
-        ));
-    }
+    let now = super::local_auth_trust::locked_epoch(&mut tx, http_req_id).await?;
+    require_current_permit(
+        now,
+        inspection.recovery_session_expires_at_epoch_secs,
+        http_req_id,
+    )?;
     let (approved_at_epoch_secs, expires_at_epoch_secs) = approve_and_read_recovery_permit(
         &mut tx,
         pool,
@@ -485,6 +485,11 @@ async fn issue_recovery_permit_inner(
     )
     .await?;
     session_support::confirm_current_session(&mut tx, state, headers, session, http_req_id).await?;
+    require_current_permit(
+        super::local_auth_trust::locked_epoch(&mut tx, http_req_id).await?,
+        expires_at_epoch_secs,
+        http_req_id,
+    )?;
     let commit = commit_management_transaction(tx, http_req_id).await;
     transactions::finish(commit, conn, http_req_id).await?;
 
@@ -496,6 +501,19 @@ async fn issue_recovery_permit_inner(
         expires_at_epoch_secs,
         approval_evidence_id: step_up.evidence_id.to_string(),
     })
+}
+
+fn require_current_permit(now: i64, expires: i64, request_id: &str) -> Result<(), Response> {
+    if now >= expires {
+        return Err(error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Active pending recovery request not found",
+            None,
+            Some(request_id),
+        ));
+    }
+    Ok(())
 }
 
 fn validated_recovery_request_id(raw: &str, http_req_id: &str) -> Result<Uuid, Response> {
@@ -601,6 +619,12 @@ async fn lock_recovery_permit_request(
         true,
     )
     .await?;
+    if inspection.end_user_id != end_user_uuid.to_string() {
+        return Err(management_internal_error(
+            http_req_id,
+            "Recovery account changed",
+        ));
+    }
     Ok((end_user_uuid, inspection))
 }
 

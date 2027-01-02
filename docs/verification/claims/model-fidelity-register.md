@@ -859,8 +859,11 @@ admission profile is bounded and accepts its supported v2 CRL extension profile;
 it does not claim support for every optional X.509 CRL extension.
 
 `server_runtime.rs` and `main/background_tasks/runtime_config/monitor.rs` invoke
-`AppState::synchronize_local_auth_trust` during startup and the normal monitor
-lifecycle. Synchronization failures invalidate readiness and request restart.
+`AppState::refresh_local_auth_trust` during startup and periodic checks.
+Missing peers, expired inputs and temporary storage outages block required
+serving trust and readiness while authorized management recovery remains
+available. Integrity and rollback failures retain the startup or restart
+guard. Optional trust failures isolate trust-dependent consumers.
 `AppState::local_auth_trust_inputs` performs a fresh consistent synchronization
 for trust-bearing consumers, and its owned input object's borrow-bound callback
 rechecks current time and trust before yielding `Snapshot` / `Trust` references.

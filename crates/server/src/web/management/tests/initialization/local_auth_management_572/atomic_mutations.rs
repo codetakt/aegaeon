@@ -441,3 +441,36 @@ async fn pg_572_policy_patch_rejects_session_revoked_before_commit() -> Manageme
         Ok(())
     }).await
 }
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL with CREATEDB"]
+async fn pg_572_permit_cannot_outlive_session_during_account_lock_wait() -> ManagementTestResult {
+    with_fixture(async |f| {
+        let expires = i64::try_from(crate::web::now_epoch_secs()?)? + 5;
+        sqlx::query("UPDATE aegaeon.end_user_recovery_requests
+            SET issued_at=$1-3600::bigint, recovery_session_expires_at=$1
+            WHERE request_id=$2")
+            .bind(expires).bind(f.recovery.request_id).execute(&f.admin).await?;
+        let etag = f.request_etag().await?;
+        let token = f.token(LocalAuthManagementAction::RecoveryPermitsIssue)?;
+        let mut tx = f.admin.begin().await?;
+        sqlx::query("SELECT id FROM aegaeon.end_users WHERE id=$1 FOR UPDATE")
+            .bind(f.user).execute(&mut *tx).await?;
+        let wait = async {
+            while i64::try_from(crate::web::now_epoch_secs()?)? < expires {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let waited:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')")
+                .fetch_one(&f.admin).await?;
+            tx.rollback().await?;
+            Ok::<_,Box<dyn std::error::Error>>(waited)
+        };
+        let (issued,waited) = tokio::join!(send_json(&f.app,f.permit(&etag,&token)),wait);
+        assert!(waited?);
+        let (status,_,body)=issued?;
+        assert_eq!(status,StatusCode::NOT_FOUND,"{body}");
+        assert_eq!(f.permit_count().await?,0);
+        assert_eq!(f.audit_count("management.localAuthRecoveryPermit.issued.v1").await?,0);
+        Ok(())
+    }).await
+}

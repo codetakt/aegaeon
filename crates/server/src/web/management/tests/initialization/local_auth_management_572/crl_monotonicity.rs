@@ -9,6 +9,7 @@ pub(super) struct Fixture {
     pub app: axum::Router,
     pub pool: PgPool,
     pub management: PgPool,
+    pub control_plane: crate::web::management::ManagementState,
     pub admin: PgPool,
     pub registry: Arc<RegistryManagementStepUpProvider>,
     pub cookie: String,
@@ -36,12 +37,13 @@ pub(super) async fn with_fixture(
         Arc::make_mut(&mut state.cfg).local_auth_expected_replica_ids =
             vec!["review-replica-a".into(), "review-replica-b".into()];
         state = state.with_management_rp_id(Some("admin.control.example".into()));
-        let (app, cookie) = login_with_management_state(&management, state).await?;
+        let (app, cookie) = login_with_management_state(&management, state.clone()).await?;
         let now = i64::try_from(crate::web::now_epoch_secs()?)?;
         let fixture = Fixture {
             app,
             pool: pool.clone(),
             management,
+            control_plane: state,
             admin,
             registry,
             cookie,

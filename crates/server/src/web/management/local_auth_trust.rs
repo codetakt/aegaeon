@@ -69,6 +69,14 @@ impl TeamEnvironmentMdsDigestPath {
     }
 }
 
+pub(super) const MDS_ROUTE: &str =
+    "/teams/:teamId/environments/:environmentId/localAuthMdsSnapshots";
+pub(super) const CRL_ROUTE: &str = "/teams/:teamId/environments/:environmentId/localAuthCrls";
+// Compact JWS plus a bounded JSON envelope. Six 16 KiB intermediates
+// and a 4 MiB CRL occupy less than 6 MiB after Base64 encoding.
+pub(super) const MDS_LIMIT: usize = 32 * 1024 * 1024 + 64 * 1024;
+pub(super) const CRL_LIMIT: usize = 6 * 1024 * 1024;
+
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -84,17 +92,47 @@ pub(super) fn routes() -> Router<AppState> {
             post(retire_local_auth_trust_anchor),
         )
         .route(
-            "/teams/:teamId/environments/:environmentId/localAuthMdsSnapshots",
-            post(upload_local_auth_mds_snapshot),
+            MDS_ROUTE,
+            post(upload_local_auth_mds_snapshot)
+                .layer(axum::extract::DefaultBodyLimit::max(MDS_LIMIT)),
         )
         .route(
             "/teams/:teamId/environments/:environmentId/localAuthMdsSnapshots/:digest/activate",
             post(activate_local_auth_mds_snapshot),
         )
         .route(
-            "/teams/:teamId/environments/:environmentId/localAuthCrls",
-            post(upload_local_auth_crl),
+            CRL_ROUTE,
+            post(upload_local_auth_crl).layer(axum::extract::DefaultBodyLimit::max(CRL_LIMIT)),
         )
+}
+
+pub(super) async fn locked_epoch(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request_id: &str,
+) -> Result<i64, Response> {
+    sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| {
+            super::http_errors::management_database_error(
+                request_id,
+                &e,
+                "Failed to read database clock",
+            )
+        })
+}
+
+fn check_trust_deadline(now: i64, deadline: i64, request_id: &str) -> Result<(), Response> {
+    if now >= deadline {
+        return Err(super::error_response(
+            StatusCode::CONFLICT,
+            "trust_material_expired",
+            "Trust material expired before commit",
+            None,
+            Some(request_id),
+        ));
+    }
+    Ok(())
 }
 
 fn current_epoch_i64(request_id: &str) -> Result<i64, Response> {
@@ -224,7 +262,6 @@ async fn create_trust_anchor_inner(
         "Insufficient permissions for local-auth trust anchor operations",
     )
     .await?;
-    let now = current_epoch_i64(request_id)?;
 
     let mut conn = transactions::connection(pool, request_id).await?;
     let mut tx = begin_management_transaction(&mut conn, request_id).await?;
@@ -252,6 +289,7 @@ async fn create_trust_anchor_inner(
     )
     .await?;
     let bundle = load_full_trust_bundle_in_tx(&mut tx, scope.environment, true, request_id).await?;
+    let now = locked_epoch(&mut tx, request_id).await?;
     require_exact_if_match(
         headers,
         &format_trust_etag(bundle.state.revision, &bundle.trust_fingerprint()),
@@ -272,6 +310,11 @@ async fn create_trust_anchor_inner(
     )
     .await?;
     session_support::confirm_current_session(&mut tx, state, headers, session, request_id).await?;
+    check_trust_deadline(
+        locked_epoch(&mut tx, request_id).await?,
+        out.0.not_after_epoch_secs,
+        request_id,
+    )?;
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, conn, request_id).await?;
     Ok(out)
@@ -322,7 +365,6 @@ async fn retire_trust_anchor_inner(
         "Insufficient permissions for local-auth trust anchor operations",
     )
     .await?;
-    let now = current_epoch_i64(request_id)?;
 
     let mut conn = transactions::connection(pool, request_id).await?;
     let mut tx = begin_management_transaction(&mut conn, request_id).await?;
@@ -350,6 +392,7 @@ async fn retire_trust_anchor_inner(
     )
     .await?;
     let bundle = load_full_trust_bundle_in_tx(&mut tx, scope.environment, true, request_id).await?;
+    let now = locked_epoch(&mut tx, request_id).await?;
     require_exact_if_match(
         headers,
         &format_trust_etag(bundle.state.revision, &bundle.trust_fingerprint()),
@@ -419,7 +462,6 @@ async fn upload_mds_inner(
 > {
     let reason = validate_non_empty_reason(&req.reason, request_id)?;
     let scope = require_routine_trust_refresh_scope(pool, params, session, request_id).await?;
-    let now = current_epoch_i64(request_id)?;
 
     let mut conn = transactions::connection(pool, request_id).await?;
     let mut tx = begin_management_transaction(&mut conn, request_id).await?;
@@ -433,6 +475,7 @@ async fn upload_mds_inner(
     )
     .await?;
     let bundle = load_full_trust_bundle_in_tx(&mut tx, scope.environment, true, request_id).await?;
+    let now = locked_epoch(&mut tx, request_id).await?;
     require_exact_if_match(
         headers,
         &format_trust_etag(bundle.state.revision, &bundle.trust_fingerprint()),
@@ -452,6 +495,13 @@ async fn upload_mds_inner(
         req,
     )
     .await?;
+    lock_routine_trust_refresh_caller_in_tx(&mut tx, state, headers, scope, session, request_id)
+        .await?;
+    check_trust_deadline(
+        locked_epoch(&mut tx, request_id).await?,
+        out.0.next_update_epoch_secs,
+        request_id,
+    )?;
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, conn, request_id).await?;
     let _ = compute_status_response(
@@ -510,7 +560,6 @@ async fn activate_mds_inner(
     let reason = validate_non_empty_reason(&req.reason, request_id)?;
     let env_path = params.as_env_path();
     let scope = require_routine_trust_refresh_scope(pool, &env_path, session, request_id).await?;
-    let now = current_epoch_i64(request_id)?;
 
     let mut conn = transactions::connection(pool, request_id).await?;
     let mut tx = begin_management_transaction(&mut conn, request_id).await?;
@@ -524,6 +573,7 @@ async fn activate_mds_inner(
     )
     .await?;
     let bundle = load_full_trust_bundle_in_tx(&mut tx, scope.environment, true, request_id).await?;
+    let now = locked_epoch(&mut tx, request_id).await?;
     require_exact_if_match(
         headers,
         &format_trust_etag(bundle.state.revision, &bundle.trust_fingerprint()),
@@ -543,6 +593,13 @@ async fn activate_mds_inner(
         &params.digest,
     )
     .await?;
+    lock_routine_trust_refresh_caller_in_tx(&mut tx, state, headers, scope, session, request_id)
+        .await?;
+    check_trust_deadline(
+        locked_epoch(&mut tx, request_id).await?,
+        out.0.next_update_epoch_secs,
+        request_id,
+    )?;
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, conn, request_id).await?;
     let _ = compute_status_response(
@@ -593,7 +650,6 @@ async fn upload_crl_inner(
 ) -> Result<(crate::management::types::LocalAuthCrlStatus, i64, String), Response> {
     let reason = validate_non_empty_reason(&req.reason, request_id)?;
     let scope = require_routine_trust_refresh_scope(pool, params, session, request_id).await?;
-    let now = current_epoch_i64(request_id)?;
 
     let mut conn = transactions::connection(pool, request_id).await?;
     let mut tx = begin_management_transaction(&mut conn, request_id).await?;
@@ -607,6 +663,7 @@ async fn upload_crl_inner(
     )
     .await?;
     let bundle = load_full_trust_bundle_in_tx(&mut tx, scope.environment, true, request_id).await?;
+    let now = locked_epoch(&mut tx, request_id).await?;
     require_exact_if_match(
         headers,
         &format_trust_etag(bundle.state.revision, &bundle.trust_fingerprint()),
@@ -626,6 +683,13 @@ async fn upload_crl_inner(
         req,
     )
     .await?;
+    lock_routine_trust_refresh_caller_in_tx(&mut tx, state, headers, scope, session, request_id)
+        .await?;
+    check_trust_deadline(
+        locked_epoch(&mut tx, request_id).await?,
+        out.0.next_update_epoch_secs,
+        request_id,
+    )?;
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, conn, request_id).await?;
     let _ = compute_status_response(

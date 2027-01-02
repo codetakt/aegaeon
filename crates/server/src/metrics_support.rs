@@ -96,6 +96,12 @@ pub struct OptionalGaugeVec {
 }
 
 impl OptionalGaugeVec {
+    pub(crate) fn clear_sample(&self, labels: &[&str]) {
+        if let Some(gauge) = &self.inner {
+            let _ = gauge.remove_label_values(labels);
+        }
+    }
+
     #[must_use]
     pub fn new(inner: Option<GaugeVec>) -> Self {
         Self { inner }

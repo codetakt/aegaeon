@@ -11,7 +11,7 @@ use crate::openapi::types::*;
         ("environmentId" = String, Path, format = "uuid", description = "Environment identifier (UUIDv4)")
     ),
     responses(
-        (status = 200, description = "Offline FIDO MDS v3.1, CRL expiry, replica digest agreement, and #315 hygiene status", body = LocalAuthTrustStatusResponse),
+        (status = 200, description = "Offline FIDO MDS v3.1, CRL expiry, replica digest agreement, and #315 hygiene status", body = LocalAuthTrustStatusResponse, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
         (status = 404, description = "Environment not found", body = ErrorResponse)
@@ -28,7 +28,7 @@ pub(super) fn get_local_auth_trust_status() {}
         ("environmentId" = String, Path, format = "uuid", description = "Environment identifier (UUIDv4)")
     ),
     responses(
-        (status = 200, description = "Pinned MDS and attestation trust anchors", body = ListLocalAuthTrustAnchorsResponse),
+        (status = 200, description = "Pinned MDS and attestation trust anchors", body = ListLocalAuthTrustAnchorsResponse, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
         (status = 404, description = "Environment not found", body = ErrorResponse)
@@ -49,7 +49,7 @@ pub(super) fn list_local_auth_trust_anchors() {}
     ),
     request_body = CreateLocalAuthTrustAnchorRequest,
     responses(
-        (status = 201, description = "Pinned trust anchor registered", body = LocalAuthTrustAnchor),
+        (status = 201, description = "Pinned trust anchor registered", body = LocalAuthTrustAnchor, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 400, description = "Invalid certificate or request", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden or #315 management step-up unavailable/missing", body = ErrorResponse),
@@ -75,7 +75,7 @@ pub(super) fn create_local_auth_trust_anchor() {}
     ),
     request_body = RetireLocalAuthTrustAnchorRequest,
     responses(
-        (status = 200, description = "Pinned trust anchor retired", body = LocalAuthTrustAnchor),
+        (status = 200, description = "Pinned trust anchor retired", body = LocalAuthTrustAnchor, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 400, description = "Invalid request", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden or #315 management step-up unavailable/missing", body = ErrorResponse),
@@ -98,7 +98,7 @@ pub(super) fn retire_local_auth_trust_anchor() {}
     ),
     request_body = UploadLocalAuthMdsSnapshotRequest,
     responses(
-        (status = 201, description = "Offline FIDO MDS v3.1 snapshot verified, staged, and optionally activated", body = LocalAuthMdsSnapshotStatus),
+        (status = 201, description = "Offline FIDO MDS v3.1 snapshot verified, staged, and optionally activated", body = LocalAuthMdsSnapshotStatus, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 400, description = "Invalid, stale, revoked, or rolled-back MDS snapshot", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
@@ -122,7 +122,7 @@ pub(super) fn upload_local_auth_mds_snapshot() {}
     ),
     request_body = ActivateLocalAuthMdsSnapshotRequest,
     responses(
-        (status = 200, description = "Staged offline FIDO MDS v3.1 snapshot activated", body = LocalAuthMdsSnapshotStatus),
+        (status = 200, description = "Staged offline FIDO MDS v3.1 snapshot activated", body = LocalAuthMdsSnapshotStatus, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 400, description = "Invalid, stale, or rolled-back MDS snapshot", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
@@ -144,7 +144,7 @@ pub(super) fn activate_local_auth_mds_snapshot() {}
     ),
     request_body = UploadLocalAuthCrlRequest,
     responses(
-        (status = 201, description = "Offline DER v2 CRL verified and activated for issuer", body = LocalAuthCrlStatus),
+        (status = 201, description = "Offline DER v2 CRL verified and activated for issuer", body = LocalAuthCrlStatus, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 400, description = "Invalid, expired, future, partial, or unauthenticated CRL", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
@@ -252,7 +252,7 @@ pub(super) fn revoke_all_user_local_factors() {}
         ("requestId" = String, Path, format = "uuid", description = "Exact pending recovery request identifier (UUIDv4)")
     ),
     responses(
-        (status = 200, description = "Exact pending recovery request details (never exposes recovery_session_id)", body = RecoveryRequestInspectionResponse),
+        (status = 200, description = "Exact pending recovery request details (never exposes recovery_session_id)", body = RecoveryRequestInspectionResponse, headers(("ETag" = String, description = "Strong entity tag for optimistic concurrency"))),
         (status = 400, description = "Invalid requestId", body = ErrorResponse),
         (status = 401, description = "Unauthenticated", body = ErrorResponse),
         (status = 403, description = "Forbidden or #315 management step-up unavailable/missing", body = ErrorResponse),

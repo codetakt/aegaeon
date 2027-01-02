@@ -1058,7 +1058,7 @@ function validatePolicyPatchResponse(value: unknown): Readonly<PolicyPatchRespon
 export const MANAGEMENT_OPENAPI_METADATA = Object.freeze({
   title: "Aegaeon Management API",
   version: "v1",
-  pathCount: 114,
+  pathCount: 126,
   sourceArtifact: "generated/openapi/aegaeon-management-api.v1.json",
 });
 
@@ -1875,12 +1875,14 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
     method: "GET",
     path: "/teams/{teamId}/environments/{environmentId}/localAuthTrustStatus",
     responseType: "json",
+    includeEtag: true,
   }),
   listLocalAuthTrustAnchors: Object.freeze({
     operationId: "list_local_auth_trust_anchors",
     method: "GET",
     path: "/teams/{teamId}/environments/{environmentId}/localAuthTrustAnchors",
     responseType: "json",
+    includeEtag: true,
   }),
   createLocalAuthTrustAnchor: Object.freeze({
     operationId: "create_local_auth_trust_anchor",
@@ -1945,6 +1947,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
     method: "GET",
     path: "/teams/{teamId}/environments/{environmentId}/recovery-requests/{requestId}",
     responseType: "json",
+    includeEtag: true,
   }),
   issueRecoveryPermit: Object.freeze({
     operationId: "issue_recovery_permit",

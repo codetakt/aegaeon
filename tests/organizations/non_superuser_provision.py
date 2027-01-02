@@ -528,18 +528,17 @@ def run_case(args, setting):  # noqa: PLR0915 — owned supplier start, evidence
         fixture = prepare_source(args, root)
         log = (root / "commands.log").open("w")
         password = secrets.token_urlsafe(32)
-        password_file = root / "password"
-        password_file.write_text(password + "\n")
-        password_file.chmod(0o600)
         with socket_module.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         prior_password = os.environ.get("PGPASSWORD")
         started = False
 
-        def command(*arguments):
+        def command(*arguments, stdin=None):
             subprocess.run(  # noqa: S603 - fixed pinned tools and owned paths
                 arguments,
+                input=stdin,
+                text=True,
                 check=True,
                 stdout=log,
                 stderr=log,
@@ -555,10 +554,10 @@ def run_case(args, setting):  # noqa: PLR0915 — owned supplier start, evidence
                 "--encoding=UTF8",
                 "--auth-local=scram-sha-256",
                 "--auth-host=scram-sha-256",
-                "--pwfile",
-                str(password_file),
+                "--pwfile=/dev/stdin",
                 "-U",
                 "postgres",
+                stdin=password + "\n",
             )
             with (data / "postgresql.conf").open("a") as config:
                 config.write(

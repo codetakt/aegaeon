@@ -37,7 +37,8 @@ pub(super) fn spawn_observed_runtime_config_monitor_task(
     );
     let interval_secs = if state.management.local_auth_trust_replica.is_some() {
         interval_secs.min(
-            crate::web::management::local_auth_trust::replica::LOCAL_AUTH_TRUST_SYNC_INTERVAL_SECS,
+            crate::web::management::local_auth_trust::replica::LOCAL_AUTH_TRUST_SYNC_INTERVAL_SECS
+                / 2,
         )
     } else {
         interval_secs

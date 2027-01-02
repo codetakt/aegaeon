@@ -459,7 +459,7 @@ async fn build_server_runtime_with_inputs(
         device: device_runtime,
     })
     .await?;
-    state.synchronize_local_auth_trust().await?;
+    state.refresh_local_auth_trust().await?;
 
     let state = if observed.is_some() {
         state

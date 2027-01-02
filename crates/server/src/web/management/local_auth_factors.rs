@@ -294,8 +294,12 @@ async fn load_recovery_code_inventory_summary(
     let mut redeemed_count = 0u32;
     let mut revoked_count = 0u32;
     for row in code_rows {
-        let redeemed: Option<i64> = row.try_get("redeemed_at").unwrap_or(None);
-        let revoked: Option<i64> = row.try_get("revoked_at").unwrap_or(None);
+        let redeemed: Option<i64> = row.try_get("redeemed_at").map_err(|_| {
+            management_internal_error(request_id, "Invalid recovery code redeemed_at")
+        })?;
+        let revoked: Option<i64> = row.try_get("revoked_at").map_err(|_| {
+            management_internal_error(request_id, "Invalid recovery code revoked_at")
+        })?;
         if redeemed.is_some() {
             redeemed_count = redeemed_count.saturating_add(1);
         } else if revoked.is_some() {

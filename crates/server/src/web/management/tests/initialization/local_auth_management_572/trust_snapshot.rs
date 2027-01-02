@@ -9,6 +9,8 @@ use crate::web::management::local_auth_trust::store::{
 use serde_json::{json, Value};
 use std::time::Duration;
 
+mod recovery;
+
 const MODEL: &str = "12345678-1234-5678-abcd-123456789abc";
 
 fn agreement(body: &Value, observed: u32, agreeing: u32, all: bool) {
@@ -26,12 +28,27 @@ async fn pg_572_replica_agreement_requires_complete_fresh_explicit_inventory(
         // An explicit two-peer inventory cannot be satisfied by no observation
         // or by one fresh peer, even when all observed material is identical.
         agreement(&f.status().await?.1,0,0,false);
-        let a=LocalAuthTrustReplica::new("review-replica-a");
-        let b=LocalAuthTrustReplica::new("review-replica-b");
-        a.sync_environment(&f.pool,f.environment,false,None,f.now).await?;
+        let expected = ["review-replica-a".to_string(),"review-replica-b".to_string()];
+        let a=LocalAuthTrustReplica::new("review-replica-a").with_expected(&expected);
+        let b=LocalAuthTrustReplica::new("review-replica-b").with_expected(&expected);
+        assert!(matches!(a.sync_environment(&f.pool,f.environment,false,None,f.now).await,
+            Err(ReplicaTrustSyncError::AgreementPending)));
+        assert!(a.cached_snapshot(f.environment).is_none());
         agreement(&f.status().await?.1,1,1,false);
         b.sync_environment(&f.pool,f.environment,false,None,f.now).await?;
         agreement(&f.status().await?.1,2,2,true);
+        let previous=a.sync_verified_inputs(&f.pool,f.environment,None).await?;
+        assert!(a.cached_snapshot(f.environment).is_some());
+        sqlx::query("UPDATE aegaeon.environment_local_auth_replica_observations SET observed_trust_fingerprint=repeat('0',64) WHERE environment_id=$1 AND replica_id='review-replica-b'")
+            .bind(f.environment).execute(&f.admin).await?;
+        assert!(matches!(a.sync_verified_inputs(&f.pool,f.environment,None).await,Err(ReplicaTrustSyncError::AgreementPending)));
+        assert!(a.cached_snapshot(f.environment).is_none());
+        assert!(previous.with_verified_attestation_trust(|_,_|()).is_err());
+        sqlx::query("UPDATE aegaeon.environment_local_auth_replica_observations SET observed_revision=observed_revision+1,
+            observed_trust_fingerprint=$2 WHERE environment_id=$1 AND replica_id='review-replica-b'")
+            .bind(f.environment).bind(bundle(f).await?.trust_fingerprint()).execute(&f.admin).await?;
+        assert!(matches!(a.sync_verified_inputs(&f.pool,f.environment,None).await,Err(ReplicaTrustSyncError::AgreementPending)));
+        b.sync_environment(&f.pool,f.environment,false,None,f.now).await?;
         let retired=LocalAuthTrustReplica::new("retired-replica");
         retired.sync_environment(&f.pool,f.environment,false,None,f.now).await?;
         sqlx::query("UPDATE aegaeon.environment_local_auth_replica_observations SET verified_ok=false WHERE environment_id=$1 AND replica_id='retired-replica'")
@@ -46,6 +63,7 @@ async fn pg_572_replica_agreement_requires_complete_fresh_explicit_inventory(
         sqlx::query("UPDATE aegaeon.environment_local_auth_replica_observations SET observed_at=clock_timestamp()-($3::bigint * interval '1 second') WHERE environment_id=$1 AND replica_id=$2")
             .bind(f.environment).bind("review-replica-a").bind(stale).execute(&f.admin).await?;
         agreement(&f.status().await?.1,2,1,false);
+        assert!(matches!(b.sync_verified_inputs(&f.pool,f.environment,None).await, Err(ReplicaTrustSyncError::AgreementPending)));
         a.sync_environment(&f.pool,f.environment,false,None,
             i64::try_from(crate::web::now_epoch_secs()?)?).await?;
         agreement(&f.status().await?.1,2,2,true);
@@ -484,6 +502,11 @@ async fn pin_hardware(f: &Fixture) -> TestResult<String> {
         .sign_crl(false, f.now - 3600, f.now + 86_400, false, false);
     f.accepted(LocalAuthTrustPurpose::Attestation, &crl, &[], 1)
         .await?;
+    configure_hardware(f, true).await?;
+    Ok(anchor)
+}
+
+async fn configure_hardware(f: &Fixture, pin: bool) -> TestResult {
     let loaded = bundle(f).await?;
     let version: Uuid = sqlx::query_scalar(
         "SELECT active_configuration_version_id FROM aegaeon.environments WHERE id=$1",
@@ -505,11 +528,11 @@ async fn pin_hardware(f: &Fixture) -> TestResult<String> {
                 "requirePhishingResistant":true,"hardware":{"allowedAaguids":[MODEL],
                     "mdsTrustAnchorDigests":roots(LocalAuthTrustPurpose::Mds),
                     "attestationTrustAnchorDigests":roots(LocalAuthTrustPurpose::Attestation),
-                    "mdsSnapshotDigest":loaded.state.active_mds_digest,"minimumMdsSerial":1,
-                    "crlDigests":loaded.active_crls.iter().map(|r|r.sha256_digest.clone()).collect::<Vec<_>>()}}})),
+                    "mdsSnapshotDigest":if pin { loaded.state.active_mds_digest.clone() } else { None },"minimumMdsSerial":1,
+                    "crlDigests":loaded.active_crls.iter().filter(|_|pin).map(|r|r.sha256_digest.clone()).collect::<Vec<_>>()}}})),
         Some(&f.cookie),None,None,None,true)).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    Ok(anchor)
+    Ok(())
 }
 
 #[tokio::test]
@@ -765,7 +788,7 @@ fn crl_renewal_uses_only_the_matching_parent_coverage() {
     assert!(verify(&new1, &[&pki.att_root_der], &[&first.1], &[&stale2], now).is_none());
 }
 
-async fn optional_trust_failure_is_isolated(f: &Fixture) -> TestResult {
+async fn app_for_environment(f: &Fixture) -> TestResult<crate::web::AppState> {
     let (tenant, host): (Uuid, String) =
         sqlx::query_as("SELECT tenant_id,issuer_host FROM aegaeon.environments WHERE id=$1")
             .bind(f.environment)
@@ -779,6 +802,13 @@ async fn optional_trust_failure_is_isolated(f: &Fixture) -> TestResult {
         issuer_host: host,
     };
     let mut state = crate::web::test_support::test_app_state(f.pool.clone(), &env).await?;
+    state.management = f.control_plane.clone();
+    state.management.database = Some(f.management.clone());
+    Ok(state)
+}
+
+async fn optional_trust_failure_is_isolated(f: &Fixture) -> TestResult {
+    let mut state = app_for_environment(f).await?;
     let result: TestResult = async {
         let mut policy = crate::management::types::PolicyDocument::default();
         state.management.local_auth_runtime_policy = Some(Arc::new(policy.clone()));
@@ -1032,6 +1062,25 @@ async fn pg_572_vendor_root_replacement_preserves_independent_attestation() -> M
         let usable = validate_environment_trust_bundle(&loaded, f.now + 3601)?;
         assert_eq!(usable.len(), 2);
         assert!(!usable.iter().any(|c| c.crl_der == old));
+        let status = crate::web::management::local_auth_trust::store::compute_status_response(
+            &f.management,
+            f.environment,
+            true,
+            &[],
+            f.now + 3601,
+            "excluded-crl-metrics",
+        )
+        .await
+        .map_err(|r| format!("status {}", r.status()))?;
+        assert!(status.active_crls.iter().any(|r| r.expired));
+        recovery::assert_gauge(f.environment, "aegaeon_webauthn_crl_expired", |v| {
+            v.abs() < f64::EPSILON
+        });
+        recovery::assert_gauge(
+            f.environment,
+            "aegaeon_webauthn_crl_min_seconds_until_expired",
+            |v| v > 0.0,
+        );
         let inputs = LocalAuthTrustReplica::new("review-replica-a")
             .sync_verified_inputs(&f.pool, f.environment, None)
             .await?;

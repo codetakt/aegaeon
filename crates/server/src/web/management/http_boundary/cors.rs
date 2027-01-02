@@ -7,6 +7,7 @@ pub(in crate::web::management) fn build_management_cors_layer(mgmt: &ManagementS
     let allowed_headers = [
         header::CONTENT_TYPE,
         header::IF_MATCH,
+        header::HeaderName::from_static(crate::web::management::step_up::MANAGEMENT_STEP_UP_HEADER),
         header::HeaderName::from_static("x-csrf-token"),
     ];
     let allowed_methods = [

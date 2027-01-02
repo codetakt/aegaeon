@@ -614,6 +614,49 @@ pub(crate) fn build_crl_statuses(
         .collect()
 }
 
+/// Report expiration even on failed refresh. Only an actual expired deadline
+/// can classify an otherwise invalid bundle as repairable in place.
+pub(super) fn record_bundle_metrics(
+    bundle: &EnvironmentTrustBundle,
+    environment_id: Uuid,
+    now: i64,
+    usable: Option<&[&RawCrlRow]>,
+) -> bool {
+    let monitored;
+    let rows = if let Some(rows) = usable {
+        rows
+    } else {
+        monitored = verification::monitored_crls(bundle, now);
+        &monitored
+    };
+    let remaining = rows
+        .iter()
+        .map(|c| c.next_update_epoch_secs.saturating_sub(now))
+        .min();
+    let mds = bundle.active_mds.as_ref();
+    let mds_remaining = mds.map(|m| m.next_update_epoch_secs.saturating_sub(now));
+    let mds_expired = mds_remaining.is_some_and(|seconds| seconds <= 0);
+    let crl_expired = remaining.is_some_and(|seconds| seconds <= 0);
+    record_local_auth_trust_expiration(
+        environment_id,
+        LocalAuthTrustExpirationSample {
+            mds_serial: mds.map(|m| m.serial),
+            mds_seconds_until_stale: mds_remaining,
+            mds_stale: mds_expired
+                || (usable.is_none()
+                    && mds.is_some_and(|m| build_mds_status(m, bundle, now).stale)),
+            crl_min_seconds_until_expired: remaining,
+            crl_any_expired: crl_expired,
+        },
+    );
+    mds_expired
+        || crl_expired
+        || bundle
+            .anchors
+            .iter()
+            .any(|a| a.status == "ACTIVE" && a.not_after_epoch_secs < now)
+}
+
 pub(crate) async fn compute_status_response(
     pool: &PgPool,
     environment_id: Uuid,
@@ -649,25 +692,20 @@ pub(crate) async fn compute_status_response(
         .map(|mds| build_mds_status(mds, &bundle, now_epoch_secs));
     let active_crls = build_crl_statuses(&bundle, now_epoch_secs);
 
-    let min_crl_remaining = active_crls.iter().map(|c| c.seconds_until_expired).min();
-    let crl_any_expired = active_crls.iter().any(|c| c.expired);
-    record_local_auth_trust_expiration(
+    let validation = validate_environment_trust_bundle(&bundle, now_epoch_secs);
+    record_bundle_metrics(
+        &bundle,
         environment_id,
-        LocalAuthTrustExpirationSample {
-            mds_serial: active_mds_status.as_ref().map(|m| m.serial),
-            mds_seconds_until_stale: active_mds_status.as_ref().map(|m| m.seconds_until_stale),
-            mds_stale: active_mds_status.as_ref().is_some_and(|m| m.stale),
-            crl_min_seconds_until_expired: min_crl_remaining,
-            crl_any_expired,
-        },
+        now_epoch_secs,
+        validation.as_deref().ok(),
     );
 
-    let replica_digest_agreement = load_replica_agreement(
+    let (replica_digest_agreement, _) = load_replica_agreement(
         pool,
         environment_id,
         &bundle,
         expected_replica_ids,
-        now_epoch_secs,
+        validation.is_ok(),
         request_id,
     )
     .await?;
@@ -1288,16 +1326,7 @@ pub(super) async fn upload_mds_snapshot_in_tx(
 
     let updated =
         load_full_trust_bundle_in_tx(tx, ctx.scope.environment, false, ctx.request_id).await?;
-    if req.activate {
-        validated_crls(&updated, ctx.now_epoch_secs, ctx.request_id)?;
-    }
-    ensure_active_hardware_policy_in_tx(
-        tx,
-        ctx.scope.environment,
-        ctx.now_epoch_secs,
-        ctx.request_id,
-    )
-    .await?;
+    validate_mds_transition(tx, ctx, bundle, &updated, req.activate).await?;
     write_management_control_plane_audit_event(
         tx,
         ManagementControlPlaneAuditEvent {
@@ -1491,14 +1520,7 @@ pub(super) async fn activate_staged_mds_snapshot_in_tx(
 
     let updated =
         load_full_trust_bundle_in_tx(tx, ctx.scope.environment, false, ctx.request_id).await?;
-    validated_crls(&updated, ctx.now_epoch_secs, ctx.request_id)?;
-    ensure_active_hardware_policy_in_tx(
-        tx,
-        ctx.scope.environment,
-        ctx.now_epoch_secs,
-        ctx.request_id,
-    )
-    .await?;
+    validate_mds_transition(tx, ctx, bundle, &updated, true).await?;
     write_management_control_plane_audit_event(
         tx,
         ManagementControlPlaneAuditEvent {
@@ -1557,7 +1579,7 @@ fn decode_and_authenticate_uploaded_crl(
             Some(request_id),
         ));
     }
-    let mut supplied_chain = Vec::with_capacity(req.issuer_chain_der_base64.len());
+    let mut supplied_chain = Vec::with_capacity(6);
     for encoded in &req.issuer_chain_der_base64 {
         let cert = STANDARD.decode(encoded.trim()).map_err(|_| {
             error_response(
@@ -1744,13 +1766,7 @@ pub(super) async fn upload_offline_crl_in_tx(
     bump_trust_revision_in_tx(tx, ctx.scope.environment, ctx.request_id).await?;
     let updated =
         load_full_trust_bundle_in_tx(tx, ctx.scope.environment, false, ctx.request_id).await?;
-    ensure_active_hardware_policy_in_tx(
-        tx,
-        ctx.scope.environment,
-        ctx.now_epoch_secs,
-        ctx.request_id,
-    )
-    .await?;
+    validate_crl_transition(tx, ctx, bundle, &updated, req.purpose, &issuer_hash_hex).await?;
 
     write_management_control_plane_audit_event(
         tx,
@@ -1816,6 +1832,126 @@ async fn bump_trust_revision_in_tx(
     Ok(())
 }
 
+// An attestation issuer may be rooted exclusively in the signed MDS.
+// Restore the MDS signing chain first, then the snapshot, then those
+// issuers. The expired rows cannot supply revocation coverage.
+async fn validate_mds_transition(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: TrustMutationContext<'_>,
+    before: &EnvironmentTrustBundle,
+    updated: &EnvironmentTrustBundle,
+    activating: bool,
+) -> Result<(), Response> {
+    let now = ctx.now_epoch_secs;
+    let replacing_stale = before
+        .active_mds
+        .as_ref()
+        .is_some_and(|mds| mds.next_update_epoch_secs <= now);
+    if activating {
+        if let Err(error) = validated_crls(updated, now, ctx.request_id) {
+            if !replacing_stale
+                || !verification::monitored_crls(updated, now)
+                    .iter()
+                    .any(|row| {
+                        row.purpose == LocalAuthTrustPurpose::Attestation
+                            && row.next_update_epoch_secs <= now
+                    })
+            {
+                return Err(error);
+            }
+            return check_partial_repair(tx, ctx, updated).await;
+        }
+    } else if replacing_stale {
+        // Staging a verified successor advances only the retained serial.
+        return check_partial_repair(tx, ctx, updated).await;
+    }
+    ensure_active_hardware_policy_in_tx(tx, ctx.scope.environment, now, ctx.request_id).await
+}
+
+async fn validate_crl_transition(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: TrustMutationContext<'_>,
+    bundle: &EnvironmentTrustBundle,
+    updated: &EnvironmentTrustBundle,
+    purpose: LocalAuthTrustPurpose,
+    issuer_hash_hex: &str,
+) -> Result<(), Response> {
+    // Only the authenticated, monotone replacement of an already expired
+    // issuer can make partial progress. Policy activation and serving always
+    // require the complete current bundle.
+    let now = ctx.now_epoch_secs;
+    let renewing_expired = bundle.active_crls.iter().any(|old| {
+        old.purpose == purpose
+            && old.issuer_der_sha256 == issuer_hash_hex
+            && old.next_update_epoch_secs <= now
+    });
+    let more_expired = updated
+        .active_mds
+        .as_ref()
+        .is_some_and(|m| m.next_update_epoch_secs <= now)
+        || verification::monitored_crls(updated, now)
+            .iter()
+            .any(|row| row.next_update_epoch_secs <= now);
+    if renewing_expired && more_expired {
+        check_partial_repair(tx, ctx, updated).await?;
+    } else {
+        ensure_active_hardware_policy_in_tx(tx, ctx.scope.environment, now, ctx.request_id).await?;
+    }
+
+    Ok(())
+}
+
+// The pending rows keep their high-water marks. They cannot authenticate
+// the upload, authorize service, or excuse removal of a configured digest.
+async fn check_partial_repair(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: TrustMutationContext<'_>,
+    updated: &EnvironmentTrustBundle,
+) -> Result<(), Response> {
+    let now = ctx.now_epoch_secs;
+    let conflict = || {
+        error_response(
+            StatusCode::CONFLICT,
+            "invalid_partial_refresh",
+            "Renewal does not preserve the required trust material",
+            None,
+            Some(ctx.request_id),
+        )
+    };
+    if !verification::valid_partial_repair(updated, now) {
+        return Err(conflict());
+    }
+    let policy = crate::web::management::configuration_version_store::load_environment_policy_document_in_transaction(
+        tx, ctx.scope.environment, ctx.request_id).await?;
+    if !crate::web::local_auth_trust_runtime::hardware_trust_required(&policy).map_err(|_| {
+        management_internal_error(ctx.request_id, "Invalid local authentication policy")
+    })? {
+        return Ok(());
+    }
+    let mds = updated.active_mds.as_ref().ok_or_else(conflict)?;
+    let hw = &policy
+        .local_authentication
+        .as_ref()
+        .ok_or_else(conflict)?
+        .hardware;
+    // Once a replacement MDS is live, pinned CRLs must remain reachable.
+    let retained = if mds.next_update_epoch_secs > now
+        && verification::validate_mds_crls(updated, now).is_ok()
+    {
+        verification::monitored_crls(updated, now)
+    } else {
+        updated.active_crls.iter().collect()
+    };
+    if !retained
+        .iter()
+        .any(|row| row.purpose == LocalAuthTrustPurpose::Attestation)
+    {
+        return Err(conflict());
+    }
+    ensure_candidate_hardware_pins_match(updated, &retained, mds, hw, ctx.request_id)?;
+    Ok(())
+}
+
 async fn ensure_active_hardware_policy_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     environment: Uuid,
@@ -1844,25 +1980,29 @@ fn crl_number_decimal(number: &[u8; 20]) -> String {
     digits.iter().rev().map(|d| char::from(b'0' + d)).collect()
 }
 
-async fn load_replica_agreement(
+pub(super) async fn load_replica_agreement(
     pool: &PgPool,
     environment_id: Uuid,
     bundle: &EnvironmentTrustBundle,
     expected_replica_ids: &[String],
-    now_epoch_secs: i64,
+    material_valid: bool,
     request_id: &str,
-) -> Result<ReplicaDigestAgreementStatus, Response> {
+) -> Result<(ReplicaDigestAgreementStatus, u64), Response> {
     let trust_fingerprint = bundle.trust_fingerprint();
     let crl_set_digest = bundle.crl_set_digest();
     let obs_rows = sqlx::query(
-        "SELECT replica_id, observed_trust_fingerprint, observed_mds_serial, observed_mds_digest,
+        "SELECT replica_id, observed_revision, observed_trust_fingerprint, observed_mds_serial, observed_mds_digest,
                 observed_crl_set_digest, verified_ok,
-                EXTRACT(EPOCH FROM (clock_timestamp() - observed_at))::bigint AS observation_age
+                CASE WHEN observed_at > clock_timestamp() THEN -1 ELSE
+                    ceil(EXTRACT(EPOCH FROM (clock_timestamp() - observed_at)))::bigint END AS observation_age
          FROM aegaeon.environment_local_auth_replica_observations
-         WHERE environment_id = $1 AND replica_id = ANY($2)",
+         WHERE environment_id = $1 AND replica_id = ANY($2)
+           AND COALESCE((SELECT revision FROM aegaeon.environment_local_auth_trust_state
+                         WHERE environment_id = $1), 1) = $3",
     )
     .bind(environment_id)
     .bind(expected_replica_ids)
+    .bind(bundle.state.revision)
     .fetch_all(pool)
     .await
     .map_err(|e| {
@@ -1871,7 +2011,7 @@ async fn load_replica_agreement(
     let observed_replica_count = u32::try_from(obs_rows.len()).unwrap_or(u32::MAX);
     let mut agreeing_replica_count = 0u32;
     let mut agreeing_ids = std::collections::BTreeSet::new();
-    let material_valid = validate_environment_trust_bundle(bundle, now_epoch_secs).is_ok();
+    let mut remaining = super::replica::LOCAL_AUTH_TRUST_MAX_OBSERVATION_AGE_SECS;
     for row in obs_rows {
         let replica_id: String = row
             .try_get("replica_id")
@@ -1894,34 +2034,45 @@ async fn load_replica_agreement(
         let ok: bool = row
             .try_get("verified_ok")
             .map_err(|_| management_internal_error(request_id, "Invalid verified_ok"))?;
+        let revision: i64 = row
+            .try_get("observed_revision")
+            .map_err(|_| management_internal_error(request_id, "Invalid observation revision"))?;
         if ok
+            && revision == bundle.state.revision
             && material_valid
             && u64::try_from(age)
-                .is_ok_and(|age| age <= super::replica::LOCAL_AUTH_TRUST_MAX_OBSERVATION_AGE_SECS)
+                .is_ok_and(|age| age < super::replica::LOCAL_AUTH_TRUST_MAX_OBSERVATION_AGE_SECS)
             && fp == trust_fingerprint
             && mds_ser.and_then(|v| u64::try_from(v).ok()) == bundle.state.active_mds_serial
             && mds_dig == bundle.state.active_mds_digest
             && crl_dig == crl_set_digest
         {
+            remaining = remaining.min(
+                super::replica::LOCAL_AUTH_TRUST_MAX_OBSERVATION_AGE_SECS
+                    .saturating_sub(u64::try_from(age).unwrap_or(u64::MAX)),
+            );
             agreeing_ids.insert(replica_id);
             agreeing_replica_count = agreeing_replica_count.saturating_add(1);
         }
     }
 
-    Ok(ReplicaDigestAgreementStatus {
-        expected_trust_fingerprint: trust_fingerprint,
-        expected_mds_serial: bundle.state.active_mds_serial,
-        expected_mds_digest: bundle.state.active_mds_digest.clone(),
-        expected_crl_set_digest: crl_set_digest,
-        observed_replica_count,
-        agreeing_replica_count,
-        all_replicas_agree: !expected_replica_ids.is_empty()
-            && observed_replica_count > 0
-            && agreeing_replica_count == observed_replica_count
-            && expected_replica_ids
-                .iter()
-                .all(|id| agreeing_ids.contains(id)),
-    })
+    Ok((
+        ReplicaDigestAgreementStatus {
+            expected_trust_fingerprint: trust_fingerprint,
+            expected_mds_serial: bundle.state.active_mds_serial,
+            expected_mds_digest: bundle.state.active_mds_digest.clone(),
+            expected_crl_set_digest: crl_set_digest,
+            observed_replica_count,
+            agreeing_replica_count,
+            all_replicas_agree: !expected_replica_ids.is_empty()
+                && observed_replica_count > 0
+                && agreeing_replica_count == observed_replica_count
+                && expected_replica_ids
+                    .iter()
+                    .all(|id| agreeing_ids.contains(id)),
+        },
+        remaining,
+    ))
 }
 
 async fn ensure_new_anchor_digest_in_tx(

@@ -99,6 +99,12 @@ GRANT SELECT ON aegaeon.end_user_retired_factor_ids TO :"runtime_role";
 -- End-user WebAuthn uses insert and consume only. Do not grant these
 -- capabilities to a separate management writer.
 SELECT :'runtime_role' = :'authority_runtime_role' AS local_auth_writer \gset
+-- Clear only predecessor table grants before rebuilding the allowlist.
+-- Preserve detection of unexpected standalone column grants.
+SELECT has_table_privilege(:'runtime_role', 'aegaeon.end_user_recovery_permits', 'INSERT') AS direct_permit_insert \gset
+\if :direct_permit_insert
+REVOKE INSERT ON aegaeon.end_user_recovery_permits FROM :"runtime_role";
+\endif
 \if :local_auth_writer
 GRANT SELECT, INSERT, DELETE ON aegaeon.runtime_webauthn_challenges TO :"runtime_role";
 GRANT SELECT, INSERT ON
@@ -119,6 +125,8 @@ GRANT UPDATE (consumed_at) ON aegaeon.end_user_recovery_permits TO :"runtime_rol
 -- Separate management roles receive metadata and containment operations only.
 \if :local_auth_writer
 \else
+REVOKE SELECT ON aegaeon.end_user_recovery_requests, aegaeon.end_user_recovery_permits
+  FROM :"runtime_role";
 GRANT SELECT(environment_id,end_user_id,id,credential_id,cose_algorithm,sign_count,backup_eligible,backup_state,aaguid,requested_conveyance,registered_at,security_revision,revoked_at),
       UPDATE(security_revision,revoked_at) ON aegaeon.end_user_webauthn_credentials TO :"runtime_role";
 GRANT SELECT(environment_id,end_user_id,id,algorithm,envelope_version,wrapping_key_id,security_revision,revoked_at),

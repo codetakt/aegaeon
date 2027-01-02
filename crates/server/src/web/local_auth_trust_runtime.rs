@@ -50,9 +50,6 @@ impl AppState {
             anyhow::ensure!(!required, ReplicaTrustSyncError::NotConfigured);
             return Ok(());
         };
-        if replica.cached_snapshot(self.environment_id).is_some() {
-            return Ok(());
-        }
         let result = replica
             .sync_environment(
                 &self.db_pool,
@@ -68,12 +65,46 @@ impl AppState {
             if required {
                 return Err(error.into());
             }
-            // The replica evicts its cache before sync and records failure.
+            // The replica evicts its cache on failure.
             // Optional trust unavailability must not stop unrelated sign-ins.
             tracing::warn!(target: "local_auth_trust", environment_id = %self.environment_id, error = %error, "optional offline trust unavailable");
             crate::metrics_integration::record_optional_local_auth_trust_failure();
         }
         Ok(())
+    }
+
+    /// Missing evidence closes the serving boundary while operators repair it.
+    /// A permanent integrity or receipt failure still requires intervention.
+    pub(crate) async fn refresh_local_auth_trust(&self) -> anyhow::Result<()> {
+        if let Err(error) = self.synchronize_local_auth_trust().await {
+            self.readiness.invalidate();
+            if !error
+                .downcast_ref::<ReplicaTrustSyncError>()
+                .is_some_and(ReplicaTrustSyncError::retry_in_place)
+            {
+                return Err(error);
+            }
+            tracing::warn!(target: "local_auth_trust", environment_id = %self.environment_id,
+                error = %error, "required trust unavailable, serving suspended until next successful sync");
+            crate::metrics_integration::record_required_local_auth_trust_failure();
+        }
+        Ok(())
+    }
+
+    pub(super) fn local_auth_serving_ready(&self) -> bool {
+        let Some(policy) = self.management.local_auth_runtime_policy.as_deref() else {
+            return !self.cfg.local_auth_policy.attested_hardware_key.enabled;
+        };
+        match hardware_trust_required(policy) {
+            Ok(false) => true,
+            Ok(true) => self
+                .management
+                .local_auth_trust_replica
+                .as_ref()
+                .and_then(|r| r.cached_snapshot(self.environment_id))
+                .is_some(),
+            Err(_) => false,
+        }
     }
 
     /// Every trust-bearing consumer performs a fresh consistent DB sync. The
@@ -107,9 +138,11 @@ impl AppState {
             .as_ref()
             .ok_or(ReplicaTrustSyncError::NotConfigured)?;
         replica
-            .sync_verified_inputs(
+            .sync_serving_inputs(
                 &self.db_pool,
                 self.environment_id,
+                hardware_trust_required(policy)
+                    .map_err(|_| ReplicaTrustSyncError::HardwarePinMismatch("invalid policy"))?,
                 policy.local_authentication.as_ref().map(|p| &p.hardware),
             )
             .await

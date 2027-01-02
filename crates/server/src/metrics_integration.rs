@@ -131,6 +131,8 @@ pub fn record_local_auth_trust_expiration(
                 "offline FIDO MDS snapshot is stale or approaching nextUpdate cutoff"
             );
         }
+    } else {
+        WEBAUTHN_MDS_SECONDS_UNTIL_STALE.clear_sample(&labels);
     }
     WEBAUTHN_MDS_STALE
         .with_label_values(&labels)
@@ -150,6 +152,8 @@ pub fn record_local_auth_trust_expiration(
                 "offline WebAuthn CRL is expired or approaching nextUpdate cutoff"
             );
         }
+    } else {
+        WEBAUTHN_CRL_MIN_SECONDS_UNTIL_EXPIRED.clear_sample(&labels);
     }
     WEBAUTHN_CRL_EXPIRED
         .with_label_values(&labels)
@@ -451,6 +455,16 @@ pub(crate) fn record_management_session_failure(operation: &'static str, class: 
     MANAGEMENT_SESSION_FAILURES
         .with_label_values(&[operation, class])
         .inc();
+}
+
+pub(crate) fn record_required_local_auth_trust_failure() {
+    static FAILURES: std::sync::LazyLock<OptionalCounter> = std::sync::LazyLock::new(|| {
+        int_counter_metric(
+            "aegaeon_local_auth_trust_required_sync_failures_total",
+            "Required offline trust synchronization failures",
+        )
+    });
+    FAILURES.inc();
 }
 
 /// Optional offline trust is unavailable without stopping unrelated flows.

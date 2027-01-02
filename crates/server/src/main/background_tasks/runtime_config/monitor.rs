@@ -57,7 +57,7 @@ impl RuntimeConfigMonitor {
             .local_auth_trust_replica
             .is_some()
         {
-            interval_secs.min(crate::web::management::local_auth_trust::replica::LOCAL_AUTH_TRUST_SYNC_INTERVAL_SECS)
+            interval_secs.min(crate::web::management::local_auth_trust::replica::LOCAL_AUTH_TRUST_SYNC_INTERVAL_SECS / 2)
         } else {
             interval_secs
         };
@@ -83,7 +83,7 @@ impl RuntimeConfigMonitor {
             return;
         }
 
-        if let Err(error) = self.trust_state.synchronize_local_auth_trust().await {
+        if let Err(error) = self.trust_state.refresh_local_auth_trust().await {
             self.readiness.invalidate();
             tracing::error!(target: "runtime_config_monitor", error = %error,
                 "local-auth trust synchronization failed; requesting graceful restart");

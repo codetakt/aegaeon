@@ -84,6 +84,60 @@ fn unreachable(row: &RawCrlRow, roots: &[&[u8]]) -> bool {
     })
 }
 
+// Inspection only. A failed bundle must never grant trust via these rows.
+// Keep the same reachability predicate as the serving verifier, even when
+// another CRL has expired and full validation cannot return a usable set.
+pub(super) fn monitored_crls(bundle: &EnvironmentTrustBundle, now: i64) -> Vec<&RawCrlRow> {
+    let extra = super::extract_verified_mds_authority_certs(
+        bundle,
+        LocalAuthTrustPurpose::Attestation,
+        now,
+    );
+    let mut roots: Vec<&[u8]> = bundle
+        .active_anchors_for(LocalAuthTrustPurpose::Attestation)
+        .into_iter()
+        .map(|a| a.certificate_der.as_slice())
+        .collect();
+    roots.extend(extra.iter().map(Vec::as_slice));
+    bundle
+        .active_crls
+        .iter()
+        .filter(|row| row.purpose == LocalAuthTrustPurpose::Mds || !unreachable(row, &roots))
+        .collect()
+}
+
+/// Validate every current list without relying on expired lists for
+/// coverage. If the JWS itself is stale, only pinned roots can supply trust.
+/// The subset is local to this check and is never returned to consumers.
+pub(super) fn valid_partial_repair(bundle: &EnvironmentTrustBundle, now: i64) -> bool {
+    if validate_state_metadata(bundle).is_err()
+        || bundle.active_crls.iter().any(|row| {
+            row.next_update_epoch_secs <= now
+                && inspect_structural_crl_der(&row.crl_der, row.this_update_epoch_secs)
+                    .is_none_or(|info| check_metadata(row, &info).is_err())
+        })
+    {
+        return false;
+    }
+    let mut current = bundle.clone();
+    current
+        .active_crls
+        .retain(|row| row.next_update_epoch_secs > now);
+    if current
+        .active_mds
+        .as_ref()
+        .is_some_and(|m| m.next_update_epoch_secs <= now)
+        || current
+            .active_crls_for(LocalAuthTrustPurpose::Mds)
+            .is_empty()
+    {
+        current.active_mds = None;
+        current.state.active_mds_digest = None;
+        current.state.active_mds_serial = None;
+    }
+    validate_environment_trust_bundle(&current, now).is_ok()
+}
+
 /// Return only CRLs usable at this instant. Preserve stored rows for rollback
 /// protection and replica fingerprints, even after a model status takes effect.
 pub(crate) fn validate_environment_trust_bundle(

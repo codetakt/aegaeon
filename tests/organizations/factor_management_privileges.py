@@ -8,7 +8,7 @@ import psycopg
 from psycopg import sql
 
 
-def provision(fixture, names, url):
+def provision(fixture, names, url, role="management"):
     return subprocess.run(  # noqa: S603 - fixed repository script and fixture identities
         [  # noqa: S607 - pinned PostgreSQL fixture PATH
             "psql",
@@ -18,7 +18,9 @@ def provision(fixture, names, url):
             "-v",
             "commit=true",
             "-v",
-            f"runtime_role={names['management']}",
+            f"runtime_role={names[role]}",
+            "-v",
+            f"management_runtime_role={names['management']}",
             "-v",
             f"authority_runtime_role={names['runtime']}",
             "-f",
@@ -168,9 +170,37 @@ def verify_case(db, fixture, names, url, case):
     return name
 
 
+def check_predecessor_upgrade(db, fixture, names, url):
+    for role in ("runtime", "management"):
+        db.execute(
+            sql.SQL("GRANT SELECT, INSERT ON aegaeon.end_user_recovery_permits TO {}").format(
+                sql.Identifier(names[role])
+            )
+        )
+    db.execute(
+        sql.SQL("GRANT SELECT ON aegaeon.end_user_recovery_requests TO {}").format(
+            sql.Identifier(names["management"])
+        )
+    )
+    for role in ("runtime", "management"):
+        result = provision(fixture, names, url, role)
+        assert result.returncode == 0, (role, result.stderr)
+        assert not db.execute(
+            "SELECT has_any_column_privilege(%s, 'aegaeon.end_user_recovery_permits', 'INSERT')",
+            (names[role],),
+        ).fetchone()[0]
+    for table in ("end_user_recovery_requests", "end_user_recovery_permits"):
+        assert db.execute(
+            "SELECT has_column_privilege(%s,%s,'recovery_session_id','SELECT'),"
+            "has_column_privilege(%s,%s,'request_id','SELECT')",
+            (names["management"], "aegaeon." + table, names["management"], "aegaeon." + table),
+        ).fetchone() == (False, True)
+
+
 def verify_factor_management_privileges(fixture, names, url):
     failures = {}
     with psycopg.connect(url, autocommit=True) as db:
+        check_predecessor_upgrade(db, fixture, names, url)
         for table in (
             "environment_local_auth_trust_state",
             "environment_local_auth_trust_anchors",
@@ -182,10 +212,11 @@ def verify_factor_management_privileges(fixture, names, url):
                 "has_table_privilege(%s,%s,'DELETE,TRUNCATE,TRIGGER,MAINTAIN')",
                 (names["runtime"], "aegaeon." + table, names["runtime"], "aegaeon." + table),
             ).fetchone() == (False, False), table
-            assert db.execute(
-                "SELECT has_table_privilege(%s,%s,'SELECT,INSERT')",
-                (names["management"], "aegaeon." + table),
-            ).fetchone() == (True,), table
+            for privilege in ("SELECT", "INSERT"):
+                assert db.execute(
+                    "SELECT has_table_privilege(%s,%s,%s)",
+                    (names["management"], "aegaeon." + table, privilege),
+                ).fetchone() == (True,), (table, privilege)
         for role in (names["runtime"], names["management"]):
             assert db.execute(
                 "SELECT has_any_column_privilege(%s,"

@@ -529,6 +529,17 @@ impl LocalAuthenticationPolicy {
         acr_values_supported: &[String],
         local_password_acr: Option<&str>,
     ) -> Result<LocalAuthPolicy, String> {
+        // PostgreSQL renders jsonb::text with spaces after separators.
+        // Counting punctuation inside strings as well gives a conservative
+        // upper bound for this closed schema (strings, booleans and integers).
+        let encoded = serde_json::to_vec(self).map_err(|_| "Invalid localAuthentication")?;
+        let spacing = encoded
+            .iter()
+            .filter(|&&b| matches!(b, b',' | b':'))
+            .count();
+        if encoded.len().saturating_add(spacing) > 65_536 {
+            return Err("localAuthentication exceeds the 64 KiB storage budget".into());
+        }
         let _ = validate_pub_key_cred_params(&self.pub_key_cred_params)?;
         validate_role_overrides(&self.passkey.role_disallow_backup_eligible)?;
         validate_recovery_bounds(&self.recovery)?;
@@ -677,10 +688,14 @@ pub fn is_local_authentication_relaxation(
     let new = new_ext.unwrap_or(&default);
     let loses_required_pin =
         |old: &[String], new: &[String]| old.iter().any(|digest| !new.contains(digest));
-    if new
-        .pub_key_cred_params
-        .iter()
-        .any(|alg| !old.pub_key_cred_params.contains(alg))
+    let webauthn_active = new_pure.passkey_uv.enabled
+        || new_pure.password_plus_security_key.enabled
+        || new_pure.attested_hardware_key.enabled;
+    if (webauthn_active
+        && new
+            .pub_key_cred_params
+            .iter()
+            .any(|alg| !old.pub_key_cred_params.contains(alg)))
         || loses_required_pin(
             &old.hardware.mds_trust_anchor_digests,
             &new.hardware.mds_trust_anchor_digests,
@@ -774,11 +789,27 @@ mod tests {
     }
 
     #[test]
+    fn aggregate_aaguid_storage_is_bounded() {
+        let mut policy = LocalAuthenticationPolicy::default();
+        let ids = |first| {
+            (first..first + 1024u128)
+                .map(|n| Uuid::from_u128(n).to_string())
+                .collect()
+        };
+        policy.hardware.allowed_aaguids = ids(1);
+        policy.hardware.denied_aaguids = ids(1025);
+        assert!(policy.validate(&[], None).unwrap_err().contains("64 KiB"));
+    }
+
+    #[test]
     fn extension_relaxation_covers_algorithms_caps_and_serial_floor() {
         let mut old = LocalAuthenticationPolicy::default();
         old.pub_key_cred_params = vec![-7];
         let mut new = old.clone();
         new.pub_key_cred_params.push(-35);
+        assert!(!relaxation(&old, &new));
+        old.profiles.passkey_uv.enabled = true;
+        new.profiles.passkey_uv.enabled = true;
         assert!(relaxation(&old, &new));
         assert!(!relaxation(&new, &old));
         for cap in 0..4 {

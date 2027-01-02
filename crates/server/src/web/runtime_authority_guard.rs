@@ -18,6 +18,20 @@ pub(super) async fn runtime_authority_guard_middleware(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    // Keep authorized management recovery and liveness available on both
+    // router variants. A raw request path cannot select this exemption.
+    let management = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| path.as_str().starts_with("/api/v1/"));
+    if req.uri().path() != "/health" && !management && !state.local_auth_serving_ready() {
+        return super::no_cache_json_error_with_iss(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            Some("Required offline trust is unavailable"),
+            state.issuer.as_str(),
+        );
+    }
     if (super::brand_assets::admitted(&req)
         && (!state.runtime_restart.is_requested() || super::brand_assets::permits_restart(&state)))
         || should_skip_runtime_authority_guard(req.uri().path())

@@ -1568,8 +1568,7 @@ async fn pg_572_local_auth_configuration_asymmetric_step_up_mds_crls_and_recover
             .expect_err("expired CRL/MDS must fail closed on replica restart");
         assert!(matches!(
             stale_err,
-            ReplicaTrustSyncError::ExpiredOrInvalidCrl { .. }
-                | ReplicaTrustSyncError::StaleOrInvalidMdsSnapshot { .. }
+            ReplicaTrustSyncError::ExpiredMaterial
         ));
 
         // ------------------------------------------------------------------

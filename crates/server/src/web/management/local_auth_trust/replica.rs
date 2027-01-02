@@ -5,9 +5,6 @@
 use super::store::{load_full_trust_bundle_from_pool, EnvironmentTrustBundle};
 use crate::local_auth_verifier::{Snapshot, Trust};
 use crate::management::types::LocalAuthTrustPurpose;
-use crate::metrics_integration::{
-    record_local_auth_trust_expiration, LocalAuthTrustExpirationSample,
-};
 use crate::policy::local_authentication::LocalAuthenticationHardwarePolicy;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
@@ -36,6 +33,12 @@ pub enum ReplicaTrustSyncError {
     NotConfigured,
     #[error("failed to load database trust bundle")]
     DatabaseLoad,
+    #[error("inconsistent trust storage or malformed persisted data")]
+    InvalidStorage,
+    #[error("required trust material has expired")]
+    ExpiredMaterial,
+    #[error("not all expected replicas have fresh matching trust observations")]
+    AgreementPending,
     #[error("failed to persist replica verification observation")]
     ObservationWrite,
     #[error("durable trust receipt unavailable, changed or not exclusively owned")]
@@ -54,6 +57,37 @@ pub enum ReplicaTrustSyncError {
     StaleOrInvalidMdsSnapshot { serial: u64, digest: String },
     #[error("trust material disagrees with configurationDocument hardware pins: {0}")]
     HardwarePinMismatch(&'static str),
+}
+
+impl ReplicaTrustSyncError {
+    fn from_response(error: &axum::response::Response) -> Self {
+        if error.status() == axum::http::StatusCode::SERVICE_UNAVAILABLE {
+            Self::DatabaseLoad
+        } else {
+            Self::InvalidStorage
+        }
+    }
+
+    fn database(error: &sqlx::Error, operation: Self) -> Self {
+        if crate::db::is_temporarily_unavailable(error) || matches!(error, sqlx::Error::PoolClosed)
+        {
+            operation
+        } else {
+            Self::InvalidStorage
+        }
+    }
+
+    pub(crate) fn retry_in_place(&self) -> bool {
+        matches!(
+            self,
+            Self::DatabaseLoad
+                | Self::ObservationWrite
+                | Self::AgreementPending
+                | Self::MissingRequiredHardwareTrustMaterial
+                | Self::ExpiredMaterial
+                | Self::CacheUnavailable
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -79,6 +113,8 @@ impl CachedTrust {
 #[derive(Clone)]
 pub struct OfflineLocalAuthTrustInputs {
     cached: CachedTrust,
+    replica: LocalAuthTrustReplica,
+    environment_id: Uuid,
     runtime_restart: Option<crate::runtime_restart::RuntimeRestartState>,
 }
 
@@ -121,6 +157,8 @@ impl OfflineLocalAuthTrustInputs {
             .as_ref()
             .is_some_and(crate::runtime_restart::RuntimeRestartState::is_requested)
             || !self.cached.is_current(now)
+            || self.replica.cached_snapshot(self.environment_id).as_ref()
+                != Some(&self.cached.verified)
         {
             return Err(ReplicaTrustSyncError::CacheUnavailable);
         }
@@ -187,6 +225,7 @@ impl OfflineLocalAuthTrustInputs {
 #[derive(Clone)]
 pub struct LocalAuthTrustReplica {
     replica_id: String,
+    expected: Arc<[String]>,
     high_water: Arc<RwLock<HashMap<Uuid, receipt::HighWater>>>,
     cached: Arc<RwLock<HashMap<Uuid, CachedTrust>>>,
     receipt: Option<Arc<receipt::Receipt>>,
@@ -198,8 +237,10 @@ impl LocalAuthTrustReplica {
     #[cfg(test)]
     #[must_use]
     pub fn new(replica_id: impl Into<String>) -> Self {
+        let replica_id = replica_id.into();
         Self {
-            replica_id: replica_id.into(),
+            expected: Arc::from([replica_id.clone()]),
+            replica_id,
             high_water: Arc::default(),
             cached: Arc::default(),
             receipt: None,
@@ -209,16 +250,24 @@ impl LocalAuthTrustReplica {
 
     pub(crate) fn from_receipt(
         replica_id: &str,
+        expected: &[String],
         path: &std::path::Path,
     ) -> Result<Self, ReplicaTrustSyncError> {
         let receipt = receipt::Receipt::open(path, replica_id)?;
         Ok(Self {
             replica_id: replica_id.to_string(),
+            expected: Arc::from(expected),
             high_water: Arc::default(),
             cached: Arc::default(),
             receipt: Some(Arc::new(receipt)),
             sync_gate: Arc::default(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_expected(mut self, expected: &[String]) -> Self {
+        self.expected = Arc::from(expected);
+        self
     }
 
     #[must_use]
@@ -238,22 +287,37 @@ impl LocalAuthTrustReplica {
         }
     }
 
+    /// Verify optional trust against the complete expected inventory. The
+    /// serving adapter additionally enforces the environment's hardware mode.
     pub async fn sync_verified_inputs(
         &self,
         pool: &PgPool,
         environment_id: Uuid,
         hardware_pins: Option<&LocalAuthenticationHardwarePolicy>,
     ) -> Result<OfflineLocalAuthTrustInputs, ReplicaTrustSyncError> {
+        self.sync_serving_inputs(pool, environment_id, false, hardware_pins)
+            .await
+    }
+
+    pub(in crate::web) async fn sync_serving_inputs(
+        &self,
+        pool: &PgPool,
+        environment_id: Uuid,
+        required: bool,
+        hardware_pins: Option<&LocalAuthenticationHardwarePolicy>,
+    ) -> Result<OfflineLocalAuthTrustInputs, ReplicaTrustSyncError> {
         let cached = self
             .sync_current(
                 pool,
                 environment_id,
-                false,
+                required,
                 hardware_pins,
                 time::OffsetDateTime::now_utc().unix_timestamp(),
             )
             .await?;
         Ok(OfflineLocalAuthTrustInputs {
+            replica: self.clone(),
+            environment_id,
             cached,
             runtime_restart: None,
         })
@@ -288,7 +352,6 @@ impl LocalAuthTrustReplica {
     ) -> Result<CachedTrust, ReplicaTrustSyncError> {
         let sync_started = Instant::now();
         let _single_writer = self.sync_gate.lock().await;
-        self.evict_cached(environment_id);
         let result = self
             .sync_inner(
                 pool,
@@ -299,9 +362,22 @@ impl LocalAuthTrustReplica {
                 sync_started,
             )
             .await;
-        if result.is_err() {
-            sqlx::query("UPDATE aegaeon.environment_local_auth_replica_observations SET verified_ok=false, observed_at=clock_timestamp() WHERE environment_id=$1 AND replica_id=$2")
-                .bind(environment_id).bind(&self.replica_id).execute(pool).await.map_err(|_| ReplicaTrustSyncError::ObservationWrite)?;
+        if let Err(error) = &result {
+            self.evict_cached(environment_id);
+            // A locally verified observation must survive a wait for peers.
+            // Invalidating it here would prevent the first two nodes converging.
+            if !matches!(
+                error,
+                ReplicaTrustSyncError::AgreementPending
+                    | ReplicaTrustSyncError::DatabaseLoad
+                    | ReplicaTrustSyncError::ObservationWrite
+            ) {
+                if let Err(write) = sqlx::query("UPDATE aegaeon.environment_local_auth_replica_observations SET verified_ok=false, observed_at=clock_timestamp() WHERE environment_id=$1 AND replica_id=$2")
+                    .bind(environment_id).bind(&self.replica_id).execute(pool).await {
+                    tracing::warn!(target:"local_auth_trust", %environment_id, error = %write,
+                        "failed to invalidate replica observation");
+                }
+            }
         }
         result
     }
@@ -317,52 +393,36 @@ impl LocalAuthTrustReplica {
     ) -> Result<CachedTrust, ReplicaTrustSyncError> {
         let bundle = load_full_trust_bundle_from_pool(pool, environment_id, "replica-sync")
             .await
-            .map_err(|_| ReplicaTrustSyncError::DatabaseLoad)?;
+            .map_err(|error| ReplicaTrustSyncError::from_response(&error))?;
         self.check_high_water(pool, environment_id, &bundle).await?;
-        let usable =
-            super::store::validate_environment_trust_bundle(&bundle, now).map_err(|_| {
+        let validation = super::store::validate_environment_trust_bundle(&bundle, now);
+        let expired = super::store::record_bundle_metrics(
+            &bundle,
+            environment_id,
+            now,
+            validation.as_deref().ok(),
+        );
+        let usable = validation.map_err(|_| {
+            if expired {
+                ReplicaTrustSyncError::ExpiredMaterial
+            } else {
                 ReplicaTrustSyncError::ExpiredOrInvalidCrl {
                     digest: "bundle".to_string(),
                 }
-            })?;
-        let remaining = usable
-            .iter()
-            .map(|row| row.next_update_epoch_secs.saturating_sub(now))
-            .min();
-        verify_bundle_mds_and_readiness(
-            &bundle,
-            &usable,
-            environment_id,
-            require_hardware_ready,
-            remaining,
-            now,
-        )?;
+            }
+        })?;
+        if require_hardware_ready
+            && (bundle.active_mds.is_none()
+                || !usable
+                    .iter()
+                    .any(|row| row.purpose == LocalAuthTrustPurpose::Attestation))
+        {
+            return Err(ReplicaTrustSyncError::MissingRequiredHardwareTrustMaterial);
+        }
         if let Some(pins) = hardware_pins {
             verify_hardware_pins(&bundle, &usable, pins)?;
         }
-        record_fresh_bundle_metrics(&bundle, environment_id, now, remaining);
-        if let Some(receipt) = &self.receipt {
-            receipt.check_and_advance(environment_id, &bundle)?;
-        }
-        let previous = self
-            .high_water
-            .read()
-            .map_err(|_| ReplicaTrustSyncError::CacheUnavailable)?
-            .get(&environment_id)
-            .cloned()
-            .unwrap_or_default();
-        self.high_water
-            .write()
-            .map_err(|_| ReplicaTrustSyncError::CacheUnavailable)?
-            .insert(environment_id, previous.advance(&bundle));
-        let verified = VerifiedReplicaTrustSnapshot {
-            revision: bundle.state.revision,
-            trust_fingerprint: bundle.trust_fingerprint(),
-            mds_max_serial: bundle.state.mds_max_serial,
-            active_mds_serial: bundle.state.active_mds_serial,
-            active_mds_digest: bundle.state.active_mds_digest.clone(),
-            crl_set_digest: bundle.crl_set_digest(),
-        };
+        let verified = self.advance_verified_generation(environment_id, &bundle)?;
         let until = bundle
             .active_mds
             .iter()
@@ -386,7 +446,7 @@ impl LocalAuthTrustReplica {
         if until <= now {
             return Err(ReplicaTrustSyncError::CacheUnavailable);
         }
-        let entry = CachedTrust {
+        let mut entry = CachedTrust {
             verified: verified.clone(),
             bundle: Arc::new(bundle),
             verified_at_epoch_secs: now,
@@ -400,6 +460,22 @@ impl LocalAuthTrustReplica {
             return Err(ReplicaTrustSyncError::CacheUnavailable);
         }
         record_replica_observation(pool, environment_id, &self.replica_id, &verified).await?;
+        let (agreement, remaining) = super::store::load_replica_agreement(
+            pool,
+            environment_id,
+            &entry.bundle,
+            &self.expected,
+            true,
+            "replica-sync",
+        )
+        .await
+        .map_err(|error| ReplicaTrustSyncError::from_response(&error))?;
+        if !agreement.all_replicas_agree {
+            return Err(ReplicaTrustSyncError::AgreementPending);
+        }
+        entry.lease = entry
+            .lease
+            .min(sync_started + Duration::from_secs(remaining));
         if !entry.is_current(verification_clock()) {
             return Err(ReplicaTrustSyncError::CacheUnavailable);
         }
@@ -408,6 +484,35 @@ impl LocalAuthTrustReplica {
             .map_err(|_| ReplicaTrustSyncError::CacheUnavailable)?
             .insert(environment_id, entry.clone());
         Ok(entry)
+    }
+
+    fn advance_verified_generation(
+        &self,
+        environment_id: Uuid,
+        bundle: &EnvironmentTrustBundle,
+    ) -> Result<VerifiedReplicaTrustSnapshot, ReplicaTrustSyncError> {
+        if let Some(receipt) = &self.receipt {
+            receipt.check_and_advance(environment_id, bundle)?;
+        }
+        let previous = self
+            .high_water
+            .read()
+            .map_err(|_| ReplicaTrustSyncError::CacheUnavailable)?
+            .get(&environment_id)
+            .cloned()
+            .unwrap_or_default();
+        self.high_water
+            .write()
+            .map_err(|_| ReplicaTrustSyncError::CacheUnavailable)?
+            .insert(environment_id, previous.advance(bundle));
+        Ok(VerifiedReplicaTrustSnapshot {
+            revision: bundle.state.revision,
+            trust_fingerprint: bundle.trust_fingerprint(),
+            mds_max_serial: bundle.state.mds_max_serial,
+            active_mds_serial: bundle.state.active_mds_serial,
+            active_mds_digest: bundle.state.active_mds_digest.clone(),
+            crl_set_digest: bundle.crl_set_digest(),
+        })
     }
 
     fn evict_cached(&self, environment_id: Uuid) {
@@ -431,17 +536,17 @@ impl LocalAuthTrustReplica {
             high.check(bundle)?;
         }
         let row = sqlx::query("SELECT high_water_revision,high_water_mds_serial,high_water_active_mds_serial FROM aegaeon.environment_local_auth_replica_observations WHERE environment_id=$1 AND replica_id=$2")
-            .bind(environment_id).bind(&self.replica_id).fetch_optional(pool).await.map_err(|_| ReplicaTrustSyncError::DatabaseLoad)?;
+            .bind(environment_id).bind(&self.replica_id).fetch_optional(pool).await.map_err(|e| ReplicaTrustSyncError::database(&e, ReplicaTrustSyncError::DatabaseLoad))?;
         if let Some(row) = row {
             let revision: i64 = row
                 .try_get("high_water_revision")
-                .map_err(|_| ReplicaTrustSyncError::DatabaseLoad)?;
+                .map_err(|_| ReplicaTrustSyncError::InvalidStorage)?;
             let mds: i64 = row
                 .try_get("high_water_mds_serial")
-                .map_err(|_| ReplicaTrustSyncError::DatabaseLoad)?;
+                .map_err(|_| ReplicaTrustSyncError::InvalidStorage)?;
             let active: i64 = row
                 .try_get("high_water_active_mds_serial")
-                .map_err(|_| ReplicaTrustSyncError::DatabaseLoad)?;
+                .map_err(|_| ReplicaTrustSyncError::InvalidStorage)?;
             if bundle.state.revision < revision
                 || i64::try_from(bundle.state.mds_max_serial)
                     .ok()
@@ -455,88 +560,6 @@ impl LocalAuthTrustReplica {
         }
         Ok(())
     }
-}
-
-fn record_fresh_bundle_metrics(
-    bundle: &EnvironmentTrustBundle,
-    environment_id: Uuid,
-    now: i64,
-    min_crl_remaining: Option<i64>,
-) {
-    record_local_auth_trust_expiration(
-        environment_id,
-        LocalAuthTrustExpirationSample {
-            mds_serial: bundle.active_mds.as_ref().map(|mds| mds.serial),
-            mds_seconds_until_stale: bundle
-                .active_mds
-                .as_ref()
-                .map(|mds| mds.next_update_epoch_secs.saturating_sub(now)),
-            mds_stale: false,
-            crl_min_seconds_until_expired: min_crl_remaining,
-            crl_any_expired: false,
-        },
-    );
-}
-
-fn verify_bundle_mds_and_readiness(
-    bundle: &EnvironmentTrustBundle,
-    usable: &[&super::store::RawCrlRow],
-    environment_id: Uuid,
-    require_hardware_ready: bool,
-    min_crl_remaining: Option<i64>,
-    now_epoch_secs: i64,
-) -> Result<(), ReplicaTrustSyncError> {
-    let mds_anchors = bundle.active_anchors_for(LocalAuthTrustPurpose::Mds);
-    let mds_crls = bundle.active_crls_for(LocalAuthTrustPurpose::Mds);
-    let has_attestation = usable
-        .iter()
-        .any(|row| row.purpose == LocalAuthTrustPurpose::Attestation);
-
-    if let Some(mds) = &bundle.active_mds {
-        let roots: Vec<&[u8]> = mds_anchors
-            .iter()
-            .map(|a| a.certificate_der.as_slice())
-            .collect();
-        let crls: Vec<&[u8]> = mds_crls.iter().map(|c| c.crl_der.as_slice()).collect();
-        let valid = !roots.is_empty()
-            && !crls.is_empty()
-            && Snapshot::verify(
-                &mds.compact_jws,
-                mds.serial.saturating_sub(1),
-                now_epoch_secs,
-                Trust {
-                    roots: &roots,
-                    crls: &crls,
-                },
-            )
-            .is_some();
-        if !valid {
-            record_local_auth_trust_expiration(
-                environment_id,
-                LocalAuthTrustExpirationSample {
-                    mds_serial: Some(mds.serial),
-                    mds_seconds_until_stale: Some(
-                        mds.next_update_epoch_secs.saturating_sub(now_epoch_secs),
-                    ),
-                    mds_stale: true,
-                    crl_min_seconds_until_expired: min_crl_remaining,
-                    crl_any_expired: false,
-                },
-            );
-            return Err(ReplicaTrustSyncError::StaleOrInvalidMdsSnapshot {
-                serial: mds.serial,
-                digest: mds.sha256_digest.clone(),
-            });
-        }
-    } else if require_hardware_ready {
-        return Err(ReplicaTrustSyncError::MissingRequiredHardwareTrustMaterial);
-    }
-
-    if require_hardware_ready && (mds_anchors.is_empty() || mds_crls.is_empty() || !has_attestation)
-    {
-        return Err(ReplicaTrustSyncError::MissingRequiredHardwareTrustMaterial);
-    }
-    Ok(())
 }
 
 fn verify_hardware_pins(
@@ -609,7 +632,7 @@ async fn record_replica_observation(
           AND environment_local_auth_replica_observations.high_water_active_mds_serial <= EXCLUDED.high_water_active_mds_serial")
         .bind(environment_id).bind(replica_id).bind(verified.revision).bind(&verified.trust_fingerprint)
         .bind(verified.active_mds_serial.map(|_| active)).bind(&verified.active_mds_digest).bind(&verified.crl_set_digest).bind(mds).bind(active)
-        .execute(pool).await.map_err(|_| ReplicaTrustSyncError::ObservationWrite)?;
+        .execute(pool).await.map_err(|e| ReplicaTrustSyncError::database(&e, ReplicaTrustSyncError::ObservationWrite))?;
     if result.rows_affected() != 1 {
         return Err(ReplicaTrustSyncError::DurableHighWaterMismatch);
     }
@@ -672,6 +695,8 @@ mod tests {
             assert!(replica.cached_snapshot(environment).is_none());
             assert!(replica.cached.read().unwrap().get(&environment).is_none());
             let inputs = OfflineLocalAuthTrustInputs {
+                replica: replica.clone(),
+                environment_id: environment,
                 cached: invalid,
                 runtime_restart: None,
             };

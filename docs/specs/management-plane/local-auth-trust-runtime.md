@@ -105,15 +105,30 @@ retains trust revision/fingerprint, active-serial digest bindings and CRL-number
 high-water marks for previously seen issuers, including retired material. A
 lower generation or a conflicting equal-generation artifact is rejected.
 
-After verification, the replica durably advances its receipt, records the
-positive database observation, and only then publishes a cache entry. Database
-observation failures are errors, not ignored telemetry. Any failed sync evicts
-cached trust and attempts to mark the observation unsuccessful; that write's
-failure is also reported. Required hardware trust failures reject startup or
-request a graceful restart during periodic synchronization. Optional trust
-failures leave that Environment's trust inputs unavailable and emit a warning
-and counter; they do not stop unrelated authentication or invalidate overall
-readiness. Retirement checks issuer and signature dependencies independently
+After verification each replica advances its receipt and records its own
+observation. It publishes a cache entry only when every expected replica
+reports the same revision, trust fingerprint, MDS serial and digest, and
+CRL set digest within the freshness window. A pending peer leaves the local
+positive observation available for convergence. Failed synchronization
+evicts cached trust. Invalid evidence also marks the local observation
+unsuccessful when the database is available.
+
+For required hardware trust, transient database failures, pending peers
+and expired or missing material close authentication and readiness. The
+monitor retries in place. Liveness and the authorized management API remain
+available for recovery. Integrity, receipt, rollback and pin errors still
+reject startup or request a graceful restart. Optional trust failures block
+trust-dependent inputs while unrelated sign-ins remain available.
+
+To repair simultaneous expirations, upload fresh signed CRLs in issuer
+order, starting with the MDS chain and parents. Refresh stale MDS metadata
+once its signing chain is current. This restores roots needed to verify
+dependent attestation lists. Each repair requires a signed, monotone
+successor. Keep configured pins valid throughout. A successful
+individual upload does not establish readiness. Policy activation still
+requires complete trust and serving also requires fresh peer agreement.
+
+Retirement checks issuer and signature dependencies independently
 of freshness so an expired root can be removed during an outage. By default
 an orphaned CRL, or an active or pending MDS snapshot that needs the signing
 anchor, causes HTTP 409 `trust_anchor_in_use`. Unrelated stale inputs do
@@ -130,6 +145,9 @@ the inventory and rollback history. Replicas exclude it from trust, issuer
 validation, expiry deadlines and pin matches. Any remaining path or uncertain
 linkage requires full verification. Both direct and staged MDS activation
 validate the resulting bundle before commit, even when hardware is optional.
+During the recovery sequence above, expired attestation lists can remain
+pending while a stale MDS snapshot is replaced. The service revalidates
+the current subset and refuses serving trust until full validation passes.
 
 If `hardware.crlDigests` explicitly pins an excluded CRL, a hardware-required
 environment fails closed with `HardwarePinMismatch`. Recover by updating the
@@ -137,13 +155,13 @@ configuration to remove the stale pin or providing a valid, reachable CRL
 and updating the pin to its digest. All other required inputs must be valid.
 
 For configured serving trust, the runtime monitor uses a maximum scheduled
-polling interval of 30 seconds. This scheduling policy is not a real-time
+polling interval of 15 seconds. This scheduling policy is not a real-time
 execution guarantee. Metadata cache entries have a 30-second monotonic lease,
-additionally bounded by every active material's expiry. Getters reject expired
-entries and clock rollback. The agreement endpoint also requires the complete
-expected inventory and observations no older than 90 seconds; historical
-observations from retired replicas do not count. Expired material cannot
-establish healthy agreement.
+bounded by material expiry and the oldest agreeing observation.
+Getters reject expired entries and clock rollback. The agreement endpoint
+also requires the complete expected inventory and observations younger than
+90 seconds. Historical observations from retired replicas do not count.
+Expired material cannot establish healthy agreement.
 
 `AppState::local_auth_trust_inputs` performs a fresh database synchronization
 for each trust-bearing consumer. Its owned result rechecks the lease, current
