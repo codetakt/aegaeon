@@ -131,6 +131,12 @@ fn private_html(page: &Page) -> TestResult {
 }
 
 async fn fixture() -> TestResult<(AppState, sqlx::PgPool, Uuid, String)> {
+    configured_fixture(false).await
+}
+
+async fn configured_fixture(
+    enable_webauthn: bool,
+) -> TestResult<(AppState, sqlx::PgPool, Uuid, String)> {
     use crate::policy::local_authentication::{
         LocalAuthenticationPolicy, LocalAuthenticationProfileRule,
     };
@@ -145,31 +151,36 @@ async fn fixture() -> TestResult<(AppState, sqlx::PgPool, Uuid, String)> {
         acr: Some(TOTP_ACR.into()),
     };
     local.recovery.acknowledge_no_recovery_path = true;
+    let mut acrs = vec![PASSWORD_ACR.into(), TOTP_ACR.into()];
+    if enable_webauthn {
+        let key_acr = "urn:test:acr:security-key";
+        acrs.push(key_acr.into());
+        local.profiles.password_plus_security_key = LocalAuthenticationProfileRule {
+            enabled: true,
+            acr: Some(key_acr.into()),
+        };
+    }
     let policy = crate::management::types::PolicyDocument {
         local_authentication: Some(local),
         local_password_acr: Some(PASSWORD_ACR.into()),
-        acr_values_supported: vec![PASSWORD_ACR.into(), TOTP_ACR.into()],
+        acr_values_supported: acrs,
         ..Default::default()
     };
     seed_oidc_configuration(&pool, &env, policy.clone(), "native-totp").await?;
-    // Mirror activation's policy projection, including the active version binding.
-    sqlx::query(
-        "INSERT INTO aegaeon.environment_policies
-           (environment_id, configuration_version_id, pkce_required, dcr_enabled,
-            allowed_signing_algorithms, allowed_grant_types, access_token_time_to_live_seconds,
-            refresh_token_time_to_live_seconds, authorization_code_time_to_live_seconds,
-            id_token_time_to_live_seconds, acr_values_supported, local_password_acr, local_authentication)
-         SELECT id, active_configuration_version_id, true, false, ARRAY['RS256'],
-                ARRAY['authorization_code','refresh_token'], 300, 1800, 60, 300, $2, $3, $4
-         FROM aegaeon.environments WHERE id=$1",
-    )
-    .bind(env.environment_id)
-    .bind(&policy.acr_values_supported)
-    .bind(&policy.local_password_acr)
-    .bind(policy.local_authentication.map(sqlx::types::Json))
-    .execute(&pool)
-    .await?;
+    crate::web::test_support::seed_local_auth_projection(&pool, env.environment_id, &policy)
+        .await?;
     let mut state = test_app_state(pool.clone(), &env).await?;
+    if enable_webauthn {
+        use crate::web::{
+            local_webauthn::WebAuthnCeremonyKeys,
+            management::local_auth_trust::replica::LocalAuthTrustReplica,
+        };
+        state.management.local_auth_runtime_policy = Some(Arc::new(policy));
+        state.management.local_auth_trust_replica =
+            Some(Arc::new(LocalAuthTrustReplica::new("totp-test")));
+        state.device.webauthn_keys = Some(Arc::new(WebAuthnCeremonyKeys::fixture()));
+        state.validate_subject_namespace().await?;
+    }
     state.device.totp_keys = Some(Arc::new(super::super::TotpKeys::fixture()));
     let namespace = crate::config::RuntimeStateNamespace::from_environment_id(env.environment_id);
     state.browser_auth.auth_sessions = Arc::new(AuthSessionStore::from_postgres(

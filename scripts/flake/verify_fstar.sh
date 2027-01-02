@@ -428,6 +428,8 @@ MODULES="$MODULES management/Configuration.Membership.fst token/TokenExchange.In
 MODULES="$MODULES stepup/StepUp.fst local_auth/LocalAuth.State.fst"
 # TOTP ceremony observations and fixed-width comparison contract.
 MODULES="$MODULES local_auth/LocalAuth.InfoFlow.fsti local_auth/LocalAuth.InfoFlow.fst"
+# WebAuthn ceremony contract over the State challenge and counter.
+MODULES="$MODULES local_auth/LocalAuth.WebAuthnCeremony.fsti local_auth/LocalAuth.WebAuthnCeremony.fst"
 # HashComputation model
 MODULES="$MODULES HashComputation.Model.fst"
 # DCR Management (Phase 8b)

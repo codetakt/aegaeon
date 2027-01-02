@@ -124,7 +124,7 @@ impl AccountFactors {
         self.revoke_on(tx, kind, factor, now).await
     }
 
-    async fn revoke_on(
+    pub(crate) async fn revoke_on(
         &self,
         db: &mut PgConnection,
         kind: FactorKind,

@@ -26,7 +26,9 @@ The TOTP ceremony information-flow interface and implementation
 Their paired admission uses the same source, result and dependency checks as
 other modules. A runner regression omits the module result despite exit status
 zero and requires rejection. This wiring does not prove the model's
-correspondence to HTTP handlers or native timing.
+correspondence to HTTP handlers or native timing. The WebAuthn ceremony
+contract follows as a required interface and implementation pair. The runner
+also rejects missing results for either source of this pair.
 
 ## Expected-rejection controls
 

@@ -367,7 +367,7 @@ pub(in crate::web) async fn audit_login_failure(
     Ok(())
 }
 
-async fn local_login_failure_response(
+pub(in crate::web) async fn local_login_failure_response(
     state: &AppState,
     pool: &PgPool,
     headers: &HeaderMap,

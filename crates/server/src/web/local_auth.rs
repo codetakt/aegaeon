@@ -2,6 +2,7 @@ mod audit;
 mod get;
 mod logout;
 pub(super) mod post;
+pub(super) mod retirement;
 pub(super) mod submission;
 
 #[cfg(test)]

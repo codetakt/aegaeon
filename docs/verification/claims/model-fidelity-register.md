@@ -644,15 +644,42 @@ qualification and no backup eligibility. An adverse report applies at its
 effective date even if version or certificate scope cannot be established.
 See [RC-8](assumptions/runtime-contract-register.md#rc-8-runtime-limits).
 
-The fixture suite exercises separate application and management RPs. No mounted
-WebAuthn browser ceremony invokes the adapter. The storage adapter in #571
+The fixture suite exercises separate application and management RPs. Hosted
+WebAuthn ceremonies invoke the adapter for registration and authentication. The storage adapter in #571
 rechecks persisted receipts, and #580 connects their dependencies to live
 session and grant evaluation. Management trust ingestion and serving-replica
 synchronization in #572 invoke the offline verifier; those connections are
-specified below. Mounted WebAuthn ceremonies remain under #577, recovery
+specified below. The hosted ceremonies are described in #577, recovery
 ceremonies under #578, and final correspondence and protocol evidence under
 issue #573. Tamarin, full F* correspondence, deployment qualification and the broader
 product claim remain open.
+
+## Local WebAuthn ceremony
+
+When the minimum accepts `PasswordOnly`, `manage_first` trusts the first
+password holder to enroll a key, including a qualified hardware key.
+This trust-on-first-use (TOFU) boundary cannot distinguish a stolen password.
+Operators requiring independent enrollment must raise `minimumProfile` and use
+a separately authorized permit flow. The mounted bootstrap cannot consume a permit.
+
+Passwordless AMR derivation requires the registration receipt for a
+discoverable key with verified user presence and verification, followed by
+a verified UV assertion. The SQL receipt and account-locked checks for a
+remaining sign-in method are implementation obligations outside the model.
+
+The simplified model in `fstar/local_auth/LocalAuth.WebAuthnCeremony.fsti`
+and `.fst` composes `LocalAuth.State.claim` and `evaluate_counter` with
+the offline verification contract. It represents the signed message,
+flags, algorithm offers, attestation statements, model eligibility and
+stored hardware evidence. Both files are required in the final F* pass.
+
+The model quantifies over hash, signature and key providers and takes
+parser results, certificate and metadata facts and commit success as inputs.
+The tail of authenticator data abstracts over credential and extension bytes.
+The profile and release predicates describe obligations on the hosted
+ceremony. HTTP, browser behavior, SQL concurrency, actual cryptographic
+providers and Rust refinement remain outside this proof. The cross-profile
+model is separate. These checks leave product assurance claims unchanged.
 
 ## Local-authentication five-profile ACR/AMR lattice and RFC 9470 alignment
 
@@ -936,7 +963,7 @@ guard. Optional trust failures isolate trust-dependent consumers.
 `AppState::local_auth_trust_inputs` performs a fresh consistent synchronization
 for trust-bearing consumers, and its owned input object's borrow-bound callback
 rechecks current time and trust before yielding `Snapshot` / `Trust` references.
-The adapter contract exists for #577; a mounted WebAuthn ceremony is still absent.
+The hosted WebAuthn endpoints use this adapter for current trust checks.
 Explicit replica identities and inventory, current matching observations and the
 configured trust pins gate readiness. An in-process cache is not the only
 rollback floor: PostgreSQL retains revision and MDS serial high-water marks and
@@ -979,10 +1006,8 @@ keeps the disabled provider until #315 supplies the actual consumer; exact facto
 request and mutation-content binding remains under #315. Neither boundary is
 closed by the action enum, a green SQL suite or an ordinary management request.
 
-The #572 policy projection does not enforce
-`passkey.roleDisallowBackupEligible` or
-`passkey.requireMinimumTwoAuthenticators` at runtime. WebAuthn ceremonies (#577)
-and role-transition rechecks (#581) retain those obligations. Optional offline
+The hosted WebAuthn ceremonies enforce the role-based backup eligibility
+and two-authenticator settings. Continuing role checks belong to #581. Optional offline
 trust failures evict the affected Environment's trust inputs and are measured;
 unrelated authentication does not lose readiness. Required hardware trust still
 fails closed at startup and during periodic verification.

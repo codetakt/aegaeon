@@ -616,8 +616,9 @@ Example (abridged):
 
 `passkey.roleDisallowBackupEligible` and
 `passkey.requireMinimumTwoAuthenticators` participate in configuration validation
-and relaxation classification. Ceremony and role-transition enforcement remains
-with #577 and #581; this configuration slice does not establish that enforcement.
+and relaxation classification. The [hosted WebAuthn ceremonies](../hosted-webauthn-ceremonies.md)
+apply these controls at enrollment, assertion and self-service boundaries.
+Role-transition controls remain in #581.
 
 ### Current persistence and activation contract
 

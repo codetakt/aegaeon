@@ -47,9 +47,12 @@ pub(in crate::web) async fn local_login_get(
     };
     let requested_acr = normalized_acr(query.acr.as_deref());
     let local_auth_policy = state.cfg.effective_local_auth_policy();
-    if local_password_session_acr_with_policy(&local_auth_policy, requested_acr.as_deref()).is_err()
-        && !super::super::local_totp::can_complete(&state, requested_acr.as_deref())
-    {
+    let webauthn = super::super::local_webauthn::offered(&state, requested_acr.as_deref());
+    let password =
+        local_password_session_acr_with_policy(&local_auth_policy, requested_acr.as_deref())
+            .is_ok()
+            || super::super::local_totp::can_complete(&state, requested_acr.as_deref());
+    if !password && !webauthn {
         return local_password_acr_error_response(presentation);
     }
     let csrf_token =
@@ -74,6 +77,16 @@ pub(in crate::web) async fn local_login_get(
         &headers,
         bound_locale.map(crate::web::presentation::Locale::tag),
     );
+    if webauthn {
+        let html = super::super::local_webauthn::login_choice(
+            presentation,
+            return_to.as_deref(),
+            requested_acr.as_deref(),
+            &csrf_token,
+            password,
+        );
+        return super::login_form_response(StatusCode::OK, html, &csrf_token);
+    }
     super::login_form_response(
         StatusCode::OK,
         render_local_login_form(

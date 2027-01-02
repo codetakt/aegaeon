@@ -635,12 +635,25 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
         assert "--expose_interfaces" not in calls[0]
         assert "--expose_interfaces" in calls[1]
         assert "oidc/IdToken.fst" in calls[-1]
-        assert "local_auth/LocalAuth.InfoFlow.fsti" in calls[-1]
-        assert "local_auth/LocalAuth.InfoFlow.fst" in calls[-1]
+        self.assert_local_auth_order(calls[-1])
         assert "All five required" in result.stderr
         assert "Every requested F* module was admitted" in result.stderr
         self.assert_admission_records()
         self.assert_graph_records(result.stderr)
+
+    @staticmethod
+    def assert_local_auth_order(modules):
+        assert "local_auth/LocalAuth.InfoFlow.fsti" in modules
+        assert "local_auth/LocalAuth.InfoFlow.fst" in modules
+        local_auth = [
+            "local_auth/LocalAuth.State.fst",
+            "local_auth/LocalAuth.InfoFlow.fsti",
+            "local_auth/LocalAuth.InfoFlow.fst",
+            "local_auth/LocalAuth.WebAuthnCeremony.fsti",
+            "local_auth/LocalAuth.WebAuthnCeremony.fst",
+        ]
+        positions = [modules.index(module) for module in local_auth]
+        assert positions == sorted(positions)
 
     def test_negative_control_gates_are_separate_from_admission(self):
         result = self.invoke()
@@ -1036,6 +1049,17 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
         ]
         assert len(infoflow) == 2
         assert any(entry["disposition"] == "missing" for entry in infoflow)
+        assert not (self.output / "admission.json").exists()
+
+    def test_omitted_webauthn_ceremony_results_are_fatal(self):
+        module = "LocalAuth.WebAuthnCeremony"
+        result = self.invoke(OMIT_MODULE=module)
+        assert result.returncode != 0
+        record = json.loads((self.output / "invocations/2b/modules.json").read_text())
+        assert record["status"] == "rejected"
+        entries = [entry for entry in record["requested"] if entry["module"] == module]
+        assert len(entries) == 2
+        assert any(entry["disposition"] == "missing" for entry in entries)
         assert not (self.output / "admission.json").exists()
 
     def test_signal_termination_is_not_success(self):

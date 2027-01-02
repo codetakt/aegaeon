@@ -11,6 +11,7 @@ pub use certificate::{
 };
 pub(crate) use metadata::mds_reaches_anchor;
 pub use metadata::Snapshot;
+pub(crate) use storage::{verified_state, with_stored};
 
 use aegaeon_crypto::{hash::sha256_digest, public_key::validate_ec_verification_point, signature};
 use aegaeon_pure::local_auth::{
@@ -158,6 +159,34 @@ fn signed(data: &Data<'_>, client: &client_data::Verified<'_>) -> Vec<u8> {
 }
 
 impl HardwarePolicy<'_> {
+    /// Use the same receipt bindings during authentication and retirement.
+    pub(crate) fn check_stored(
+        &self,
+        stored: &Stored<'_>,
+        rp_hash: [u8; 32],
+        now: i64,
+    ) -> Option<()> {
+        let proof = stored.hardware?;
+        if stored.eligible
+            || proof.rp_hash != rp_hash
+            || proof.credential.id != stored.id
+            || proof.credential.key.raw() != stored.key.raw()
+        {
+            return None;
+        }
+        self.check(
+            certificate::Packed {
+                id: proof.aaguid(),
+                registered_at: proof.registered_at(),
+            },
+            proof.certificates(),
+            now,
+            proof.requested,
+            stored.eligible,
+        )?;
+        Some(())
+    }
+
     fn check<'c>(
         &self,
         packed: certificate::Packed<'_>,
@@ -355,24 +384,7 @@ impl Context<'_> {
     }
     fn check_stored_hardware(&self, stored: &Stored<'_>, rp_hash: [u8; 32]) -> Option<()> {
         if let Policy::RequireHardware(policy) = &self.policy {
-            let proof = stored.hardware?;
-            if stored.eligible
-                || proof.rp_hash != rp_hash
-                || proof.credential.id != stored.id
-                || proof.credential.key.raw() != stored.key.raw()
-            {
-                return None;
-            }
-            policy.check(
-                certificate::Packed {
-                    id: proof.aaguid(),
-                    registered_at: proof.registered_at(),
-                },
-                proof.certificates(),
-                self.now,
-                proof.requested,
-                stored.eligible,
-            )?;
+            policy.check_stored(stored, rp_hash, self.now)?;
         }
         Some(())
     }

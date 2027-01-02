@@ -189,6 +189,7 @@ async fn build_test_app_state(pool: PgPool, env: &TestEnvironment) -> TestResult
             jwt_introspection: None,
         },
         device: crate::web::DeviceState {
+            webauthn_keys: None,
             totp_keys: None,
             code_store: Arc::new(
                 crate::device_authz::DeviceCodeStore::new_process_local_for_tests(),
@@ -311,6 +312,31 @@ pub(crate) async fn prepare_child_database(name: &str) -> anyhow::Result<()> {
     })
     .await??;
     anyhow::ensure!(status.success(), "isolated database setup failed");
+    Ok(())
+}
+
+pub(crate) async fn seed_local_auth_projection(
+    pool: &sqlx::PgPool,
+    environment: uuid::Uuid,
+    policy: &crate::management::types::PolicyDocument,
+) -> Result<(), sqlx::Error> {
+    // Mirror activation's policy projection, including the active version binding.
+    sqlx::query(
+        "INSERT INTO aegaeon.environment_policies
+           (environment_id, configuration_version_id, pkce_required, dcr_enabled,
+            allowed_signing_algorithms, allowed_grant_types, access_token_time_to_live_seconds,
+            refresh_token_time_to_live_seconds, authorization_code_time_to_live_seconds,
+            id_token_time_to_live_seconds, acr_values_supported, local_password_acr, local_authentication)
+         SELECT id, active_configuration_version_id, true, false, ARRAY['RS256'],
+                ARRAY['authorization_code','refresh_token'], 300, 1800, 60, 300, $2, $3, $4
+         FROM aegaeon.environments WHERE id=$1",
+    )
+    .bind(environment)
+    .bind(&policy.acr_values_supported)
+    .bind(&policy.local_password_acr)
+    .bind(policy.local_authentication.as_ref().map(sqlx::types::Json))
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

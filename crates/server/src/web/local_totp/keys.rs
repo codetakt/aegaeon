@@ -96,7 +96,7 @@ impl TotpKeys {
         .map_err(|_| ())
     }
     #[cfg(test)]
-    pub(super) fn fixture() -> Self {
+    pub(in crate::web) fn fixture() -> Self {
         Self(vec![Key {
             id: Uuid::from_u128(576),
             bytes: Zeroizing::new([17; 32]),

@@ -225,6 +225,7 @@ fn test_app_state(
             jwt_introspection: None,
         },
         device: crate::web::DeviceState {
+            webauthn_keys: None,
             totp_keys: None,
             code_store: Arc::new(
                 crate::device_authz::DeviceCodeStore::new_process_local_for_tests(),

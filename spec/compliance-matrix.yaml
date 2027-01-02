@@ -6602,13 +6602,17 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: authenticator_flags_exact_domain
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: backup_eligibility_is_invariant
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - PostgreSQL tests check immutable backup eligibility and backup state publication after verified assertions. Mounted ceremony verification remains open in Issue 531.
+  - PostgreSQL tests check immutable backup eligibility and backup state publication after verified assertions. The mounted handlers use the same verifier and account transaction. Ceremony lemmas assume abstract providers and storage.
 - id: WEBAUTHN-004
   section: 'WebAuthn assertion verification, local signature counter policy'
   requirement: Local policy
@@ -6621,13 +6625,17 @@ global:
   - type: fstar
     file: fstar/local_auth/LocalAuth.State.fst
     invariant: lemma_counter_never_wraps_or_confuses_exhaustion
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: counter_refusal_is_classified
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - PostgreSQL tests cover concurrent signed assertions, clone rejection and exhaustion without updating stored state on failure. Mounted ceremony verification remains open in Issue 531.
+  - PostgreSQL tests cover concurrent signed assertions, clone rejection and exhaustion without updating stored state on failure. The mounted handlers use the same verifier and account transaction. Ceremony lemmas assume abstract providers and storage.
 
 - id: WEBAUTHN-006
   section: 'WebAuthn cryptographic challenges, local lifetime and consumption policy'
@@ -6647,13 +6655,17 @@ global:
   - type: tamarin
     file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
     lemma: rejected_attempt_consumes_challenge
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: assertion_replay_releases_nothing
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/tests.rs
   - crates/server/src/local_credentials/challenges/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Unit tests cover purpose, current RP and decoded client data. PostgreSQL tests cover competing finish attempts and commit failure. The offline verifier remains disconnected from browser ceremonies in Issue 531.
+  - Unit tests cover purpose, current RP and decoded client data. PostgreSQL tests cover competing finish attempts and commit failure. The HTTP finish handler claims before parsing the submitted credential. The F* model assumes commit and consumption semantics.
   - "The Issue 575 Tamarin theory is an unmounted design contract: one linear challenge fact per issued challenge in a Dolev-Yao model. It does not refine this Rust function, the PostgreSQL adapter or any HTTP ceremony, and the row stays partial."
 
 - id: WEBAUTHN-007
@@ -6680,13 +6692,17 @@ global:
   - type: tamarin
     file: proofs/tamarin/local_auth/webauthn_downgrade.spthy
     lemma: different_origin_intermediary_rejected
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: assertion_release_requires_verified_commit
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/wire_tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. HTTP ceremonies remain open under Issue 531.
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. Hosted WebAuthn tests cover a finite Chromium fixture. The ceremony model assumes parsing and provider behavior and does not establish runtime correspondence.
   - "The Issue 575 Tamarin lemmas state injective agreement on account, credential, RP ID, origin and challenge, and rejection of a different-origin intermediary, for an unmounted symbolic design contract. Browser origin enforcement and perfect signatures are model premises; no Rust or HTTP refinement is claimed and the row stays partial."
 - id: WEBAUTHN-008
   section: 'WebAuthn authenticator data, offline verifier'
@@ -6697,13 +6713,17 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: authenticator_wire
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: verified_assertion_flags_and_counter
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/wire_tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. HTTP ceremonies remain open under Issue 531.
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. Hosted WebAuthn tests cover a finite Chromium fixture. The ceremony model assumes parsing and provider behavior and does not establish runtime correspondence.
 - id: WEBAUTHN-009
   section: 'WebAuthn credential key admission, offline verifier'
   requirement: Local policy
@@ -6713,13 +6733,17 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: cose_wire
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: registration_rejects_unoffered_algorithm
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/wire_tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. HTTP ceremonies remain open under Issue 531.
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. Hosted WebAuthn tests cover a finite Chromium fixture. The ceremony model assumes parsing and provider behavior and does not establish runtime correspondence.
 - id: WEBAUTHN-010
   section: 'WebAuthn registration evidence and signatures, offline verifier'
   requirement: Local policy
@@ -6732,13 +6756,17 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: attestation_profiles
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: registration_release_requires_verified_commit
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/wire_tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. HTTP ceremonies remain open under Issue 531.
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. PostgreSQL adapter tests cover storage separately. Hosted WebAuthn tests cover a finite Chromium fixture. The ceremony model assumes parsing and provider behavior and does not establish runtime correspondence.
 - id: WEBAUTHN-011
   section: 'WebAuthn offline metadata and hardware policy, offline verifier'
   requirement: Local policy
@@ -6748,13 +6776,17 @@ global:
   - type: kani
     file: crates/kani-harness/src/local_auth.rs
     harness: metadata_policy
+  - type: fstar
+    file: fstar/local_auth/LocalAuth.WebAuthnCeremony.fst
+    invariant: hardware_only_rejections
   tests:
+  - crates/server/src/web/local_webauthn/tests.rs
   - crates/pure/src/local_auth/wire_tests.rs
   - crates/server/src/local_auth_verifier/tests.rs
   ci_check: kani-verification
   status: partial
   notes:
-  - Bounded parser or policy evidence only. Provider checks use runtime vectors. Issue 572 connects offline MDS/CRL verification to management ingestion, consistent stored-bundle revalidation, startup and periodic serving synchronization, current policy pins and a borrow-bound offline input adapter; mounted WebAuthn ceremonies remain under Issue 577. Persisted CRL issuer chains and signed metadata are reverified at current time, with database revision/MDS/CRL high-water marks and a separately provisioned local receipt. Restoring both stores below retained history remains outside that floor contract. Finite catalog/privilege/restore and same-issuer CRL MVCC tests do not qualify the MDS/CRL supplier, prove runtime correspondence or discharge Task 3.
+  - Bounded parser or policy evidence only. Provider checks use runtime vectors. Issue 572 connects offline MDS/CRL verification to management ingestion, consistent stored-bundle revalidation, startup and periodic serving synchronization, current policy pins and a borrow-bound offline input adapter. Issue 577 consumes the adapter during registration and assertion with synthetic batch evidence in tests. Persisted CRL issuer chains and signed metadata are reverified at current time, with database revision/MDS/CRL high-water marks and a separately provisioned local receipt. Restoring both stores below retained history remains outside that floor contract. Finite catalog/privilege/restore and same-issuer CRL MVCC tests do not qualify the MDS/CRL supplier, prove runtime correspondence or discharge Task 3.
 - id: WEBAUTHN-012
   section: 'Local authentication policy, five-profile ordered ACR/AMR lattice and policy-diff relaxation'
   requirement: Local policy

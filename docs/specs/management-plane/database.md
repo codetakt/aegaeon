@@ -323,6 +323,9 @@ credential type and its ledger. See [activation safety](configuration.md#rollbac
 - `event_type` MUST follow the naming scheme defined in
   `docs/specs/management-plane/operations.md#event-type-naming-phase-1`.
 - Partitioning by month on `occurred_at` is RECOMMENDED for retention management.
+- Retain successful WebAuthn registration receipts for all unrevoked credentials.
+  Follow the [partition procedure](../../architecture/database.md) to preserve
+  their original event IDs and timestamps across partition rotation.
 - Recommended indexes:
   - `(team_id, occurred_at DESC)`
   - `(tenant_id, occurred_at DESC)`

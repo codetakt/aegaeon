@@ -62,7 +62,8 @@ Rotation first consumes a fresh code from the exact old incarnation, then starts
 a distinct new-seed confirmation phase. Its confirmation must consume a later
 eligible step. Revocation verifies and retires the exact factor in one database
 transaction. The locked account must retain an accepted sign-in route after
-revocation. The checked password must qualify on its own. A refusal rolls
+revocation. A checked password can qualify alone or with a usable security
+key. A qualifying independent WebAuthn route also suffices. A refusal rolls
 back the retirement and code consumption. Both rotation and revocation
 preserve the account replay floor and failure budget. Deleting
 or revoking a factor never authorizes password-only re-enrollment; recovery of a
