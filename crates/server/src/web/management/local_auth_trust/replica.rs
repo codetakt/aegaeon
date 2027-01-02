@@ -119,6 +119,10 @@ pub struct OfflineLocalAuthTrustInputs {
 }
 
 impl OfflineLocalAuthTrustInputs {
+    pub(crate) fn revision(&self) -> i64 {
+        self.cached.bundle.state.revision
+    }
+
     pub(crate) fn bind_runtime_restart(
         mut self,
         runtime: crate::runtime_restart::RuntimeRestartState,

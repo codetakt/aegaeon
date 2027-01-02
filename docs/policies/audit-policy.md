@@ -41,6 +41,12 @@ Audience: contributors, maintainers
   - See schema migration: `db/migrations/20260101090444_management_plane_phase1.sql`.
   - Ensure at least one partition exists (default partition is provided by
     `db/migrations/20260103074127_audit_events_default_partition.sql`).
+- Never age out a successful `auth.local.webauthn.registered.v1` event for
+  an unrevoked `aegaeon.end_user_webauthn_credentials` row, even after the
+  default SaaS 90 days. Before monthly detach or drop, extract those receipts.
+  Reinsert them through `aegaeon.audit_events` into `audit_events_default`
+  after detach with unchanged `id` and `occurred_at`. Follow the
+  [partition procedure](../architecture/database.md).
 - Access control (recommended):
   - The runtime audit writer role: **INSERT-only** to `aegaeon.audit_events` partitions.
   - No UPDATE/DELETE permissions for the runtime role (append-only semantics at the DB layer).

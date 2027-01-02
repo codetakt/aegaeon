@@ -390,6 +390,18 @@ impl AccountFactors {
         .ok_or(FactorError::Invalid)
     }
 
+    pub(crate) async fn has_usable_totp_on(
+        &self,
+        db: &mut PgConnection,
+        policy: &TotpPolicy<'_>,
+    ) -> Result<bool, FactorError> {
+        match self.load_totp_key(db, policy).await {
+            Ok(_) => Ok(true),
+            Err(FactorError::Invalid) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn load_totp_key(
         &self,
         db: &mut PgConnection,

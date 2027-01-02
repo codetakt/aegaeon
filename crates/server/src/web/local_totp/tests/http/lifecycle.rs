@@ -464,3 +464,72 @@ async fn pg_shared_redis_native_totp_recheck_policy_under_lock() -> TestResult {
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL and Redis"]
+async fn pg_shared_redis_native_totp_retirement_depends_on_remaining_key() -> TestResult {
+    let (mut state, pool, user, subject) = configured_fixture(true).await?;
+    let mut browser = Browser::default();
+    let page = start_management(&state, &mut browser, &subject).await?;
+    let (seed, floor) = enroll(&state, &pool, user, &mut browser, page).await?;
+    let before = factor(&pool, user).await?;
+    let minimum = LocalAuthProfile::PasswordPlusTotp;
+    Arc::make_mut(&mut state.cfg)
+        .local_auth_policy
+        .minimum_profile = Some(minimum);
+    Arc::make_mut(state.management.local_auth_runtime_policy.as_mut().unwrap())
+        .local_authentication
+        .as_mut()
+        .unwrap()
+        .minimum_profile = Some(minimum.into());
+    state.validate_subject_namespace().await?;
+    let acct = crate::local_credentials::factors::AccountFactors::new(
+        pool.clone(),
+        state.environment_id,
+        user,
+    );
+    acct.webauthn_handle().await?;
+    for has_key in [false, true] {
+        if has_key {
+            let hash = aegaeon_crypto::hash::sha256_digest(
+                state.runtime_authority.issuer_host().as_bytes(),
+            );
+            crate::web::local_webauthn::tests::insert_test_key(
+                &pool,
+                &acct,
+                hash,
+                false,
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+            )
+            .await?;
+        }
+        let manage = manage_enrolled(&state, &mut browser, &subject).await?;
+        let csrf = field(&manage.body, "csrf_token")?;
+        // Allow the real account/device throttle to expire before testing policy.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let digits = code(&seed, (floor + 1).max(crate::web::now_epoch_secs()? / 30))?;
+        let result = browser
+            .post(
+                &state,
+                "/auth/totp/revoke",
+                vec![("csrf_token", &csrf), ("code", &digits)],
+            )
+            .await?;
+        if has_key {
+            assert_eq!(result.status, StatusCode::OK);
+            let retired: bool = sqlx::query_scalar(
+                "SELECT revoked_at IS NOT NULL FROM aegaeon.end_user_totp_factors WHERE id=$1",
+            )
+            .bind(before.id)
+            .fetch_one(&pool)
+            .await?;
+            assert!(retired);
+        } else {
+            assert_eq!(result.status, StatusCode::FORBIDDEN);
+            assert!(result.body.contains("totp_retirement_denied"));
+            assert_eq!(factor(&pool, user).await?, before);
+        }
+    }
+    pool.close().await;
+    Ok(())
+}

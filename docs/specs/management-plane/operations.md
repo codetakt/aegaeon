@@ -218,6 +218,12 @@ Storage:
 - Retention:
   - SaaS default 90 days (configurable),
   - OSS: operator responsibility.
+  - Exclude successful `auth.local.webauthn.registered.v1` receipts for
+    unrevoked `aegaeon.end_user_webauthn_credentials` from age-based deletion.
+    Inspect and extract those rows before monthly detach or drop. After detach,
+    reinsert them through `aegaeon.audit_events` into `audit_events_default`
+    with the original `id` and `occurred_at`. Follow the mandatory
+    [partition procedure](../../architecture/database.md).
 
 ## Observability (Phase 1)
 

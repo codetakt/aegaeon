@@ -129,6 +129,10 @@ fn build(
 
 fn local_identity_routes() -> Router<AppState> {
     Router::new()
+        .route("/auth/webauthn", get(super::local_webauthn::entry))
+        .route("/auth/webauthn/start", post(super::local_webauthn::start))
+        .route("/auth/webauthn/finish", post(super::local_webauthn::finish))
+        .route("/auth/webauthn/change", post(super::local_webauthn::change))
         .route("/auth/totp", get(super::local_totp::get))
         .route("/auth/totp/start", post(super::local_totp::start))
         .route("/auth/totp/verify", post(super::local_totp::verify))

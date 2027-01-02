@@ -20,6 +20,7 @@ OAuth/OIDC core.
 
 ## Canonical Documents
 
+- `[architecture]` [WebAuthn receipt retention](database.md)
 - `[index]` [Specifications overview](../specs/README.md)
 - `[architecture]` [Management plane architecture](management-plane.md)
 - `[spec]` [Management plane Phase 1 specification](../specs/management-plane/README.md)

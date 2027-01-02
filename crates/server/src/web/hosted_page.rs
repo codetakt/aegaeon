@@ -126,6 +126,31 @@ document.addEventListener("DOMContentLoaded", () => {{
     html_response(html, &csp)
 }
 
+/// WebAuthn code is static. Browser options are escaped attributes in the
+/// body. No user string enters the nonce-bearing executable script.
+pub(super) fn webauthn(presentation: Presentation<'_>, main: &str) -> Response {
+    let nonce = aegaeon_crypto::rand::random_base64url(24);
+    let csp=format!("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self'");
+    let script = format!(
+        r#"<script nonce="{nonce}">{}</script>"#,
+        include_str!("local_webauthn/ceremony.js")
+    );
+    let html = Page {
+        style_nonce: Some(&nonce),
+        before_assets: &script,
+        // Keep Origin on same-origin POSTs, including native HTML forms.
+        referrer: Some("same-origin"),
+        ..Page::branded(presentation, presentation.messages().wa_title, main)
+    }
+    .render();
+    let mut response = html_response(html, &csp);
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    response
+}
+
 fn html_response(html: String, csp: &str) -> Response {
     let Ok(csp) = HeaderValue::from_str(csp) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();

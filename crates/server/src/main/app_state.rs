@@ -165,6 +165,9 @@ fn upstream_state(upstream: UpstreamRuntime) -> UpstreamState {
 
 fn device_state(device: DeviceRuntimeStores) -> anyhow::Result<DeviceState> {
     Ok(DeviceState {
+        webauthn_keys: crate::web::WebAuthnCeremonyKeys::from_env()
+            .map_err(anyhow::Error::msg)?
+            .map(Arc::new),
         totp_keys: crate::web::TotpKeys::from_env()
             .map_err(anyhow::Error::msg)?
             .map(Arc::new),

@@ -69,6 +69,51 @@ def seed_offline_policy(source):
     """).fetchone()[0]
 
 
+def seed_active_passkey(source):
+    source.execute("""
+        INSERT INTO aegaeon.end_user_webauthn_handles(environment_id,end_user_id,user_handle)
+        SELECT environment_id,id,sha256(uuid_send(id)) FROM aegaeon.end_users
+        WHERE id='00000000-0000-0000-0000-000000000004';
+        WITH credential AS (
+            INSERT INTO aegaeon.end_user_webauthn_credentials(
+                environment_id,end_user_id,credential_id,cose_algorithm,public_key,
+                sign_count,backup_eligible,backup_state,aaguid,rp_id_hash,
+                requested_conveyance,registered_at)
+            SELECT environment_id,end_user_id,uuid_send(gen_random_uuid()),-7,
+                decode('a5010203262001215820' ||
+                    '6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296' ||
+                    '2258204fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5','hex'),
+                0,false,false,uuid_send(gen_random_uuid()),sha256('issuer.example'::bytea),
+                'none',979516800 FROM aegaeon.end_user_webauthn_handles
+            WHERE end_user_id='00000000-0000-0000-0000-000000000004'
+            RETURNING *
+        )
+        INSERT INTO aegaeon.audit_events(
+            team_id,tenant_id,environment_id,event_type,category,outcome,severity,occurred_at,
+            actor_type,actor_id,target_type,target_id,request_id,data)
+        SELECT t.team_id,t.id,c.environment_id,'auth.local.webauthn.registered.v1',
+            'authentication','success','info',to_timestamp(c.registered_at),
+            'end_user',c.end_user_id::text,'end_user',c.end_user_id::text,c.id::text,
+            jsonb_build_object('factor','webauthn','factor_id',c.id,'discoverable_uv',true)
+        FROM credential c JOIN aegaeon.environments e ON e.id=c.environment_id
+        JOIN aegaeon.tenants t ON t.id=e.tenant_id;
+    """)
+
+
+def active_receipts(db):
+    return db.execute("""
+        SELECT a.id,a.occurred_at,c.id,a.data
+        FROM aegaeon.end_user_webauthn_credentials c
+        JOIN aegaeon.audit_events a ON a.environment_id=c.environment_id
+          AND a.request_id=c.id::text AND a.target_id=c.end_user_id::text
+          AND a.target_type='end_user' AND a.data->>'factor_id'=c.id::text
+          AND a.occurred_at=to_timestamp(c.registered_at)
+        WHERE c.revoked_at IS NULL AND a.event_type='auth.local.webauthn.registered.v1'
+          AND a.outcome='success' AND a.data->'discoverable_uv'='true'::jsonb
+        ORDER BY a.id
+    """).fetchall()
+
+
 def seed_trust_history(source):
     """Seed SQL shape/history fixtures, not cryptographically qualified inputs."""
     source.execute("""
@@ -209,6 +254,7 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
                 password_hash='private-fixture-hash'
           WHERE end_user_id='00000000-0000-0000-0000-000000000004';
         """)
+        seed_active_passkey(source)
         seed_trust_history(source)
         run("pg_dump", "-Fc", "-f", str(args.output / "old.dump"), "restore_source")
         source.execute(
@@ -248,6 +294,9 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             result = content.compare(source, target)
             assert result["rows"] > 20
             assert result["activationAuthorized"] is False
+            receipts = active_receipts(source)
+            assert len(receipts) == 1
+            assert active_receipts(target) == active_receipts(stale) == receipts
             assert trust_highwater(source) == trust_highwater(target)
             assert trust_highwater(target) == ("00" * 19 + "02", 101, 2, 2, 2, 2, 2, 2)
             assert trust_highwater(stale) == ("00" * 19 + "01", 100, 1, 1, 1, 1, 1, 1)
@@ -300,6 +349,7 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
                 mutant.compare(source, stale)
             conditions = [
                 "final full backup equality",
+                "both backups preserve active passkey registration IDs, timestamps and UV evidence",
                 "saved approval and subsequent withdrawal match their respective restore points",
                 "enabled policy and later withdrawal restored with matching approval provenance",
                 "old revoked membership/password backup refused",

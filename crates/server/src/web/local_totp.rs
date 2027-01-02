@@ -591,6 +591,39 @@ async fn admitted_form(
     }
     Ok((pending, params))
 }
+async fn retire_totp(
+    state: &AppState,
+    pending: &Pending,
+    factors: &AccountFactors,
+    expected: Incarnation,
+    attempt: TotpAttempt<'_>,
+) -> Result<(), crate::local_credentials::factors::FactorError> {
+    // Do not acquire a second pool connection under the account lock.
+    let inputs = if state.device.webauthn_keys.is_some() {
+        // Trust is needed only if the locked policy requires a key.
+        Box::pin(state.local_auth_trust_inputs()).await.ok()
+    } else {
+        None
+    };
+    factors
+        .revoke_totp_authorized(
+            attempt,
+            &pending.password,
+            pending.primary_time,
+            expected,
+            async |db| {
+                Box::pin(super::local_webauthn::after_totp_retirement(
+                    db,
+                    state,
+                    factors,
+                    inputs.as_ref(),
+                ))
+                .await
+            },
+        )
+        .await
+}
+
 async fn perform(
     state: &AppState,
     pending: &mut Pending,
@@ -639,22 +672,14 @@ async fn perform(
             Ok(None)
         }
         Action::Revoke => {
-            factors
-                .revoke_totp_authorized(
-                    attempt,
-                    &pending.password,
-                    pending.primary_time,
-                    expected.ok_or(FactorError::Invalid)?,
-                    async |db| {
-                        support::require_remaining_method(
-                            db,
-                            state,
-                            pending.password.environment_id(),
-                        )
-                        .await
-                    },
-                )
-                .await?;
+            Box::pin(retire_totp(
+                state,
+                pending,
+                &factors,
+                expected.ok_or(FactorError::Invalid)?,
+                attempt,
+            ))
+            .await?;
             Ok(None)
         }
         Action::Verify => factors
@@ -715,6 +740,40 @@ fn factor_limits(
     let failures = NonZeroU32::new(policy.recovery_lockout.max_failed_attempts).ok_or(())?;
     let duration = u32::try_from(policy.recovery_lockout.lockout_duration_secs).map_err(|_| ())?;
     Ok((failures, NonZeroU32::new(duration).ok_or(())?))
+}
+pub(super) async fn available_on(
+    state: &AppState,
+    selected: &aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+    acct: &AccountFactors,
+    db: &mut sqlx::PgConnection,
+) -> Result<bool, crate::local_credentials::factors::FactorError> {
+    use crate::local_credentials::factors::FactorError;
+    if !permitted(selected) || !can_complete(state, None) {
+        return Ok(false);
+    }
+    let keys = state
+        .device
+        .totp_keys
+        .as_deref()
+        .ok_or(FactorError::Unavailable)?;
+    let effective = state
+        .cfg
+        .try_effective_local_auth_policy()
+        .map_err(|_| FactorError::Unavailable)?;
+    let (active, previous) = keys.wrapping();
+    let (max_failures, lockout_seconds) =
+        factor_limits(&effective).map_err(|()| FactorError::Invalid)?;
+    let policy = TotpPolicy {
+        skew_steps: effective.totp.skew_steps,
+        wrapping_keys: TotpKeys::ring(active, &previous),
+        compatibility: aegaeon_crypto::mac::TotpCompatibility::from_policy(
+            effective.totp.allow_sha1_compatibility && selected.totp.allow_sha1_compatibility,
+            state.management.cfg.rc8_totp_sha1_contract_confirmed,
+        ),
+        max_failures,
+        lockout_seconds,
+    };
+    acct.has_usable_totp_on(db, &policy).await
 }
 async fn process(
     state: &AppState,

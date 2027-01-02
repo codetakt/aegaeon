@@ -25,6 +25,7 @@ Audience: contributors, maintainers
 | --- | --- | --- | --- | --- | --- | --- |
 | `docs/architecture/README.md` | index | Architecture Overview | current implementation baseline | 2026-07-08 | Architecture | architects, maintainers |
 | `docs/architecture/configuration-scope-plan.md` | architecture | Configuration scope redesign and migration plan | active plan | 2026-07-07 | Architecture | architects, maintainers |
+| `docs/architecture/database.md` | architecture | Database retention for WebAuthn registration receipts | active plan | 2027-01-01 | Architecture | operators, maintainers |
 | `docs/architecture/management-plane.md` | architecture | Management plane architecture (Org/Tenant/Environment) | active plan | 2026-07-07 | Architecture | architects, maintainers |
 
 ## Specifications
@@ -34,6 +35,7 @@ Audience: contributors, maintainers
 | `docs/specs/README.md` | index | Specifications Overview | current implementation baseline | 2026-09-07 | Product / Engineering | implementers, reviewers |
 | `docs/specs/federation-logout-recovery-spec.md` | spec | Federation Logout Recovery Specification | current implementation baseline | 2026-10-31 | Product / Engineering | implementers, reviewers |
 | `docs/specs/hosted-totp-ceremonies.md` | spec | Hosted TOTP ceremonies | draft | 2026-12-31 | Authentication maintainers | Contributors and operators |
+| `docs/specs/hosted-webauthn-ceremonies.md` | spec | Hosted WebAuthn ceremonies | draft | 2027-01-01 | Authentication maintainers | Contributors and operators |
 | `docs/specs/identifiers.md` | spec | Identifier representation | current implementation baseline | 2026-10-29 | Product / Engineering | implementers, API consumers, reviewers |
 | `docs/specs/language-metadata.md` | spec | Language metadata admission and registry updates | current implementation baseline | 2026-10-02 | Engineering | implementers, operators, reviewers |
 | `docs/specs/management-plane/README.md` | index | Management Plane Specification Overview | current implementation baseline | 2026-11-18 | Product / Engineering | implementers, reviewers |

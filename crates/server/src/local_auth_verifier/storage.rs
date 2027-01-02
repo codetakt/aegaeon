@@ -106,6 +106,28 @@ impl AccountFactors {
         let registration = context
             .register(client, object, requested)
             .ok_or(FactorError::Invalid)?;
+        let rp = sha256_digest(context.binding.rp_id.as_bytes());
+        self.write(async |db| {
+            if let Some(permit) = permit {
+                self.replace_lost(db, permit, FactorKind::WebAuthn, context.now)
+                    .await?;
+            }
+            self.register_webauthn_on(db, registration, rp, requested, context.now)
+                .await
+        })
+        .await
+    }
+
+    /// Shared persistence boundary for verified material. The hosted caller
+    /// holds the account lock through its fresh proof, mutation and audit.
+    pub(crate) async fn register_webauthn_on(
+        &self,
+        db: &mut PgConnection,
+        registration: super::Registration<'_>,
+        rp: [u8; 32],
+        requested: Conveyance,
+        now: i64,
+    ) -> Result<Incarnation, FactorError> {
         let credential = registration.credential;
         let state = registration.state;
         let chain = registration.hardware.as_ref().map(|receipt| {
@@ -115,12 +137,7 @@ impl AccountFactors {
                 .map(|der| der.to_vec())
                 .collect::<Vec<_>>()
         });
-        let rp = sha256_digest(context.binding.rp_id.as_bytes());
-        self.write(async |db| {
-            if let Some(permit) = permit {
-                self.replace_lost(db, permit, FactorKind::WebAuthn, context.now).await?;
-            }
-            let id: Uuid = sqlx::query_scalar("INSERT INTO aegaeon.end_user_webauthn_credentials
+        let id: Uuid = sqlx::query_scalar("INSERT INTO aegaeon.end_user_webauthn_credentials
                 (environment_id,end_user_id,credential_id,cose_algorithm,public_key,sign_count,
                  backup_eligible,backup_state,aaguid,rp_id_hash,x5c,requested_conveyance,registered_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
@@ -137,11 +154,9 @@ impl AccountFactors {
                 .bind(rp.as_slice())
                 .bind(chain)
                 .bind(match requested {Conveyance::None => "none", Conveyance::Direct => "direct"})
-                .bind(context.now)
+                .bind(now)
                 .fetch_optional(db).await?.ok_or(FactorError::Invalid)?;
-            Ok(Incarnation { id, revision: 1 })
-        })
-        .await
+        Ok(Incarnation { id, revision: 1 })
     }
 
     /// The caller consumes the assertion challenge and supplies its RP
@@ -161,7 +176,24 @@ impl AccountFactors {
             _ => return Err(FactorError::Invalid),
         }
         self.write(async |db| {
-            let row = sqlx::query("SELECT c.id,c.cose_algorithm,c.public_key,c.sign_count,c.backup_eligible,
+            self.assert_webauthn_on(db, assertion, handle, |row| {
+                verified_state(row, context, assertion)
+            })
+            .await
+            .map(|(id, state, _)| (id, state))
+        })
+        .await
+    }
+
+    /// Keep the row locked across rehydration, live policy and counter update.
+    pub(crate) async fn assert_webauthn_on(
+        &self,
+        db: &mut PgConnection,
+        assertion: &Assertion<'_>,
+        handle: Option<&[u8]>,
+        check: impl FnOnce(&sqlx::postgres::PgRow) -> Result<State, FactorError>,
+    ) -> Result<(Incarnation, State, i64), FactorError> {
+        let row = sqlx::query("SELECT c.id,c.credential_id,c.cose_algorithm,c.public_key,c.sign_count,c.backup_eligible,
                     c.aaguid,c.rp_id_hash,c.x5c,c.requested_conveyance,c.registered_at,c.security_revision
                 FROM aegaeon.end_user_webauthn_credentials c
                 JOIN aegaeon.end_user_webauthn_handles h USING(environment_id,end_user_id)
@@ -173,12 +205,13 @@ impl AccountFactors {
                 .bind(assertion.credential_id)
                 .bind(handle)
                 .fetch_optional(&mut *db).await?.ok_or(FactorError::Invalid)?;
-            let incarnation = Incarnation { id: row.try_get("id")?, revision: row.try_get("security_revision")? };
-            let state = verified_state(&row, context, assertion)?;
-            self.advance(db, incarnation, state).await?;
-            Ok((incarnation, state))
-        })
-        .await
+        let incarnation = Incarnation {
+            id: row.try_get("id")?,
+            revision: row.try_get("security_revision")?,
+        };
+        let state = check(&row)?;
+        self.advance(db, incarnation, state).await?;
+        Ok((incarnation, state, row.try_get("registered_at")?))
     }
 
     async fn advance(
@@ -209,24 +242,51 @@ impl AccountFactors {
     }
 }
 
-fn verified_state(
+pub(crate) fn verified_state(
     row: &sqlx::postgres::PgRow,
     context: &Context<'_>,
     assertion: &Assertion<'_>,
 ) -> Result<State, FactorError> {
+    with_stored(
+        row,
+        sha256_digest(context.binding.rp_id.as_bytes()),
+        context.now,
+        |stored| {
+            if assertion.credential_id != stored.id {
+                return Err(FactorError::Invalid);
+            }
+            context
+                .authenticate_checked(stored, assertion)
+                .ok_or(FactorError::Invalid)?
+                .map_err(|err| match err {
+                    LocalAuthError::CounterExhausted => FactorError::Exhausted,
+                    LocalAuthError::CounterDidNotAdvance => FactorError::SuspectedClone,
+                    _ => FactorError::Invalid,
+                })
+        },
+    )
+}
+
+/// Reconstruct the receipt from the locked credential, never from an assertion.
+pub(crate) fn with_stored<T>(
+    row: &sqlx::postgres::PgRow,
+    expected_rp: [u8; 32],
+    now: i64,
+    check: impl FnOnce(&Stored<'_>) -> Result<T, FactorError>,
+) -> Result<T, FactorError> {
     let rp_hash: [u8; 32] = row
         .try_get::<&[u8], _>("rp_id_hash")?
         .try_into()
         .map_err(|_| FactorError::Invalid)?;
     let registered_at = row.try_get("registered_at")?;
     let key = cose::parse(row.try_get("public_key")?).ok_or(FactorError::Invalid)?;
-    if rp_hash != sha256_digest(context.binding.rp_id.as_bytes())
-        || registered_at > context.now
+    if rp_hash != expected_rp
+        || registered_at > now
         || number(key.algorithm()) != row.try_get::<i16, _>("cose_algorithm")?
     {
         return Err(FactorError::Invalid);
     }
-    let id = assertion.credential_id;
+    let id = row.try_get("credential_id")?;
     let chain: Option<Vec<Vec<u8>>> = row.try_get("x5c")?;
     let proof = if let Some(certs) = chain.as_ref() {
         if !(1..=attestation::MAX_CERTS).contains(&certs.len())
@@ -259,12 +319,5 @@ fn verified_state(
             .map_err(|_| FactorError::Invalid)?,
         hardware: proof.as_ref(),
     };
-    context
-        .authenticate_checked(&stored, assertion)
-        .ok_or(FactorError::Invalid)?
-        .map_err(|err| match err {
-            LocalAuthError::CounterExhausted => FactorError::Exhausted,
-            LocalAuthError::CounterDidNotAdvance => FactorError::SuspectedClone,
-            _ => FactorError::Invalid,
-        })
+    check(&stored)
 }

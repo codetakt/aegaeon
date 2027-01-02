@@ -130,6 +130,7 @@ pub struct KeyManagersState {
 
 #[derive(Clone)]
 pub struct DeviceState {
+    pub webauthn_keys: Option<Arc<super::WebAuthnCeremonyKeys>>,
     /// Dedicated versioned seed wrapping keys; absence disables TOTP UI.
     pub totp_keys: Option<Arc<super::TotpKeys>>,
     /// RFC 8628 Device Authorization Grant: device code store.
