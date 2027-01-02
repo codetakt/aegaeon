@@ -8,6 +8,7 @@ pub enum ApiKeyCapability {
     AuditRead,
     TeamAdministration,
     OrganizationAuditExport,
+    LocalAuthTrustRefresh,
 }
 
 impl ApiKeyCapability {
@@ -18,6 +19,7 @@ impl ApiKeyCapability {
             Self::AuditRead => "AUDIT_READ",
             Self::TeamAdministration => "TEAM_ADMINISTRATION",
             Self::OrganizationAuditExport => "ORGANIZATION_AUDIT_EXPORT",
+            Self::LocalAuthTrustRefresh => "LOCAL_AUTH_TRUST_REFRESH",
         }
     }
 
@@ -28,6 +30,7 @@ impl ApiKeyCapability {
             "AUDIT_READ" => Some(Self::AuditRead),
             "TEAM_ADMINISTRATION" => Some(Self::TeamAdministration),
             "ORGANIZATION_AUDIT_EXPORT" => Some(Self::OrganizationAuditExport),
+            "LOCAL_AUTH_TRUST_REFRESH" => Some(Self::LocalAuthTrustRefresh),
             _ => None,
         }
     }

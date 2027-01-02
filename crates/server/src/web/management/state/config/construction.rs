@@ -24,6 +24,11 @@ impl ManagementConfig {
             cookie_secure: true,
             session_ttl_secs: DEFAULT_SESSION_TTL_SECS,
             max_sessions: DEFAULT_MAX_SESSIONS,
+            management_rp_id: None,
+            rc8_totp_sha1_contract_confirmed: false,
+            local_auth_replica_id: None,
+            local_auth_expected_replica_ids: Vec::new(),
+            local_auth_trust_receipt: None,
             bootstrap_token_sha256: None,
         }
     }

@@ -218,6 +218,12 @@ Migration guidance (non-exhaustive; names reflect current code):
   - Dev/test helpers: `AEG_TEST_CLIENT_*`. Main-server metrics exposure was removed; operational
     metrics are served by the authenticated management endpoint.
 
+Serving local-authentication trust also requires installation identity,
+expected-replica inventory and an independently retained receipt. See
+[serving replicas and offline local-authentication trust](local-auth-trust-runtime.md)
+for the startup, expiry and database-restore boundary. These are installation
+data, not tenant policy or an environment-name branch.
+
 ### Snapshot schema (schemaVersion = 1; Phase 1; normative)
 
 In Phase 1, `configuration_versions.configurationDocument` uses `schemaVersion = 1` and MUST be a
@@ -512,6 +518,7 @@ No startup environment override is available.
 - `clientCredentials` (object; optional on historical documents, defaults to deny-all version 1;
   see [client-credentials target authorization](../../configurations/client-credentials.md)
   for caller/target rules, defaults and independent resource-server introspection bindings)
+- `localAuthentication` (object, optional; when omitted, canonical document serialization omits the key and preserves single-ACR legacy password-only behavior. Configures the five local profiles `passwordOnly`, `passwordPlusTotp`, `passwordPlusSecurityKey`, `passkeyUv`, and `attestedHardwareKey`, injective ACR mappings listed in `acrValuesSupported`, `minimumProfile`, `requirePhishingResistant`, `pubKeyCredParams` subset of `[-7, -35, -8]`, `totp.allowSha1Compatibility` gated by installation `RC-8` provider contract confirmation, `passkey` `multifactorEligible` / `disallowBackupEligible` / `roleDisallowBackupEligible` / `requireMinimumTwoAuthenticators`, `hardware` `disallowBackupEligible: true` / AAGUID allowlist-denylist with deny precedence / offline MDS and CRL pins, and `recovery` session/permit TTLs, pending-request caps, and environment-agnostic `acknowledgeNoRecoveryPath`)
 - `pkceRequired` (boolean)
 - `dcrEnabled` (boolean)
 - `requireStateParameter` (boolean)
@@ -606,6 +613,11 @@ Example (abridged):
   "keyStore": { "type": "databaseEncrypted", "configuration": {}, "redacted": true }
 }
 ```
+
+`passkey.roleDisallowBackupEligible` and
+`passkey.requireMinimumTwoAuthenticators` participate in configuration validation
+and relaxation classification. Ceremony and role-transition enforcement remains
+with #577 and #581; this configuration slice does not establish that enforcement.
 
 ### Current persistence and activation contract
 

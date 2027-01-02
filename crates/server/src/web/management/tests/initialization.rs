@@ -20,6 +20,7 @@ mod exchange_reload;
 mod federation_policy;
 mod fingerprints;
 mod issuer;
+mod local_auth_management_572;
 mod lti;
 mod management_inventory;
 mod notification_route;

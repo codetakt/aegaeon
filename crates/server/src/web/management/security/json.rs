@@ -42,18 +42,31 @@ pub(in crate::web::management) async fn enforce_management_json_body_admission(
     req: axum::http::Request<Body>,
     request_id: &str,
 ) -> Result<axum::http::Request<Body>, Response> {
+    use super::super::local_auth_trust::{CRL_LIMIT, CRL_ROUTE, MDS_LIMIT, MDS_ROUTE};
+    // Use the router's exact template, never a user-supplied URI suffix.
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| {
+            path.as_str()
+                .strip_prefix("/api/v1")
+                .unwrap_or(path.as_str())
+        });
+    let limit = match (req.method(), route) {
+        (&axum::http::Method::POST, Some(MDS_ROUTE)) => MDS_LIMIT,
+        (&axum::http::Method::POST, Some(CRL_ROUTE)) => CRL_LIMIT,
+        _ => MAX_MANAGEMENT_JSON_BODY_BYTES,
+    };
     let (parts, body) = req.into_parts();
-    let bytes = body::to_bytes(body, MAX_MANAGEMENT_JSON_BODY_BYTES)
-        .await
-        .map_err(|_| {
-            error_response(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "invalid_request",
-                "Request body is too large",
-                None,
-                Some(request_id),
-            )
-        })?;
+    let bytes = body::to_bytes(body, limit).await.map_err(|_| {
+        error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid_request",
+            "Request body is too large",
+            None,
+            Some(request_id),
+        )
+    })?;
 
     if !bytes.is_empty() {
         validate_management_json_without_duplicate_keys(&bytes).map_err(|err| {

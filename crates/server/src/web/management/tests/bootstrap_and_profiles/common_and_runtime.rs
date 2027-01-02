@@ -16,12 +16,32 @@ const TEST_RSA_PRIVATE_KEY_PEM: &str =
     include_str!("../../../../../tests/fixtures/rsa2048-private.pk8.pem");
 const MANAGEMENT_ENV_INVENTORY: &[(&str, EnvAuthority)] = &[
     (
+        "AEGAEON_LOCAL_AUTH_REPLICA_ID",
+        EnvAuthority::SystemBootstrap,
+    ),
+    (
+        "AEGAEON_LOCAL_AUTH_EXPECTED_REPLICA_IDS",
+        EnvAuthority::SystemBootstrap,
+    ),
+    (
+        "AEGAEON_LOCAL_AUTH_TRUST_RECEIPT",
+        EnvAuthority::SystemBootstrap,
+    ),
+    (
         "AEGAEON_MANAGEMENT_BOOTSTRAP_TOKEN",
         EnvAuthority::SystemBootstrap,
     ),
     (
         "AEGAEON_MANAGEMENT_COOKIE_SECURE",
         EnvAuthority::RemovedSystemBootstrap,
+    ),
+    (
+        "AEGAEON_MANAGEMENT_WEBAUTHN_RP_ID",
+        EnvAuthority::SystemBootstrap,
+    ),
+    (
+        "AEGAEON_RC8_TOTP_SHA1_CONTRACT_CONFIRMED",
+        EnvAuthority::SystemBootstrap,
     ),
 ];
 
@@ -66,6 +86,11 @@ fn test_management_config() -> ManagementConfig {
         session_ttl_secs: 60,
         max_sessions: DEFAULT_MAX_SESSIONS,
         bootstrap_token_sha256: None,
+        management_rp_id: None,
+        rc8_totp_sha1_contract_confirmed: false,
+        local_auth_replica_id: None,
+        local_auth_expected_replica_ids: Vec::new(),
+        local_auth_trust_receipt: None,
     }
 }
 
@@ -229,6 +254,10 @@ fn test_management_state() -> ManagementState {
         sessions: Arc::new(sessions),
         brand_normalizers: crate::web::management::brand_assets::normalization::slots(),
         login_rate_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
+        recovery_lookup_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
+        step_up: Arc::new(crate::web::management::step_up::DisabledManagementStepUpProvider),
+        local_auth_trust_replica: None,
+        local_auth_runtime_policy: None,
     }
 }
 

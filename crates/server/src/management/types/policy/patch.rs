@@ -11,6 +11,9 @@ pub struct PolicyPatchRequest {
     pub token_exchange: Option<crate::policy::token_exchange::TokenExchangePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_credentials: Option<crate::policy::client_credentials::ClientCredentialsPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_authentication:
+        Option<crate::policy::local_authentication::LocalAuthenticationPolicy>,
     #[cfg_attr(feature = "openapi", schema(format = "uuid"))]
     pub base_configuration_version_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

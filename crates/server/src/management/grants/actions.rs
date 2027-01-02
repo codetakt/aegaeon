@@ -104,3 +104,8 @@ impl ActionPolicy {
 
 #[cfg(test)]
 mod tests;
+
+#[allow(unused_imports)]
+pub use crate::management::local_auth_actions::{
+    LocalAuthManagementAction, LOCAL_AUTH_REGISTRY_TARGET_VERSION,
+};

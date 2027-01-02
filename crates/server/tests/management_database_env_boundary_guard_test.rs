@@ -1823,7 +1823,9 @@ fn configuration_activation_requires_security_downgrade_authorization() -> TestR
         body,
         &[
             "loading::load_activation_context(",
-            "require_security_downgrade_authorization(",
+            "enforce_activation_policies_in_tx(",
+            "(&previous_policy, &activated_configuration.state.policy)",
+            ".await?",
             "persist::persist_activation_state(",
             "write_configuration_activation_audits(",
         ],
@@ -1834,9 +1836,28 @@ fn configuration_activation_requires_security_downgrade_authorization() -> TestR
             && load_source.contains("load_policy_from_configuration_snapshot(&previous_configuration_document"),
         "configuration activation must compare the candidate policy against the previously active policy"
     );
+    let enforcement = function_body(
+        &workflow_source,
+        "async fn enforce_activation_policies_in_tx(",
+    )
+    .test_context("activation policy enforcement should exist")?;
+    assert_ordered_markers(
+        enforcement,
+        &[
+            "enforce_local_auth_policy_activation_gates(",
+            "require_security_downgrade_authorization(",
+            "policies.0,",
+            "policies.1,",
+            "allowed: request.allow_security_downgrade == Some(true)",
+            "reason: request.reason.as_deref()",
+            ")?",
+            "ensure_hardware_policy_trust_ready_in_tx(",
+        ],
+        "activation must authorize the previous and candidate policies and propagate refusal before trust validation",
+    )?;
     assert!(
-        body.contains("allowed: request.allow_security_downgrade == Some(true)")
-            && body.contains("reason: request.reason.as_deref()"),
+        enforcement.contains("allowed: request.allow_security_downgrade == Some(true)")
+            && enforcement.contains("reason: request.reason.as_deref()"),
         "configuration activation must require both explicit acknowledgement and a non-empty reason for security downgrades"
     );
     assert!(

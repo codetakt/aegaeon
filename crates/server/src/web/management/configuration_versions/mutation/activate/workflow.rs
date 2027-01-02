@@ -65,15 +65,15 @@ pub(super) async fn activate_configuration_version_inner(
             .map(|reason| (headers, reason)),
     )
     .await?;
-    let downgraded_fields = require_security_downgrade_authorization(
-        &previous_policy,
-        &activated_configuration.state.policy,
-        SecurityDowngradeAuthorization {
-            allowed: request.allow_security_downgrade == Some(true),
-            reason: request.reason.as_deref(),
-        },
+    let (downgraded_fields, local_auth_outcome) = enforce_activation_policies_in_tx(
+        &mut tx,
+        (state, headers, session),
+        &environment,
+        (&previous_policy, &activated_configuration.state.policy),
+        request,
         request_id,
-    )?;
+    )
+    .await?;
     let updated_at = persist::persist_activation_state(
         &mut tx,
         &environment,
@@ -100,13 +100,23 @@ pub(super) async fn activate_configuration_version_inner(
         &activated_configuration.audit_snapshot,
     )
     .await?;
-    if let Some(review) = palette_review {
-        palette::record_acceptance(&mut tx, &audit_context, review, request_id).await?;
-        crate::web::management::session_support::confirm_current_session(
-            &mut tx, state, headers, session, request_id,
-        )
-        .await?;
-    }
+    maybe_write_local_auth_activation_audit(
+        &mut tx,
+        &audit_context,
+        configuration_version_id,
+        (&previous_policy, &activated_configuration.state.policy),
+        &local_auth_outcome,
+    )
+    .await?;
+    record_review_and_confirm_session(
+        &mut tx,
+        &audit_context,
+        palette_review,
+        state,
+        headers,
+        session,
+    )
+    .await?;
     let commit = commit_management_transaction(tx, request_id).await;
     transactions::finish(commit, management_connection, request_id).await?;
 
@@ -117,4 +127,122 @@ pub(super) async fn activate_configuration_version_inner(
             updated_at,
         ),
     })
+}
+
+async fn record_review_and_confirm_session(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    audit_context: &ConfigurationVersionAuditContext<'_>,
+    palette_review: Option<palette::Acceptance>,
+    state: &crate::web::AppState,
+    headers: &axum::http::HeaderMap,
+    session: &ManagementSession,
+) -> Result<(), Response> {
+    if let Some(review) = palette_review {
+        palette::record_acceptance(tx, audit_context, review, audit_context.request_id).await?;
+    }
+    if session.is_human_session() {
+        crate::web::management::session_support::confirm_current_session(
+            tx,
+            state,
+            headers,
+            session,
+            audit_context.request_id,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn enforce_activation_policies_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    caller: (
+        &crate::web::AppState,
+        &axum::http::HeaderMap,
+        &ManagementSession,
+    ),
+    environment: &crate::web::management::configuration_documents::LockedEnvironmentMutationContext,
+    policies: (
+        &crate::management::types::PolicyDocument,
+        &crate::management::types::PolicyDocument,
+    ),
+    request: &ActivateConfigurationVersionRequest,
+    request_id: &str,
+) -> Result<
+    (
+        Vec<&'static str>,
+        crate::web::management::step_up::LocalAuthPolicyActivationOutcome,
+    ),
+    Response,
+> {
+    let outcome = crate::web::management::step_up::enforce_local_auth_policy_activation_gates(
+        caller.0,
+        caller.1,
+        caller.2,
+        environment.scope.environment,
+        &environment.issuer_host,
+        &environment.issuer_url,
+        policies.0,
+        policies.1,
+        request_id,
+    )?;
+    let downgraded_fields = require_security_downgrade_authorization(
+        policies.0,
+        policies.1,
+        SecurityDowngradeAuthorization {
+            allowed: request.allow_security_downgrade == Some(true),
+            reason: request.reason.as_deref(),
+        },
+        request_id,
+    )?;
+    let now_epoch_secs = crate::web::now_epoch_secs()
+        .ok()
+        .and_then(|v| i64::try_from(v).ok())
+        .ok_or_else(|| {
+            crate::web::management::management_internal_error(request_id, "Clock unavailable")
+        })?;
+    crate::web::management::local_auth_trust::store::ensure_hardware_policy_trust_ready_in_tx(
+        tx,
+        environment.scope.environment,
+        policies.1,
+        now_epoch_secs,
+        request_id,
+    )
+    .await?;
+    Ok((downgraded_fields, outcome))
+}
+
+async fn maybe_write_local_auth_activation_audit(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    audit_context: &ConfigurationVersionAuditContext<'_>,
+    configuration_version_id: uuid::Uuid,
+    policies: (
+        &crate::management::types::PolicyDocument,
+        &crate::management::types::PolicyDocument,
+    ),
+    outcome: &crate::web::management::step_up::LocalAuthPolicyActivationOutcome,
+) -> Result<(), Response> {
+    if policies.0.local_authentication == policies.1.local_authentication
+        && outcome.step_up_evidence_id.is_none()
+        && !outcome.acknowledged_no_recovery_path
+    {
+        return Ok(());
+    }
+    crate::web::management::write_management_control_plane_audit_event(
+        tx,
+        crate::web::management::ManagementControlPlaneAuditEvent {
+            scope: audit_context.scope,
+            administrator_id: audit_context.administrator_id,
+            request_id: audit_context.request_id,
+            event_type: "management.localAuthPolicy.activated.v1",
+            target_type: "CONFIGURATION_VERSION",
+            target_id: configuration_version_id.to_string(),
+            data: serde_json::json!({
+                "managementActionId": outcome.action.id(),
+                "stepUpEvidenceId": outcome.step_up_evidence_id.map(|id| id.to_string()),
+                "acknowledgedNoRecoveryPath": outcome.acknowledged_no_recovery_path,
+                "obsoleteNoRecoveryAcknowledgmentWarning": outcome.obsolete_no_recovery_acknowledgment_warning,
+            }),
+        },
+    )
+    .await
 }

@@ -69,6 +69,79 @@ def seed_offline_policy(source):
     """).fetchone()[0]
 
 
+def seed_trust_history(source):
+    """Seed SQL shape/history fixtures, not cryptographically qualified inputs."""
+    source.execute("""
+      INSERT INTO aegaeon.environment_local_auth_mds_snapshots
+        (environment_id,sha256_digest,serial,next_update_epoch_secs,model_count,compact_jws,active)
+      VALUES('00000000-0000-0000-0000-000000000003',
+        encode(sha256(convert_to('SQL MDS fixture 1','UTF8')),'hex'),1,2000000000,1,
+        convert_to('SQL MDS fixture 1','UTF8'),true);
+      INSERT INTO aegaeon.environment_local_auth_trust_state
+        (environment_id,mds_max_serial,active_mds_digest,active_mds_serial)
+      VALUES('00000000-0000-0000-0000-000000000003',1,
+        encode(sha256(convert_to('SQL MDS fixture 1','UTF8')),'hex'),1);
+      INSERT INTO aegaeon.environment_local_auth_trust_anchors
+        (environment_id,purpose,label,sha256_digest,certificate_der,subject_der_sha256,
+         spki_der_sha256,not_before_epoch_secs,not_after_epoch_secs)
+      VALUES('00000000-0000-0000-0000-000000000003','mds','SQL fixture',
+        encode(sha256(convert_to('SQL anchor fixture','UTF8')),'hex'),
+        convert_to('SQL anchor fixture','UTF8'),repeat('1',64),repeat('2',64),0,2000000000);
+      INSERT INTO aegaeon.environment_local_auth_crls
+        (environment_id,purpose,issuer_der_sha256,issuer_display,sha256_digest,crl_der,
+         crl_number,issuer_chain_der,this_update_epoch_secs,next_update_epoch_secs)
+      VALUES('00000000-0000-0000-0000-000000000003','mds',repeat('1',64),'SQL fixture',
+        encode(sha256(convert_to('SQL CRL fixture 1','UTF8')),'hex'),
+        convert_to('SQL CRL fixture 1','UTF8'),decode(repeat('00',19)||'01','hex'),
+        ARRAY[]::bytea[],100,2000000000);
+      INSERT INTO aegaeon.environment_local_auth_replica_observations
+        (environment_id,replica_id,observed_revision,observed_trust_fingerprint,
+         observed_mds_serial,observed_mds_digest,observed_crl_set_digest,verified_ok,
+         high_water_mds_serial,high_water_active_mds_serial,high_water_revision)
+      VALUES('00000000-0000-0000-0000-000000000003','SQL fixture',1,repeat('3',64),1,
+        encode(sha256(convert_to('SQL MDS fixture 1','UTF8')),'hex'),repeat('4',64),true,1,1,1);
+    """)
+
+
+def advance_trust_history(source):
+    source.execute("""
+      UPDATE aegaeon.environment_local_auth_mds_snapshots SET active=false;
+      INSERT INTO aegaeon.environment_local_auth_mds_snapshots
+        (environment_id,sha256_digest,serial,next_update_epoch_secs,model_count,compact_jws,active)
+      VALUES('00000000-0000-0000-0000-000000000003',
+        encode(sha256(convert_to('SQL MDS fixture 2','UTF8')),'hex'),2,2000000000,1,
+        convert_to('SQL MDS fixture 2','UTF8'),true);
+      UPDATE aegaeon.environment_local_auth_trust_state SET revision=2,mds_max_serial=2,
+        active_mds_serial=2,active_mds_digest=
+          encode(sha256(convert_to('SQL MDS fixture 2','UTF8')),'hex');
+      UPDATE aegaeon.environment_local_auth_trust_anchors
+        SET status='RETIRED',retired_at=clock_timestamp();
+      UPDATE aegaeon.environment_local_auth_crls SET active=false,superseded_at=clock_timestamp();
+      INSERT INTO aegaeon.environment_local_auth_crls
+        (environment_id,purpose,issuer_der_sha256,issuer_display,sha256_digest,crl_der,
+         crl_number,issuer_chain_der,this_update_epoch_secs,next_update_epoch_secs)
+      VALUES('00000000-0000-0000-0000-000000000003','mds',repeat('1',64),'SQL fixture',
+        encode(sha256(convert_to('SQL CRL fixture 2','UTF8')),'hex'),
+        convert_to('SQL CRL fixture 2','UTF8'),decode(repeat('00',19)||'02','hex'),
+        ARRAY[]::bytea[],101,2000000000);
+      UPDATE aegaeon.environment_local_auth_replica_observations
+        SET observed_revision=2,observed_mds_serial=2,high_water_mds_serial=2,
+          high_water_active_mds_serial=2,high_water_revision=2,observed_mds_digest=
+          encode(sha256(convert_to('SQL MDS fixture 2','UTF8')),'hex');
+    """)
+
+
+def trust_highwater(source):
+    return source.execute("""
+      SELECT encode(w.crl_number,'hex'),w.this_update_epoch_secs,
+        s.revision,s.mds_max_serial,s.active_mds_serial,
+        o.high_water_mds_serial,o.high_water_active_mds_serial,o.high_water_revision
+      FROM aegaeon.environment_local_auth_crl_highwater w
+      JOIN aegaeon.environment_local_auth_trust_state s USING(environment_id)
+      JOIN aegaeon.environment_local_auth_replica_observations o USING(environment_id)
+    """).fetchone()
+
+
 def main():  # noqa: PLR0915 — finite backup and mutation acceptance
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--schema", type=Path, required=True)
@@ -87,7 +160,7 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             "CREATE ROLE aegaeon_management_bootstrap NOLOGIN NOSUPERUSER "
             "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
         )
-    for name in ("restore_source", "restore_stale", "restore_current"):
+    for name in ("restore_source", "restore_stale", "restore_current", "restore_highwater"):
         run("createdb", name)
     run("psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", "restore_source", "-f", str(args.schema))
     with psycopg.connect(dbname="restore_source", autocommit=True) as source:
@@ -136,6 +209,7 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
                 password_hash='private-fixture-hash'
           WHERE end_user_id='00000000-0000-0000-0000-000000000004';
         """)
+        seed_trust_history(source)
         run("pg_dump", "-Fc", "-f", str(args.output / "old.dump"), "restore_source")
         source.execute(
             "UPDATE aegaeon.remembered_consents SET revoked_at=clock_timestamp() WHERE id=%s",
@@ -152,8 +226,13 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
           UPDATE aegaeon.end_user_password_credentials
             SET security_revision=security_revision+1,status='REVOKED';
         """)
+        advance_trust_history(source)
         run("pg_dump", "-Fc", "-f", str(args.output / "final.dump"), "restore_source")
-        for target, backup in (("restore_stale", "old.dump"), ("restore_current", "final.dump")):
+        for target, backup in (
+            ("restore_stale", "old.dump"),
+            ("restore_current", "final.dump"),
+            ("restore_highwater", "final.dump"),
+        ):
             run(
                 "pg_restore",
                 "--exit-on-error",
@@ -169,6 +248,9 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
             result = content.compare(source, target)
             assert result["rows"] > 20
             assert result["activationAuthorized"] is False
+            assert trust_highwater(source) == trust_highwater(target)
+            assert trust_highwater(target) == ("00" * 19 + "02", 101, 2, 2, 2, 2, 2, 2)
+            assert trust_highwater(stale) == ("00" * 19 + "01", 100, 1, 1, 1, 1, 1, 1)
             decision = (
                 "SELECT revoked_at IS NULL, scopes, expires_at "
                 "FROM aegaeon.remembered_consents WHERE id=%s"
@@ -222,7 +304,17 @@ def main():  # noqa: PLR0915 — finite backup and mutation acceptance
                 "enabled policy and later withdrawal restored with matching approval provenance",
                 "old revoked membership/password backup refused",
                 "same mismatch assertion detects removed comparison",
+                "all six trust tables and durable high waters retain their exact restore points",
             ]
+            # The comparison owns its repeatable-read transaction. Use an
+            # independent fully restored database for this irreversible marker
+            # rather than nesting it inside an already-written transaction.
+            with psycopg.connect(dbname="restore_highwater", autocommit=True) as highwater:
+                highwater.execute("""UPDATE aegaeon.environment_local_auth_crl_highwater
+                    SET crl_number=decode(repeat('00',19)||'03','hex')""")
+                with pytest.raises(Exception, match="differs from current source"):
+                    content.compare(source, highwater)
+            conditions.append("independent CRL high-water mismatch refused")
             # This manifest is from the later source. Reconcile only the restored
             # IDs and revisions, before the isolated target can serve requests.
             with stale.transaction():

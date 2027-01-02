@@ -30,5 +30,6 @@ pub(super) fn bind_policy_update_fields<'q>(
     let query = credential_lifecycle::bind_credential_lifecycle_policy(query, policy, request_id)?;
     Ok(query
         .bind(sqlx::types::Json(&policy.token_exchange))
-        .bind(sqlx::types::Json(&policy.client_credentials)))
+        .bind(sqlx::types::Json(&policy.client_credentials))
+        .bind(policy.local_authentication.as_ref().map(sqlx::types::Json)))
 }

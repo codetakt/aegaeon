@@ -16,7 +16,15 @@ use webpki::{
     aws_lc_rs as alg, BorrowedCertRevocationList, CertRevocationList, EndEntityCert,
     ExpirationPolicy, KeyUsage, RevocationOptionsBuilder,
 };
+mod crl;
+mod retirement;
+pub(crate) use retirement::crl_reaches_anchor;
+pub(super) use retirement::signer_reaches_anchor;
+#[cfg(test)]
+mod tests;
+use crl::ParsedCrl;
 
+#[derive(Clone, Copy)]
 pub(super) enum PublicKey<'a> {
     Web(Algorithm, &'a [u8]),
     Rsa(&'a [u8]),
@@ -251,8 +259,25 @@ fn extensions(bytes: &[u8], role: Role<'_>) -> Option<bool> {
                     return None;
                 }
             }
+            // EKU is a restriction, even for these non-TLS verification
+            // purposes. Only anyExtendedKeyUsage admits this purpose.
+            [0x55, 0x1d, 0x25] => {
+                let mut outer = Fields::new(value)?;
+                let mut purposes = outer.seq()?;
+                let mut any = false;
+                while !purposes.done() {
+                    any |= purposes.pop(6)? == [0x55, 0x1d, 0x25, 0];
+                }
+                if !outer.done() || !any {
+                    return None;
+                }
+            }
+            _ if critical => return None,
             _ => (),
         }
+    }
+    if matches!(role, Role::Authority(_)) && !seen.contains(&[0x55u8, 0x1d, 0x0f][..]) {
+        return None;
     }
     (matches!(role, Role::Metadata) || seen.contains(&[0x55u8, 0x1d, 0x13][..]))
         .then(|| seen.contains(AAGUID_OID))
@@ -305,14 +330,10 @@ fn offline_crls<'a>(input: &[&'a [u8]], now: u64) -> Option<Vec<CertRevocationLi
     let mut issuers = BTreeSet::new();
     let mut lists = Vec::new();
     for &der in input {
-        let mut tbs = Fields::tbs(der)?;
-        if tbs.pop(2)? != [1] {
-            return None;
-        }
-        tbs.pop(0x30)?;
         // One current, complete CRL per issuer. Never let an earlier list
         // mask a later revocation. Reject future thisUpdate as well.
-        if !issuers.insert(tbs.pop(0x30)?) || now < tbs.time()? || now >= tbs.time()? {
+        let parsed = ParsedCrl::parse(der, now)?;
+        if !issuers.insert(parsed.issuer) {
             return None;
         }
         let list = CertRevocationList::Borrowed(BorrowedCertRevocationList::from_der(der).ok()?);
@@ -433,6 +454,374 @@ pub(super) fn verify<'a>(
         }
     }
     None
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedTrustAnchorInfo {
+    pub subject_der_sha256: [u8; 32],
+    pub spki_der_sha256: [u8; 32],
+    pub not_before_epoch_secs: i64,
+    pub not_after_epoch_secs: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedCrlInfo {
+    pub issuer_der_sha256: [u8; 32],
+    pub issuer_display: String,
+    pub this_update_epoch_secs: i64,
+    pub next_update_epoch_secs: i64,
+    /// Canonical unsigned big-endian value, zero-padded to 20 octets.
+    pub crl_number: [u8; 20],
+    /// Digest of the exact DER object whose fields were inspected.
+    pub der_sha256: [u8; 32],
+}
+
+pub fn inspect_trust_anchor_der(der: &[u8], now: i64) -> Option<VerifiedTrustAnchorInfo> {
+    if der.is_empty() || der.len() > MAX_CERT_BYTES {
+        return None;
+    }
+    let now_u64 = u64::try_from(now).ok()?;
+    let (spki, _) = profile(der, Role::Authority(0), now_u64)?;
+    let _ = public_key(spki)?;
+    let cert_der = CertificateDer::from(der);
+    webpki::anchor_from_trusted_cert(&cert_der).ok()?;
+
+    let mut tbs = Fields::tbs(der)?;
+    let _ = tbs.pop(0xa0)?;
+    let _ = tbs.pop(2)?;
+    let _ = tbs.pop(0x30)?;
+    let _ = tbs.pop(0x30)?;
+    let mut validity = tbs.seq()?;
+    let not_before = i64::try_from(validity.time()?).ok()?;
+    let not_after = i64::try_from(validity.time()?).ok()?;
+    if !validity.done() || not_after <= not_before {
+        return None;
+    }
+    let AnchorId(subject_der, spki_der) = anchor_id(der)?;
+    Some(VerifiedTrustAnchorInfo {
+        subject_der_sha256: aegaeon_crypto::hash::sha256_digest(&subject_der),
+        spki_der_sha256: aegaeon_crypto::hash::sha256_digest(&spki_der),
+        not_before_epoch_secs: not_before,
+        not_after_epoch_secs: not_after,
+    })
+}
+
+fn encode_digest_hex(digest: &[u8; 32]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn format_issuer_summary(issuer_content: &[u8], issuer_hash: &[u8; 32]) -> String {
+    let Some(mut subject) = Fields::new(issuer_content) else {
+        return format!("sha256:{}", encode_digest_hex(issuer_hash));
+    };
+    let mut parts = Vec::new();
+    while !subject.done() {
+        let Some(mut set) = subject.pop(0x31).and_then(Fields::new) else {
+            break;
+        };
+        while !set.done() {
+            let Ok(encoded) = set.0.tlv_bytes() else {
+                break;
+            };
+            let Some(mut attr) = Fields::new(encoded).and_then(|mut f| f.seq()) else {
+                break;
+            };
+            let Some(oid) = attr.pop(6) else {
+                continue;
+            };
+            let label = match oid {
+                [0x55, 4, 3] => "CN",
+                [0x55, 4, 10] => "O",
+                [0x55, 4, 11] => "OU",
+                [0x55, 4, 6] => "C",
+                _ => continue,
+            };
+            if let Some(bytes) = attr.directory_string() {
+                if let Ok(text) = std::str::from_utf8(bytes) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() && !trimmed.chars().any(char::is_control) {
+                        parts.push(format!("{label}={trimmed}"));
+                    }
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        format!("sha256:{}", encode_digest_hex(issuer_hash))
+    } else {
+        let joined = parts.join(", ");
+        if joined.len() > 512 {
+            format!("sha256:{}", encode_digest_hex(issuer_hash))
+        } else {
+            joined
+        }
+    }
+}
+
+fn verify_crl_signature(
+    key: PublicKey<'_>,
+    alg_content: &[u8],
+    tbs_tlv: &[u8],
+    sig_bits: &[u8],
+) -> Option<()> {
+    match (key, alg_content) {
+        (PublicKey::Web(Algorithm::Es256, k), b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02") => {
+            aegaeon_crypto::signature::verify_ecdsa_p256_asn1(k, tbs_tlv, sig_bits).ok()
+        }
+        (PublicKey::Web(Algorithm::Es384, k), b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x03") => {
+            aegaeon_crypto::signature::verify_ecdsa_p384_asn1(k, tbs_tlv, sig_bits).ok()
+        }
+        (PublicKey::Web(Algorithm::Ed25519, k), b"\x06\x03\x2b\x65\x70") => {
+            ffi::verify_ed25519(ffi::JwsAlg::EdDSA, k, tbs_tlv, sig_bits).then_some(())
+        }
+        (
+            PublicKey::Rsa(k),
+            b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
+            | b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b",
+        ) => aegaeon_crypto::signature::verify_rsa_pkcs1_sha256(k, tbs_tlv, sig_bits).ok(),
+        (
+            PublicKey::Rsa(k),
+            b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0c\x05\x00"
+            | b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0c",
+        ) => alg::RSA_PKCS1_2048_8192_SHA384
+            .verify_signature(k, tbs_tlv, sig_bits)
+            .ok(),
+        (
+            PublicKey::Rsa(k),
+            b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0d\x05\x00"
+            | b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0d",
+        ) => alg::RSA_PKCS1_2048_8192_SHA512
+            .verify_signature(k, tbs_tlv, sig_bits)
+            .ok(),
+        _ => None,
+    }
+}
+
+// Every non-anchor certificate needs a current, complete CRL authenticated
+// by its exact parent key. Absence, bad signature or unknown coverage rejects.
+fn child_not_revoked(
+    active_crls_der: &[&[u8]],
+    parent_subject: &[u8],
+    parent_key: PublicKey<'_>,
+    serial_bytes: &[u8],
+    now: u64,
+) -> Option<()> {
+    let mut matching = Vec::new();
+    for &der in active_crls_der {
+        if ParsedCrl::issuer(der)? == parent_subject {
+            matching.push(der);
+        }
+    }
+    offline_crls(&matching, now)?;
+    let der = matching.first()?;
+    let list = ParsedCrl::parse(der, now)?;
+    verify_crl_signature(
+        parent_key,
+        list.signature_algorithm,
+        list.tbs,
+        list.signature,
+    )?;
+    (!list.revoked.contains(serial_bytes)).then_some(())
+}
+
+fn verify_x509_child_signed_by_parent(
+    child_der: &[u8],
+    parent_subject: &[u8],
+    parent_spki: Fields<'_>,
+    active_crls_der: &[&[u8]],
+    now: u64,
+) -> Option<()> {
+    let mut outer = Fields::new(child_der)?;
+    let mut signed = outer.seq()?;
+    if !outer.done() {
+        return None;
+    }
+    let tbs_tlv = signed.0.tlv_bytes().ok()?;
+    let sig_alg = signed.pop(0x30)?;
+    let sig_bits = signed.0.decode::<BitStringRef<'_>>().ok()?.as_bytes()?;
+    if !signed.done() {
+        return None;
+    }
+    let mut tbs = Fields::new(tbs_tlv)?.seq()?;
+    if tbs.pop(0xa0)? != [2, 1, 2] {
+        return None;
+    }
+    let serial_bytes = tbs.pop(2)?;
+    if tbs.pop(0x30)? != sig_alg || tbs.pop(0x30)? != parent_subject {
+        return None;
+    }
+    let parent_key = public_key(parent_spki)?;
+    child_not_revoked(
+        active_crls_der,
+        parent_subject,
+        parent_key,
+        serial_bytes,
+        now,
+    )?;
+    verify_crl_signature(parent_key, sig_alg, tbs_tlv, sig_bits)
+}
+
+fn verify_crl_issuer_chain_to_trusted_anchor(
+    supplied: &[&[u8]],
+    trusted_anchors_der: &[&[u8]],
+    active_crls_der: &[&[u8]],
+    now_u64: u64,
+) -> bool {
+    if supplied.is_empty()
+        || supplied.len() > 8
+        || supplied
+            .iter()
+            .any(|c| c.is_empty() || c.len() > MAX_CERT_BYTES)
+    {
+        return false;
+    }
+    let supplied_ids: Vec<_> = supplied.iter().map(|cert| anchor_id(cert)).collect();
+    for &root in trusted_anchors_der {
+        let Some(root_id) = anchor_id(root) else {
+            continue;
+        };
+        let count = supplied_ids
+            .iter()
+            .position(|candidate| candidate.as_ref() == Some(&root_id))
+            .unwrap_or(supplied.len());
+        let chain = &supplied[..count];
+        let Some(root_time) = anchor_path_time(root, now_u64, now_u64) else {
+            continue;
+        };
+        if profile(root, Role::Authority(count), root_time).is_none() {
+            continue;
+        }
+        if webpki::anchor_from_trusted_cert(&CertificateDer::from(root)).is_err() {
+            continue;
+        }
+        if count == 0 {
+            // The pinned certificate, including its current profile/validity,
+            // is authoritative even when supplied Subject/SPKI matches it.
+            return true;
+        }
+        if chain
+            .iter()
+            .enumerate()
+            .any(|(idx, cert)| profile(cert, Role::Authority(idx), now_u64).is_none())
+        {
+            continue;
+        }
+        let mut hop_ok = true;
+        for idx in 0..count {
+            let child = chain[idx];
+            if idx + 1 < count {
+                let parent = chain[idx + 1];
+                let Some(AnchorId(parent_subject, _)) = anchor_id(parent) else {
+                    hop_ok = false;
+                    break;
+                };
+                let Some((parent_spki, _)) = profile(parent, Role::Authority(idx + 1), now_u64)
+                else {
+                    hop_ok = false;
+                    break;
+                };
+                if verify_x509_child_signed_by_parent(
+                    child,
+                    &parent_subject,
+                    parent_spki,
+                    active_crls_der,
+                    now_u64,
+                )
+                .is_none()
+                {
+                    hop_ok = false;
+                    break;
+                }
+            } else {
+                let Some((fresh_root_spki, _)) = profile(root, Role::Authority(count), root_time)
+                else {
+                    hop_ok = false;
+                    break;
+                };
+                if verify_x509_child_signed_by_parent(
+                    child,
+                    &root_id.0,
+                    fresh_root_spki,
+                    active_crls_der,
+                    now_u64,
+                )
+                .is_none()
+                {
+                    hop_ok = false;
+                    break;
+                }
+            }
+        }
+        if hop_ok {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn inspect_and_authenticate_crl_der(
+    crl_der: &[u8],
+    trusted_anchors_der: &[&[u8]],
+    untrusted_issuer_chain_der: &[&[u8]],
+    active_crls_der: &[&[u8]],
+    now: i64,
+) -> Option<VerifiedCrlInfo> {
+    let now_u64 = u64::try_from(now).ok()?;
+    let list = ParsedCrl::parse(crl_der, now_u64)?;
+    offline_crls(&[crl_der], now_u64)?;
+    let verifies = |cert_der: &[u8]| {
+        let AnchorId(subject, _) = anchor_id(cert_der)?;
+        if subject.as_slice() != list.issuer {
+            return None;
+        }
+        let (spki, _) = profile(cert_der, Role::Authority(0), now_u64)?;
+        verify_crl_signature(
+            public_key(spki)?,
+            list.signature_algorithm,
+            list.tbs,
+            list.signature,
+        )
+    };
+    let direct = trusted_anchors_der
+        .iter()
+        .any(|cert| inspect_trust_anchor_der(cert, now).is_some() && verifies(cert).is_some());
+    let chained = untrusted_issuer_chain_der.first().is_some_and(|cert| {
+        verifies(cert).is_some()
+            && verify_crl_issuer_chain_to_trusted_anchor(
+                untrusted_issuer_chain_der,
+                trusted_anchors_der,
+                active_crls_der,
+                now_u64,
+            )
+    });
+    if !direct && !chained {
+        return None;
+    }
+    crl_info(crl_der, &list)
+}
+
+fn crl_info(crl_der: &[u8], list: &ParsedCrl<'_>) -> Option<VerifiedCrlInfo> {
+    let issuer_der_sha256 = aegaeon_crypto::hash::sha256_digest(list.issuer);
+    Some(VerifiedCrlInfo {
+        issuer_der_sha256,
+        issuer_display: format_issuer_summary(list.issuer, &issuer_der_sha256),
+        this_update_epoch_secs: i64::try_from(list.this_update).ok()?,
+        next_update_epoch_secs: i64::try_from(list.next_update).ok()?,
+        crl_number: list.number,
+        der_sha256: aegaeon_crypto::hash::sha256_digest(crl_der),
+    })
+}
+
+pub fn inspect_structural_crl_der(crl_der: &[u8], now: i64) -> Option<VerifiedCrlInfo> {
+    let now = u64::try_from(now).ok()?;
+    let list = ParsedCrl::parse(crl_der, now)?;
+    offline_crls(&[crl_der], now)?;
+    crl_info(crl_der, &list)
 }
 
 #[cfg(test)]

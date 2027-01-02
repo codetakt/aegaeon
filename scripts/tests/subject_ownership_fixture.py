@@ -292,6 +292,9 @@ AND c.relname NOT IN ('subject_ownership_namespaces','subject_ownership_adoption
 'runtime_webauthn_challenges','end_user_webauthn_handles','end_user_webauthn_credentials',
 'end_user_totp_factors','end_user_totp_replay_state','end_user_recovery_codes',
 'end_user_recovery_requests','end_user_recovery_permits','end_user_retired_factor_ids',
+'environment_local_auth_trust_state','environment_local_auth_trust_anchors',
+'environment_local_auth_mds_snapshots','environment_local_auth_crls',
+'environment_local_auth_replica_observations','environment_local_auth_crl_highwater',
 'notification_messages','notification_attempts','notification_queue_capacity') LOOP
 IF r.relkind='v' THEN
 EXECUTE format('GRANT SELECT ON aegaeon.%I TO {management}',r.relname);
@@ -329,6 +332,8 @@ GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA aegaeon TO {management};
             "-v",
             f"runtime_role={runtime}",
             "-v",
+            f"management_runtime_role={management}",
+            "-v",
             "commit=true",
             "-f",
             str(ROOT / "scripts/operations/provision-runtime.sql"),
@@ -345,6 +350,8 @@ GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA aegaeon TO {management};
             f"runtime_role={management}",
             "-v",
             f"authority_runtime_role={runtime}",
+            "-v",
+            f"management_runtime_role={management}",
             "-v",
             "commit=true",
             "-f",

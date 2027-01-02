@@ -119,6 +119,44 @@ function createFetchQueue(
   return { fetchImpl, calls };
 }
 
+async function testTrustEtags(): Promise<void> {
+  const queue = createFetchQueue(["status", "anchors", "recovery", null].map(value => (call: FetchCall) => {
+    assert.equal(call.method, "GET");
+    return mockResponse({ headers: value ? { ETag: '"' + value + '"' } : {}, jsonBody: { revision: 1 } });
+  }));
+  const client = createManagementClient({
+    baseUrl: "https://admin.example.test", fetchImpl: queue.fetchImpl,
+    sessionStore: createInMemoryManagementSessionStore({ origin: "https://admin.example.test", csrfToken: "csrf" }),
+  });
+  const scope = { teamId: "team", environmentId: "env" };
+  assert.equal((await client.getLocalAuthTrustStatus(scope)).etag, '"status"');
+  assert.equal((await client.listLocalAuthTrustAnchors(scope)).etag, '"anchors"');
+  assert.equal((await client.getRecoveryRequestByExactId({ ...scope, requestId: "req" })).etag, '"recovery"');
+  assert.equal((await client.getLocalAuthTrustStatus(scope)).etag, null);
+  pass("Trust and recovery reads expose exact ETags for conditional mutations");
+}
+
+async function testTrustRetirement(): Promise<void> {
+  const queue = createFetchQueue([false, true].map(expected => (call: FetchCall) => {
+    assert.equal(call.method, "POST");
+    assert.ok(call.url.endsWith("/localAuthTrustAnchors/root/retire"));
+    assert.equal(call.headers.get("if-match"), '"revision"');
+    assert.equal(call.headers.get("x-aegaeon-management-step-up"), "proof");
+    assert.deepEqual(parseJsonBody(call), { reason: "rotate", retireDependentCrls: expected });
+    return mockResponse({ jsonBody: { id: "root" } });
+  }));
+  const client = createManagementClient({
+    baseUrl: "https://admin.example.test", fetchImpl: queue.fetchImpl,
+    sessionStore: createInMemoryManagementSessionStore({ origin: "https://admin.example.test", csrfToken: "csrf" }),
+  });
+  const input = { teamId: "team", environmentId: "env", anchorId: "root",
+    ifMatch: '"revision"', stepUpToken: "proof", reason: "rotate" };
+  await client.retireLocalAuthTrustAnchor(input);
+  await client.retireLocalAuthTrustAnchor({ ...input, retireDependentCrls: true });
+  assert.equal(queue.calls.length, 2);
+  pass("Trust retirement requires explicit consent to supersede dependent CRLs");
+}
+
 async function testLtiRegistrationOperations(): Promise<void> {
   const pathParams = { teamId: "team/one", environmentId: "env/one" };
   const clientId = "tool/é?one";
@@ -3072,6 +3110,8 @@ async function main() {
   await testApplicationAuthorization();
   await testOrganizationOperations();
   await testLocalAttributes();
+  await testTrustEtags();
+  await testTrustRetirement();
   await testLtiRegistrationOperations();
   await testAttributeSnapshotDuringCsrfPriming();
 

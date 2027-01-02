@@ -67,6 +67,13 @@ team_tenant_path_struct!(TeamTenantPath);
 team_environment_path_struct!(TeamEnvironmentPath);
 
 impl TeamEnvironmentPath {
+    pub(in crate::web::management) fn from_raw(team_id: String, environment_id: String) -> Self {
+        Self {
+            team_id,
+            environment_id,
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::web::management) fn for_tests(team_id: Uuid, environment_id: Uuid) -> Self {
         Self {

@@ -93,8 +93,11 @@ impl ManagementSession {
         match &self.authentication {
             ManagementAuthentication::ApiKey { capabilities, .. } => {
                 capabilities.contains(&capability)
-                    || (capability != ApiKeyCapability::OrganizationAuditExport
-                        && capabilities.contains(&ApiKeyCapability::TeamAdministration))
+                    || (!matches!(
+                        capability,
+                        ApiKeyCapability::OrganizationAuditExport
+                            | ApiKeyCapability::LocalAuthTrustRefresh
+                    ) && capabilities.contains(&ApiKeyCapability::TeamAdministration))
             }
             ManagementAuthentication::HumanSession => false,
         }
@@ -159,6 +162,7 @@ mod tests {
             assert!(session.api_key_has_capability(capability));
         }
         assert!(!session.api_key_has_capability(ApiKeyCapability::OrganizationAuditExport));
+        assert!(!session.api_key_has_capability(ApiKeyCapability::LocalAuthTrustRefresh));
     }
 
     #[test]

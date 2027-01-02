@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import partial
 
 import psycopg
@@ -47,6 +48,10 @@ def check_same_grantor(db, url, migrated, provision):
 def check_unrelated_member(db, migrated, provision):
     # A matching pair for another principal must not authorize that principal's mixed row.
     db.execute("CREATE ROLE managed_admin_test LOGIN CREATEROLE")
+    if password := os.environ.get("PGPASSWORD"):
+        db.execute(
+            sql.SQL("ALTER ROLE managed_admin_test PASSWORD {}").format(sql.Literal(password))
+        )
     db.execute(
         "GRANT aegaeon_management_authority_owner TO managed_admin_test "
         "WITH ADMIN TRUE, INHERIT TRUE, SET TRUE"
@@ -92,6 +97,10 @@ def check_restricted_installer(db, migration_role, migrated, provision, original
     assert memberships(db, "managed_admin_test") == invalid
 
     db.execute("CREATE ROLE managed_unprivileged LOGIN CREATEROLE")
+    if password := os.environ.get("PGPASSWORD"):
+        db.execute(
+            sql.SQL("ALTER ROLE managed_unprivileged PASSWORD {}").format(sql.Literal(password))
+        )
     actor = migrated.replace("postgres@", "managed_unprivileged@")
     denied = provision(actor, provisioning_admin="managed_unprivileged")
     assert denied.returncode != 0

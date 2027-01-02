@@ -22,8 +22,28 @@ impl PolicyDocument {
     pub(crate) fn effective_local_auth_policy(
         &self,
     ) -> aegaeon_pure::local_auth::policy::LocalAuthPolicy {
+        self.try_effective_local_auth_policy().unwrap_or_else(|_| {
+            // Default enables PasswordOnly; explicitly disable it on malformed
+            // persisted configuration. Only an absent document is legacy.
+            aegaeon_pure::local_auth::policy::LocalAuthPolicy {
+                password_only: aegaeon_pure::local_auth::policy::ProfileConfig::disabled(),
+                ..aegaeon_pure::local_auth::policy::LocalAuthPolicy::default()
+            }
+        })
+    }
+
+    pub(crate) fn try_effective_local_auth_policy(
+        &self,
+    ) -> Result<aegaeon_pure::local_auth::policy::LocalAuthPolicy, String> {
         let local_password_acr = normalize_runtime_policy_text(self.local_password_acr.as_deref());
-        aegaeon_pure::local_auth::policy::LocalAuthPolicy::legacy_password_only(local_password_acr)
+        match &self.local_authentication {
+            Some(configured) => configured.to_pure_policy(local_password_acr.as_deref()),
+            None => Ok(
+                aegaeon_pure::local_auth::policy::LocalAuthPolicy::legacy_password_only(
+                    local_password_acr,
+                ),
+            ),
+        }
     }
 }
 
@@ -82,7 +102,13 @@ impl ServerConfig {
         self.default_acr = normalize_runtime_policy_text(policy.default_acr.as_deref());
         self.local_password_acr =
             normalize_runtime_policy_text(policy.local_password_acr.as_deref());
-        self.local_auth_policy = policy.effective_local_auth_policy();
+        self.local_auth_policy = policy.try_effective_local_auth_policy().map_err(|reason| {
+            ConfigError::InvalidValue {
+                key: "local_authentication".into(),
+                value: "[policy]".into(),
+                reason,
+            }
+        })?;
         self.access_token_ttl_secs = u64::from(policy.access_token_time_to_live_seconds);
         self.refresh_token_ttl_secs = u64::from(policy.refresh_token_time_to_live_seconds);
         self.authorization_code_ttl_secs =
@@ -401,6 +427,15 @@ fn validate_policy_acr(policy: &PolicyDocument) -> Result<(), ConfigError> {
     let acr_values_supported = normalize_runtime_policy_list(&policy.acr_values_supported);
     let default_acr = normalize_runtime_policy_text(policy.default_acr.as_deref());
     super::try_validate_acr_config(&acr_values_supported, default_acr.as_deref())?;
+    if let Some(local_authentication) = &policy.local_authentication {
+        local_authentication
+            .validate(&acr_values_supported, policy.local_password_acr.as_deref())
+            .map_err(|reason| ConfigError::InvalidValue {
+                key: "local_authentication".to_string(),
+                value: "[localAuthentication]".to_string(),
+                reason,
+            })?;
+    }
     let local_policy = policy.effective_local_auth_policy();
     local_policy
         .validate(&acr_values_supported)
@@ -451,4 +486,39 @@ fn policy_allows_grant(policy: &PolicyDocument, grant_type: &str) -> bool {
         .iter()
         .map(|grant| grant.trim())
         .any(|grant| grant.eq_ignore_ascii_case(grant_type))
+}
+
+#[cfg(test)]
+mod local_policy_failure_tests {
+    use super::*;
+    use aegaeon_pure::local_auth::policy::LocalAuthProfile;
+
+    #[test]
+    fn malformed_explicit_local_policy_never_becomes_legacy_password() {
+        let mut document = PolicyDocument::default();
+        assert!(
+            document
+                .try_effective_local_auth_policy()
+                .unwrap()
+                .password_only
+                .enabled
+        );
+        document.local_authentication = Some(
+            serde_json::from_value(serde_json::json!({
+                "hardware":{"allowedAaguids":["invalid-aaguid"]}
+            }))
+            .unwrap(),
+        );
+        assert!(document.try_effective_local_auth_policy().is_err());
+        let rejected = document.effective_local_auth_policy();
+        for profile in [
+            LocalAuthProfile::PasswordOnly,
+            LocalAuthProfile::PasswordPlusTotp,
+            LocalAuthProfile::PasswordPlusSecurityKey,
+            LocalAuthProfile::PasskeyUv,
+            LocalAuthProfile::AttestedHardwareKey,
+        ] {
+            assert!(!rejected.profile_config(profile).enabled);
+        }
+    }
 }

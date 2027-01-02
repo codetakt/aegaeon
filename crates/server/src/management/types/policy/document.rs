@@ -54,6 +54,9 @@ pub struct PolicyDocument {
     pub token_exchange: crate::policy::token_exchange::TokenExchangePolicy,
     #[serde(default)]
     pub client_credentials: crate::policy::client_credentials::ClientCredentialsPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_authentication:
+        Option<crate::policy::local_authentication::LocalAuthenticationPolicy>,
 
     pub pkce_required: bool,
     pub dcr_enabled: bool,
@@ -170,6 +173,7 @@ impl Default for PolicyDocument {
         Self {
             token_exchange: Default::default(),
             client_credentials: Default::default(),
+            local_authentication: None,
             pkce_required: true,
             dcr_enabled: false,
             dcr_everparse_runtime_enabled: false,

@@ -1058,7 +1058,7 @@ function validatePolicyPatchResponse(value: unknown): Readonly<PolicyPatchRespon
 export const MANAGEMENT_OPENAPI_METADATA = Object.freeze({
   title: "Aegaeon Management API",
   version: "v1",
-  pathCount: 114,
+  pathCount: 126,
   sourceArtifact: "generated/openapi/aegaeon-management-api.v1.json",
 });
 
@@ -1868,6 +1868,91 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<string, ManagementOperation>
     operationId: "upload_brand_asset",
     method: "POST",
     path: "/teams/{teamId}/environments/{environmentId}/brandAssets",
+    responseType: "json",
+  }),
+  getLocalAuthTrustStatus: Object.freeze({
+    operationId: "get_local_auth_trust_status",
+    method: "GET",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthTrustStatus",
+    responseType: "json",
+    includeEtag: true,
+  }),
+  listLocalAuthTrustAnchors: Object.freeze({
+    operationId: "list_local_auth_trust_anchors",
+    method: "GET",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthTrustAnchors",
+    responseType: "json",
+    includeEtag: true,
+  }),
+  createLocalAuthTrustAnchor: Object.freeze({
+    operationId: "create_local_auth_trust_anchor",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthTrustAnchors",
+    responseType: "json",
+  }),
+  retireLocalAuthTrustAnchor: Object.freeze({
+    operationId: "retire_local_auth_trust_anchor",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthTrustAnchors/{anchorId}/retire",
+    responseType: "json",
+  }),
+  uploadLocalAuthMdsSnapshot: Object.freeze({
+    operationId: "upload_local_auth_mds_snapshot",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthMdsSnapshots",
+    responseType: "json",
+  }),
+  activateLocalAuthMdsSnapshot: Object.freeze({
+    operationId: "activate_local_auth_mds_snapshot",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthMdsSnapshots/{digest}/activate",
+    responseType: "json",
+  }),
+  uploadLocalAuthCrl: Object.freeze({
+    operationId: "upload_local_auth_crl",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/localAuthCrls",
+    responseType: "json",
+  }),
+  getUserLocalFactors: Object.freeze({
+    operationId: "get_user_local_factors",
+    method: "GET",
+    path: "/teams/{teamId}/environments/{environmentId}/users/{userId}/factors",
+    responseType: "json",
+  }),
+  revokeUserWebauthnFactor: Object.freeze({
+    operationId: "revoke_user_webauthn_factor",
+    method: "POST",
+    path:
+      "/teams/{teamId}/environments/{environmentId}/users/{userId}/" +
+      "factors/webauthn/{factorId}/revoke",
+    responseType: "json",
+  }),
+  revokeUserTotpFactor: Object.freeze({
+    operationId: "revoke_user_totp_factor",
+    method: "POST",
+    path:
+      "/teams/{teamId}/environments/{environmentId}/users/{userId}/" +
+      "factors/totp/{factorId}/revoke",
+    responseType: "json",
+  }),
+  revokeAllUserLocalFactors: Object.freeze({
+    operationId: "revoke_all_user_local_factors",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/users/{userId}/factors/revokeAll",
+    responseType: "json",
+  }),
+  getRecoveryRequestByExactId: Object.freeze({
+    operationId: "get_recovery_request_by_exact_id",
+    method: "GET",
+    path: "/teams/{teamId}/environments/{environmentId}/recovery-requests/{requestId}",
+    responseType: "json",
+    includeEtag: true,
+  }),
+  issueRecoveryPermit: Object.freeze({
+    operationId: "issue_recovery_permit",
+    method: "POST",
+    path: "/teams/{teamId}/environments/{environmentId}/recovery-requests/{requestId}/permit",
     responseType: "json",
   }),
   listConfigurationVersions: Object.freeze({
@@ -3372,6 +3457,219 @@ export function createManagementClient({
       return requestOperation<StagedBrandAsset>("uploadBrandAsset", {
         pathParams: { teamId, environmentId },
         body: { png: requireString(png, "png") },
+      });
+    },
+    getLocalAuthTrustStatus({
+      teamId = null,
+      environmentId,
+    }: MethodInput<"getLocalAuthTrustStatus">) {
+      return requestOperation("getLocalAuthTrustStatus", {
+        pathParams: { teamId, environmentId },
+      });
+    },
+    listLocalAuthTrustAnchors({
+      teamId = null,
+      environmentId,
+    }: MethodInput<"listLocalAuthTrustAnchors">) {
+      return requestOperation("listLocalAuthTrustAnchors", {
+        pathParams: { teamId, environmentId },
+      });
+    },
+    createLocalAuthTrustAnchor({
+      teamId = null,
+      environmentId,
+      ifMatch,
+      stepUpToken = null,
+      purpose,
+      label,
+      certificateDerBase64,
+      reason,
+    }: MethodInput<"createLocalAuthTrustAnchor">) {
+      const headers: Record<string, string> = {
+        "if-match": requireString(ifMatch, "ifMatch"),
+      };
+      if (stepUpToken != null) {
+        headers["x-aegaeon-management-step-up"] = requireString(stepUpToken, "stepUpToken");
+      }
+      return requestOperation("createLocalAuthTrustAnchor", {
+        pathParams: { teamId, environmentId },
+        headers,
+        body: {
+          purpose: requireString(purpose, "purpose"),
+          label: requireString(label, "label"),
+          certificateDerBase64: requireString(certificateDerBase64, "certificateDerBase64"),
+          reason: requireString(reason, "reason"),
+        },
+      });
+    },
+    retireLocalAuthTrustAnchor({
+      teamId = null,
+      environmentId,
+      anchorId,
+      ifMatch,
+      stepUpToken = null,
+      reason,
+      retireDependentCrls = false,
+    }: MethodInput<"retireLocalAuthTrustAnchor">) {
+      const headers: Record<string, string> = {
+        "if-match": requireString(ifMatch, "ifMatch"),
+      };
+      if (stepUpToken != null) {
+        headers["x-aegaeon-management-step-up"] = requireString(stepUpToken, "stepUpToken");
+      }
+      return requestOperation("retireLocalAuthTrustAnchor", {
+        pathParams: { teamId, environmentId, anchorId },
+        headers,
+        body: {
+          reason: requireString(reason, "reason"),
+          retireDependentCrls: requireBoolean(retireDependentCrls, "retireDependentCrls"),
+        },
+      });
+    },
+    uploadLocalAuthMdsSnapshot({
+      teamId = null,
+      environmentId,
+      ifMatch,
+      compactJws,
+      activate = true,
+      reason,
+    }: MethodInput<"uploadLocalAuthMdsSnapshot">) {
+      return requestOperation("uploadLocalAuthMdsSnapshot", {
+        pathParams: { teamId, environmentId },
+        headers: { "if-match": requireString(ifMatch, "ifMatch") },
+        body: {
+          compactJws: requireString(compactJws, "compactJws"),
+          activate: Boolean(activate),
+          reason: requireString(reason, "reason"),
+        },
+      });
+    },
+    activateLocalAuthMdsSnapshot({
+      teamId = null,
+      environmentId,
+      digest,
+      ifMatch,
+      reason,
+    }: MethodInput<"activateLocalAuthMdsSnapshot">) {
+      return requestOperation("activateLocalAuthMdsSnapshot", {
+        pathParams: { teamId, environmentId, digest },
+        headers: { "if-match": requireString(ifMatch, "ifMatch") },
+        body: { reason: requireString(reason, "reason") },
+      });
+    },
+    uploadLocalAuthCrl({
+      teamId = null,
+      environmentId,
+      ifMatch,
+      purpose,
+      crlDerBase64,
+      issuerChainDerBase64 = [],
+      reason,
+    }: MethodInput<"uploadLocalAuthCrl">) {
+      return requestOperation("uploadLocalAuthCrl", {
+        pathParams: { teamId, environmentId },
+        headers: { "if-match": requireString(ifMatch, "ifMatch") },
+        body: {
+          purpose: requireString(purpose, "purpose"),
+          crlDerBase64: requireString(crlDerBase64, "crlDerBase64"),
+          ...(issuerChainDerBase64.length > 0 ? { issuerChainDerBase64 } : {}),
+          reason: requireString(reason, "reason"),
+        },
+      });
+    },
+    getUserLocalFactors({
+      teamId = null,
+      environmentId,
+      userId,
+    }: MethodInput<"getUserLocalFactors">) {
+      return requestOperation("getUserLocalFactors", {
+        pathParams: { teamId, environmentId, userId },
+      });
+    },
+    revokeUserWebauthnFactor({
+      teamId = null,
+      environmentId,
+      userId,
+      factorId,
+      expectedSecurityRevision,
+      reason,
+    }: MethodInput<"revokeUserWebauthnFactor">) {
+      return requestOperation("revokeUserWebauthnFactor", {
+        pathParams: { teamId, environmentId, userId, factorId },
+        body: {
+          expectedSecurityRevision,
+          reason: requireString(reason, "reason"),
+        },
+      });
+    },
+    revokeUserTotpFactor({
+      teamId = null,
+      environmentId,
+      userId,
+      factorId,
+      expectedSecurityRevision,
+      reason,
+    }: MethodInput<"revokeUserTotpFactor">) {
+      return requestOperation("revokeUserTotpFactor", {
+        pathParams: { teamId, environmentId, userId, factorId },
+        body: {
+          expectedSecurityRevision,
+          reason: requireString(reason, "reason"),
+        },
+      });
+    },
+    revokeAllUserLocalFactors({
+      teamId = null,
+      environmentId,
+      userId,
+      reason,
+    }: MethodInput<"revokeAllUserLocalFactors">) {
+      return requestOperation("revokeAllUserLocalFactors", {
+        pathParams: { teamId, environmentId, userId },
+        body: { reason: requireString(reason, "reason") },
+      });
+    },
+    getRecoveryRequestByExactId({
+      teamId = null,
+      environmentId,
+      requestId,
+      stepUpToken = null,
+    }: MethodInput<"getRecoveryRequestByExactId">) {
+      return requestOperation("getRecoveryRequestByExactId", {
+        pathParams: { teamId, environmentId, requestId },
+        ...(stepUpToken == null
+          ? {}
+          : {
+              headers: {
+                "x-aegaeon-management-step-up": requireString(stepUpToken, "stepUpToken"),
+              },
+            }),
+      });
+    },
+    issueRecoveryPermit({
+      teamId = null,
+      environmentId,
+      requestId,
+      ifMatch,
+      stepUpToken = null,
+      purpose,
+      permitTtlSeconds = null,
+      reason,
+    }: MethodInput<"issueRecoveryPermit">) {
+      const headers: Record<string, string> = {
+        "if-match": requireString(ifMatch, "ifMatch"),
+      };
+      if (stepUpToken != null) {
+        headers["x-aegaeon-management-step-up"] = requireString(stepUpToken, "stepUpToken");
+      }
+      return requestOperation("issueRecoveryPermit", {
+        pathParams: { teamId, environmentId, requestId },
+        headers,
+        body: {
+          purpose: requireString(purpose, "purpose"),
+          ...(permitTtlSeconds == null ? {} : { permitTtlSeconds }),
+          reason: requireString(reason, "reason"),
+        },
       });
     },
     listConfigurationVersions({

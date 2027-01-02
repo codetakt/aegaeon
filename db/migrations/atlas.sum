@@ -1,4 +1,4 @@
-h1:66ToXQ/2L/yRL0/i5+R1HKT9Jh25xPBbAW3XNyKKbfU=
+h1:x26z8FcwvT+mNGdPrnr8EfHSN+i7NM4EFhUV1XQj3kQ=
 20260803140000_baseline.sql h1:MiEiQpBNweRvDKhVVt17w7Td1YklwRIaQ6GXfRwCmjE=
 20260909070000_authorization_consents.sql h1:PEdKG9v67t73TfECEz8BkuHoh0DaH7/pS57dHwGWEWY=
 20260909090000_authorization_logins.sql h1:z9IBFYQfQuCGGm08Ndc50Q461gDjhRzOu3YJUQ98ij8=
@@ -42,3 +42,4 @@ h1:66ToXQ/2L/yRL0/i5+R1HKT9Jh25xPBbAW3XNyKKbfU=
 20261217000000_webauthn_challenges.sql h1:1LHFIOrqLe31fSyR5MqB/edliAAGKsfaJVdC487nWDc=
 20261225000000_local_factor_storage.sql h1:bBQiMeeCuPVQHuyDunA8kPjY7orSheM0xfgRJOtM1tw=
 20261229000000_local_authority_two_axis.sql h1:qEsVkRACRhLB5UqzkufMFfZ5rRp8LRfLTowL9boVIEE=
+20261230000000_local_auth_management.sql h1:wtZIZKl14GCTE3ZyQsFtRzl7GIhCJ7TEqRrZ7yW/27I=

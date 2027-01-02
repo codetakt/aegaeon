@@ -42,6 +42,7 @@ Audience: contributors, maintainers
 | `docs/specs/management-plane/endpoint-reference.md` | spec | Management Plane Endpoint Reference | current implementation baseline | 2026-11-06 | Product / Engineering | implementers, reviewers |
 | `docs/specs/management-plane/follow-up.md` | spec | Management Plane Follow-up Items | future plan | 2026-07-08 | Product / Engineering | implementers, reviewers |
 | `docs/specs/management-plane/issuer-identity.md` | spec | Public issuer identity and operator provisioning | active plan | 2026-11-18 | Product / Engineering | implementers, reviewers, deployment operators |
+| `docs/specs/management-plane/local-auth-trust-runtime.md` | spec | Serving replicas and offline local-authentication trust | current implementation baseline | 2027-01-01 | Product / Engineering | implementers, reviewers, operators |
 | `docs/specs/management-plane/operations.md` | spec | Management Plane Operations | current implementation baseline | 2026-10-13 | Product / Engineering | implementers, reviewers |
 | `docs/specs/management-plane/overview.md` | spec | Management Plane Overview | current implementation baseline | 2026-07-08 | Product / Engineering | implementers, reviewers |
 | `docs/specs/management-plane-phase1.md` | spec | Management Plane Phase 1 Specification | current implementation baseline | 2026-07-08 | Product / Engineering | implementers, reviewers |
@@ -100,7 +101,7 @@ Audience: contributors, maintainers
 | `docs/design/organizations/invitation-enrollment-decision.md` | design | Invitation enrollment and the decision to join | draft | 2026-12-06 | Engineering | identity and Organizations maintainers, recipient client implementers |
 | `docs/design/organizations/invitation-flow.md` | design | Organizations invitation flow | active plan | 2026-12-04 | Engineering | implementers, operators and security reviewers |
 | `docs/design/organizations/maintenance-ownership.md` | design | Organizations maintenance ownership and entry inventory | historical record | 2026-11-04 | Engineering / Verification | runtime, operator and recovery implementers |
-| `docs/design/organizations/managed-postgres-provisioning.md` | design | PostgreSQL administrator provisioning boundary | current implementation baseline | 2026-11-19 | Engineering | operators, implementers, security reviewers |
+| `docs/design/organizations/managed-postgres-provisioning.md` | design | PostgreSQL administrator provisioning boundary | current implementation baseline | 2026-12-31 | Engineering | operators, implementers, security reviewers |
 | `docs/design/organizations/management-transactions.md` | design | Management transaction ownership | current implementation baseline | 2026-11-05 | Engineering | implementers and security reviewers |
 | `docs/design/organizations/member-api.md` | design | Organizations Member API | active plan | 2026-10-30 | Engineering / Verification | implementers, security reviewers, client integrators |
 | `docs/design/organizations/migration-composition.md` | design | Organizations storage migration | current implementation baseline | 2026-11-05 | Engineering / Verification | operators, implementers and reviewers |
@@ -465,7 +466,7 @@ Audience: contributors, maintainers
 | `docs/operations/jwks-operations.md` | runbook | JWKS Operations | current implementation baseline | 2026-10-27 | Operations | operators, maintainers |
 | `docs/operations/jwt-bearer.md` | runbook | JWT Bearer Grant Operations (RFC 7523) | current implementation baseline | 2026-07-07 | Operations | operators, maintainers |
 | `docs/operations/kms-hsm-deployment-classification.md` | runbook | KMS/HSM Deployment Classification | current implementation baseline | 2026-06-25 | Operations | operators, maintainers |
-| `docs/operations/lti-platform.md` | runbook | Configure an LTI resource-link Platform | current implementation baseline | 2026-11-05 | Engineering | operators, integrators, reviewers |
+| `docs/operations/lti-platform.md` | runbook | Configure an LTI resource-link Platform | current implementation baseline | 2026-12-31 | Engineering | operators, integrators, reviewers |
 | `docs/operations/management-authority.md` | runbook | Explicit management authority | draft | 2026-11-19 | Operations | operators, maintainers |
 | `docs/operations/management-database-outages.md` | runbook | Management database outages | current implementation baseline | 2026-11-06 | Operations | operators, API consumers, maintainers |
 | `docs/operations/management-initialization.md` | runbook | Initialize the management plane | current implementation baseline | 2026-11-19 | Operations | operators, maintainers |

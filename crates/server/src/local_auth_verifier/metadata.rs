@@ -79,6 +79,18 @@ struct Model {
     hardware: bool,
 }
 
+impl Model {
+    fn status_allows(&self, now: i64) -> bool {
+        self.reports.iter().any(|(_, start)| *start <= now) && !self.blocked(now)
+    }
+
+    fn blocked(&self, now: i64) -> bool {
+        self.reports
+            .iter()
+            .any(|(status, start)| status.blocks(*start, now))
+    }
+}
+
 pub(super) struct Evidence<'a> {
     pub roots: Vec<&'a [u8]>,
     pub protected: bool,
@@ -200,6 +212,17 @@ fn jws(key: PublicKey<'_>, alg: &str, input: &[u8], sig: &[u8]) -> Option<()> {
     .ok()
 }
 
+/// Dependency inventory for a previously admitted MDS. Never grants trust.
+pub(crate) fn mds_reaches_anchor(blob: &[u8], root: &[u8], staged: i64) -> Option<bool> {
+    let (header, _) = std::str::from_utf8(blob).ok()?.split_once('.')?;
+    if header.len() > MAX_HEADER {
+        return None;
+    }
+    let header: Header = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
+    let chain = certificates(&header.x5c, MAX_CERTS)?;
+    certificate::signer_reaches_anchor(&chain, root, staged)
+}
+
 impl<'a> Snapshot<'a> {
     /// The caller supplies a persistent anti-rollback floor and separate
     /// pinned metadata signing roots. No trust is placed in embedded roots.
@@ -311,16 +334,26 @@ impl<'a> Snapshot<'a> {
     pub fn digest(&self) -> [u8; 32] {
         self.digest
     }
+    pub fn next_update_epoch_secs(&self) -> i64 {
+        self.until
+    }
+    pub fn model_count(&self) -> usize {
+        self.models.len()
+    }
+    pub fn signing_certificates(&self) -> Vec<&[u8]> {
+        slices(&self.signing_chain)
+    }
+    pub fn attestation_roots(&self) -> Vec<&[u8]> {
+        self.models
+            .values()
+            .filter(|model| model.status_allows(self.activated))
+            .flat_map(|model| model.roots.iter().map(Vec::as_slice))
+            .collect()
+    }
 
     pub(super) fn evidence(&self, id: &Aaguid, now: i64) -> Option<Evidence<'_>> {
         let model = self.models.get(id)?;
-        let current = now >= self.activated
-            && now < self.until
-            && model.reports.iter().any(|(_, start)| *start <= now)
-            && !model
-                .reports
-                .iter()
-                .any(|(status, start)| status.blocks(*start, now));
+        let current = now >= self.activated && now < self.until && model.status_allows(now);
         self.verify_signer(now)?;
         Some(Evidence {
             roots: slices(&model.roots),

@@ -19,6 +19,11 @@ fn csrf_rejects_unconfigured_origins() -> TestResult {
         session_ttl_secs: 60,
         max_sessions: DEFAULT_MAX_SESSIONS,
         bootstrap_token_sha256: None,
+        management_rp_id: None,
+        rc8_totp_sha1_contract_confirmed: false,
+        local_auth_replica_id: None,
+        local_auth_expected_replica_ids: Vec::new(),
+        local_auth_trust_receipt: None,
     };
     let mgmt = ManagementState {
         cfg: Arc::new(cfg),
@@ -26,6 +31,10 @@ fn csrf_rejects_unconfigured_origins() -> TestResult {
         sessions: Arc::new(ManagementSessionStore::new_process_local_for_tests()),
         brand_normalizers: crate::web::management::brand_assets::normalization::slots(),
         login_rate_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
+        recovery_lookup_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
+        step_up: Arc::new(crate::web::management::step_up::DisabledManagementStepUpProvider),
+        local_auth_trust_replica: None,
+        local_auth_runtime_policy: None,
     };
     let mut headers = HeaderMap::new();
     headers.insert(header::ORIGIN, "https://evil.com".parse()?);

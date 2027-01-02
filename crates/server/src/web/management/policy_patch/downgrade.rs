@@ -243,6 +243,14 @@ pub(in crate::web::management) fn detect_security_downgrade(
     if before.client_credentials != after.client_credentials {
         downgrades.push("client_credentials");
     }
+    if crate::policy::local_authentication::is_local_authentication_relaxation(
+        &before.effective_local_auth_policy(),
+        before.local_authentication.as_ref(),
+        &after.effective_local_auth_policy(),
+        after.local_authentication.as_ref(),
+    ) {
+        downgrades.push("local_authentication");
+    }
     downgrades
 }
 
@@ -278,6 +286,15 @@ pub(in crate::web::management) fn require_security_downgrade_authorization(
     authorization: SecurityDowngradeAuthorization<'_>,
     request_id: &str,
 ) -> Result<Vec<&'static str>, Response> {
+    for policy in [before, after] {
+        policy.try_effective_local_auth_policy().map_err(|_| {
+            security_downgrade_error(
+                "invalid_local_auth_policy",
+                "Local authentication policy cannot be evaluated",
+                request_id,
+            )
+        })?;
+    }
     let downgraded_fields = detect_security_downgrade(before, after);
     if downgraded_fields.is_empty() {
         return Ok(downgraded_fields);

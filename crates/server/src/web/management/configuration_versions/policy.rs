@@ -51,7 +51,17 @@ pub(super) async fn patch_policies(
         return resp;
     }
 
-    match patch_policies_inner(pool, &params, &session, &req, &ctx.request_id).await {
+    match patch_policies_inner(
+        &state,
+        &headers,
+        pool,
+        &params,
+        &session,
+        &req,
+        &ctx.request_id,
+    )
+    .await
+    {
         Ok(response) => {
             RuntimeCriticalMutationGuard::from_state(&state)
                 .request_restart_if_current_issuer_was_mutated(

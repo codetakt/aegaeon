@@ -1,4 +1,5 @@
 use crate::web::management::brand_assets::normalization;
+use crate::web::management::step_up::{DisabledManagementStepUpProvider, ManagementStepUpProvider};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -15,6 +16,11 @@ pub struct ManagementState {
     pub(in crate::web::management) brand_normalizers: Arc<tokio::sync::Semaphore>,
     pub(in crate::web::management) sessions: Arc<ManagementSessionStore>,
     pub(in crate::web::management) login_rate_limiter: Arc<VerificationRateLimiter>,
+    pub(in crate::web::management) recovery_lookup_limiter: Arc<VerificationRateLimiter>,
+    pub(in crate::web::management) step_up: Arc<dyn ManagementStepUpProvider>,
+    pub(crate) local_auth_trust_replica:
+        Option<Arc<crate::web::management::local_auth_trust::replica::LocalAuthTrustReplica>>,
+    pub(crate) local_auth_runtime_policy: Option<Arc<crate::management::types::PolicyDocument>>,
 }
 
 impl ManagementState {
@@ -37,7 +43,38 @@ impl ManagementState {
             sessions: Arc::new(sessions),
             brand_normalizers: normalization::slots(),
             login_rate_limiter: Arc::new(VerificationRateLimiter::new_process_local_for_tests()),
+            recovery_lookup_limiter: Arc::new(
+                VerificationRateLimiter::new_process_local_for_tests(),
+            ),
+            step_up: Arc::new(DisabledManagementStepUpProvider),
+            local_auth_trust_replica: None,
+            local_auth_runtime_policy: None,
         }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_step_up_provider(mut self, provider: Arc<dyn ManagementStepUpProvider>) -> Self {
+        self.step_up = provider;
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_management_rp_id(mut self, rp_id: Option<String>) -> Self {
+        let mut cfg = (*self.cfg).clone();
+        cfg.management_rp_id = rp_id;
+        self.cfg = Arc::new(cfg);
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_rc8_totp_sha1_contract_confirmed(mut self, confirmed: bool) -> Self {
+        let mut cfg = (*self.cfg).clone();
+        cfg.rc8_totp_sha1_contract_confirmed = confirmed;
+        self.cfg = Arc::new(cfg);
+        self
     }
 
     pub async fn try_from_env_with_database(
@@ -55,6 +92,13 @@ impl ManagementState {
     ) -> Result<Self, ConfigError> {
         let sessions =
             ManagementSessionStore::from_postgres(&cfg, pool.clone(), runtime_state_namespace)?;
+        let local_auth_trust_replica = match (&cfg.local_auth_replica_id, &cfg.local_auth_trust_receipt) {
+            (Some(id), Some(path)) => Some(Arc::new(crate::web::management::local_auth_trust::replica::LocalAuthTrustReplica::from_receipt(id, &cfg.local_auth_expected_replica_ids, path)
+                .map_err(|error| ConfigError::InvalidValue {
+                    key: "AEGAEON_LOCAL_AUTH_TRUST_RECEIPT".to_string(), value: "<persistent receipt>".to_string(), reason: error.to_string(),
+                })?)),
+            _ => None,
+        };
         Ok(Self {
             cfg: Arc::new(cfg),
             database: None,
@@ -65,6 +109,14 @@ impl ManagementState {
                 runtime_state_namespace,
                 "management-login",
             )),
+            recovery_lookup_limiter: Arc::new(VerificationRateLimiter::from_postgres(
+                pool.clone(),
+                runtime_state_namespace,
+                "management-recovery-lookup",
+            )),
+            step_up: Arc::new(DisabledManagementStepUpProvider),
+            local_auth_trust_replica,
+            local_auth_runtime_policy: None,
         })
     }
 

@@ -101,6 +101,7 @@ SET
   client_secret_max_expiration_days = $99,
   token_exchange = $100,
   client_credentials = $101,
+  local_authentication = $102,
   updated_at = now()
 WHERE environment_id = $1
 ";

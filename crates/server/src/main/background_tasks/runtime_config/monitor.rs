@@ -20,6 +20,7 @@ pub(super) struct RuntimeConfigMonitor {
     runtime_restart: RuntimeRestartState,
     clients: Arc<ClientRegistry>,
     readiness: crate::web::ReadinessState,
+    trust_state: AppState,
 }
 
 impl RuntimeConfigMonitor {
@@ -27,6 +28,9 @@ impl RuntimeConfigMonitor {
         state: &AppState,
         runtime_config: &DatabaseRuntimeConfiguration,
     ) -> Self {
+        let mut trust_state = state.clone();
+        trust_state.management.local_auth_runtime_policy =
+            Some(Arc::new(runtime_config.state.policy.clone()));
         Self {
             pool: state.db_pool.clone(),
             issuer_host: runtime_config.issuer_host.clone(),
@@ -34,6 +38,7 @@ impl RuntimeConfigMonitor {
             runtime_restart: state.runtime_restart.clone(),
             clients: state.clients.clone(),
             readiness: state.readiness.clone(),
+            trust_state,
         }
     }
 
@@ -46,6 +51,16 @@ impl RuntimeConfigMonitor {
     }
 
     pub(super) async fn run(self, interval_secs: u64) {
+        let interval_secs = if self
+            .trust_state
+            .management
+            .local_auth_trust_replica
+            .is_some()
+        {
+            interval_secs.min(crate::web::management::local_auth_trust::replica::LOCAL_AUTH_TRUST_SYNC_INTERVAL_SECS / 2)
+        } else {
+            interval_secs
+        };
         let mut interval = tokio::time::interval(Duration::from_secs(interval_secs.max(1)));
         interval.tick().await;
         loop {
@@ -68,6 +83,19 @@ impl RuntimeConfigMonitor {
             return;
         }
 
+        if let Err(error) = self.trust_state.refresh_local_auth_trust().await {
+            self.readiness.invalidate();
+            tracing::error!(target: "runtime_config_monitor", error = %error,
+                "local-auth trust synchronization failed; requesting graceful restart");
+            self.runtime_restart.request_restart(
+                RuntimeRestartRequest::runtime_authority_unavailable(
+                    RUNTIME_CONFIG_MONITOR_REQUEST_ID,
+                    self.issuer_host.clone(),
+                    "local_auth_trust",
+                ),
+            );
+            return;
+        }
         let Some(loaded_revision) = self.loaded_revision_or_request_restart() else {
             return;
         };

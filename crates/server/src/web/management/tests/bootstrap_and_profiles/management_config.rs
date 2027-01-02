@@ -1,4 +1,3 @@
-
 // ---------------------------------------------------------------
 // P1: ManagementConfig
 // ---------------------------------------------------------------
@@ -18,6 +17,11 @@ fn management_config_bootstrap_token_sha256_set() -> TestResult {
         session_ttl_secs: 60,
         max_sessions: DEFAULT_MAX_SESSIONS,
         bootstrap_token_sha256: Some(sha256_array(b"my-secret-token")),
+        management_rp_id: None,
+        rc8_totp_sha1_contract_confirmed: false,
+        local_auth_replica_id: None,
+        local_auth_expected_replica_ids: Vec::new(),
+        local_auth_trust_receipt: None,
     };
     assert!(cfg.bootstrap_token_sha256().is_some());
     let hash = cfg
@@ -310,6 +314,11 @@ fn enforce_bootstrap_token_accepts_matching_token() {
         session_ttl_secs: 60,
         max_sessions: DEFAULT_MAX_SESSIONS,
         bootstrap_token_sha256: Some(sha256_array(b"my-secret-token")),
+        management_rp_id: None,
+        rc8_totp_sha1_contract_confirmed: false,
+        local_auth_replica_id: None,
+        local_auth_expected_replica_ids: Vec::new(),
+        local_auth_trust_receipt: None,
     };
     assert!(enforce_bootstrap_token(&cfg, Some("my-secret-token"), "req-1").is_ok());
 }
