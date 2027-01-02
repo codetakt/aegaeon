@@ -635,6 +635,8 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
         assert "--expose_interfaces" not in calls[0]
         assert "--expose_interfaces" in calls[1]
         assert "oidc/IdToken.fst" in calls[-1]
+        assert "local_auth/LocalAuth.InfoFlow.fsti" in calls[-1]
+        assert "local_auth/LocalAuth.InfoFlow.fst" in calls[-1]
         assert "All five required" in result.stderr
         assert "Every requested F* module was admitted" in result.stderr
         self.assert_admission_records()
@@ -1023,6 +1025,18 @@ print('TOTAL TIME 1 ms: ' + ' '.join(sys.argv), flush=True)
         assert events[0]["pass_id"] == "1"  # noqa: S105 - pass identifier, not a secret
         assert events[0]["dispositions"] == {"verified": 3, "missing": 1}
         assert events[-1]["status"] == "rejected"
+
+    def test_omitted_local_auth_infoflow_result_is_fatal(self):
+        result = self.invoke(OMIT_MODULE="LocalAuth.InfoFlow")
+        assert result.returncode != 0
+        record = json.loads((self.output / "invocations/2b/modules.json").read_text())
+        assert record["status"] == "rejected"
+        infoflow = [
+            entry for entry in record["requested"] if entry["module"] == "LocalAuth.InfoFlow"
+        ]
+        assert len(infoflow) == 2
+        assert any(entry["disposition"] == "missing" for entry in infoflow)
+        assert not (self.output / "admission.json").exists()
 
     def test_signal_termination_is_not_success(self):
         result = self.invoke(FAIL_AT="5", KILL_TOOL="1")

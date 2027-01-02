@@ -44,6 +44,38 @@ async fn local_login_success_response(
         Ok(acr) => acr,
         Err(_) => return local_password_acr_error_response(presentation),
     };
+    let now = match now_epoch_secs() {
+        Ok(now) => now,
+        Err(_) => return clock_error_response(state.issuer.as_str()),
+    };
+    finish_login(
+        state,
+        pool,
+        headers,
+        submission,
+        user,
+        request_id,
+        session_acr,
+        now,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "committed authentication and original primary time"
+)]
+pub(in crate::web) async fn finish_login(
+    state: &AppState,
+    pool: &PgPool,
+    headers: &HeaderMap,
+    submission: &LocalLoginSubmission,
+    user: local_credentials::AuthenticatedLocalUser,
+    request_id: &str,
+    session_acr: Option<String>,
+    primary_time: u64,
+) -> Response {
+    let presentation = state.presentation_for(headers, None);
     let end_user_id = user.end_user_id.to_string();
     if write_local_auth_audit(
         pool,
@@ -73,7 +105,7 @@ async fn local_login_success_response(
         &state.browser_auth.auth_sessions,
         state.issuer.as_str(),
         user.subject.clone(),
-        AuthSessionTimes::local(now),
+        AuthSessionTimes::local(primary_time),
         session_acr,
         user.authority,
     )
@@ -295,7 +327,7 @@ async fn complete_stepup_for_local_login(
     }
 }
 
-async fn local_login_failure_response(
+pub(in crate::web) async fn local_login_failure_response(
     state: &AppState,
     pool: &PgPool,
     headers: &HeaderMap,
@@ -410,6 +442,11 @@ pub(in crate::web) async fn local_login_post(
     .await
     {
         Ok(Some(user)) => {
+            if let Some(response) =
+                super::super::local_totp::begin_login(&state, &headers, &submission, &user).await
+            {
+                return response;
+            }
             local_login_success_response(&state, pool, &headers, &submission, user, &request_id)
                 .await
         }

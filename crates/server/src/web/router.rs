@@ -129,6 +129,13 @@ fn build(
 
 fn local_identity_routes() -> Router<AppState> {
     Router::new()
+        .route("/auth/totp", get(super::local_totp::get))
+        .route("/auth/totp/start", post(super::local_totp::start))
+        .route("/auth/totp/verify", post(super::local_totp::verify))
+        .route("/auth/totp/enroll", post(super::local_totp::enroll))
+        .route("/auth/totp/rotate", post(super::local_totp::rotate))
+        .route("/auth/totp/revoke", post(super::local_totp::revoke))
+        .route("/auth/totp/confirm", post(super::local_totp::confirm))
         .route(
             "/auth/login",
             get(local_auth::local_login_get).post(local_auth::local_login_post),

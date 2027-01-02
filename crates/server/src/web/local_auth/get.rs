@@ -49,6 +49,7 @@ pub(in crate::web) async fn local_login_get(
     let requested_acr = normalized_acr(query.acr.as_deref());
     let local_auth_policy = state.cfg.effective_local_auth_policy();
     if local_password_session_acr_with_policy(&local_auth_policy, requested_acr.as_deref()).is_err()
+        && !super::super::local_totp::can_complete(&state, requested_acr.as_deref())
     {
         return local_password_acr_error_response(presentation);
     }

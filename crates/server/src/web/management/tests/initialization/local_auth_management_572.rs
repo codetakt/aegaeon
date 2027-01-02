@@ -1627,6 +1627,7 @@ async fn pg_572_local_auth_configuration_asymmetric_step_up_mds_crls_and_recover
         let totp_policy = crate::local_credentials::factors::TotpPolicy {
             wrapping_keys: keys,
             compatibility: aegaeon_crypto::mac::TotpCompatibility::default(),
+            skew_steps: 1,
             max_failures: NonZeroU32::new(5).unwrap(),
             lockout_seconds: NonZeroU32::new(900).unwrap(),
         };

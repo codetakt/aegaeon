@@ -71,6 +71,8 @@ pub struct TotpPolicy<'a> {
     /// A dedicated TOTP wrapping key, independent of signing key handles.
     pub wrapping_keys: WrappingKeys<'a>,
     pub compatibility: TotpCompatibility,
+    /// Public Environment clock-skew allowance, bounded to `0..=1` steps.
+    pub skew_steps: u8,
     pub max_failures: NonZeroU32,
     pub lockout_seconds: NonZeroU32,
 }
@@ -80,6 +82,9 @@ pub struct TotpAttempt<'a> {
     pub code: &'a [u8],
     pub policy: &'a TotpPolicy<'a>,
 }
+
+mod authorized;
+use authorized::PasswordAuthorization;
 
 const VERSION: i16 = 1;
 const NONCE: usize = 12;
@@ -153,7 +158,7 @@ impl Key {
         seed: &[u8],
         policy: &TotpPolicy<'_>,
     ) -> Result<Self, FactorError> {
-        if seed.len() > 128 {
+        if seed.len() > 128 || policy.skew_steps > 1 {
             return Err(FactorError::Invalid);
         }
         match algorithm {
@@ -197,7 +202,7 @@ impl AccountFactors {
         db: &mut PgConnection,
         key: &Key,
         attempt: &TotpAttempt<'_>,
-        enrolling: bool,
+        preserve_budget: bool,
     ) -> Result<bool, FactorError> {
         let now = attempt.now;
         let row=sqlx::query("SELECT last_accepted_step,consecutive_failures,locked_until
@@ -211,6 +216,9 @@ impl AccountFactors {
         let steps = eligible_totp_steps(now, floor).map_err(|_| FactorError::Invalid)?;
         let mut matched = None;
         for step in steps.into_iter().flatten() {
+            if step.abs_diff(now / 30) > u64::from(attempt.policy.skew_steps) {
+                continue;
+            }
             if key.matches(step, attempt.code)? {
                 matched = Some(step);
             }
@@ -227,7 +235,7 @@ impl AccountFactors {
             .bind(self.environment)
             .bind(self.user)
             .bind(step)
-            .bind(enrolling)
+            .bind(preserve_budget)
             .execute(db)
             .await?;
             super::exactly_one(rows.rows_affected())?;
@@ -268,6 +276,18 @@ impl AccountFactors {
         seed: Zeroizing<Vec<u8>>,
         permit: Option<EnrollmentPermit>,
     ) -> Result<Incarnation, FactorError> {
+        self.enroll_totp_inner(attempt, algorithm, seed, permit, None)
+            .await
+    }
+
+    async fn enroll_totp_inner(
+        &self,
+        attempt: TotpAttempt<'_>,
+        algorithm: SeedAlgorithm,
+        seed: Zeroizing<Vec<u8>>,
+        permit: Option<EnrollmentPermit>,
+        authorization: Option<PasswordAuthorization<'_>>,
+    ) -> Result<Incarnation, FactorError> {
         let factor = Incarnation {
             id: Uuid::new_v4(),
             revision: 1,
@@ -284,6 +304,10 @@ impl AccountFactors {
             )?;
         drop(seed);
         self.write(async |db| {
+            if let Some(authorization) = authorization {
+                self.require_totp_password(db, authorization.password).await?;
+                self.require_totp_enrollment_incarnation(db, authorization.expected).await?;
+            }
             if let Some(permit) = permit {
                 self.check_permit(db, permit, FactorKind::Totp, attempt.now).await?;
             }
@@ -325,8 +349,13 @@ impl AccountFactors {
             .bind(VERSION)
             .bind(encrypted)
             .bind(attempt.policy.wrapping_keys.active.id)
-            .execute(db)
+            .execute(&mut *db)
             .await?;
+            if let Some(authorization) = authorization {
+                self.totp_lifecycle_audit(db, authorization.password,
+                    if authorization.expected.is_some() { "auth.local.totp.rotated.v1" } else { "auth.local.totp.enrolled.v1" },
+                    authorization.expected, Some(factor)).await?;
+            }
             Ok(Some(factor))
         })
         .await?
@@ -334,39 +363,66 @@ impl AccountFactors {
     }
 
     pub async fn verify_totp(&self, attempt: TotpAttempt<'_>) -> Result<Incarnation, FactorError> {
+        self.verify_totp_inner(attempt, None, false).await
+    }
+
+    async fn verify_totp_inner(
+        &self,
+        attempt: TotpAttempt<'_>,
+        authorization: Option<PasswordAuthorization<'_>>,
+        preserve_budget: bool,
+    ) -> Result<Incarnation, FactorError> {
         self.write(async |db| {
-            let row = sqlx::query(
-                "SELECT id,algorithm,encrypted_seed,envelope_version,security_revision,wrapping_key_id
-                FROM aegaeon.end_user_totp_factors
-                WHERE environment_id=$1 AND end_user_id=$2 AND revoked_at IS NULL FOR UPDATE",
-            )
-            .bind(self.environment)
-            .bind(self.user)
-            .fetch_optional(&mut *db)
-            .await?
-            .ok_or(FactorError::Invalid)?;
-            let algorithm = match row.try_get("algorithm")? {
-                "SHA256" => SeedAlgorithm::Sha256,
-                "SHA1" => SeedAlgorithm::Sha1,
-                _ => return Err(FactorError::Invalid),
-            };
-            let factor = Incarnation {
-                id: row.try_get("id")?,
-                revision: row.try_get("security_revision")?,
-            };
-            let mut envelope = self.envelope(factor.id, algorithm, row.try_get("wrapping_key_id")?);
-            envelope.version = row.try_get("envelope_version")?;
-            let seed =
-                envelope.open(attempt.policy.wrapping_keys.key(envelope.wrapping_key_id)?, row.try_get("encrypted_seed")?)?;
-            let key = Key::load(algorithm, &seed, attempt.policy)?;
-            drop(seed);
+            if let Some(authorization) = authorization {
+                self.require_totp_password(db, authorization.password)
+                    .await?;
+            }
+            let (factor, key) = self.load_totp_key(db, attempt.policy).await?;
+            if authorization.is_some_and(|authorization| authorization.expected != Some(factor)) {
+                return Err(FactorError::Invalid);
+            }
             Ok(self
-                .accept_step(db, &key, &attempt, false)
+                .accept_step(db, &key, &attempt, preserve_budget)
                 .await?
                 .then_some(factor))
         })
         .await?
         .ok_or(FactorError::Invalid)
+    }
+
+    async fn load_totp_key(
+        &self,
+        db: &mut PgConnection,
+        policy: &TotpPolicy<'_>,
+    ) -> Result<(Incarnation, Key), FactorError> {
+        let row = sqlx::query(
+            "SELECT id,algorithm,encrypted_seed,envelope_version,security_revision,wrapping_key_id
+            FROM aegaeon.end_user_totp_factors
+            WHERE environment_id=$1 AND end_user_id=$2 AND revoked_at IS NULL FOR UPDATE",
+        )
+        .bind(self.environment)
+        .bind(self.user)
+        .fetch_optional(db)
+        .await?
+        .ok_or(FactorError::Invalid)?;
+        let algorithm = match row.try_get("algorithm")? {
+            "SHA256" => SeedAlgorithm::Sha256,
+            "SHA1" => SeedAlgorithm::Sha1,
+            _ => return Err(FactorError::Invalid),
+        };
+        let factor = Incarnation {
+            id: row.try_get("id")?,
+            revision: row.try_get("security_revision")?,
+        };
+        let mut envelope = self.envelope(factor.id, algorithm, row.try_get("wrapping_key_id")?);
+        envelope.version = row.try_get("envelope_version")?;
+        let seed = envelope.open(
+            policy.wrapping_keys.key(envelope.wrapping_key_id)?,
+            row.try_get("encrypted_seed")?,
+        )?;
+        let key = Key::load(algorithm, &seed, policy)?;
+        drop(seed);
+        Ok((factor, key))
     }
     /// Rewrap an existing seed without replacing the factor or its revision.
     /// Old decrypting keys remain configured until every replica has migrated.
@@ -479,6 +535,7 @@ mod tests {
                 previous: &[],
             },
             compatibility: TotpCompatibility::default(),
+            skew_steps: 1,
             max_failures: NonZeroU32::MIN,
             lockout_seconds: NonZeroU32::MIN,
         };
@@ -488,5 +545,7 @@ mod tests {
         assert!(Key::load(SeedAlgorithm::Sha1, &[3; 19], &policy).is_err());
         assert!(Key::load(SeedAlgorithm::Sha1, &[3; 20], &policy).is_ok());
         assert!(Key::load(SeedAlgorithm::Sha256, &[3; 129], &policy).is_err());
+        policy.skew_steps = 2;
+        assert!(Key::load(SeedAlgorithm::Sha256, &[3; 32], &policy).is_err());
     }
 }

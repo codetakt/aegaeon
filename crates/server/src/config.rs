@@ -267,6 +267,21 @@ impl ServerConfig {
         )
     }
 
+    /// Management documents are converted before serving. Check the materialized
+    /// policy again at ceremony admission, including before legacy normalization.
+    pub(crate) fn try_effective_local_auth_policy(
+        &self,
+    ) -> Result<
+        aegaeon_pure::local_auth::policy::LocalAuthPolicy,
+        aegaeon_pure::local_auth::policy::LocalPolicyValidationError,
+    > {
+        self.local_auth_policy
+            .validate(&self.acr_values_supported)?;
+        let policy = self.effective_local_auth_policy();
+        policy.validate(&self.acr_values_supported)?;
+        Ok(policy)
+    }
+
     /// Resolve the active local-authentication policy for this Environment.
     ///
     /// When no extended profiles or stricter local-policy constraints are

@@ -426,6 +426,8 @@ MODULES="$MODULES token/TokenExchange.GrantLaws.fst token/TokenExchange.Lifetime
 MODULES="$MODULES management/Configuration.Membership.fst token/TokenExchange.Integration.fst"
 # Step-up
 MODULES="$MODULES stepup/StepUp.fst local_auth/LocalAuth.State.fst"
+# TOTP ceremony observations and fixed-width comparison contract.
+MODULES="$MODULES local_auth/LocalAuth.InfoFlow.fsti local_auth/LocalAuth.InfoFlow.fst"
 # HashComputation model
 MODULES="$MODULES HashComputation.Model.fst"
 # DCR Management (Phase 8b)

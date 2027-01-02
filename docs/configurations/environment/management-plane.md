@@ -91,6 +91,7 @@ fail-closed unless database-backed authority and runtime client synchronization 
 | Variable | Default | Scope | Notes |
 | --- | --- | --- | --- |
 | `AEGAEON_KEY_ENCRYPTION_KEY` | _unset_ | `system` | Operator bootstrap secret: Base64URL-encoded 32-byte key used for AES-256-GCM envelope encryption of stored key handles. This is intentionally not management-API policy because the server needs it to decrypt database-managed key handles at startup/runtime. Required when management/runtime `databaseEncrypted` key handles must be encrypted or decrypted. |
+| `AEGAEON_TOTP_WRAPPING_KEYS` | _unset_ | `system` | Secret ordered JSON array of `{"id":"<non-nil UUID>","key":"<base64url-no-pad 32-byte key>"}` entries (active first, at most eight). Dedicated seed wrapping keys, independent of signing-key handles. Absence disables hosted TOTP ceremonies; malformed configuration fails bootstrap. All replicas must use the same keyring. Retain prior entries until stored seeds have been rewrapped; pending browser cookies use an issuer-bound, domain-separated subkey. Never expose this bootstrap secret through configuration documents or management APIs. |
 
 ## AWS KMS integration boundary
 

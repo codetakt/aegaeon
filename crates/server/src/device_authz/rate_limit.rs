@@ -186,6 +186,40 @@ impl VerificationRateLimiter {
         self.check_all_async(vec![key], max_attempts).await
     }
 
+    /// Single-attempt TOTP buckets with a durable, bounded backoff window.
+    /// Keys share this limiter's namespace and ordinary expiry cleanup.
+    pub(crate) async fn try_check_backoff_all_async(
+        self: Arc<Self>,
+        keys: Vec<String>,
+        seconds: u64,
+    ) -> Result<bool, String> {
+        if !(1..=64).contains(&seconds) {
+            return Err("invalid backoff window".into());
+        }
+        let window = Duration::from_secs(seconds);
+        if let VerificationRateLimiterBackend::Postgres(store) = &self.backend {
+            let keys = distinct_rate_limit_keys(keys.iter().map(String::as_str));
+            return store.check_all(&keys, 1, window).await;
+        }
+        blocking(move || {
+            let keys = distinct_rate_limit_keys(keys.iter().map(String::as_str));
+            match &self.backend {
+                VerificationRateLimiterBackend::Redis(store) => store
+                    .check_all(&keys, 1, window)
+                    .map_err(|_| "backoff store unavailable".into()),
+                #[cfg(test)]
+                VerificationRateLimiterBackend::InMemory { .. } => {
+                    Err("TOTP backoff requires a shared store".into())
+                }
+                VerificationRateLimiterBackend::Postgres(_) => {
+                    Err("backoff requires async store".into())
+                }
+            }
+        })
+        .await
+        .map_err(|_| "backoff worker unavailable".to_string())?
+    }
+
     async fn check_all_async(
         self: Arc<Self>,
         keys: Vec<String>,

@@ -1,8 +1,8 @@
 mod audit;
 mod get;
 mod logout;
-mod post;
-mod submission;
+pub(super) mod post;
+pub(super) mod submission;
 
 #[cfg(test)]
 pub(super) use audit::{local_login_failure_audit_data, local_login_success_audit_data};

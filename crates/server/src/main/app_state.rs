@@ -145,13 +145,7 @@ pub(super) async fn app_state_from_parts(parts: AppStateParts) -> anyhow::Result
             access_token: key_manager,
             jwt_introspection: jwt_introspection_key_manager,
         },
-        device: DeviceState {
-            code_store: device.device_code_store,
-            csrf_store: device.device_csrf_store,
-            local_auth_csrf_store: device.local_auth_csrf_store,
-            local_login_rate_limiter: device.local_login_rate_limiter,
-            rate_limiter: device.device_rate_limiter,
-        },
+        device: device_state(device)?,
     };
     state.validate_subject_namespace().await?;
     Ok(state)
@@ -167,4 +161,17 @@ fn upstream_state(upstream: UpstreamRuntime) -> UpstreamState {
         jwks_fetches: Arc::new(crate::upstream::UpstreamJwksFetchCoordinator::default()),
         jwks_cache: upstream.jwks_cache,
     }
+}
+
+fn device_state(device: DeviceRuntimeStores) -> anyhow::Result<DeviceState> {
+    Ok(DeviceState {
+        totp_keys: crate::web::TotpKeys::from_env()
+            .map_err(anyhow::Error::msg)?
+            .map(Arc::new),
+        code_store: device.device_code_store,
+        csrf_store: device.device_csrf_store,
+        local_auth_csrf_store: device.local_auth_csrf_store,
+        local_login_rate_limiter: device.local_login_rate_limiter,
+        rate_limiter: device.device_rate_limiter,
+    })
 }
